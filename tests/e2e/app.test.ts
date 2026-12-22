@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { mainWindow } from './window'
 import { Workspace } from '../../src/core/workspace'
 import type { ConnectionProfile } from '../../src/shared/types'
 
@@ -26,7 +27,7 @@ async function launch(): Promise<void> {
     args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])],
     env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder },
   })
-  page = await app.firstWindow()
+  page = await mainWindow(app)
   page.setDefaultTimeout(10_000)
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
   page.on('pageerror', (e) => problems.push(e.message))

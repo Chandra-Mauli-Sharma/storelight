@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright-core'
 import { expect, it } from 'vitest'
+import { mainWindow } from './window'
 
 // Needs a real keychain. On Linux, run inside a session with an unlocked GNOME keyring and set KEYRING=1.
 const linux = process.platform === 'linux'
@@ -14,7 +15,7 @@ it.skipIf(linux && !process.env['KEYRING'])('saves a password encrypted and reus
   })
   try {
     let app = await launch()
-    let page = await app.firstWindow()
+    let page = await mainWindow(app)
     await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
     const d = page.getByRole('dialog', { name: 'New connection' })
     await d.getByLabel(/^Host/).fill('mysql://root:testpw@127.0.0.1:33061/shop')
@@ -28,7 +29,7 @@ it.skipIf(linux && !process.env['KEYRING'])('saves a password encrypted and reus
     expect(stored).not.toContain(Buffer.from('testpw').toString('base64').slice(0, 7))
 
     app = await launch()
-    page = await app.firstWindow()
+    page = await mainWindow(app)
     await page.getByRole('treeitem', { name: 'Saved', exact: true }).click()
     await page.getByRole('treeitem', { name: /^items/ }).waitFor({ timeout: 10_000 })
     await app.close()

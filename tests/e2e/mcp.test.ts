@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { mainWindow } from './window'
 
 const SHOTS = process.env['SHOTS']
 const electron = createRequire(import.meta.url)('electron') as unknown as string
@@ -34,7 +35,7 @@ beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), 'db-client-mcp-e2e-'))
   env = { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder }
   app = await _electron.launch({ args: ['.', ...flags, '--password-store=basic'], env })
-  page = await app.firstWindow()
+  page = await mainWindow(app)
   page.setDefaultTimeout(10_000)
   await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
   const d = page.getByRole('dialog', { name: 'New connection' })

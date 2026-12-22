@@ -68,6 +68,8 @@ export type MenuCommand =
   | 'run' | 'run-all' | 'cancel' | 'format'
 
 export interface Bridge {
+  /** The interface has something to show, so the splash screen can go. */
+  ready(): void
   request(name: RequestName, args: unknown[]): Promise<Outcome<unknown>>
   onExportProgress(listener: (progress: ExportProgress) => void): () => void
   onApproval(listener: (request: ApprovalRequest) => void): () => void

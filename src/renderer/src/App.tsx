@@ -35,6 +35,7 @@ export function App(): ReactElement {
       setState({ profiles: list, settings: saved, tabs: restored, activeTab: restored[0]?.id ?? null })
     }).finally(() => setReady(true))
   }, [])
+  useEffect(() => { if (ready) window.bridge.ready() }, [ready])
   useEffect(() => window.bridge.onMenu(sendCommand), [])
   const [ai, setAi] = useState<AiStatus | null>(null)
   useEffect(() => {

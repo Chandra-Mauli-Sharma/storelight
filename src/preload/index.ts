@@ -9,6 +9,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
 }
 
 const bridge: Bridge = {
+  ready: () => ipcRenderer.send('ready'),
   request: (name, args) => ipcRenderer.invoke('request', name, args),
   onExportProgress: (listener) => listen<ExportProgress>('export-progress', listener),
   onApproval: (listener) => listen<ApprovalRequest>('approval', listener),

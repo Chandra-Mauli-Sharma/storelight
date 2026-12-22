@@ -6,6 +6,7 @@ import { App } from './handlers'
 import { runBridge } from '../mcp/bridge'
 import { log, startLog } from './log'
 import { Profiles } from './profiles'
+import { showSplash } from './splash'
 
 const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 // `app.name` is still "DB Client", the name before 1.2. The data folder and the keychain entry depend
@@ -28,10 +29,12 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 let window: BrowserWindow | null = null
 let state: App | null = null
 let quitting = false
+let interfaceReady = (): void => window?.show()
 
 const isOurs = (url: string): boolean => url.startsWith(`${ORIGIN}/`) || (DEV_URL !== undefined && url.startsWith(DEV_URL))
 
 function createWindow(): void {
+  interfaceReady = () => window?.show()
   window = new BrowserWindow({
     width: 1360, height: 860, minWidth: 900, minHeight: 560, show: false, title: APP_NAME,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
@@ -42,7 +45,6 @@ function createWindow(): void {
       contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false,
     },
   })
-  window.once('ready-to-show', () => window?.show())
   window.on('close', (event) => {
     if (quitting || confirmLeaving()) return
     event.preventDefault()
@@ -54,7 +56,7 @@ function createWindow(): void {
     log('error', `The interface stopped: ${details.reason}`)
     if (details.reason !== 'clean-exit') window?.reload()
   })
-  void window.loadURL(DEV_URL ?? `${ORIGIN}/index.html`)
+  window.loadURL(DEV_URL ?? `${ORIGIN}/index.html`).catch((error: Error) => log('error', `The interface did not load: ${error.message}`))
 }
 
 function confirmLeaving(): boolean {
@@ -171,8 +173,13 @@ else {
       return state!.handle(name, args)
     })
     app.setAboutPanelOptions({ applicationName: APP_NAME, applicationVersion: app.getVersion() })
+    ipcMain.on('ready', (event) => {
+      if (event.sender === window?.webContents) interfaceReady()
+    })
     buildMenu()
+    const endSplash = showSplash(`${DEV_URL ?? ORIGIN}/splash.html`, () => window?.show())
     createWindow()
+    interfaceReady = endSplash
     app.on('activate', () => {
       if (!window) createWindow()
     })
