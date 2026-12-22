@@ -64,6 +64,7 @@ input[type='checkbox'] { accent-color: var(--accent); margin: 0; }
 .small { font-size: 12px; overflow-wrap: anywhere; }
 .warn { color: var(--staging); font-weight: 550; }
 .bad { color: var(--production); }
+.good { color: var(--accent); }
 .grow { flex: 1; }
 .mono { font-family: var(--mono); font-size: 12px; }
 .empty { padding: 28px; text-align: center; color: var(--ink-soft); }
@@ -244,6 +245,8 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .field.checks .check { color: var(--ink); font-size: 13px; }
 .with-button { display: flex; gap: 6px; }
 .connection-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.url-field { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.url-field input[aria-invalid='true'] { border-color: var(--production); }
 .connection-form .row { display: flex; gap: 12px; }
 .connection-form details { border-top: 1px solid var(--line); padding-top: 10px; }
 .connection-form details[open] { display: grid; }

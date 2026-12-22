@@ -1,35 +1,18 @@
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
 import type { ConnectionProfile, Engine, ProfileSummary, SecretName, Secrets, ServerInfo } from '../../shared/types'
+import { parseConnectionUrl, PORTS } from '../../shared/url'
 import { closeTabs, connect, forgetConnection } from './actions'
 import { ask, Modal } from './dialogs'
 import { api, errorInfo } from './request'
 import { attempt, getState, setState } from './state'
 
-const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432 }
 const blank = (): ConnectionProfile => ({
   id: crypto.randomUUID(), name: '', engine: 'mysql', host: '127.0.0.1', port: 3306, user: 'root', database: '', environment: 'development', readOnly: false,
   tls: { mode: 'prefer', caPath: '', certPath: '', keyPath: '' },
   ssh: { enabled: false, host: '', port: 22, user: '', auth: 'key', keyPath: '' },
   connectTimeoutMs: 10_000, statementTimeoutMs: 0,
 })
-
-/** Reads mysql://user:password@host:port/database and the PostgreSQL equivalent. */
-export function parseUrl(text: string): { profile: Partial<ConnectionProfile>; password?: string } | null {
-  try {
-    const url = new URL(text.trim())
-    const scheme = url.protocol.replace(':', '')
-    const engine: Engine | null = ['mysql', 'mariadb'].includes(scheme) ? 'mysql' : ['postgres', 'postgresql'].includes(scheme) ? 'postgres' : null
-    if (!engine || !url.hostname) return null
-    const profile: Partial<ConnectionProfile> = {
-      engine, host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port) || PORTS[engine],
-      user: decodeURIComponent(url.username), database: decodeURIComponent(url.pathname.slice(1)),
-    }
-    return url.password ? { profile, password: decodeURIComponent(url.password) } : { profile }
-  } catch {
-    return null
-  }
-}
 
 export function ConnectionDialog({ existing, onClose }: { existing: ProfileSummary | null; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -41,6 +24,8 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   const [remember, setRemember] = useState(existing ? existing.savedSecrets.includes('password') : true)
   const [busy, setBusy] = useState<'test' | 'save' | null>(null)
   const [outcome, setOutcome] = useState<{ good: boolean; text: string } | null>(null)
+  const [url, setUrl] = useState('')
+  const [urlNote, setUrlNote] = useState<{ good: boolean; text: string } | null>(null)
 
   const set = (change: Partial<ConnectionProfile>): void => { setP((v) => ({ ...v, ...change })); setOutcome(null) }
   const setSsh = (change: Partial<ConnectionProfile['ssh']>): void => set({
@@ -55,12 +40,20 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
     engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port,
     user: p.user === 'root' && engine === 'postgres' ? 'postgres' : p.user === 'postgres' && engine === 'mysql' ? 'root' : p.user,
   })
-  const paste = (text: string): boolean => {
-    const parsed = parseUrl(text)
+  /** Fills in the form from a URL. The URL itself is not kept, because it usually shows the password. */
+  const fillFrom = (text: string): boolean => {
+    const parsed = parseConnectionUrl(text)
     if (!parsed) return false
-    set(parsed.profile)
-    if (parsed.password !== undefined) setSecrets((s) => ({ ...s, password: parsed.password! }))
+    const { engine, host, port, database, user, password, tls } = parsed
+    set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : engine === 'postgres' ? 'postgres' : 'root'), tls: { ...p.tls, ...tls } })
+    if (password !== undefined) setSecrets((s) => ({ ...s, password }))
+    setUrl('')
+    setUrlNote({ good: true, text: `Filled in ${engine === 'mysql' ? 'MySQL or MariaDB' : 'PostgreSQL'} at ${host}${password === undefined ? '. The URL has no password.' : ', with its password.'}` })
     return true
+  }
+  const readUrl = (text: string): void => {
+    if (!text.trim()) return setUrlNote(null)
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a MySQL, MariaDB or PostgreSQL URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -125,14 +118,27 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   return (
     <Modal title={existing ? 'Edit connection' : 'New connection'} width={620} onClose={onClose} footer={
       <>
-        <button onClick={() => void test()} disabled={busy !== null}>{busy === 'test' ? 'Testing' : 'Test'}</button>
+        <button onClick={() => void test()} disabled={busy !== null || urlNote?.good === false}>{busy === 'test' ? 'Testing' : 'Test'}</button>
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={() => void save()} disabled={busy !== null || !p.host}>Save and connect</button>
+        <button className="primary" onClick={() => void save()} disabled={busy !== null || !p.host || urlNote?.good === false}>Save and connect</button>
       </>
     }>
-      <form className="connection-form" onSubmit={(e) => { e.preventDefault(); void save() }}>
+      <form className="connection-form" onSubmit={(e) => { e.preventDefault(); if (urlNote?.good !== false) void save() }}>
         <button type="submit" hidden />
+        <label className="field url-field"><span>Paste a connection URL to fill in the form</span>
+          <input className="mono" autoFocus={!existing} spellCheck={false} autoComplete="off" value={url} placeholder="mysql://user:password@host:3306/database" aria-invalid={urlNote?.good === false}
+            onPaste={(e) => {
+              if (e.currentTarget.selectionEnd! - e.currentTarget.selectionStart! < url.length) return // Pasting into the middle of what is there.
+              e.preventDefault()
+              const text = e.clipboardData.getData('text').trim()
+              setUrl(text)
+              readUrl(text)
+            }}
+            onChange={(e) => { setUrl(e.target.value); setUrlNote(null) }} onBlur={() => { if (url.trim()) readUrl(url) }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && url.trim()) { e.preventDefault(); readUrl(url) } }} />
+          {urlNote && <span className={urlNote.good ? 'small good' : 'small bad'} role="status">{urlNote.text}</span>}
+        </label>
         <div className="row">
           <div className="segments" role="radiogroup" aria-label="Database type">
             <button type="button" role="radio" aria-checked={p.engine === 'mysql'} onClick={() => setEngine('mysql')}>MySQL or MariaDB</button>
@@ -140,7 +146,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus value={p.name} placeholder={p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null} value={p.name} placeholder={p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label className="field"><span>Environment</span>
             <select value={p.environment} onChange={(e) => set({ environment: e.target.value as ConnectionProfile['environment'] })}>
               <option value="development">Development</option><option value="staging">Staging</option><option value="production">Production</option>
@@ -148,8 +154,8 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
           </label>
         </div>
         <div className="row">
-          <label className="field wide"><span>Host, or paste a connection URL</span>
-            <input value={p.host} onPaste={(e) => { if (paste(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!paste(e.target.value)) set({ host: e.target.value }) }} />
+          <label className="field wide"><span>Host</span>
+            <input value={p.host} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) set({ host: e.target.value }) }} />
           </label>
           <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>
         </div>

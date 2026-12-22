@@ -4,7 +4,7 @@ A desktop client for MySQL, MariaDB and PostgreSQL. Built with Electron, React a
 
 ## What it does
 
-- **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. You can paste a `mysql://` or `postgres://` URL.
+- **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Paste a `mysql://`, `mariadb://`, `postgres://` or JDBC URL, or a whole `DATABASE_URL=` line, to fill in the form.
 - **Queries:** an editor with completion from your own schema, several results per run, stop, formatting, manual transactions, history, and tabs that survive a restart.
 - **Tables:** browse, sort, filter and page. Edit, add and delete rows, then review the SQL before it is saved. See columns, indexes, foreign keys and the definition.
 - **AI access:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose.
