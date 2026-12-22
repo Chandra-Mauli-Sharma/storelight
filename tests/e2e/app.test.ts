@@ -1,0 +1,280 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { Workspace } from '../../src/core/workspace'
+import type { ConnectionProfile } from '../../src/shared/types'
+
+const SHOTS = process.env['SHOTS']
+const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+let app: ElectronApplication
+let page: Page
+let folder: string
+let db: Workspace
+const problems: string[] = []
+
+const profile: ConnectionProfile = {
+  id: 'seed', name: 'seed', engine: 'mysql', host: '127.0.0.1', port: 33061, user: 'root', database: '', environment: 'development', readOnly: false,
+  tls: { mode: 'prefer', caPath: '', certPath: '', keyPath: '' }, ssh: { enabled: false, host: '', port: 22, user: '', auth: 'key', keyPath: '' },
+  connectTimeoutMs: 8000, statementTimeoutMs: 0,
+}
+const value = async (sql: string): Promise<unknown> => (await db.run('check', sql, { database: 'e2e', maxRows: 10, manualCommit: false })).outcomes[0]!.results[0]!.rows[0]![0]
+
+async function launch(): Promise<void> {
+  app = await _electron.launch({
+    args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])],
+    env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder },
+  })
+  page = await app.firstWindow()
+  page.setDefaultTimeout(10_000)
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
+  page.on('pageerror', (e) => problems.push(e.message))
+}
+const shot = async (name: string): Promise<void> => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) }) }
+const panel = () => page.locator('.tab-panel:not([hidden])')
+async function type(sql: string): Promise<void> {
+  await panel().locator('.cm-content').click()
+  await page.keyboard.press(`${mod}+a`)
+  await page.keyboard.insertText(sql)
+}
+const run = (): Promise<void> => page.keyboard.press(`${mod}+Enter`)
+const dialog = (name: string | RegExp) => page.getByRole('dialog', { name })
+async function password(): Promise<void> {
+  const d = dialog(/^Connect to/)
+  await d.getByLabel(/^Password for/).fill('testpw')
+  await d.getByLabel('Save in the keychain').uncheck()
+  await d.getByRole('button', { name: 'Connect' }).click()
+}
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'db-client-e2e-'))
+  db = new Workspace(profile, { password: 'testpw' })
+  const seeded = await db.run('seed', `
+    DROP DATABASE IF EXISTS e2e; CREATE DATABASE e2e; USE e2e;
+    CREATE TABLE customers (id int AUTO_INCREMENT PRIMARY KEY, name varchar(80) NOT NULL, email varchar(120), city varchar(60));
+    CREATE TABLE orders (id bigint AUTO_INCREMENT PRIMARY KEY, customer_id int NOT NULL, status enum('new','paid','shipped') NOT NULL DEFAULT 'new', total decimal(10,2) NOT NULL, details json, placed_at datetime NOT NULL, KEY by_status (status), CONSTRAINT order_customer FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE);
+    INSERT INTO customers (name, email, city) VALUES ('Asha Rao', 'asha@example.com', 'Mumbai'), ('Ben Okafor', NULL, 'Lagos'), ('Mei Lin', 'mei@example.com', 'Taipei');
+    INSERT INTO orders (customer_id, status, total, details, placed_at) WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 950) SELECT 1 + i % 3, ELT(1 + i % 3, 'new', 'paid', 'shipped'), i * 7.35, JSON_OBJECT('items', i % 5, 'gift', i % 2 = 0), '2026-01-01' + INTERVAL i HOUR FROM n;
+    CREATE VIEW paid_orders AS SELECT * FROM orders WHERE status = 'paid';
+    ANALYZE TABLE orders;`, { database: '', maxRows: 10, manualCommit: false })
+  expect(seeded.outcomes.find((o) => o.error)?.error).toBeUndefined()
+  await launch()
+})
+afterAll(async () => {
+  await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
+  await app?.close().catch(() => {})
+  await db?.close()
+  await rm(folder, { recursive: true, force: true })
+})
+
+it('locks the interface away from the system', async () => {
+  expect(await page.evaluate(() => [typeof (globalThis as Record<string, unknown>)['require'], typeof (globalThis as Record<string, unknown>)['process']])).toEqual(['undefined', 'undefined'])
+  expect(await page.evaluate(() => fetch('https://example.com').then(() => 'reached', () => 'blocked'))).toBe('blocked')
+  expect(await page.evaluate(() => window.bridge.request('constructor' as never, []))).toMatchObject({ ok: false })
+  problems.length = 0 // The blocked request above logs an expected error.
+})
+
+it('creates a connection from a URL, tests it, and connects', async () => {
+  await shot('1-welcome')
+  await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
+  const d = dialog('New connection')
+  await d.getByLabel(/^Host/).fill('mysql://root:testpw@127.0.0.1:33061/e2e')
+  await d.getByLabel('Name', { exact: true }).fill('Shop')
+  expect(await d.getByLabel('Port', { exact: true }).inputValue()).toBe('33061')
+  await d.getByRole('button', { name: 'Test' }).click()
+  await d.getByText(/Connected to MySQL 8\.4.*encrypted/).waitFor()
+  await shot('2-connection')
+  await d.getByLabel('Save password in the keychain').uncheck()
+  await d.getByRole('button', { name: 'Save and connect' }).click()
+  await password()
+  await page.getByRole('treeitem', { name: 'orders', exact: false }).first().waitFor()
+  expect(await readFile(join(folder, 'connections.json'), 'utf8')).not.toContain('testpw')
+})
+
+it('browses, sorts, filters and pages', async () => {
+  await page.getByRole('treeitem', { name: /^orders/ }).click()
+  await panel().getByRole('gridcell', { name: '7.35', exact: true }).waitFor()
+  await panel().getByText(/1 to 200/).waitFor()
+  await shot('3-table')
+  await panel().getByRole('button', { name: 'Next page' }).click()
+  await panel().getByText(/201 to 400/).waitFor()
+  await panel().getByRole('columnheader', { name: 'total' }).click()
+  await panel().getByRole('columnheader', { name: 'total' }).click()
+  await panel().getByRole('gridcell', { name: '6982.50' }).waitFor()
+  await panel().getByRole('button', { name: 'Filter' }).click()
+  await panel().getByLabel('Column').selectOption('status')
+  await panel().getByLabel('Value', { exact: true }).fill('paid')
+  await panel().getByLabel('SQL condition').fill('total > 6900')
+  await panel().getByRole('button', { name: 'Apply' }).click()
+  await panel().getByText(/^1 to [1-9]\b/).waitFor()
+  await panel().getByRole('button', { name: 'Count exactly' }).click()
+  await panel().getByText(/of \d+$/).waitFor()
+  await panel().getByRole('button', { name: 'Clear' }).click()
+  await panel().getByText(/1 to 200/).waitFor()
+})
+
+it('shows structure and definition', async () => {
+  await panel().getByRole('tab', { name: 'Structure' }).click()
+  await panel().getByText('order_customer').first().waitFor()
+  await shot('4-structure')
+  await panel().getByRole('tab', { name: 'Definition' }).click()
+  await panel().getByText(/CREATE TABLE `orders`/).waitFor()
+})
+
+it('edits, adds and deletes rows after a review', async () => {
+  await page.getByRole('treeitem', { name: /^customers/ }).click()
+  await panel().getByRole('gridcell', { name: 'Ben Okafor' }).dblclick()
+  await panel().locator('.grid-input').fill("Ben O'Kafor \\ 😀")
+  await page.keyboard.press('Enter')
+  await panel().getByRole('button', { name: 'Add row' }).click()
+  const added = panel().locator('.grid-row[data-state=new]')
+  await added.getByRole('gridcell').nth(1).dblclick()
+  await panel().locator('.grid-input').fill('Noor')
+  await page.keyboard.press('Enter')
+  await panel().getByRole('gridcell', { name: 'Mei Lin' }).click()
+  await panel().getByRole('button', { name: 'Value' }).click()
+  await panel().getByRole('button', { name: 'Delete row' }).click()
+  await panel().getByText('3 unsaved').waitFor()
+  await shot('5-editing')
+  await panel().getByRole('button', { name: 'Review and save' }).click()
+  const review = dialog('Save 3 changes?')
+  await review.getByText(/DELETE FROM `e2e`\.`customers` WHERE `id` = 3/).waitFor()
+  await shot('6-review')
+  await review.getByRole('button', { name: 'Save', exact: true }).click()
+  await panel().getByRole('gridcell', { name: 'Noor' }).waitFor()
+  expect(await value('SELECT GROUP_CONCAT(name ORDER BY id) FROM customers')).toBe("Asha Rao,Ben O'Kafor \\ 😀,Noor")
+})
+
+it('explains a conflict and keeps the edit', async () => {
+  await panel().getByRole('gridcell', { name: 'Noor' }).dblclick()
+  await panel().locator('.grid-input').fill('Nora')
+  await page.keyboard.press('Enter')
+  await value(`UPDATE customers SET name = 'Changed elsewhere' WHERE name = 'Noor'`).catch(() => {})
+  await panel().getByRole('button', { name: 'Review and save' }).click()
+  await dialog(/^Save 1/).getByRole('button', { name: 'Save', exact: true }).click()
+  await dialog('Your changes were not saved').getByText(/changed or deleted by someone else/).waitFor()
+  await page.keyboard.press('Escape')
+  await panel().getByText('1 unsaved').waitFor()
+  await panel().getByRole('button', { name: 'Discard' }).click()
+})
+
+it('runs queries and shows several results, errors and stops', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await type(`SELECT c.name, COUNT(*) AS orders, SUM(o.total) AS spent, MAX(o.placed_at) AS latest\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nGROUP BY c.name\nORDER BY spent DESC;\n\nSELECT * FROM customers;`)
+  await page.keyboard.press(`${mod}+Shift+Enter`)
+  await panel().getByRole('tab', { name: /^1\. 2 rows/ }).click()
+  await panel().getByRole('columnheader', { name: 'spent' }).waitFor()
+  await shot('7-query')
+  await type('SELECT 1; SELEC 2; SELECT 3')
+  await page.keyboard.press(`${mod}+Shift+Enter`)
+  await panel().getByText(/error in your SQL syntax/).waitFor()
+  await panel().getByText('1 not run').waitFor()
+  await shot('8-error')
+  await type('SELECT SLEEP(30)')
+  await run()
+  await panel().getByRole('button', { name: 'Stop' }).click()
+  await panel().getByText(/Stopped/).first().waitFor({ timeout: 8000 })
+})
+
+it('completes table names', async () => {
+  await type('')
+  await page.keyboard.type('select * from cust', { delay: 15 })
+  await page.locator('.cm-tooltip-autocomplete').getByText('customers').first().waitFor()
+  await page.keyboard.press('Escape')
+})
+
+it('holds a manual transaction until it is committed', async () => {
+  await panel().getByLabel('Commit manually').check()
+  await type(`UPDATE customers SET city = 'Pune' WHERE id = 1`)
+  await run()
+  await panel().getByText('Transaction open').waitFor()
+  expect(await value('SELECT city FROM customers WHERE id = 1')).toBe('Mumbai')
+  await panel().getByRole('button', { name: 'Commit', exact: true }).click()
+  await panel().getByText('Transaction open').waitFor({ state: 'detached' })
+  expect(await value('SELECT city FROM customers WHERE id = 1')).toBe('Pune')
+  await panel().getByLabel('Commit manually').uncheck()
+})
+
+it('asks before a statement that changes every row', async () => {
+  await type('DELETE FROM customers')
+  await run()
+  await dialog('Run this statement?').getByText(/deletes every row/).waitFor()
+  await page.keyboard.press('Escape')
+  expect(await value('SELECT COUNT(*) FROM customers')).toBe('3')
+})
+
+it('exports a whole table to a file', async () => {
+  const path = join(folder, 'orders.csv')
+  await app.evaluate(({ dialog: d }, filePath) => { d.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath })) as never }, path)
+  await page.getByRole('tab', { name: /^orders/ }).click()
+  await panel().getByRole('tab', { name: 'Data' }).click()
+  await panel().getByRole('button', { name: 'Export' }).click()
+  await page.getByRole('menuitem', { name: 'CSV' }).click()
+  // Deleting a customer earlier also removed their 317 orders.
+  await page.getByText('Saved 633 rows to orders.csv').waitFor()
+  const lines = (await readFile(path, 'utf8')).trim().split('\r\n')
+  expect(lines).toHaveLength(634)
+  expect(lines[0]).toBe('id,customer_id,status,total,details,placed_at')
+})
+
+it('makes production hard to change by accident', async () => {
+  await page.getByRole('treeitem', { name: 'Shop', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Edit' }).click()
+  const d = dialog('Edit connection')
+  await d.getByLabel('Environment').selectOption('production')
+  await d.getByRole('button', { name: 'Save and connect' }).click()
+  await password()
+  await page.getByRole('button', { name: 'New query' }).click()
+  await type('TRUNCATE TABLE customers')
+  await run()
+  const warning = dialog('Run this on production?')
+  await warning.waitFor()
+  expect(await warning.getByRole('button', { name: 'Run it' }).isDisabled()).toBe(true)
+  await shot('9-production')
+  await page.keyboard.press('Escape')
+  expect(await value('SELECT COUNT(*) FROM customers')).toBe('3')
+})
+
+it('keeps history and finds tables by name', async () => {
+  await page.getByRole('button', { name: 'History' }).click()
+  await dialog('History').getByText(/UPDATE customers SET city/).waitFor()
+  await shot('10-history')
+  await page.keyboard.press('Escape')
+})
+
+it('works with PostgreSQL in the dark theme', async () => {
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await dialog('Settings').getByLabel('Appearance').selectOption('dark')
+  await dialog('Settings').getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('navigation').getByRole('button', { name: 'New connection' }).click()
+  const d = dialog('New connection')
+  await d.getByLabel(/^Host/).fill('postgres://postgres:testpw@127.0.0.1:54321/shop')
+  await d.getByLabel('Name', { exact: true }).fill('Analytics')
+  await d.getByLabel('Save password in the keychain').uncheck()
+  await d.getByLabel(/^Read-only/).check()
+  await d.getByRole('button', { name: 'Save and connect' }).click()
+  await password()
+  await page.getByRole('treeitem', { name: 'public' }).waitFor()
+  await page.getByRole('button', { name: 'New query' }).click()
+  await panel().getByLabel('Connection').selectOption({ label: 'Analytics' })
+  await type(`SELECT g AS id, md5(g::text) AS token, g % 3 = 0 AS active, now() - g * interval '1 day' AS seen, jsonb_build_object('n', g) AS data FROM generate_series(1, 5000) g`)
+  await run()
+  await panel().getByText('Stopped at the row limit.', { exact: false }).waitFor()
+  await shot('11-postgres-dark')
+  await type('DELETE FROM items')
+  await run()
+  await panel().getByText(/read-only/).first().waitFor()
+})
+
+it('restores query text after a restart', async () => {
+  await type('SELECT 1 AS remembered')
+  await page.waitForTimeout(900)
+  await app.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 })
+  await app.close()
+  await launch()
+  await page.getByRole('tab', { name: /^Query/ }).last().click()
+  await panel().getByText('remembered').waitFor()
+})
+
+it('logs no errors in the interface', () => expect(problems).toEqual([]))

@@ -1,0 +1,236 @@
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import type { DbObject, ProfileSummary } from '../../shared/types'
+import { connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
+import { useCommands } from './commands'
+import { Icon, type IconName } from './icons'
+import { api } from './request'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openTable, setState, useApp } from './state'
+
+interface Row {
+  key: string
+  depth: number
+  label: string
+  icon?: IconName
+  profile?: ProfileSummary
+  expandable: boolean
+  note?: string
+  title?: string
+  action: () => void
+  object?: { database: string; schema: string; object: DbObject }
+}
+interface Context {
+  x: number
+  y: number
+  items: { label: string; danger?: boolean; run: () => void }[]
+}
+
+const SYSTEM = new Set(['information_schema', 'mysql', 'performance_schema', 'sys', 'pg_catalog'])
+
+export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void; onNew: () => void }): ReactElement {
+  const profiles = useApp((s) => s.profiles)
+  const connected = useApp((s) => s.connected)
+  const connecting = useApp((s) => s.connecting)
+  const objects = useApp((s) => s.objects)
+  const activeTab = useApp((s) => s.tabs.find((t) => t.id === s.activeTab))
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const [loading, setLoading] = useState<Set<string>>(new Set())
+  const [pgSchemas, setPgSchemas] = useState<Record<string, string[]>>({})
+  const [filter, setFilter] = useState('')
+  const [context, setContext] = useState<Context | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+
+  const toggle = (key: string, force?: boolean): void => setOpen((o) => {
+    const next = new Set(o)
+    if (force ?? !next.has(key)) next.add(key)
+    else next.delete(key)
+    return next
+  })
+  const withSpinner = async (key: string, work: () => Promise<unknown>): Promise<boolean> => {
+    setLoading((l) => new Set(l).add(key))
+    const done = await attempt(async () => { await work(); return true })
+    setLoading((l) => { const next = new Set(l); next.delete(key); return next })
+    return done ?? false
+  }
+  const openSchema = async (id: string, database: string, schema: string, force = false): Promise<void> => {
+    const key = objectsKey(id, database, schema)
+    if (open.has(key) && !force) return toggle(key, false)
+    if (await withSpinner(key, () => loadObjects(id, database, schema, force))) toggle(key, true)
+  }
+  const openPgDatabase = async (id: string, database: string, force = false): Promise<void> => {
+    const key = `${id}/${database}`
+    if (open.has(key) && !force) return toggle(key, false)
+    if (await withSpinner(key, async () => {
+      const info = await api.info(id, database)
+      setPgSchemas((s) => ({ ...s, [key]: info.schemas }))
+      if (info.schemas.includes('public')) {
+        await loadObjects(id, database, 'public', force)
+        toggle(objectsKey(id, database, 'public'), true)
+      }
+    })) toggle(key, true)
+  }
+  const openProfile = async (profile: ProfileSummary): Promise<void> => {
+    if (open.has(profile.id) && connected[profile.id]) return toggle(profile.id, false)
+    if (!(await connect(profile.id))) return
+    toggle(profile.id, true)
+  }
+  // Show the default database as soon as a connection opens, however it was opened.
+  const seen = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    for (const [id, info] of Object.entries(connected)) {
+      if (seen.current.has(id)) continue
+      seen.current.add(id)
+      toggle(id, true)
+      if (!info.database) continue
+      if (info.flavor === 'PostgreSQL') void openPgDatabase(id, info.database, true)
+      else void openSchema(id, info.database, info.database, true)
+    }
+    for (const id of seen.current) if (!connected[id]) seen.current.delete(id)
+  }, [connected])
+
+  const openObject = async (id: string, database: string, schema: string, object: DbObject): Promise<void> => {
+    if (object.kind !== 'procedure' && object.kind !== 'function') return openTable(id, database, schema, object.name)
+    const sql = await attempt(() => api.definition(id, catalogDatabase(id, database), schema, object))
+    if (sql) newQuery({ title: object.name, connectionId: id, database, sql })
+  }
+
+  const needle = filter.trim().toLowerCase()
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = []
+    const addSchema = (p: ProfileSummary, database: string, schema: string, depth: number): void => {
+      const key = objectsKey(p.id, database, schema)
+      const list = objects[key]
+      const matches = needle && list ? list.filter((o) => o.name.toLowerCase().includes(needle)) : list
+      if (needle && !matches?.length && !schema.toLowerCase().includes(needle)) return
+      out.push({ key, depth, label: schema, icon: p.engine === 'mysql' ? 'database' : 'schema', expandable: true, action: () => void openSchema(p.id, database, schema) })
+      if (!open.has(key) && !(needle && matches?.length)) return
+      if (list && !list.length) out.push({ key: `${key}/empty`, depth: depth + 1, label: 'Nothing here yet', expandable: false, action: () => {} })
+      for (const object of matches ?? []) {
+        out.push({
+          key: `${key}/${object.kind}/${object.name}/${object.signature ?? ''}`, depth: depth + 1, label: object.name, expandable: false,
+          icon: object.kind === 'table' ? 'table' : object.kind.includes('view') ? 'view' : 'routine',
+          note: object.rowEstimate !== null ? compact(object.rowEstimate) : '',
+          title: [object.name + (object.signature !== undefined ? `(${object.signature})` : ''), object.kind, object.rowEstimate !== null && `about ${formatCount(object.rowEstimate)} rows`, object.sizeBytes !== null && formatBytes(object.sizeBytes)].filter(Boolean).join('\n'),
+          action: () => void openObject(p.id, database, schema, object), object: { database, schema, object },
+        })
+      }
+    }
+    for (const p of profiles) {
+      out.push({ key: p.id, depth: 0, label: p.name, profile: p, expandable: true, action: () => void openProfile(p) })
+      const info = connected[p.id]
+      if (!info || (!open.has(p.id) && !needle)) continue
+      if (p.engine === 'mysql') for (const d of info.databases) addSchema(p, d, d, 1)
+      else {
+        for (const d of info.databases) {
+          const key = `${p.id}/${d}`
+          out.push({ key, depth: 1, label: d, icon: 'database', expandable: true, action: () => void openPgDatabase(p.id, d) })
+          if (open.has(key)) for (const s of pgSchemas[key] ?? []) addSchema(p, d, s, 2)
+        }
+      }
+    }
+    return out
+  }, [profiles, connected, objects, open, needle, pgSchemas])
+
+  const list = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: (i) => (rows[i]?.profile ? 34 : 26), overscan: 15, getItemKey: (i) => rows[i]!.key })
+  useEffect(() => list.measure(), [rows])
+
+  const refresh = async (): Promise<void> => {
+    await attempt(async () => {
+      for (const [id] of Object.entries(connected)) {
+        const info = await api.info(id, '')
+        setState((s) => ({ connected: { ...s.connected, [id]: info } }))
+      }
+      for (const key of Object.keys(objects)) {
+        const [id, database, schema] = JSON.parse(key) as [string, string, string]
+        // A schema that was dropped elsewhere simply disappears.
+        await loadObjects(id, database, schema, true).catch(() => {})
+      }
+    })
+  }
+  useCommands({ refresh: () => void refresh() }, activeTab?.type !== 'table')
+
+  const menuFor = (row: Row): Context['items'] => {
+    const p = row.profile
+    if (p) {
+      return [
+        connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
+        { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
+        { label: 'Edit', run: () => onEdit(p) },
+        { label: 'Remove', danger: true, run: () => void removeProfile(p) },
+      ]
+    }
+    if (row.object) {
+      const [id] = JSON.parse(row.key.slice(0, row.key.indexOf(']') + 1)) as [string]
+      const { database, schema, object } = row.object
+      return [
+        { label: 'Open', run: row.action },
+        { label: 'Copy name', run: () => void api.copy(object.name) },
+        { label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) },
+      ]
+    }
+    return []
+  }
+
+  return (
+    <nav className="sidebar" aria-label="Databases">
+      <div className="sidebar-top">
+        <div className="search"><Icon name="search" size={14} /><input aria-label="Filter tables" placeholder="Filter tables" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
+        <button className="icon-button" aria-label="Refresh" title="Refresh" onClick={() => void refresh()}><Icon name="refresh" /></button>
+        <button className="icon-button" aria-label="New connection" title="New connection" onClick={onNew}><Icon name="plus" /></button>
+      </div>
+      <div className="tree" ref={scroller} role="tree">
+        <div style={{ height: list.getTotalSize(), position: 'relative' }}>
+          {list.getVirtualItems().map((v) => {
+            const row = rows[v.index]!
+            const p = row.profile
+            const isOpen = open.has(row.key) && (!p || Boolean(connected[p.id]))
+            const current = row.object && activeTab?.type === 'table' && activeTab.table === row.object.object.name && activeTab.schema === row.object.schema && activeTab.database === row.object.database && row.key.includes(activeTab.connectionId)
+            const busy = loading.has(row.key) || (p && connecting[p.id])
+            return (
+              <button key={v.key} role="treeitem" aria-expanded={row.expandable ? isOpen : undefined} aria-level={row.depth + 1} title={row.title}
+                className={p ? 'node connection' : 'node'} data-current={current ? '' : undefined} data-system={SYSTEM.has(row.label) ? '' : undefined} data-off={p && !connected[p.id] ? '' : undefined}
+                style={{ height: v.size, transform: `translateY(${v.start}px)`, paddingLeft: 10 + row.depth * 14 }}
+                onClick={row.action}
+                onContextMenu={(e) => { e.preventDefault(); const items = menuFor(row); if (items.length) setContext({ x: e.clientX, y: e.clientY, items }) }}>
+                {row.expandable ? <Icon name="chevron" size={12} className={isOpen ? 'chevron open' : 'chevron'} /> : <span className="indent" />}
+                {p ? <EnvironmentMark profile={p} /> : row.icon && <Icon name={row.icon} size={14} />}
+                <span className="label">{row.label}</span>
+                {p?.readOnly && <Icon name="lock" size={12} />}
+                {busy ? <span className="spinner" /> : row.note && <span className="note">{row.note}</span>}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      {context && <ContextMenu {...context} close={() => setContext(null)} />}
+    </nav>
+  )
+}
+
+export function EnvironmentMark({ profile }: { profile: ProfileSummary }): ReactElement {
+  return <span className="env" data-env={profile.environment} title={profile.environment} aria-hidden="true" />
+}
+
+function ContextMenu({ x, y, items, close }: Context & { close: () => void }): ReactElement {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    ref.current?.querySelector('button')?.focus()
+    const away = (e: Event): void => { if (!ref.current?.contains(e.target as Node)) close() }
+    window.addEventListener('pointerdown', away)
+    window.addEventListener('blur', close)
+    return () => { window.removeEventListener('pointerdown', away); window.removeEventListener('blur', close) }
+  }, [])
+  return (
+    <div className="menu context" role="menu" ref={ref} style={{ left: Math.min(x, window.innerWidth - 190), top: Math.min(y, window.innerHeight - items.length * 30 - 16) }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') close()
+        const buttons = [...ref.current!.querySelectorAll('button')]
+        const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+        if (step) buttons[(buttons.indexOf(document.activeElement as HTMLButtonElement) + step + buttons.length) % buttons.length]?.focus()
+      }}>
+      {items.map((i) => <button key={i.label} role="menuitem" data-danger={i.danger ? '' : undefined} onClick={() => { close(); i.run() }}>{i.label}</button>)}
+    </div>
+  )
+}
+
+const compact = (n: number): string => (n < 1000 ? String(n) : new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n))

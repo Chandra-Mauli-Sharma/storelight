@@ -1,0 +1,167 @@
+import { judge, splitStatements } from '../../shared/sql'
+import type { Cell, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
+import { isClipped } from '../../shared/types'
+import { ask } from './dialogs'
+import { api, errorInfo } from './request'
+import { attempt, dropTabs, getState, newQuery, profileOf, setState, toast } from './state'
+
+/** Connects, asking for a password or for trust in an SSH host when needed. */
+export async function connect(id: string): Promise<boolean> {
+  if (getState().connected[id]) return true
+  if (getState().connecting[id]) return false
+  let profile = profileOf(id)
+  if (!profile) return false
+  setState((s) => ({ connecting: { ...s.connecting, [id]: true } }))
+  try {
+    const secrets: Secrets = {}
+    let remember = true
+    const sshSecret = profile.ssh.auth === 'password' ? 'sshPassword' : null
+    if (profile.ssh.enabled && sshSecret && !profile.savedSecrets.includes(sshSecret)) {
+      const answer = await ask({
+        title: `SSH password for ${profile.name}`, confirm: 'Continue',
+        input: { label: `Password for ${profile.ssh.user}@${profile.ssh.host}`, password: true, checkbox: 'Save in the keychain' },
+      })
+      if (!answer) return false
+      secrets[sshSecret] = answer.text
+      remember = answer.checked
+    }
+    if (!profile.savedSecrets.includes('password')) {
+      const answer = await ask({
+        title: `Connect to ${profile.name}`, confirm: 'Connect',
+        input: { label: `Password for ${profile.user}@${profile.host}`, password: true, checkbox: 'Save in the keychain' },
+      })
+      if (!answer) return false
+      secrets.password = answer.text
+      remember = remember && answer.checked
+    }
+    remember = remember && Object.keys(secrets).length > 0
+    for (;;) {
+      try {
+        const info = await api.connect(id, secrets, remember)
+        const profiles = remember ? await api.listProfiles() : getState().profiles
+        setState((s) => ({ connected: { ...s.connected, [id]: info }, profiles }))
+        return true
+      } catch (error) {
+        const info = errorInfo(error)
+        if (info.code !== 'SSH_HOST_KEY_UNKNOWN') {
+          toast(`${profile.name}: ${info.message}`, 'bad')
+          return false
+        }
+        const trusted = await ask({
+          title: 'Trust this SSH server?', confirm: 'Trust and connect',
+          body: (
+            <>
+              <p>This is your first connection to <strong>{profile.ssh.host}</strong>. Check that its fingerprint is the one you expect.</p>
+              <code className="block">{info.data?.['fingerprint']}</code>
+            </>
+          ),
+        })
+        if (!trusted) return false
+        await api.trustHost(id, info.data!['fingerprint']!)
+        setState({ profiles: await api.listProfiles() })
+        profile = profileOf(id)!
+      }
+    }
+  } catch (error) {
+    toast(errorInfo(error).message, 'bad')
+    return false
+  } finally {
+    setState((s) => ({ connecting: { ...s.connecting, [id]: false } }))
+  }
+}
+
+export function forgetConnection(id: string): void {
+  setState((s) => ({
+    connected: Object.fromEntries(Object.entries(s.connected).filter(([key]) => key !== id)),
+    objects: Object.fromEntries(Object.entries(s.objects).filter(([key]) => (JSON.parse(key) as string[])[0] !== id)),
+  }))
+}
+
+/** Asks before closing tabs that hold unsaved work. Returns false when the person keeps them. */
+export async function closeTabs(ids: string[]): Promise<boolean> {
+  const { status, tabs } = getState()
+  const at = ids.map((id) => status[id])
+  const edits = at.reduce((sum, s) => sum + (s?.edits ?? 0), 0)
+  const open = at.some((s) => s?.transaction)
+  if (edits || open) {
+    const what = [edits ? `${edits} unsaved row ${edits === 1 ? 'change' : 'changes'}` : '', open ? 'an open transaction' : ''].filter(Boolean).join(' and ')
+    if (!(await ask({ title: 'Close and lose your work?', body: <p>You have {what}.</p>, confirm: 'Close anyway', danger: true }))) return false
+  }
+  for (const id of ids) {
+    const tab = tabs.find((t) => t.id === id)
+    if (tab?.connectionId) void api.closeTab(tab.connectionId, id).catch(() => {})
+  }
+  dropTabs(ids)
+  return true
+}
+
+export async function disconnect(id: string): Promise<boolean> {
+  const tables = getState().tabs.filter((t) => t.connectionId === id)
+  const risky = tables.filter((t) => t.type === 'table' || getState().status[t.id]?.transaction)
+  if (risky.length && !(await closeTabs(risky.map((t) => t.id)))) return false
+  await attempt(() => api.disconnect(id))
+  forgetConnection(id)
+  return true
+}
+
+export async function removeProfile(profile: ProfileSummary): Promise<void> {
+  const yes = await ask({
+    title: `Remove ${profile.name}?`, confirm: 'Remove connection', danger: true,
+    body: <p>This removes the saved connection and its password from this computer. The database itself is not touched.</p>,
+  })
+  if (!yes || !(await disconnect(profile.id))) return
+  await attempt(() => api.removeProfile(profile.id))
+  setState({ profiles: await api.listProfiles() })
+}
+
+/** Stops before statements that are destructive, and before any write to production. */
+export async function confirmRun(script: string, profile: ProfileSummary): Promise<boolean> {
+  if (profile.readOnly) return true
+  const judged = splitStatements(script, profile.engine).map((s) => ({ ...judge(s.sql, profile.engine), sql: s.sql }))
+  const production = profile.environment === 'production'
+  const risky = judged.filter((j) => j.dangers.length > 0 || (production && !['read', 'transaction', 'session'].includes(j.effect)))
+  if (!risky.length) return true
+  const destructive = risky.some((j) => j.dangers.length > 0)
+  const answer = await ask({
+    title: production ? `Run this on production?` : 'Run this statement?',
+    confirm: 'Run it', danger: true, width: 560,
+    ...(production && destructive ? { typeToConfirm: profile.name } : {}),
+    body: (
+      <>
+        <p>{production ? <><strong>{profile.name}</strong> is marked as production.</> : <>This runs on <strong>{profile.name}</strong>.</>}</p>
+        <div className="risk-list">
+          {risky.slice(0, 8).map((j, i) => (
+            <div key={i}>
+              <code className="block">{j.sql.slice(0, 400)}</code>
+              {j.dangers.map((d) => <p key={d} className="risk">{d}</p>)}
+            </div>
+          ))}
+          {risky.length > 8 && <p>And {risky.length - 8} more.</p>}
+        </div>
+      </>
+    ),
+  })
+  return answer !== null
+}
+
+export async function openFile(): Promise<void> {
+  const file = await attempt(() => api.openSql())
+  if (file) newQuery({ title: file.path.split(/[\\/]/).at(-1)!, sql: file.content, filePath: file.path })
+}
+
+export const cellText = (cell: Cell | undefined): string => (cell === null || cell === undefined ? '' : isClipped(cell) ? cell.preview : cell)
+export const hasClipped = (set: ResultSet): boolean => set.rows.some((r) => r.some(isClipped))
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = bytes
+  let unit = -1
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit++
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
+}
+export const formatDuration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`)
+export const formatCount = (n: number): string => n.toLocaleString('en-US')

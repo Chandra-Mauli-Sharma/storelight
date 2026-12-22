@@ -1,0 +1,23 @@
+appId: com.dbclient.desktop
+productName: DB Client
+directories: { output: release, buildResources: build }
+files:
+  - out/**
+  - package.json
+  # Optional native speed-ups. ssh2 works without them, and they would need a build per platform.
+  - '!**/node_modules/cpu-features/**'
+  - '!**/node_modules/nan/**'
+  - '!**/node_modules/ssh2/lib/protocol/crypto/build/**'
+asar: true
+npmRebuild: false
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  target: [zip]
+  # Set CSC_LINK and the APPLE_* variables on a Mac to sign and notarize.

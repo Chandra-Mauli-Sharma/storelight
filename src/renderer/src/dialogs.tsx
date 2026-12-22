@@ -1,0 +1,100 @@
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { Icon } from './icons'
+
+export function Modal({ title, onClose, children, footer, width = 480 }: {
+  title: string
+  onClose: () => void
+  children: ReactNode
+  footer?: ReactNode
+  width?: number
+}): ReactElement {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current!
+    if (!dialog.open) dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog ref={ref} className="modal" style={{ width }} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }}>
+      <header>
+        <h2>{title}</h2>
+        <button className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
+      </header>
+      <div className="modal-body">{children}</div>
+      {footer && <footer>{footer}</footer>}
+    </dialog>
+  )
+}
+
+export interface Question {
+  title: string
+  body?: ReactNode
+  confirm: string
+  danger?: boolean
+  /** The person must type this before they can continue. */
+  typeToConfirm?: string
+  input?: { label: string; password?: boolean; checkbox?: string }
+  width?: number
+}
+export interface Answer {
+  text: string
+  checked: boolean
+}
+
+let open: { question: Question; resolve: (answer: Answer | null) => void; id: number }[] = []
+let nextId = 0
+const listeners = new Set<() => void>()
+const changed = (next: typeof open): void => {
+  open = next
+  for (const l of listeners) l()
+}
+
+/** Shows a dialog and resolves with the answer, or null when it is dismissed. */
+export function ask(question: Question): Promise<Answer | null> {
+  return new Promise((resolve) => changed([...open, { question, resolve, id: nextId++ }]))
+}
+
+export function Questions(): ReactElement | null {
+  const all = useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => open)
+  const current = all[0]
+  if (!current) return null
+  const finish = (answer: Answer | null): void => {
+    changed(open.filter((q) => q.id !== current.id))
+    current.resolve(answer)
+  }
+  return <QuestionDialog key={current.id} question={current.question} finish={finish} />
+}
+
+function QuestionDialog({ question: q, finish }: { question: Question; finish: (a: Answer | null) => void }): ReactElement {
+  const [text, setText] = useState('')
+  const [checked, setChecked] = useState(true)
+  const blocked = q.typeToConfirm !== undefined && text !== q.typeToConfirm
+  const submit = (): void => { if (!blocked) finish({ text, checked }) }
+  return (
+    <Modal title={q.title} width={q.width ?? 440} onClose={() => finish(null)} footer={
+      <>
+        <button onClick={() => finish(null)}>Cancel</button>
+        <button className={q.danger ? 'danger' : 'primary'} disabled={blocked} onClick={submit} autoFocus={!q.danger && !q.input}>{q.confirm}</button>
+      </>
+    }>
+      {q.body}
+      {q.typeToConfirm !== undefined && (
+        <label className="field">
+          <span>Type <strong>{q.typeToConfirm}</strong> to continue</span>
+          <input autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+        </label>
+      )}
+      {q.input && (
+        <>
+          <label className="field">
+            <span>{q.input.label}</span>
+            <input autoFocus type={q.input.password ? 'password' : 'text'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+          </label>
+          {q.input.checkbox && (
+            <label className="check"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />{q.input.checkbox}</label>
+          )}
+        </>
+      )}
+    </Modal>
+  )
+}

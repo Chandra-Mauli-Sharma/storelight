@@ -1,0 +1,262 @@
+import type { Duplex } from 'node:stream'
+import { browseSql, changeSql, countSql } from '../shared/rows'
+import { readOnlyObjection, splitStatements } from '../shared/sql'
+import type {
+  BrowsePage, BrowseRequest, ConnectionProfile, RowChange, RunReport, Secrets, ServerInfo, StatementOutcome, TableDetail,
+} from '../shared/types'
+import type { DbSession, OpenOptions, StreamSink } from './driver'
+import { DbError, toErrorInfo } from './errors'
+import { MysqlSession } from './mysql'
+import { PostgresSession } from './postgres'
+import { SshTunnel } from './tunnel'
+
+interface Slot {
+  session: DbSession | null
+  database: string
+  /** Serialises work on the slot. */
+  tail: Promise<unknown>
+  /** The connection dropped while a transaction was open. */
+  lostTransaction: boolean
+}
+
+export interface RunOptions {
+  database: string
+  maxRows: number
+  manualCommit: boolean
+  /** Called before each statement. */
+  onStatement?: (index: number, total: number) => void
+}
+
+/**
+ * Everything one saved connection has open: the SSH tunnel, a session for reading
+ * the catalog, and a separate session for each tab, so that a transaction or a slow
+ * query in one tab never affects another.
+ */
+export class Workspace {
+  private readonly slots = new Map<string, Slot>()
+  private tunnel: Promise<SshTunnel> | null = null
+  private closed = false
+
+  constructor(
+    readonly profile: ConnectionProfile,
+    private readonly secrets: Secrets,
+  ) {}
+
+  private async dial(): Promise<Duplex> {
+    const current = await this.tunnel?.catch(() => null)
+    if (!current?.alive) this.tunnel = SshTunnel.open(this.profile, this.secrets)
+    return (await this.tunnel!).dial()
+  }
+
+  private open(database: string): Promise<DbSession> {
+    const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
+    if (this.profile.ssh.enabled) options.dial = () => this.dial()
+    return this.profile.engine === 'mysql' ? MysqlSession.open(options) : PostgresSession.open(options)
+  }
+
+  private slot(key: string): Slot {
+    let slot = this.slots.get(key)
+    if (!slot) {
+      slot = { session: null, database: '', tail: Promise.resolve(), lostTransaction: false }
+      this.slots.set(key, slot)
+    }
+    return slot
+  }
+
+  /** Runs `work` with the slot's session, connecting or reconnecting when needed. */
+  private use<T>(key: string, database: string, work: (session: DbSession, slot: Slot) => Promise<T>): Promise<T> {
+    if (this.closed) return Promise.reject(new DbError('This connection is closed.', { code: 'CLOSED' }))
+    const slot = this.slot(key)
+    const job = slot.tail.then(async () => {
+      if (this.closed || this.slots.get(key) !== slot) throw new DbError('This connection is closed.', { code: 'CLOSED' })
+      let session = slot.session
+      if (session && !session.alive) {
+        const lost = slot.lostTransaction || session.inTransaction
+        slot.session = session = null
+        slot.lostTransaction = false
+        if (lost) {
+          throw new DbError('The connection dropped and the open transaction was rolled back by the server. Run your changes again.', {
+            code: 'TRANSACTION_LOST',
+          })
+        }
+      }
+      const wanted = database || this.profile.database
+      if (session && wanted && slot.database !== wanted) {
+        if (this.profile.engine === 'mysql') await session.useDatabase(wanted)
+        else {
+          if (session.inTransaction) throw new DbError('Commit or roll back before you change database.')
+          await session.close()
+          slot.session = session = null
+        }
+        slot.database = wanted
+      }
+      if (!session) {
+        session = await this.open(wanted)
+        if (this.closed || this.slots.get(key) !== slot) {
+          await session.close()
+          throw new DbError('This connection is closed.', { code: 'CLOSED' })
+        }
+        slot.session = session
+        slot.database = wanted
+      }
+      return work(session, slot)
+    })
+    slot.tail = job.catch(() => {})
+    return job
+  }
+
+  connect(): Promise<ServerInfo> {
+    return this.info('')
+  }
+
+  info(database: string): Promise<ServerInfo> {
+    return this.catalog(database, (s) => s.serverInfo())
+  }
+
+  catalog<T>(database: string, work: (session: DbSession) => Promise<T>): Promise<T> {
+    const postgres = this.profile.engine === 'postgres'
+    return this.use(postgres ? `catalog:${database}` : 'catalog', postgres ? database : '', work)
+  }
+
+  run(key: string, script: string, options: RunOptions): Promise<RunReport> {
+    const { engine, readOnly } = this.profile
+    const statements = splitStatements(script, engine)
+    if (readOnly) {
+      // Checked up front, so a script never stops half way for this reason.
+      for (const s of statements) {
+        const objection = readOnlyObjection(s.sql, engine)
+        if (objection) return Promise.reject(new DbError(objection, { code: 'READ_ONLY' }))
+      }
+    }
+    return this.use(key, options.database, async (session, slot) => {
+      const outcomes: StatementOutcome[] = []
+      for (const [index, s] of statements.entries()) {
+        options.onStatement?.(index, statements.length)
+        const outcome: StatementOutcome = { sql: s.sql, start: s.start, results: [] }
+        outcomes.push(outcome)
+        const wasOpen = session.inTransaction
+        try {
+          if (options.manualCommit && !wasOpen && !/^\s*(?:begin|start|commit|rollback|end|abort|set|use)\b/i.test(s.sql)) {
+            await session.execute('BEGIN', { maxRows: 0 })
+          }
+          outcome.results = await session.execute(s.sql, { maxRows: options.maxRows })
+          if (outcome.results.some((r) => r.cancelled)) break
+        } catch (error) {
+          outcome.error = toErrorInfo(error)
+          if (!session.alive) {
+            slot.session = null
+            slot.lostTransaction = false
+            if (wasOpen) outcome.error.hint = 'The open transaction was rolled back by the server.'
+          }
+          break
+        }
+      }
+      return {
+        outcomes,
+        skipped: statements.length - outcomes.length,
+        inTransaction: session.alive && session.inTransaction,
+      }
+    })
+  }
+
+  endTransaction(key: string, action: 'commit' | 'rollback'): Promise<void> {
+    const slot = this.slots.get(key)
+    if (!slot?.session) return Promise.resolve()
+    return this.use(key, slot.database, async (session) => {
+      if (action === 'commit' && session.transactionFailed) {
+        await session.execute('ROLLBACK', { maxRows: 0 })
+        throw new DbError('A statement in this transaction failed, so PostgreSQL rolled everything back. Nothing was committed.', {
+          code: 'TRANSACTION_FAILED',
+        })
+      }
+      await session.execute(action === 'commit' ? 'COMMIT' : 'ROLLBACK', { maxRows: 0 })
+    })
+  }
+
+  hasOpenTransaction(key?: string): boolean {
+    const slots = key === undefined ? [...this.slots.values()] : [this.slots.get(key)]
+    return slots.some((s) => s?.session?.alive && s.session.inTransaction)
+  }
+
+  async cancel(key: string): Promise<void> {
+    await this.slots.get(key)?.session?.cancel()
+  }
+
+  browse(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
+    // One extra row shows whether there is another page.
+    const { engine } = this.profile
+    const sql = browseSql({ ...request, limit: request.limit + 1 }, detail, engine)
+    return this.use(key, database, async (session) => {
+      const [result] = await session.execute(sql, { maxRows: request.limit + 1 })
+      const hasMore = result!.rows.length > request.limit || result!.truncated
+      result!.rows.length = Math.min(result!.rows.length, request.limit)
+      return { result: result!, hasMore, sql: browseSql(request, detail, engine) }
+    })
+  }
+
+  count(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<string> {
+    return this.use(key, database, async (session) => {
+      const [result] = await session.execute(countSql(request, detail, this.profile.engine), { maxRows: 1 })
+      return String(result!.rows[0]![0])
+    })
+  }
+
+  /** Applies every change or none of them. */
+  applyChanges(key: string, database: string, changes: RowChange[], detail: TableDetail): Promise<number> {
+    if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
+    const { engine } = this.profile
+    const statements = changes.map((change) => ({ change, sql: changeSql(change, detail, engine) }))
+    return this.use(key, database, async (session) => {
+      await session.execute('BEGIN', { maxRows: 0 })
+      try {
+        for (const { change, sql } of statements) {
+          const [result] = await session.execute(sql, { maxRows: 0 })
+          if (result!.affected !== 1) {
+            throw new DbError(
+              change.type === 'insert'
+                ? 'A new row was not saved. Nothing was changed.'
+                : `A row was changed or deleted by someone else since you loaded it (${result!.affected ?? 0} rows matched). Nothing was saved. Refresh and try again.`,
+              { code: 'ROW_CONFLICT', detail: sql },
+            )
+          }
+        }
+      } catch (error) {
+        if (session.alive) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+        throw error
+      }
+      try {
+        await session.execute('COMMIT', { maxRows: 0 })
+      } catch (error) {
+        if (session.alive) throw error
+        throw new DbError('The connection dropped while saving, so it is not known whether the changes were saved. Refresh to check.', {
+          code: 'COMMIT_UNKNOWN',
+        })
+      }
+      return statements.length
+    })
+  }
+
+  export(database: string, sql: string, sink: StreamSink, signal: AbortSignal): Promise<void> {
+    if (this.profile.readOnly) {
+      const objection = readOnlyObjection(sql, this.profile.engine)
+      if (objection) return Promise.reject(new DbError(objection, { code: 'READ_ONLY' }))
+    }
+    const key = `export:${crypto.randomUUID()}`
+    return this.use(key, database, (session) => session.stream(sql, sink, signal)).finally(() => this.closeSlot(key))
+  }
+
+  async closeSlot(key: string): Promise<void> {
+    const slot = this.slots.get(key)
+    this.slots.delete(key)
+    if (!slot?.session) return
+    await slot.session.cancel().catch(() => {})
+    await slot.session.close()
+  }
+
+  async close(): Promise<void> {
+    this.closed = true
+    await Promise.all([...this.slots.keys()].map((key) => this.closeSlot(key)))
+    const tunnel = await this.tunnel?.catch(() => null)
+    tunnel?.close()
+  }
+}

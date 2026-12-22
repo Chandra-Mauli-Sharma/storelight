@@ -1,0 +1,385 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { changeSql } from '../../shared/rows'
+import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
+import { isClipped } from '../../shared/types'
+import { formatCount, formatDuration } from './actions'
+import { useCommands } from './commands'
+import { ask } from './dialogs'
+import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
+import { Grid, Inspector, type CellRef } from './Grid'
+import { Icon } from './icons'
+import { ErrorPanel } from './QueryTab'
+import { api, errorInfo } from './request'
+import { attempt, openTable, setStatus, toast, useApp, type TableTab as Tab } from './state'
+
+type Draft = Record<string, string | null>
+const OPS: FilterOp[] = ['=', '!=', '<', '<=', '>', '>=', 'contains', 'starts with', 'in', 'is null', 'is not null']
+
+export function TableTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
+  const [view, setView] = useState<'data' | 'structure' | 'definition'>('data')
+  const [detail, setDetail] = useState<TableDetail | null>(null)
+  const [error, setError] = useState<DbErrorInfo | null>(null)
+  const { database } = tab
+
+  const loadDetail = useCallback(async () => {
+    try {
+      setDetail(await api.table(tab.connectionId, database, tab.schema, tab.table))
+      setError(null)
+    } catch (e) {
+      setError(errorInfo(e))
+    }
+  }, [tab.connectionId, database, tab.schema, tab.table])
+  useEffect(() => void loadDetail(), [loadDetail])
+
+  return (
+    <div className="tab-body">
+      <div className="toolbar">
+        <div className="segments" role="tablist">
+          {(['data', 'structure', 'definition'] as const).map((v) => (
+            <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{v[0]!.toUpperCase() + v.slice(1)}</button>
+          ))}
+        </div>
+        <span className="muted path">{tab.schema}.{tab.table}</span>
+        <span className="grow" />
+        {detail?.kind !== 'table' && detail && <span className="muted">{detail.kind}</span>}
+      </div>
+      {error ? <ErrorPanel error={error} /> : !detail ? <p className="empty">Loading</p> : (
+        <>
+          <div className="fill" hidden={view !== 'data'}><DataView tab={tab} database={database} detail={detail} active={active && view === 'data'} reloadDetail={loadDetail} /></div>
+          {view === 'structure' && <Structure tab={tab} detail={detail} />}
+          {view === 'definition' && <Definition tab={tab} database={database} detail={detail} />}
+        </>
+      )}
+    </div>
+  )
+}
+
+function DataView({ tab, database, detail, active, reloadDetail }: {
+  tab: Tab
+  database: string
+  detail: TableDetail
+  active: boolean
+  reloadDetail: () => Promise<void>
+}): ReactElement {
+  const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
+  const pageSize = useApp((s) => s.settings.pageSize)
+  const [request, setRequest] = useState<BrowseRequest>({ schema: tab.schema, table: tab.table, filters: [], rawWhere: '', sort: null, limit: pageSize, offset: 0 })
+  const [page, setPage] = useState<BrowsePage | null>(null)
+  const [error, setError] = useState<DbErrorInfo | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [total, setTotal] = useState<string | null>(null)
+  const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
+  const [inspect, setInspect] = useState(false)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [edits, setEdits] = useState<Record<number, Draft>>({})
+  const [deleted, setDeleted] = useState<Set<number>>(new Set())
+  const [added, setAdded] = useState<Draft[]>([])
+  const [saving, setSaving] = useState(false)
+  const exporter = useExport()
+  const latest = useRef(0)
+
+  const pending = Object.keys(edits).filter((r) => !deleted.has(Number(r))).length + deleted.size + added.length
+  const editable = detail.kind === 'table' && detail.rowKey.length > 0 && !profile?.readOnly
+  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? 'Views cannot be edited here' : 'No primary key, so rows cannot be edited safely'
+
+  useEffect(() => setStatus(tab.id, { edits: pending }), [pending, tab.id])
+
+  const load = useCallback(async (next: BrowseRequest) => {
+    const turn = ++latest.current
+    setLoading(true)
+    setStatus(tab.id, { running: true })
+    try {
+      const result = await api.browse(tab.connectionId, tab.id, database, next)
+      if (turn !== latest.current) return
+      setPage(result)
+      setError(null)
+      setRequest(next)
+      setEdits({})
+      setDeleted(new Set())
+      setAdded([])
+      setSelection(null)
+    } catch (e) {
+      if (turn === latest.current) setError(errorInfo(e))
+    } finally {
+      if (turn === latest.current) {
+        setLoading(false)
+        setStatus(tab.id, { running: false })
+      }
+    }
+  }, [tab.connectionId, tab.id, database])
+  useEffect(() => void load(request), [])
+
+  /** Every reload drops unsaved edits, so ask first when there are any. */
+  const go = async (change: Partial<BrowseRequest>): Promise<void> => {
+    if (pending > 0) {
+      const yes = await ask({ title: 'Discard your changes?', body: <p>You have {pending} unsaved {pending === 1 ? 'change' : 'changes'} on this page.</p>, confirm: 'Discard', danger: true })
+      if (!yes) return
+    }
+    if (change.filters || change.rawWhere !== undefined) setTotal(null)
+    await load({ ...request, limit: pageSize, ...change })
+  }
+
+  const columns = useMemo(() => detail.columns.map((c) => ({ name: c.name, type: c.type, kind: c.kind })), [detail])
+  const loaded = page?.result.rows ?? []
+  // The table may have gained or lost columns since it was described.
+  const outOfDate = page !== null && page.result.columns.map((c) => c.name).join('\0') !== columns.map((c) => c.name).join('\0')
+  useEffect(() => { if (outOfDate) void reloadDetail() }, [outOfDate, reloadDetail])
+
+  const rows = useMemo<Cell[][]>(() => [
+    ...loaded.map((row, r) => (edits[r] ? row.map((cell, c) => { const d = edits[r]![columns[c]!.name]; return d === undefined ? cell : d }) : row)),
+    // A missing value shows as "default".
+    ...added.map((draft) => columns.map((c) => draft[c.name] as Cell)),
+  ], [loaded, edits, added, columns])
+
+  const canEdit = (row: number, col: number): boolean => {
+    const column = detail.columns[col]
+    if (!editable || !column || column.generated || deleted.has(row) || saving) return false
+    if (/^(?:geometry|point|linestring|polygon|multi|geomcollection)/i.test(column.type) && profile?.engine === 'mysql') return false
+    return !isClipped(loaded[row]?.[col])
+  }
+  const edit = (row: number, col: number, value: string | null): void => {
+    const name = columns[col]!.name
+    if (row >= loaded.length) {
+      setAdded((all) => all.map((d, i) => (i === row - loaded.length ? { ...d, [name]: value } : d)))
+      return
+    }
+    setEdits((all) => {
+      const draft = { ...all[row], [name]: value }
+      if (loaded[row]![col] === value) delete draft[name]
+      const next = { ...all, [row]: draft }
+      if (!Object.keys(draft).length) delete next[row]
+      return next
+    })
+  }
+  const removeSelected = (): void => {
+    if (!selection) return
+    const [top, bottom] = [Math.min(selection.anchor.row, selection.focus.row), Math.max(selection.anchor.row, selection.focus.row)]
+    const picked = Array.from({ length: bottom - top + 1 }, (_, i) => top + i)
+    const existing = picked.filter((r) => r < loaded.length)
+    const restore = existing.length > 0 && existing.every((r) => deleted.has(r))
+    setDeleted((d) => {
+      const next = new Set(d)
+      for (const r of existing) restore ? next.delete(r) : next.add(r)
+      return next
+    })
+    const dropped = new Set(picked.filter((r) => r >= loaded.length).map((r) => r - loaded.length))
+    if (dropped.size) {
+      setAdded((all) => all.filter((_, i) => !dropped.has(i)))
+      setSelection(null)
+    }
+  }
+  const discard = (): void => { setEdits({}); setDeleted(new Set()); setAdded([]); setSelection(null) }
+
+  const changes = (): RowChange[] => {
+    const keyOf = (r: number): Record<string, string> => Object.fromEntries(detail.rowKey.map((name) => {
+      const cell = loaded[r]![columns.findIndex((c) => c.name === name)]
+      if (typeof cell !== 'string') throw new Error(`Row ${r + 1} has no usable value in ${name}.`)
+      return [name, cell]
+    }))
+    return [
+      // Deletes go first, so that a new row can reuse a key.
+      ...[...deleted].map((r): RowChange => ({ type: 'delete', key: keyOf(r) })),
+      ...Object.entries(edits).filter(([r]) => !deleted.has(Number(r))).map(([r, set]): RowChange => ({
+        type: 'update', key: keyOf(Number(r)), set,
+        before: Object.fromEntries(Object.keys(set).map((name) => [name, loaded[Number(r)]![columns.findIndex((c) => c.name === name)]!])),
+      })),
+      ...added.map((values): RowChange => ({ type: 'insert', values })),
+    ]
+  }
+  const save = async (): Promise<void> => {
+    if (!pending || !profile || saving) return
+    let list: RowChange[]
+    let sql: string[]
+    try {
+      list = changes()
+      sql = list.map((c) => changeSql(c, detail, profile.engine, true))
+    } catch (e) {
+      return toast(errorInfo(e).message, 'bad')
+    }
+    const production = profile.environment === 'production'
+    const yes = await ask({
+      title: `Save ${list.length} ${list.length === 1 ? 'change' : 'changes'}?`, width: 680, danger: production,
+      confirm: production ? 'Save to production' : 'Save',
+      body: (
+        <>
+          <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}These run together. If one fails, none are saved.</p>
+          <code className="block tall">{sql.slice(0, 200).map((s) => `${s};`).join('\n')}{sql.length > 200 ? `\n-- and ${sql.length - 200} more` : ''}</code>
+        </>
+      ),
+    })
+    if (!yes) return
+    setSaving(true)
+    try {
+      const count = await api.applyChanges(tab.connectionId, tab.id, database, tab.schema, tab.table, list)
+      toast(`Saved ${count} ${count === 1 ? 'change' : 'changes'}`, 'good')
+      setTotal(null)
+      await load(request)
+    } catch (e) {
+      const info = errorInfo(e)
+      await ask({ title: 'Your changes were not saved', width: 560, confirm: 'OK', body: <ErrorPanel error={info} /> })
+    } finally {
+      setSaving(false)
+    }
+  }
+  useCommands({
+    refresh: () => void go({}), 'save-file': () => void save(),
+    cancel: () => { if (loading) void attempt(() => api.cancel(tab.connectionId, tab.id)) },
+  }, active)
+
+  const focus = selection?.focus
+  const estimate = useApp((s) => s.objects[JSON.stringify([tab.connectionId, tab.database, tab.schema])]?.find((o) => o.name === tab.table)?.rowEstimate)
+  const filters = request.filters.length + (request.rawWhere.trim() ? 1 : 0)
+  const from = request.offset + 1
+  const to = request.offset + loaded.length
+  const count = async (): Promise<void> => {
+    const n = await attempt(() => api.count(tab.connectionId, tab.id, database, request))
+    if (n !== undefined) setTotal(n)
+  }
+
+  return (
+    <>
+      <div className="subbar">
+        <button className="quiet" aria-pressed={filterOpen || filters > 0} onClick={() => setFilterOpen(!filterOpen)}><Icon name="filter" />Filter{filters > 0 ? ` (${filters})` : ''}</button>
+        <button className="quiet" onClick={() => void go({})} disabled={loading}><Icon name="refresh" />Refresh</button>
+        <span className="divider" />
+        {editable ? (
+          <>
+            <button className="quiet" onClick={() => {
+              setAdded([...added, {}])
+              setSelection({ anchor: { row: rows.length, col: 0 }, focus: { row: rows.length, col: 0 } })
+            }}><Icon name="plus" />Add row</button>
+            <button className="quiet" disabled={!selection} onClick={removeSelected}><Icon name="trash" />{selection && deleted.has(selection.focus.row) ? 'Keep row' : 'Delete row'}</button>
+          </>
+        ) : <span className="muted"><Icon name="lock" size={13} /> {why}</span>}
+        <span className="grow" />
+        {pending > 0 && (
+          <>
+            <span className="warn">{pending} unsaved</span>
+            <button onClick={discard} disabled={saving}>Discard</button>
+            <button className="primary" onClick={() => void save()} disabled={saving}>{saving ? 'Saving' : 'Review and save'}</button>
+          </>
+        )}
+      </div>
+      {filterOpen && <FilterBar detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
+      {error ? <ErrorPanel error={error} /> : (
+        <div className="with-inspector" aria-busy={loading}>
+          {page && !outOfDate && (
+            <Grid columns={columns} rows={rows} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
+              sort={request.sort}
+              onSort={(column) => void go({ offset: 0, sort: request.sort?.column !== column ? { column, descending: false } : request.sort.descending ? null : { column, descending: true } })}
+              editing={{
+                canEdit, onEdit: edit,
+                isDirty: (r, c) => (r < loaded.length ? edits[r]?.[columns[c]!.name] !== undefined : added[r - loaded.length]?.[columns[c]!.name] !== undefined),
+                rowState: (r) => (deleted.has(r) ? 'deleted' : r >= loaded.length ? 'new' : null),
+              }} />
+          )}
+          {inspect && focus && columns[focus.col] && (
+            <Inspector column={columns[focus.col]!} cell={rows[focus.row]?.[focus.col]} onClose={() => setInspect(false)}
+              onChange={canEdit(focus.row, focus.col) ? (value) => edit(focus.row, focus.col, value) : undefined} />
+          )}
+        </div>
+      )}
+      <div className="statusbar">
+        <button className="icon-button" aria-label="Previous page" disabled={request.offset === 0 || loading} onClick={() => void go({ offset: Math.max(0, request.offset - request.limit) })}><Icon name="chevron" className="flip" /></button>
+        <span>{loaded.length ? `${formatCount(from)} to ${formatCount(to)}` : 'No rows'}{total !== null ? ` of ${formatCount(Number(total))}` : !filters && estimate ? ` of about ${formatCount(estimate)}` : ''}</span>
+        <button className="icon-button" aria-label="Next page" disabled={!page?.hasMore || loading} onClick={() => void go({ offset: request.offset + request.limit })}><Icon name="chevron" /></button>
+        {total === null && <button className="link" onClick={() => void count()}>Count exactly</button>}
+        {page && <span className="muted">{formatDuration(page.result.durationMs)}</span>}
+        <span className="grow" />
+        <ExportStatus rows={exporter.running} stop={exporter.stop} />
+        <ExportMenu disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} />
+        <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>
+      </div>
+    </>
+  )
+}
+
+function FilterBar({ detail, request, apply }: { detail: TableDetail; request: BrowseRequest; apply: (filters: ColumnFilter[], raw: string) => void }): ReactElement {
+  const blank = (): ColumnFilter => ({ column: detail.columns[0]?.name ?? '', op: '=', value: '' })
+  const [filters, setFilters] = useState<ColumnFilter[]>(request.filters.length ? request.filters : [blank()])
+  const [raw, setRaw] = useState(request.rawWhere)
+  const change = (i: number, part: Partial<ColumnFilter>): void => setFilters(filters.map((f, n) => (n === i ? { ...f, ...part } : f)))
+  const needsValue = (f: ColumnFilter): boolean => f.op !== 'is null' && f.op !== 'is not null'
+  // An untouched row means "no filter", but text columns can be compared with an empty value.
+  const used = filters.filter((f, i) => !needsValue(f) || f.value !== '' || (request.filters[i] !== undefined && f.op === '='))
+  return (
+    <form className="filters" onSubmit={(e) => { e.preventDefault(); apply(used, raw) }}>
+      {filters.map((f, i) => (
+        <div key={i}>
+          <select aria-label="Column" value={f.column} onChange={(e) => change(i, { column: e.target.value })}>{detail.columns.map((c) => <option key={c.name}>{c.name}</option>)}</select>
+          <select aria-label="Condition" value={f.op} onChange={(e) => change(i, { op: e.target.value as FilterOp })}>{OPS.map((o) => <option key={o}>{o}</option>)}</select>
+          {needsValue(f) && <input aria-label="Value" autoFocus={i === filters.length - 1} value={f.value} placeholder={f.op === 'in' ? '1, 2, 3' : ''} onChange={(e) => change(i, { value: e.target.value })} />}
+          <button type="button" className="icon-button" aria-label="Remove this filter" onClick={() => setFilters(filters.length > 1 ? filters.filter((_, n) => n !== i) : [blank()])}><Icon name="close" /></button>
+        </div>
+      ))}
+      <div>
+        <label className="raw"><span className="muted">WHERE</span><input aria-label="SQL condition" value={raw} placeholder="Optional SQL condition, such as total > 100 AND status <> 'paid'" onChange={(e) => setRaw(e.target.value)} /></label>
+      </div>
+      <div>
+        <button type="submit" className="primary">Apply</button>
+        <button type="button" onClick={() => setFilters([...filters, blank()])}>Add condition</button>
+        <button type="button" onClick={() => { setFilters([blank()]); setRaw(''); apply([], '') }}>Clear</button>
+      </div>
+    </form>
+  )
+}
+
+function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactElement {
+  return (
+    <div className="structure">
+      <h3>Columns</h3>
+      <table>
+        <thead><tr><th>Name</th><th>Type</th><th>Null</th><th>Default</th><th>Notes</th></tr></thead>
+        <tbody>
+          {detail.columns.map((c) => (
+            <tr key={c.name}>
+              <td>{c.primaryKey && <Icon name="key" size={12} />} {c.name}</td>
+              <td className="mono">{c.type}</td>
+              <td>{c.nullable ? 'Yes' : 'No'}</td>
+              <td className="mono">{c.default ?? ''}</td>
+              <td>{[c.autoIncrement && 'Automatic number', c.generated && 'Generated', c.comment].filter(Boolean).join('. ')}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <h3>Indexes</h3>
+      {detail.indexes.length ? (
+        <table>
+          <thead><tr><th>Name</th><th>Columns</th><th>Unique</th><th>Method</th></tr></thead>
+          <tbody>{detail.indexes.map((i) => <tr key={i.name}><td>{i.name}</td><td className="mono">{i.columns.join(', ')}</td><td>{i.unique ? 'Yes' : 'No'}</td><td>{i.method}</td></tr>)}</tbody>
+        </table>
+      ) : <p className="muted">No indexes.</p>}
+      <h3>Foreign keys</h3>
+      {detail.foreignKeys.length ? (
+        <table>
+          <thead><tr><th>Name</th><th>Columns</th><th>References</th><th>On update</th><th>On delete</th></tr></thead>
+          <tbody>
+            {detail.foreignKeys.map((f) => (
+              <tr key={f.name}>
+                <td>{f.name}</td><td className="mono">{f.columns.join(', ')}</td>
+                <td><button className="link mono" onClick={() => openTable(tab.connectionId, tab.database === tab.schema ? f.refSchema : tab.database, f.refSchema, f.refTable)}>{f.refTable}</button> <span className="mono">({f.refColumns.join(', ')})</span></td>
+                <td>{f.onUpdate}</td><td>{f.onDelete}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <p className="muted">No foreign keys.</p>}
+    </div>
+  )
+}
+
+function Definition({ tab, database, detail }: { tab: Tab; database: string; detail: TableDetail }): ReactElement {
+  const [sql, setSql] = useState<string | null>(null)
+  const [error, setError] = useState<DbErrorInfo | null>(null)
+  useEffect(() => {
+    api.definition(tab.connectionId, database, tab.schema, { name: tab.table, kind: detail.kind }).then(setSql, (e: unknown) => setError(errorInfo(e)))
+  }, [tab, database, detail])
+  if (error) return <ErrorPanel error={error} />
+  return (
+    <div className="definition">
+      <button onClick={() => { void api.copy(sql ?? ''); toast('Copied') }} disabled={!sql}>Copy</button>
+      <pre>{sql ?? ''}</pre>
+    </div>
+  )
+}
+

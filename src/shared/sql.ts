@@ -1,0 +1,361 @@
+/**
+ * A small SQL tokenizer and the tools built on it: splitting scripts, finding the
+ * statement at the cursor, and judging what a statement does before it runs.
+ *
+ * It does not validate SQL. It only has to be right about where strings, comments
+ * and statements begin and end.
+ */
+import type { ColumnKind, Engine } from './types'
+
+type TokenKind = 'word' | 'string' | 'ident' | 'comment' | 'hint' | 'semicolon' | 'symbol'
+interface Token {
+  kind: TokenKind
+  text: string
+  start: number
+  end: number
+  /** Parenthesis depth. */
+  depth: number
+}
+
+const WORD_START = /[\p{L}_$@]/u
+const WORD = /[\p{L}\p{N}_$@]/u
+
+export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
+  const tokens: Token[] = []
+  const mysql = engine === 'mysql'
+  let i = from
+  let depth = 0
+  const n = sql.length
+
+  const quoted = (start: number, quote: string, backslash: boolean): number => {
+    let p = start + 1
+    while (p < n) {
+      if (backslash && sql[p] === '\\') p += 2
+      else if (sql[p] === quote) {
+        if (sql[p + 1] === quote) p += 2
+        else return p + 1
+      } else p++
+    }
+    return n
+  }
+  const push = (kind: TokenKind, start: number, end: number): void => {
+    tokens.push({ kind, text: sql.slice(start, end), start, end, depth })
+    i = end
+  }
+
+  while (i < n) {
+    const c = sql[i]!
+    const next = sql[i + 1]
+    if (/\s/.test(c)) {
+      i++
+      continue
+    }
+    if (
+      (c === '#' && mysql) ||
+      (c === '-' && next === '-' && (!mysql || sql[i + 2] === undefined || /[\s\x00-\x1f]/.test(sql[i + 2]!)))
+    ) {
+      const eol = sql.indexOf('\n', i)
+      push('comment', i, eol < 0 ? n : eol)
+      continue
+    }
+    if (c === '/' && next === '*') {
+      // MySQL runs the content of /*! ... */, so it is not an ordinary comment.
+      const executable = mysql && (sql[i + 2] === '!' || (sql[i + 2] === 'M' && sql[i + 3] === '!'))
+      let p = i + 2
+      let level = 1
+      while (p < n && level > 0) {
+        if (sql[p] === '*' && sql[p + 1] === '/') {
+          level--
+          p += 2
+        } else if (!mysql && sql[p] === '/' && sql[p + 1] === '*') {
+          level++
+          p += 2
+        } else p++
+      }
+      push(executable ? 'hint' : 'comment', i, Math.min(p, n))
+      continue
+    }
+    if (c === "'") {
+      push('string', i, quoted(i, "'", mysql))
+      continue
+    }
+    if (c === '"') {
+      push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql))
+      continue
+    }
+    if (c === '`' && mysql) {
+      push('ident', i, quoted(i, '`', false))
+      continue
+    }
+    if (!mysql && (c === 'e' || c === 'E') && next === "'") {
+      push('string', i, quoted(i + 1, "'", true))
+      continue
+    }
+    if (!mysql && c === '$') {
+      const tag = /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.exec(sql.slice(i, i + 80))?.[0]
+      if (tag) {
+        const close = sql.indexOf(tag, i + tag.length)
+        push('string', i, close < 0 ? n : close + tag.length)
+        continue
+      }
+    }
+    if (c === ';') {
+      push('semicolon', i, i + 1)
+      continue
+    }
+    if (WORD_START.test(c)) {
+      let p = i + 1
+      while (p < n && WORD.test(sql[p]!)) p++
+      push('word', i, p)
+      continue
+    }
+    if (/\d/.test(c)) {
+      let p = i + 1
+      while (p < n && /[\p{L}\p{N}_.]/u.test(sql[p]!)) p++
+      push('symbol', i, p)
+      continue
+    }
+    if (c === '(') {
+      push('symbol', i, i + 1)
+      depth++
+      continue
+    }
+    if (c === ')') {
+      depth = Math.max(0, depth - 1)
+      push('symbol', i, i + 1)
+      continue
+    }
+    push('symbol', i, i + 1)
+  }
+  return tokens
+}
+
+export interface Statement {
+  sql: string
+  start: number
+  end: number
+}
+
+/** Splits a script into statements. Understands the mysql client's DELIMITER command. */
+export function splitStatements(script: string, engine: Engine): Statement[] {
+  const out: Statement[] = []
+  const add = (start: number, end: number): void => {
+    const raw = script.slice(start, end)
+    const sql = raw.trim()
+    if (!sql) return
+    if (tokenize(sql, engine).every((t) => t.kind === 'comment')) return
+    const at = start + raw.indexOf(sql)
+    out.push({ sql, start: at, end: at + sql.length })
+  }
+
+  if (engine === 'mysql' && /^[ \t]*delimiter[ \t]+\S/im.test(script)) {
+    return splitWithDelimiter(script, engine, add, out)
+  }
+
+  let start = 0
+  let atomic = 0
+  let previous = ''
+  for (const t of tokenize(script, engine)) {
+    if (t.kind === 'word' && engine === 'postgres') {
+      // CREATE FUNCTION ... BEGIN ATOMIC a; b; END is one statement.
+      const word = t.text.toUpperCase()
+      if (word === 'ATOMIC' && previous === 'BEGIN') atomic = 1
+      else if (atomic > 0 && word === 'CASE') atomic++
+      else if (atomic > 0 && word === 'END') atomic--
+      previous = word
+    }
+    if (t.kind === 'semicolon' && atomic === 0) {
+      add(start, t.start)
+      start = t.end
+    }
+  }
+  add(start, script.length)
+  return out
+}
+
+function splitWithDelimiter(
+  script: string,
+  engine: Engine,
+  add: (start: number, end: number) => void,
+  out: Statement[],
+): Statement[] {
+  let delimiter = ';'
+  let start = 0
+  let pos = 0
+  while (pos < script.length) {
+    const lineStart = pos === 0 || script[pos - 1] === '\n'
+    if (lineStart && !script.slice(start, pos).trim()) {
+      const command = /^[ \t]*delimiter[ \t]+(\S+)[^\n]*(?:\n|$)/i.exec(script.slice(pos))
+      if (command) {
+        delimiter = command[1]!
+        pos += command[0].length
+        start = pos
+        continue
+      }
+    }
+    if (script.startsWith(delimiter, pos)) {
+      add(start, pos)
+      pos += delimiter.length
+      start = pos
+      continue
+    }
+    const c = script[pos]!
+    if (c === "'" || c === '"' || c === '`' || c === '#' || c === '-' || c === '/') {
+      const token = firstToken(script, engine, pos)
+      pos = token && token.start === pos ? token.end : pos + 1
+    } else pos++
+  }
+  add(start, script.length)
+  return out
+}
+
+function firstToken(script: string, engine: Engine, pos: number): Token | undefined {
+  // Quoted text rarely spans far, so look at a short window first.
+  for (const size of [400, script.length]) {
+    const token = tokenize(script.slice(pos, pos + size), engine)[0]
+    if (!token) return undefined
+    if (token.end < size || pos + size >= script.length) {
+      return { ...token, start: token.start + pos, end: token.end + pos }
+    }
+  }
+  return undefined
+}
+
+/** The statement under the cursor, or the one just before it. */
+export function statementAt(script: string, engine: Engine, offset: number): Statement | null {
+  const all = splitStatements(script, engine)
+  let best: Statement | null = null
+  for (const s of all) {
+    if (s.start <= offset) best = s
+    else break
+  }
+  return best ?? all[0] ?? null
+}
+
+export type StatementEffect = 'read' | 'write' | 'schema' | 'transaction' | 'session' | 'unknown'
+export interface Judgement {
+  verb: string
+  effect: StatementEffect
+  /** Plain-language reasons to stop and ask before running. */
+  dangers: string[]
+}
+
+const READ = new Set(['SELECT', 'SHOW', 'DESCRIBE', 'DESC', 'EXPLAIN', 'VALUES', 'TABLE', 'HELP', 'FETCH'])
+const WRITE = new Set(['INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'MERGE', 'CALL', 'DO', 'LOAD', 'COPY', 'IMPORT', 'EXECUTE'])
+const SCHEMA = new Set([
+  'CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'RENAME', 'GRANT', 'REVOKE', 'COMMENT', 'REINDEX',
+  'OPTIMIZE', 'REPAIR', 'ANALYZE', 'VACUUM', 'CLUSTER', 'REFRESH',
+])
+const TRANSACTION = new Set(['BEGIN', 'START', 'COMMIT', 'ROLLBACK', 'END', 'ABORT', 'SAVEPOINT', 'RELEASE'])
+const SESSION = new Set(['SET', 'USE', 'RESET', 'DISCARD', 'DEALLOCATE', 'PREPARE', 'DECLARE', 'CLOSE'])
+
+export function judge(sql: string, engine: Engine): Judgement {
+  const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
+  const words = tokens.filter((t) => t.kind === 'word').map((t) => ({ text: t.text.toUpperCase(), depth: t.depth }))
+  const dangers: string[] = []
+  if (tokens.some((t) => t.kind === 'hint')) return { verb: words[0]?.text ?? '', effect: 'unknown', dangers }
+
+  let verb = words[0]?.text ?? ''
+  const top = words.filter((w) => w.depth === (words[0]?.depth ?? 0))
+
+  if (verb === 'EXPLAIN' || verb === 'DESCRIBE' || verb === 'DESC') {
+    // EXPLAIN ANALYZE really runs the statement.
+    if (!words.slice(0, 12).some((w) => w.text === 'ANALYZE')) return { verb, effect: 'read', dangers }
+    const inner = tokens.find(
+      (t, i) => i > 0 && t.kind === 'word' && t.depth === 0 &&
+        ['SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'MERGE', 'TABLE', 'VALUES', 'CREATE', 'EXECUTE'].includes(t.text.toUpperCase()),
+    )
+    return inner ? judge(sql.slice(inner.start), engine) : { verb, effect: 'unknown', dangers }
+  }
+
+  if (verb === 'ANALYZE' && words[1] && (READ.has(words[1].text) || WRITE.has(words[1].text))) {
+    // MariaDB spells EXPLAIN ANALYZE as ANALYZE <statement>.
+    return judge(sql.slice(tokens.filter((t) => t.kind === 'word')[1]!.start), engine)
+  }
+
+  if (verb === 'WITH') {
+    const main = top.slice(1).find((w) => ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'TABLE', 'VALUES'].includes(w.text))
+    verb = main?.text ?? 'WITH'
+    if (verb === 'WITH') return { verb, effect: 'unknown', dangers }
+    const nested = tokens.some(
+      (t, i) => t.kind === 'word' && t.depth > 0 && tokens[i - 1]?.text === '(' &&
+        ['INSERT', 'UPDATE', 'DELETE', 'MERGE'].includes(t.text.toUpperCase()),
+    )
+    if (nested && READ.has(verb)) return { verb, effect: 'write', dangers }
+  }
+
+  if ((verb === 'UPDATE' || verb === 'DELETE') && !top.some((w) => w.text === 'WHERE')) {
+    dangers.push(verb === 'UPDATE' ? 'It updates every row, because it has no WHERE clause.' : 'It deletes every row, because it has no WHERE clause.')
+  }
+  if (verb === 'DROP') dangers.push('It permanently drops an object.')
+  if (verb === 'TRUNCATE') dangers.push('It permanently empties a table.')
+  if (verb === 'ALTER' && top.some((w) => w.text === 'DROP')) dangers.push('It drops part of an object.')
+
+  let effect: StatementEffect = 'unknown'
+  if (READ.has(verb)) {
+    const intoTarget = verb === 'SELECT' && top.some((w) => w.text === 'INTO')
+    effect = intoTarget ? 'write' : 'read'
+  } else if (WRITE.has(verb)) effect = 'write'
+  else if (SCHEMA.has(verb)) effect = 'schema'
+  else if (TRANSACTION.has(verb)) effect = 'transaction'
+  else if (SESSION.has(verb)) effect = 'session'
+  return { verb, effect, dangers }
+}
+
+/** Why a statement may not run on a read-only connection, or null when it may. */
+export function readOnlyObjection(sql: string, engine: Engine): string | null {
+  const { effect, verb } = judge(sql, engine)
+  if (effect === 'read') return null
+  if (effect === 'transaction' || effect === 'session') {
+    // These could switch the server's own read-only guard off.
+    const loosens = /read\s+write|read_only|session_authorization|\brole\b|\b(?:global|persist)\b|^\s*(?:discard|reset)\s+all/i.test(sql)
+    if (!loosens && verb !== 'PREPARE') return null
+  }
+  return `This connection is read-only, so ${verb || 'this statement'} was not sent to the server.`
+}
+
+export function quoteIdent(name: string, engine: Engine): string {
+  const q = engine === 'mysql' ? '`' : '"'
+  if (name.includes('\0')) throw new Error('A name cannot contain a NUL character.')
+  return q + name.replaceAll(q, q + q) + q
+}
+
+export function qualified(schema: string, name: string, engine: Engine): string {
+  return `${quoteIdent(schema, engine)}.${quoteIdent(name, engine)}`
+}
+
+/**
+ * Writes a value as a SQL literal that is safe whatever the server's escaping mode.
+ * With `readable`, text that would run as hex is shown as an ordinary string. Only for display.
+ */
+export function literal(value: string | null, kind: ColumnKind, engine: Engine, readable = false): string {
+  if (value === null) return 'NULL'
+  if (engine === 'mysql') {
+    if (kind === 'number') {
+      const v = value.trim()
+      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v)) throw new Error(`"${value}" is not a number.`)
+      return v
+    }
+    if (kind === 'binary') {
+      if (!/^0x(?:[0-9a-f]{2})*$/i.test(value)) throw new Error('Binary values must be written as 0x followed by pairs of hex digits.')
+      return value.length === 2 ? "x''" : value
+    }
+    if (/[\\\0]/.test(value)) {
+      if (readable) return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "''").replaceAll('\0', '\\0')}'`
+      // Backslashes mean different things under NO_BACKSLASH_ESCAPES. Hex does not.
+      const hex = Array.from(new TextEncoder().encode(value), (b) => b.toString(16).padStart(2, '0')).join('')
+      return `_utf8mb4 0x${hex}`
+    }
+    return `'${value.replaceAll("'", "''")}'`
+  }
+  if (value.includes('\0')) throw new Error('PostgreSQL text cannot contain a NUL character.')
+  const doubled = value.replaceAll("'", "''")
+  return value.includes('\\') ? `E'${doubled.replaceAll('\\', '\\\\')}'` : `'${doubled}'`
+}
+
+/** Removes passwords before a statement is written to the history file. */
+export function redact(sql: string): string {
+  return sql
+    .replace(/(\bidentified\s+(?:with\s+\S+\s+)?(?:by|as)\s+(?:password\s+)?)(?:'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
+    .replace(/(\bpassword\s*(?:=\s*|\(\s*)?)(?:'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
+}

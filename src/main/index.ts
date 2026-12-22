@@ -1,0 +1,175 @@
+import { join, normalize, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, type MenuItemConstructorOptions } from 'electron'
+import type { MenuCommand } from '../shared/api'
+import { App } from './handlers'
+import { log, startLog } from './log'
+import { Profiles } from './profiles'
+
+const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
+const ORIGIN = 'app://db-client'
+const RENDERER = join(import.meta.dirname, '../renderer')
+
+// Tests use a throwaway folder so that they never touch real connections.
+const testFolder = app.isPackaged ? undefined : process.env['DB_CLIENT_USER_DATA']
+if (testFolder) app.setPath('userData', testFolder)
+// Playwright turns the real keychain off, so the keychain test turns it back on.
+const testKeychain = app.isPackaged ? undefined : process.env['DB_CLIENT_PASSWORD_STORE']
+if (testKeychain) app.commandLine.appendSwitch('password-store', testKeychain)
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+
+let window: BrowserWindow | null = null
+let state: App | null = null
+let quitting = false
+
+const isOurs = (url: string): boolean => url.startsWith(`${ORIGIN}/`) || (DEV_URL !== undefined && url.startsWith(DEV_URL))
+
+function createWindow(): void {
+  window = new BrowserWindow({
+    width: 1360, height: 860, minWidth: 900, minHeight: 560, show: false, title: 'DB Client',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 16, y: 15 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16191d' : '#f5f6f7',
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false,
+    },
+  })
+  window.once('ready-to-show', () => window?.show())
+  window.on('close', (event) => {
+    if (quitting || confirmLeaving()) return
+    event.preventDefault()
+  })
+  window.on('closed', () => {
+    window = null
+  })
+  window.webContents.on('render-process-gone', (_event, details) => {
+    log('error', `The interface stopped: ${details.reason}`)
+    if (details.reason !== 'clean-exit') window?.reload()
+  })
+  void window.loadURL(DEV_URL ?? `${ORIGIN}/index.html`)
+}
+
+function confirmLeaving(): boolean {
+  const pending = state?.pendingWork()
+  if (!pending || !window) return true
+  const choice = dialog.showMessageBoxSync(window, {
+    type: 'warning', message: `You have ${pending}.`, detail: 'It will be lost if you close now.',
+    buttons: ['Keep working', 'Close and lose it'], defaultId: 0, cancelId: 0,
+  })
+  return choice === 1
+}
+
+function buildMenu(): void {
+  const send = (command: MenuCommand) => (): void => window?.webContents.send('menu', command)
+  const mac = process.platform === 'darwin'
+  const template: MenuItemConstructorOptions[] = [
+    ...(mac
+      ? [{
+          label: app.name,
+          submenu: [
+            { role: 'about' }, { type: 'separator' }, { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') },
+            { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
+          ],
+        } satisfies MenuItemConstructorOptions]
+      : []),
+    {
+      label: 'File',
+      submenu: [
+        { label: 'New Query', accelerator: 'CmdOrCtrl+T', click: send('new-query') },
+        { label: 'New Connection…', accelerator: 'CmdOrCtrl+N', click: send('new-connection') },
+        { type: 'separator' },
+        { label: 'Open SQL File…', accelerator: 'CmdOrCtrl+O', click: send('open-file') },
+        { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send('save-file') },
+        { type: 'separator' },
+        { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: send('close-tab') },
+        ...(mac ? [] : ([{ label: 'Settings…', click: send('settings') }, { role: 'quit' }] satisfies MenuItemConstructorOptions[])),
+      ],
+    },
+    { role: 'editMenu' },
+    {
+      label: 'Query',
+      submenu: [
+        { label: 'Run Current Statement', accelerator: 'CmdOrCtrl+Enter', click: send('run') },
+        { label: 'Run All', accelerator: 'CmdOrCtrl+Shift+Enter', click: send('run-all') },
+        { label: 'Stop', accelerator: 'CmdOrCtrl+.', click: send('cancel') },
+        { type: 'separator' },
+        { label: 'Format SQL', accelerator: 'CmdOrCtrl+Shift+F', click: send('format') },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Go to Table…', accelerator: 'CmdOrCtrl+P', click: send('go-to') },
+        { label: 'History', accelerator: 'CmdOrCtrl+Y', click: send('history') },
+        { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: send('refresh') },
+        { type: 'separator' },
+        { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { type: 'separator' }, { role: 'togglefullscreen' },
+        ...(app.isPackaged ? [] : ([{ role: 'toggleDevTools' }] satisfies MenuItemConstructorOptions[])),
+      ],
+    },
+    { role: 'windowMenu' },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => {
+    if (window?.isMinimized()) window.restore()
+    window?.focus()
+  })
+
+  app.on('web-contents-created', (_event, contents) => {
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    contents.on('will-navigate', (event) => event.preventDefault())
+    contents.on('will-attach-webview', (event) => event.preventDefault())
+  })
+
+  void app.whenReady().then(() => {
+    const folder = app.getPath('userData')
+    startLog(join(folder, 'logs'))
+    log('info', `DB Client ${app.getVersion()} started`)
+
+    protocol.handle('app', (request) => {
+      const path = normalize(join(RENDERER, decodeURIComponent(new URL(request.url).pathname)))
+      if (!path.startsWith(RENDERER + sep)) return new Response('Not found', { status: 404 })
+      return net.fetch(pathToFileURL(path).toString())
+    })
+    // Stops Chromium from downloading spelling dictionaries.
+    session.defaultSession.setSpellCheckerEnabled(false)
+    // The interface never needs the network, the camera, or anything else.
+    session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false))
+    session.defaultSession.setPermissionCheckHandler(() => false)
+
+    state = new App(
+      folder,
+      new Profiles(folder),
+      () => window!,
+      (progress) => window?.webContents.send('export-progress', progress),
+    )
+    ipcMain.handle('request', (event, name: string, args: unknown[]) => {
+      if (event.senderFrame !== event.sender.mainFrame || !isOurs(event.senderFrame?.url ?? '')) throw new Error('Refused')
+      return state!.handle(name, args)
+    })
+    buildMenu()
+    createWindow()
+    app.on('activate', () => {
+      if (!window) createWindow()
+    })
+  })
+
+  app.on('before-quit', (event) => {
+    if (quitting) return
+    event.preventDefault()
+    if (!confirmLeaving()) return
+    quitting = true
+    const deadline = new Promise<void>((resolve) => setTimeout(resolve, 4000))
+    void Promise.race([state?.shutdown() ?? Promise.resolve(), deadline]).finally(() => app.quit())
+  })
+  app.on('window-all-closed', () => app.quit())
+}
+
+process.on('unhandledRejection', (reason) => log('error', `Unhandled: ${reason instanceof Error ? reason.message : 'unknown'}`))
+process.on('uncaughtException', (error) => log('error', `Uncaught: ${error.message}`))

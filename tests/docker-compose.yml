@@ -1,0 +1,30 @@
+# Throwaway databases for the integration tests. Ports are offset so they never
+# collide with a database already running on the developer's machine.
+services:
+  mysql:
+    image: mysql:8.4
+    environment: { MYSQL_ROOT_PASSWORD: testpw, MYSQL_DATABASE: shop }
+    ports: ["127.0.0.1:33061:3306"]
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-ptestpw", "-e", "SELECT 1"]
+      interval: 2s
+      retries: 60
+  mariadb:
+    image: mariadb:11.4
+    environment: { MARIADB_ROOT_PASSWORD: testpw, MARIADB_DATABASE: shop }
+    ports: ["127.0.0.1:33062:3306"]
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 60
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_PASSWORD: testpw, POSTGRES_DB: shop }
+    ports: ["127.0.0.1:54321:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      retries: 60

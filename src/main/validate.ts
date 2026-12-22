@@ -1,0 +1,75 @@
+import { DbError } from '../core/errors'
+import type { ConnectionProfile, Secrets, Settings } from '../shared/types'
+
+const text = (value: unknown, max = 1000): string => {
+  if (typeof value !== 'string' || value.length > max || value.includes('\0')) throw new DbError('A connection setting is not valid text.')
+  return value
+}
+const whole = (value: unknown, min: number, max: number, what: string): number => {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new DbError(`${what} must be a whole number from ${min} to ${max}.`)
+  }
+  return value
+}
+const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T => {
+  if (!allowed.includes(value as T)) throw new DbError(`${String(value)} is not a valid setting.`)
+  return value as T
+}
+
+export function parseProfile(raw: unknown): ConnectionProfile {
+  const p = raw as ConnectionProfile
+  if (typeof p !== 'object' || p === null) throw new DbError('The connection is not valid.')
+  const profile: ConnectionProfile = {
+    id: text(p.id, 100),
+    name: text(p.name, 200).trim(),
+    engine: oneOf(p.engine, ['mysql', 'postgres']),
+    host: text(p.host).trim(),
+    port: whole(p.port, 1, 65535, 'Port'),
+    user: text(p.user),
+    database: text(p.database).trim(),
+    environment: oneOf(p.environment, ['development', 'staging', 'production']),
+    readOnly: p.readOnly === true,
+    tls: {
+      mode: oneOf(p.tls?.mode, ['disable', 'prefer', 'require', 'verify']),
+      caPath: text(p.tls?.caPath ?? ''),
+      certPath: text(p.tls?.certPath ?? ''),
+      keyPath: text(p.tls?.keyPath ?? ''),
+    },
+    ssh: {
+      enabled: p.ssh?.enabled === true,
+      host: text(p.ssh?.host ?? '').trim(),
+      port: whole(p.ssh?.port ?? 22, 1, 65535, 'SSH port'),
+      user: text(p.ssh?.user ?? ''),
+      auth: oneOf(p.ssh?.auth ?? 'key', ['password', 'key', 'agent']),
+      keyPath: text(p.ssh?.keyPath ?? ''),
+    },
+    connectTimeoutMs: whole(p.connectTimeoutMs, 1000, 120_000, 'Connection timeout'),
+    statementTimeoutMs: whole(p.statementTimeoutMs, 0, 86_400_000, 'Statement timeout'),
+  }
+  if (p.ssh?.trustedFingerprint) profile.ssh.trustedFingerprint = text(p.ssh.trustedFingerprint, 200)
+  if (!profile.host) throw new DbError('Enter a host.')
+  if (profile.ssh.enabled && !profile.ssh.host) throw new DbError('Enter an SSH host.')
+  if (!profile.name) profile.name = profile.host
+  return profile
+}
+
+export function parseSecrets(raw: unknown): Secrets {
+  const out: Secrets = {}
+  for (const name of ['password', 'sshPassword', 'sshPassphrase'] as const) {
+    const value = (raw as Secrets | null)?.[name]
+    if (value !== undefined) out[name] = text(value, 10_000)
+  }
+  return out
+}
+
+export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13 }
+
+export function parseSettings(raw: unknown): Settings {
+  const s = { ...DEFAULT_SETTINGS, ...(raw as Partial<Settings>) }
+  return {
+    theme: oneOf(s.theme, ['system', 'light', 'dark']),
+    maxRows: whole(s.maxRows, 1, 100_000, 'Row limit'),
+    pageSize: whole(s.pageSize, 10, 5000, 'Page size'),
+    fontSize: whole(s.fontSize, 10, 24, 'Font size'),
+  }
+}

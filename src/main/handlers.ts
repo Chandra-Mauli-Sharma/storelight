@@ -1,0 +1,303 @@
+import { createWriteStream } from 'node:fs'
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { basename, extname } from 'node:path'
+import { clipboard, dialog, nativeTheme, type BrowserWindow, type FileFilter } from 'electron'
+import { DbError, toErrorInfo } from '../core/errors'
+import { Workspace } from '../core/workspace'
+import type { Requests } from '../shared/api'
+import { formatter } from '../shared/export'
+import { browseSql } from '../shared/rows'
+import { redact } from '../shared/sql'
+import type { ExportProgress, HistoryEntry, SavedTab, Settings, TableDetail } from '../shared/types'
+import type { Profiles } from './profiles'
+import { inFolder, JsonFile } from './store'
+import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
+
+type Handlers = { [K in keyof Requests]: (...args: Parameters<Requests[K]>) => ReturnType<Requests[K]> | Promise<ReturnType<Requests[K]>> }
+
+const HISTORY_LIMIT = 2000
+
+export class App {
+  private readonly workspaces = new Map<string, Workspace>()
+  private readonly exports = new Map<string, AbortController>()
+  private readonly historyFile: JsonFile<HistoryEntry[]>
+  private readonly settingsFile: JsonFile<Settings>
+  private readonly tabsFile: JsonFile<{ tabs: SavedTab[]; paths: string[] }>
+  private unsavedEdits = 0
+
+  constructor(
+    folder: string,
+    private readonly profiles: Profiles,
+    private readonly window: () => BrowserWindow,
+    private readonly progress: (p: ExportProgress) => void,
+  ) {
+    const list = <T>(raw: unknown): T[] => {
+      if (!Array.isArray(raw)) throw new Error('Expected a list')
+      return raw as T[]
+    }
+    this.historyFile = new JsonFile<HistoryEntry[]>(inFolder(folder, 'history.json'), [], list<HistoryEntry>)
+    this.settingsFile = new JsonFile(inFolder(folder, 'settings.json'), DEFAULT_SETTINGS, parseSettings)
+    this.tabsFile = new JsonFile(inFolder(folder, 'tabs.json'), { tabs: [], paths: [] }, (raw) => {
+      const r = raw as { tabs: unknown; paths: unknown }
+      return { tabs: list<SavedTab>(r.tabs), paths: list<string>(r.paths) }
+    })
+    nativeTheme.themeSource = this.settingsFile.get().theme
+  }
+
+  /** What would be lost by closing now, in words, or null. */
+  pendingWork(): string | null {
+    const parts: string[] = []
+    if (this.unsavedEdits > 0) parts.push(`${this.unsavedEdits} unsaved row ${this.unsavedEdits === 1 ? 'change' : 'changes'}`)
+    if ([...this.workspaces.values()].some((w) => w.hasOpenTransaction())) parts.push('an open transaction')
+    if (this.exports.size > 0) parts.push('a running export')
+    return parts.length ? parts.join(' and ') : null
+  }
+
+  async shutdown(): Promise<void> {
+    for (const job of this.exports.values()) job.abort()
+    await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
+    this.workspaces.clear()
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled()])
+  }
+
+  private workspace(id: string): Workspace {
+    const found = this.workspaces.get(id)
+    if (!found) throw new DbError('Not connected.', { code: 'NOT_CONNECTED' })
+    return found
+  }
+
+  private describe(id: string, database: string, schema: string, table: string): Promise<TableDetail> {
+    return this.workspace(id).catalog(database, (s) => s.describeTable(schema, table))
+  }
+
+  private async remember(entries: HistoryEntry[]): Promise<void> {
+    if (entries.length) await this.historyFile.set([...entries.reverse(), ...this.historyFile.get()].slice(0, HISTORY_LIMIT))
+  }
+
+  private async approve(path: string): Promise<void> {
+    const state = this.tabsFile.get()
+    if (!state.paths.includes(path)) await this.tabsFile.set({ ...state, paths: [path, ...state.paths].slice(0, 200) })
+  }
+
+  private async askWhereToSave(name: string, filters: FileFilter[]): Promise<string | null> {
+    const defaultPath = name.replace(/[/\\:*?"<>|\0]/g, '_').slice(0, 120)
+    const { canceled, filePath } = await dialog.showSaveDialog(this.window(), { defaultPath, filters })
+    return canceled || !filePath ? null : filePath
+  }
+
+  readonly handlers: Handlers = {
+    listProfiles: () => this.profiles.list(),
+    saveProfile: async (raw, secrets, forget) => {
+      const profile = parseProfile(raw)
+      const saved = await this.profiles.save(profile, parseSecrets(secrets), forget)
+      // The old settings must not stay in use.
+      await this.handlers.disconnect(profile.id)
+      return saved
+    },
+    removeProfile: async (id) => {
+      await this.handlers.disconnect(id)
+      await this.profiles.remove(id)
+    },
+    trustHost: async (id, fingerprint) => {
+      const profile = this.profiles.get(id)
+      await this.profiles.save(parseProfile({ ...profile, ssh: { ...profile.ssh, trustedFingerprint: fingerprint } }), {}, [])
+    },
+    testProfile: async (raw, secrets) => {
+      const profile = parseProfile(raw)
+      const workspace = new Workspace(profile, { ...(await this.profiles.secrets(profile.id)), ...parseSecrets(secrets) })
+      try {
+        return await workspace.connect()
+      } finally {
+        await workspace.close()
+      }
+    },
+    connect: async (id, rawSecrets, remember) => {
+      const existing = this.workspaces.get(id)
+      if (existing) return existing.connect()
+      const secrets = parseSecrets(rawSecrets)
+      const workspace = new Workspace(this.profiles.get(id), { ...(await this.profiles.secrets(id)), ...secrets })
+      try {
+        const info = await workspace.connect()
+        if (remember) await this.profiles.save(this.profiles.get(id), secrets, [])
+        const raced = this.workspaces.get(id)
+        if (raced) {
+          await workspace.close()
+          return info
+        }
+        this.workspaces.set(id, workspace)
+        return info
+      } catch (error) {
+        await workspace.close()
+        throw error
+      }
+    },
+    disconnect: async (id) => {
+      const workspace = this.workspaces.get(id)
+      this.workspaces.delete(id)
+      await workspace?.close()
+    },
+
+    info: (id, database) => this.workspace(id).info(database),
+    objects: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.listObjects(schema)),
+    table: (id, database, schema, table) => this.describe(id, database, schema, table),
+    columns: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.columnNames(schema)),
+    definition: (id, database, schema, object) => this.workspace(id).catalog(database, (s) => s.definition(schema, object)),
+
+    run: async (id, request) => {
+      const workspace = this.workspace(id)
+      const at = Date.now()
+      const report = await workspace.run(request.tab, request.script, {
+        database: request.database,
+        maxRows: Math.min(Math.max(1, request.maxRows), 100_000),
+        manualCommit: request.manualCommit,
+      })
+      await this.remember(
+        report.outcomes.slice(0, 200).map((o): HistoryEntry => {
+          const last = o.results.at(-1)
+          const entry: HistoryEntry = {
+            id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database: request.database,
+            sql: redact(o.sql).slice(0, 20_000), durationMs: last?.durationMs ?? 0, ok: !o.error,
+            rows: last ? (last.affected ?? last.rows.length) : null,
+          }
+          if (o.error) entry.error = o.error.message
+          return entry
+        }),
+      )
+      return report
+    },
+    cancel: (id, tab) => this.workspace(id).cancel(tab),
+    endTransaction: (id, tab, action) => this.workspace(id).endTransaction(tab, action),
+    closeTab: async (id, tab) => {
+      await this.workspaces.get(id)?.closeSlot(tab)
+    },
+    browse: async (id, tab, database, request) =>
+      this.workspace(id).browse(tab, database, request, await this.describe(id, database, request.schema, request.table)),
+    count: async (id, tab, database, request) =>
+      this.workspace(id).count(tab, database, request, await this.describe(id, database, request.schema, request.table)),
+    applyChanges: async (id, tab, database, schema, table, changes) =>
+      this.workspace(id).applyChanges(tab, database, changes, await this.describe(id, database, schema, table)),
+
+    export: async (id, database, request) => {
+      const workspace = this.workspace(id)
+      const { engine } = workspace.profile
+      const table = 'browse' in request.source ? { schema: request.source.browse.schema, name: request.source.browse.table } : null
+      const sql =
+        'browse' in request.source
+          ? browseSql(request.source.browse, await this.describe(id, database, table!.schema, table!.name), engine, false)
+          : request.source.sql
+      const path = await this.askWhereToSave(`${request.suggestedName}.${request.format}`, [
+        { name: request.format.toUpperCase(), extensions: [request.format] },
+      ])
+      if (!path) return null
+
+      const job = new AbortController()
+      this.exports.set(request.jobId, job)
+      // Written beside the target, then renamed, so a failed export never replaces a good file.
+      const partial = `${path}.${request.jobId.slice(0, 8)}.partial`
+      const file = createWriteStream(partial, { mode: 0o600 })
+      let fileError: Error | null = null
+      file.on('error', (error) => {
+        fileError = error
+        job.abort()
+      })
+      const write = async (chunk: string): Promise<void> => {
+        if (fileError) throw fileError
+        if (chunk && !file.write(chunk)) await once(file, 'drain', { signal: job.signal })
+      }
+      const output = formatter(request.format, engine, table)
+      let rows = 0
+      let reported = 0
+      try {
+        await workspace.export(
+          database, sql,
+          {
+            columns: (columns) => write(output.open(columns)),
+            rows: async (batch) => {
+              await write(output.rows(batch))
+              rows += batch.length
+              if (Date.now() - reported > 200) {
+                reported = Date.now()
+                this.progress({ jobId: request.jobId, rows })
+              }
+            },
+          },
+          job.signal,
+        )
+        await write(output.close())
+        await new Promise<void>((resolve, reject) => file.end((error?: Error | null) => (error ? reject(error) : resolve())))
+        await rename(partial, path)
+        return { path, rows }
+      } catch (error) {
+        file.destroy()
+        await rm(partial, { force: true })
+        if (fileError) throw new DbError(`The file could not be written. ${(fileError as Error).message}`)
+        if (job.signal.aborted) throw new DbError('Export cancelled.', { code: 'CANCELLED' })
+        throw error
+      } finally {
+        this.exports.delete(request.jobId)
+      }
+    },
+    cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
+    saveText: async (name, content) => {
+      const extension = extname(name).slice(1) || 'txt'
+      const path = await this.askWhereToSave(name, [{ name: extension.toUpperCase(), extensions: [extension] }])
+      if (path) await writeFile(path, content, { mode: 0o600 })
+      return path
+    },
+    openSql: async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
+        properties: ['openFile'], filters: [{ name: 'SQL', extensions: ['sql', 'txt'] }],
+      })
+      const path = filePaths[0]
+      if (canceled || !path) return null
+      if ((await stat(path)).size > 20_000_000) throw new DbError('This file is over 20 MB, which is too large for the editor.')
+      const content = await readFile(path, 'utf8')
+      await this.approve(path)
+      return { path, content }
+    },
+    saveSql: async (path, name, content) => {
+      // The interface may only overwrite files the user picked in a dialog.
+      const target = path && this.tabsFile.get().paths.includes(path) ? path : await this.askWhereToSave(name, [{ name: 'SQL', extensions: ['sql'] }])
+      if (!target) return null
+      await writeFile(target, content)
+      await this.approve(target)
+      return target
+    },
+    pickFile: async (kind) => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
+        properties: ['openFile', 'showHiddenFiles'], message: kind === 'key' ? 'Choose a private key' : 'Choose a certificate',
+      })
+      return canceled ? null : (filePaths[0] ?? null)
+    },
+    copy: (text) => clipboard.writeText(text),
+
+    history: (search) => {
+      const needle = search.trim().toLowerCase()
+      const all = this.historyFile.get()
+      return (needle ? all.filter((h) => h.sql.toLowerCase().includes(needle) || h.connectionName.toLowerCase().includes(needle)) : all).slice(0, 300)
+    },
+    clearHistory: () => this.historyFile.set([]),
+    getSettings: () => this.settingsFile.get(),
+    saveSettings: async (raw) => {
+      const settings = parseSettings(raw)
+      nativeTheme.themeSource = settings.theme
+      await this.settingsFile.set(settings)
+    },
+    getTabs: () => this.tabsFile.get().tabs,
+    saveTabs: (tabs) => this.tabsFile.set({ ...this.tabsFile.get(), tabs: tabs.map((t) => ({ ...t, title: t.title || basename(t.filePath ?? 'Query') })) }),
+    setUnsavedEdits: (count) => {
+      this.unsavedEdits = Number(count) || 0
+    },
+  }
+
+  async handle(name: string, args: unknown[]): Promise<{ ok: true; value: unknown } | { ok: false; error: ReturnType<typeof toErrorInfo> }> {
+    try {
+      if (!Object.hasOwn(this.handlers, name) || !Array.isArray(args)) throw new DbError('Unknown request.')
+      const handler = this.handlers[name as keyof Handlers] as (...a: unknown[]) => unknown
+      return { ok: true, value: await handler(...args) }
+    } catch (error) {
+      return { ok: false, error: toErrorInfo(error) }
+    }
+  }
+}

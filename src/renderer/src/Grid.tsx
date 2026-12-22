@@ -1,0 +1,288 @@
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
+import { isClipped, type Cell, type ResultColumn } from '../../shared/types'
+import { cellText } from './actions'
+import { Icon } from './icons'
+import { toast, useApp } from './state'
+
+export interface CellRef {
+  row: number
+  col: number
+}
+export interface GridEditing {
+  canEdit: (row: number, col: number) => boolean
+  isDirty: (row: number, col: number) => boolean
+  rowState: (row: number) => 'new' | 'deleted' | null
+  onEdit: (row: number, col: number, value: string) => void
+}
+interface Props {
+  columns: ResultColumn[]
+  rows: Cell[][]
+  firstRowNumber?: number
+  keyColumns?: string[]
+  sort?: { column: string; descending: boolean } | null
+  onSort?: (column: string) => void
+  editing?: GridEditing
+  selection: { anchor: CellRef; focus: CellRef } | null
+  onSelect: (selection: { anchor: CellRef; focus: CellRef } | null) => void
+}
+
+const GUTTER = 52
+const clamp = (n: number, low: number, high: number): number => Math.max(low, Math.min(high, n))
+
+function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontSize: number): number {
+  let longest = column.name.length + 4
+  for (let i = 0; i < Math.min(rows.length, 60); i++) longest = Math.max(longest, Math.min(cellText(rows[i]![index]).length, 60))
+  return clamp(Math.round(longest * fontSize * 0.61) + 22, 72, 380)
+}
+
+export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, editing, selection, onSelect }: Props): ReactElement {
+  const fontSize = useApp((s) => s.settings.fontSize)
+  const rowHeight = fontSize + 14
+  const scroller = useRef<HTMLDivElement>(null)
+  const dragging = useRef(false)
+  const [editor, setEditor] = useState<(CellRef & { value: string }) | null>(null)
+  const [resized, setResized] = useState<Record<string, number>>({})
+
+  const signature = columns.map((c) => c.name).join('\0')
+  // Widths come from the first page of a result and then stay put.
+  const base = useMemo(() => columns.map((c, i) => initialWidth(c, i, rows, fontSize)), [signature, fontSize, rows.length === 0])
+  const widths = base.map((w, i) => resized[`${i}:${columns[i]?.name}`] ?? w)
+
+  const rowsV = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => rowHeight, overscan: 12, scrollPaddingStart: rowHeight + 4 })
+  const colsV = useVirtualizer({ horizontal: true, count: columns.length, getScrollElement: () => scroller.current, estimateSize: (i) => widths[i] ?? 100, overscan: 3, paddingStart: GUTTER, scrollPaddingStart: GUTTER })
+  useEffect(() => { rowsV.measure(); colsV.measure() }, [fontSize, signature, resized, base])
+
+  const range = selection && {
+    top: Math.min(selection.anchor.row, selection.focus.row), bottom: Math.max(selection.anchor.row, selection.focus.row),
+    left: Math.min(selection.anchor.col, selection.focus.col), right: Math.max(selection.anchor.col, selection.focus.col),
+  }
+
+  const startEdit = (at: CellRef, value?: string): void => {
+    if (!editing?.canEdit(at.row, at.col)) return
+    setEditor({ ...at, value: value ?? cellText(rows[at.row]?.[at.col]) })
+  }
+  const commit = (move?: 'down' | 'right'): void => {
+    if (!editor) return
+    const { row, col, value } = editor
+    setEditor(null)
+    if (value !== cellText(rows[row]?.[col]) || (rows[row]?.[col] === null && value !== '')) editing?.onEdit(row, col, value)
+    scroller.current?.focus({ preventScroll: true })
+    if (move) moveTo({ row: clamp(row + (move === 'down' ? 1 : 0), 0, rows.length - 1), col: clamp(col + (move === 'right' ? 1 : 0), 0, columns.length - 1) }, false)
+  }
+  const moveTo = (focus: CellRef, extend: boolean): void => {
+    onSelect({ anchor: extend && selection ? selection.anchor : focus, focus })
+    rowsV.scrollToIndex(focus.row)
+    colsV.scrollToIndex(focus.col)
+  }
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (editor || !rows.length) return
+    const command = e.metaKey || e.ctrlKey
+    if (command && e.key.toLowerCase() === 'a') {
+      e.preventDefault()
+      onSelect({ anchor: { row: 0, col: 0 }, focus: { row: rows.length - 1, col: columns.length - 1 } })
+      return
+    }
+    const at = selection?.focus ?? { row: 0, col: 0 }
+    const page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 300) / rowHeight) - 2)
+    const moves: Record<string, CellRef> = {
+      ArrowUp: { row: command ? 0 : at.row - 1, col: at.col }, ArrowDown: { row: command ? rows.length - 1 : at.row + 1, col: at.col },
+      ArrowLeft: { row: at.row, col: command ? 0 : at.col - 1 }, ArrowRight: { row: at.row, col: command ? columns.length - 1 : at.col + 1 },
+      PageUp: { row: at.row - page, col: at.col }, PageDown: { row: at.row + page, col: at.col },
+      Home: { row: at.row, col: 0 }, End: { row: at.row, col: columns.length - 1 },
+    }
+    const next = moves[e.key]
+    if (next) {
+      e.preventDefault()
+      moveTo({ row: clamp(next.row, 0, rows.length - 1), col: clamp(next.col, 0, columns.length - 1) }, e.shiftKey)
+    } else if (!selection) return
+    else if (e.key === 'Enter' || e.key === 'F2') {
+      e.preventDefault()
+      startEdit(at)
+    } else if (e.key.length === 1 && !command && !e.altKey) {
+      e.preventDefault()
+      startEdit(at, e.key)
+    }
+  }
+
+  const onCopy = (e: ClipboardEvent): void => {
+    if (editor || !range) return
+    e.preventDefault()
+    const single = range.top === range.bottom && range.left === range.right
+    let clipped = false
+    const lines: string[] = []
+    for (let r = range.top; r <= range.bottom; r++) {
+      const line: string[] = []
+      for (let c = range.left; c <= range.right; c++) {
+        const cell = rows[r]?.[c]
+        clipped ||= isClipped(cell)
+        const text = cellText(cell)
+        line.push(single || !/[\t\n\r"]/.test(text) ? text : `"${text.replaceAll('"', '""')}"`)
+      }
+      lines.push(line.join('\t'))
+    }
+    e.clipboardData.setData('text/plain', lines.join('\n'))
+    toast(clipped ? 'Copied, but very large values were shortened. Export to get them in full.' : single ? 'Copied' : `Copied ${lines.length} ${lines.length === 1 ? 'row' : 'rows'}`)
+  }
+
+  const resize = (e: PointerEvent, index: number): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    const startX = e.clientX
+    const startWidth = widths[index]!
+    const key = `${index}:${columns[index]!.name}`
+    const move = (m: globalThis.PointerEvent): void => setResized((r) => ({ ...r, [key]: clamp(startWidth + m.clientX - startX, 48, 1200) }))
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+  useEffect(() => {
+    const up = (): void => void (dragging.current = false)
+    window.addEventListener('pointerup', up)
+    return () => window.removeEventListener('pointerup', up)
+  }, [])
+
+  const cols = colsV.getVirtualItems()
+  return (
+    <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} style={{ fontSize }}>
+      <div className="grid-head" style={{ width: colsV.getTotalSize(), height: rowHeight + 4 }}>
+        <div className="grid-corner" style={{ width: GUTTER }} />
+        {cols.map((v) => {
+          const column = columns[v.index]!
+          const sorted = sort?.column === column.name
+          return (
+            <div key={v.key} className="grid-th" role="columnheader" aria-sort={sorted ? (sort.descending ? 'descending' : 'ascending') : undefined}
+              style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}`} onClick={() => onSort?.(column.name)} data-sortable={onSort ? '' : undefined}>
+              {keyColumns.includes(column.name) && <Icon name="key" size={12} />}
+              <span className="name">{column.name}</span>
+              {sorted && <span className="sort">{sort.descending ? '↓' : '↑'}</span>}
+              <span className="grip" onPointerDown={(e) => resize(e, v.index)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); setResized((r) => ({ ...r, [`${v.index}:${column.name}`]: initialWidth(column, v.index, rows, fontSize) })) }} />
+            </div>
+          )
+        })}
+      </div>
+      <div className="grid-body" style={{ width: colsV.getTotalSize(), height: rowsV.getTotalSize() }}>
+        {rowsV.getVirtualItems().map((r) => {
+          const state = editing?.rowState(r.index)
+          return (
+            <div key={r.key} className="grid-row" role="row" data-state={state ?? undefined} style={{ transform: `translateY(${r.start}px)`, height: rowHeight }}>
+              <div className="grid-num" style={{ width: GUTTER }} onPointerDown={(e) => {
+                e.preventDefault()
+                scroller.current?.focus({ preventScroll: true })
+                onSelect({ anchor: { row: e.shiftKey && selection ? selection.anchor.row : r.index, col: 0 }, focus: { row: r.index, col: columns.length - 1 } })
+              }}>{state === 'new' ? 'new' : firstRowNumber + r.index}</div>
+              {cols.map((v) => {
+                const cell = rows[r.index]![v.index]
+                const kind = columns[v.index]!.kind
+                const at = { row: r.index, col: v.index }
+                const isEditing = editor?.row === at.row && editor.col === at.col
+                const selected = range && at.row >= range.top && at.row <= range.bottom && at.col >= range.left && at.col <= range.right
+                const focused = selection?.focus.row === at.row && selection.focus.col === at.col
+                return (
+                  <div key={v.key} role="gridcell" className="grid-td" data-kind={kind} data-selected={selected ? '' : undefined} data-focused={focused ? '' : undefined}
+                    data-dirty={editing?.isDirty(at.row, at.col) ? '' : undefined} style={{ left: v.start, width: v.size }}
+                    onPointerDown={(e) => {
+                      if (isEditing || e.button !== 0) return
+                      e.preventDefault()
+                      if (editor) commit()
+                      scroller.current?.focus({ preventScroll: true })
+                      dragging.current = true
+                      onSelect({ anchor: e.shiftKey && selection ? selection.anchor : at, focus: at })
+                    }}
+                    onPointerEnter={() => dragging.current && selection && onSelect({ anchor: selection.anchor, focus: at })}
+                    onDoubleClick={() => startEdit(at)}>
+                    {isEditing ? (
+                      <input autoFocus className="grid-input" aria-label={columns[v.index]!.name} value={editor.value} onChange={(e) => setEditor({ ...editor, value: e.target.value })} onBlur={() => commit()}
+                        onKeyDown={(e) => {
+                          e.stopPropagation()
+                          if (e.key === 'Enter') commit('down')
+                          else if (e.key === 'Tab') { e.preventDefault(); commit('right') }
+                          else if (e.key === 'Escape') { setEditor(null); scroller.current?.focus({ preventScroll: true }) }
+                        }} />
+                    ) : cell === null ? <span className="null">NULL</span>
+                      : cell === undefined ? <span className="null">default</span>
+                      : cellText(cell).slice(0, 400).replace(/[\r\n]+/g, ' ⏎ ')}
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** Shows one value in full, and edits it when the table allows it. */
+export function Inspector({ column, cell, onChange, onClose }: {
+  column: ResultColumn
+  cell: Cell | undefined
+  onChange?: ((value: string | null) => void) | undefined
+  onClose: () => void
+}): ReactElement {
+  const text = cellText(cell)
+  const [draft, setDraft] = useState<string | null>(null)
+  useEffect(() => setDraft(null), [cell, column.name])
+  const pretty = useMemo(() => {
+    if (draft !== null || (column.kind !== 'json' && !/^\s*[[{]/.test(text))) return null
+    try {
+      JSON.parse(text)
+      return indentJson(text)
+    } catch {
+      return null
+    }
+  }, [text, draft, column.kind])
+  const clipped = isClipped(cell)
+  return (
+    <aside className="inspector" aria-label="Value">
+      <header>
+        <div><strong>{column.name}</strong><span className="muted">{column.type}</span></div>
+        <button className="icon-button" aria-label="Close value panel" onClick={onClose}><Icon name="close" /></button>
+      </header>
+      {cell === null && draft === null && <p className="muted pad">NULL</p>}
+      {clipped && <p className="muted pad">This value is too large to show in full. Export it to get all of it.</p>}
+      <textarea spellCheck={false} aria-label={`Value of ${column.name}`} readOnly={!onChange || clipped} value={draft ?? pretty ?? text} placeholder={cell === undefined ? 'The default will be used' : ''} onChange={(e) => setDraft(e.target.value)} />
+      <footer>
+        <span className="muted">{(clipped ? cell.bytes : text.length).toLocaleString('en-US')} {clipped ? 'bytes' : 'characters'}</span>
+        {onChange && !clipped && (
+          <>
+            <button onClick={() => onChange(null)} disabled={cell === null}>Set NULL</button>
+            <button className="primary" disabled={draft === null} onClick={() => draft !== null && onChange(draft)}>Apply</button>
+          </>
+        )}
+      </footer>
+    </aside>
+  )
+}
+
+/** Indents JSON without parsing numbers, which would round large ones. */
+export function indentJson(text: string): string {
+  let out = ''
+  let depth = 0
+  let inString = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!
+    if (inString) {
+      out += c
+      if (c === '\\') out += text[++i] ?? ''
+      else if (c === '"') inString = false
+    } else if (c === '"') {
+      inString = true
+      out += c
+    } else if (c === '{' || c === '[') {
+      const close = /^\s*[}\]]/.exec(text.slice(i + 1, i + 50))
+      if (close) {
+        out += c + close[0].trim()
+        i += close[0].length
+      } else out += `${c}\n${'  '.repeat(++depth)}`
+    } else if (c === '}' || c === ']') out += `\n${'  '.repeat(--depth)}${c}`
+    else if (c === ',') out += `,\n${'  '.repeat(depth)}`
+    else if (c === ':') out += ': '
+    else if (!/\s/.test(c)) out += c
+  }
+  return out
+}

@@ -1,0 +1,226 @@
+import { useState, type ReactElement } from 'react'
+import type { FileKind } from '../../shared/api'
+import type { ConnectionProfile, Engine, ProfileSummary, SecretName, Secrets, ServerInfo } from '../../shared/types'
+import { closeTabs, connect, forgetConnection } from './actions'
+import { ask, Modal } from './dialogs'
+import { api, errorInfo } from './request'
+import { attempt, getState, setState } from './state'
+
+const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432 }
+const blank = (): ConnectionProfile => ({
+  id: crypto.randomUUID(), name: '', engine: 'mysql', host: '127.0.0.1', port: 3306, user: 'root', database: '', environment: 'development', readOnly: false,
+  tls: { mode: 'prefer', caPath: '', certPath: '', keyPath: '' },
+  ssh: { enabled: false, host: '', port: 22, user: '', auth: 'key', keyPath: '' },
+  connectTimeoutMs: 10_000, statementTimeoutMs: 0,
+})
+
+/** Reads mysql://user:password@host:port/database and the PostgreSQL equivalent. */
+export function parseUrl(text: string): { profile: Partial<ConnectionProfile>; password?: string } | null {
+  try {
+    const url = new URL(text.trim())
+    const scheme = url.protocol.replace(':', '')
+    const engine: Engine | null = ['mysql', 'mariadb'].includes(scheme) ? 'mysql' : ['postgres', 'postgresql'].includes(scheme) ? 'postgres' : null
+    if (!engine || !url.hostname) return null
+    const profile: Partial<ConnectionProfile> = {
+      engine, host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port) || PORTS[engine],
+      user: decodeURIComponent(url.username), database: decodeURIComponent(url.pathname.slice(1)),
+    }
+    return url.password ? { profile, password: decodeURIComponent(url.password) } : { profile }
+  } catch {
+    return null
+  }
+}
+
+export function ConnectionDialog({ existing, onClose }: { existing: ProfileSummary | null; onClose: () => void }): ReactElement {
+  const [p, setP] = useState<ConnectionProfile>(() => {
+    if (!existing) return blank()
+    const { savedSecrets: _saved, ...profile } = existing
+    return profile
+  })
+  const [secrets, setSecrets] = useState<Secrets>({})
+  const [remember, setRemember] = useState(existing ? existing.savedSecrets.includes('password') : true)
+  const [busy, setBusy] = useState<'test' | 'save' | null>(null)
+  const [outcome, setOutcome] = useState<{ good: boolean; text: string } | null>(null)
+
+  const set = (change: Partial<ConnectionProfile>): void => { setP((v) => ({ ...v, ...change })); setOutcome(null) }
+  const setSsh = (change: Partial<ConnectionProfile['ssh']>): void => set({
+    ssh: {
+      ...p.ssh, ...change,
+      // A different server has a different identity.
+      ...('host' in change || 'port' in change ? { trustedFingerprint: '' } : {}),
+    },
+  })
+  const setTls = (change: Partial<ConnectionProfile['tls']>): void => set({ tls: { ...p.tls, ...change } })
+  const setEngine = (engine: Engine): void => set({
+    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port,
+    user: p.user === 'root' && engine === 'postgres' ? 'postgres' : p.user === 'postgres' && engine === 'mysql' ? 'root' : p.user,
+  })
+  const paste = (text: string): boolean => {
+    const parsed = parseUrl(text)
+    if (!parsed) return false
+    set(parsed.profile)
+    if (parsed.password !== undefined) setSecrets((s) => ({ ...s, password: parsed.password! }))
+    return true
+  }
+  const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
+
+  const test = async (): Promise<void> => {
+    setBusy('test')
+    setOutcome(null)
+    let profile = p
+    for (;;) {
+      try {
+        const info: ServerInfo = await api.testProfile(profile, secrets)
+        setOutcome({ good: true, text: `Connected to ${info.flavor} ${info.version}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
+        break
+      } catch (error) {
+        const info = errorInfo(error)
+        const fingerprint = info.data?.['fingerprint']
+        if (info.code === 'SSH_HOST_KEY_UNKNOWN' && fingerprint) {
+          const yes = await ask({ title: 'Trust this SSH server?', confirm: 'Trust it', body: <><p>Check that this fingerprint is the one you expect for <strong>{profile.ssh.host}</strong>.</p><code className="block">{fingerprint}</code></> })
+          if (yes) {
+            profile = { ...profile, ssh: { ...profile.ssh, trustedFingerprint: fingerprint } }
+            setP(profile)
+            continue
+          }
+          break
+        }
+        setOutcome({ good: false, text: info.message })
+        break
+      }
+    }
+    setBusy(null)
+  }
+
+  const save = async (): Promise<void> => {
+    if (existing && getState().connected[existing.id]) {
+      const tabs = getState().tabs.filter((t) => t.connectionId === existing.id && (t.type === 'table' || getState().status[t.id]?.transaction))
+      if (tabs.length && !(await closeTabs(tabs.map((t) => t.id)))) return
+    }
+    setBusy('save')
+    try {
+      const forget: SecretName[] = remember ? [] : ['password', 'sshPassword', 'sshPassphrase']
+      // With nothing typed, a new connection asks for its password when it opens.
+      await api.saveProfile(p, remember ? secrets : {}, forget)
+      forgetConnection(p.id)
+      setState({ profiles: await api.listProfiles() })
+      onClose()
+      void connect(p.id)
+    } catch (error) {
+      setOutcome({ good: false, text: errorInfo(error).message })
+      setBusy(null)
+    }
+  }
+
+  const file = (label: string, value: string, kind: FileKind, change: (path: string) => void): ReactElement => (
+    <label className="field">
+      <span>{label}</span>
+      <span className="with-button">
+        <input value={value} onChange={(e) => change(e.target.value)} />
+        <button type="button" onClick={() => void attempt(() => api.pickFile(kind)).then((path) => path && change(path))}>Choose</button>
+      </span>
+    </label>
+  )
+
+  return (
+    <Modal title={existing ? 'Edit connection' : 'New connection'} width={620} onClose={onClose} footer={
+      <>
+        <button onClick={() => void test()} disabled={busy !== null}>{busy === 'test' ? 'Testing' : 'Test'}</button>
+        <span className="grow" />
+        <button onClick={onClose}>Cancel</button>
+        <button className="primary" onClick={() => void save()} disabled={busy !== null || !p.host}>Save and connect</button>
+      </>
+    }>
+      <form className="connection-form" onSubmit={(e) => { e.preventDefault(); void save() }}>
+        <button type="submit" hidden />
+        <div className="row">
+          <div className="segments" role="radiogroup" aria-label="Database type">
+            <button type="button" role="radio" aria-checked={p.engine === 'mysql'} onClick={() => setEngine('mysql')}>MySQL or MariaDB</button>
+            <button type="button" role="radio" aria-checked={p.engine === 'postgres'} onClick={() => setEngine('postgres')}>PostgreSQL</button>
+          </div>
+        </div>
+        <div className="row">
+          <label className="field wide"><span>Name</span><input autoFocus value={p.name} placeholder={p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field"><span>Environment</span>
+            <select value={p.environment} onChange={(e) => set({ environment: e.target.value as ConnectionProfile['environment'] })}>
+              <option value="development">Development</option><option value="staging">Staging</option><option value="production">Production</option>
+            </select>
+          </label>
+        </div>
+        <div className="row">
+          <label className="field wide"><span>Host, or paste a connection URL</span>
+            <input value={p.host} onPaste={(e) => { if (paste(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!paste(e.target.value)) set({ host: e.target.value }) }} />
+          </label>
+          <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>
+        </div>
+        <div className="row">
+          <label className="field"><span>User</span><input value={p.user} onChange={(e) => set({ user: e.target.value })} /></label>
+          <label className="field"><span>Password</span><input type="password" value={secrets.password ?? ''} placeholder={saved('password')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} /></label>
+        </div>
+        <div className="row">
+          <label className="field"><span>Database</span><input value={p.database} placeholder="Optional" onChange={(e) => set({ database: e.target.value })} /></label>
+          <div className="field checks">
+            <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save password in the keychain</label>
+            <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
+          </div>
+        </div>
+
+        <details open={p.ssh.enabled}>
+          <summary>SSH tunnel</summary>
+          <label className="check"><input type="checkbox" checked={p.ssh.enabled} onChange={(e) => setSsh({ enabled: e.target.checked })} />Connect through an SSH server</label>
+          {p.ssh.enabled && (
+            <>
+              <div className="row">
+                <label className="field wide"><span>SSH host</span><input value={p.ssh.host} onChange={(e) => setSsh({ host: e.target.value })} /></label>
+                <label className="field narrow"><span>SSH port</span><input type="number" min={1} max={65535} value={p.ssh.port} onChange={(e) => setSsh({ port: e.target.valueAsNumber || 0 })} /></label>
+              </div>
+              <div className="row">
+                <label className="field"><span>SSH user</span><input value={p.ssh.user} onChange={(e) => setSsh({ user: e.target.value })} /></label>
+                <label className="field"><span>Sign in with</span>
+                  <select value={p.ssh.auth} onChange={(e) => setSsh({ auth: e.target.value as ConnectionProfile['ssh']['auth'] })}>
+                    <option value="key">Key file</option><option value="agent">SSH agent</option><option value="password">Password</option>
+                  </select>
+                </label>
+              </div>
+              {p.ssh.auth === 'key' && (
+                <div className="row">
+                  {file('Private key', p.ssh.keyPath, 'key', (keyPath) => setSsh({ keyPath }))}
+                  <label className="field"><span>Key passphrase</span><input type="password" value={secrets.sshPassphrase ?? ''} placeholder={saved('sshPassphrase') || 'If the key has one'} onChange={(e) => setSecrets({ ...secrets, sshPassphrase: e.target.value })} /></label>
+                </div>
+              )}
+              {p.ssh.auth === 'password' && (
+                <div className="row"><label className="field"><span>SSH password</span><input type="password" value={secrets.sshPassword ?? ''} placeholder={saved('sshPassword')} onChange={(e) => setSecrets({ ...secrets, sshPassword: e.target.value })} /></label></div>
+              )}
+              {p.ssh.trustedFingerprint && <p className="muted small">Trusted identity {p.ssh.trustedFingerprint} <button type="button" className="link" onClick={() => setSsh({ trustedFingerprint: '' })}>Forget</button></p>}
+            </>
+          )}
+        </details>
+        <details open={p.tls.mode === 'verify'}>
+          <summary>Encryption and timeouts</summary>
+          <label className="field"><span>Encryption (TLS)</span>
+            <select value={p.tls.mode} onChange={(e) => setTls({ mode: e.target.value as ConnectionProfile['tls']['mode'] })}>
+              <option value="prefer">Use it when the server supports it</option>
+              <option value="require">Always encrypt</option>
+              <option value="verify">Always encrypt, and check the server’s certificate</option>
+              <option value="disable">Never encrypt</option>
+            </select>
+          </label>
+          {p.tls.mode !== 'disable' && (
+            <>
+              {file('CA certificate', p.tls.caPath, 'certificate', (caPath) => setTls({ caPath }))}
+              <div className="row">
+                {file('Client certificate', p.tls.certPath, 'certificate', (certPath) => setTls({ certPath }))}
+                {file('Client key', p.tls.keyPath, 'key', (keyPath) => setTls({ keyPath }))}
+              </div>
+            </>
+          )}
+          <div className="row">
+            <label className="field"><span>Give up connecting after (seconds)</span><input type="number" min={1} max={120} value={p.connectTimeoutMs / 1000} onChange={(e) => set({ connectTimeoutMs: Math.round((e.target.valueAsNumber || 1) * 1000) })} /></label>
+            <label className="field"><span>Stop statements after (seconds, 0 for never)</span><input type="number" min={0} value={p.statementTimeoutMs / 1000} onChange={(e) => set({ statementTimeoutMs: Math.round((e.target.valueAsNumber || 0) * 1000) })} /></label>
+          </div>
+        </details>
+        {outcome && <p className="outcome" data-good={outcome.good} role="status">{outcome.text}</p>}
+      </form>
+    </Modal>
+  )
+}

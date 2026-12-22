@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest'
+import { judge, literal, quoteIdent, readOnlyObjection, redact, splitStatements, statementAt } from '../../src/shared/sql'
+import type { Engine } from '../../src/shared/types'
+
+const split = (sql: string, engine: Engine = 'mysql'): string[] => splitStatements(sql, engine).map((s) => s.sql)
+
+describe('splitStatements', () => {
+  it('ignores semicolons inside strings, names and comments', () => {
+    expect(split(`SELECT ';', "a;b", \`c;d\`; -- x;y\nSELECT 2 /* ; */; # z;\n`)).toEqual([
+      `SELECT ';', "a;b", \`c;d\``, `-- x;y\nSELECT 2 /* ; */`,
+    ])
+  })
+  it('handles escaped quotes per engine', () => {
+    expect(split(`SELECT 'it\\'s; ok'; SELECT 1`)).toHaveLength(2)
+    expect(split(`SELECT 'a\\'; SELECT 1`, 'postgres')).toEqual([`SELECT 'a\\'`, 'SELECT 1'])
+    expect(split(`SELECT E'a\\'; b'; SELECT 1`, 'postgres')).toHaveLength(2)
+    expect(split(`SELECT 'it''s; ok'; SELECT 1`)).toHaveLength(2)
+  })
+  it('keeps dollar-quoted bodies whole', () => {
+    expect(split(`CREATE FUNCTION f() RETURNS int AS $body$ BEGIN; RETURN 1; END $body$ LANGUAGE plpgsql; SELECT $1`, 'postgres')).toHaveLength(2)
+  })
+  it('keeps BEGIN ATOMIC bodies whole', () => {
+    const fn = `CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT CASE WHEN true THEN 1 END; SELECT 2; END`
+    expect(split(`${fn}; SELECT 3`, 'postgres')).toEqual([fn, 'SELECT 3'])
+  })
+  it('supports nested comments in PostgreSQL only', () => {
+    expect(split('/* a /* b */ ; */ SELECT 1', 'postgres')).toHaveLength(1)
+  })
+  it('treats -- without a space as minus in MySQL', () => {
+    expect(split('SELECT 5--1; SELECT 2')).toEqual(['SELECT 5--1', 'SELECT 2'])
+  })
+  it('honours DELIMITER', () => {
+    const script = `SELECT 1;\nDELIMITER $$\nCREATE PROCEDURE p()\nBEGIN\n  SELECT '$$';\n  SELECT 2;\nEND$$\nDELIMITER ;\nSELECT 3;`
+    expect(split(script)).toEqual(['SELECT 1', `CREATE PROCEDURE p()\nBEGIN\n  SELECT '$$';\n  SELECT 2;\nEND`, 'SELECT 3'])
+  })
+  it('reports offsets into the original text', () => {
+    const script = '  SELECT 1;\n\n  SELECT 2  ;'
+    for (const s of splitStatements(script, 'mysql')) expect(script.slice(s.start, s.end)).toBe(s.sql)
+  })
+  it('survives unterminated input', () => {
+    for (const bad of [`SELECT 'abc`, 'SELECT "', '/* x', 'SELECT `a', '$$ x', "E'\\"]) {
+      expect(() => split(bad)).not.toThrow()
+      expect(() => split(bad, 'postgres')).not.toThrow()
+    }
+  })
+  it('stays fast on a large script', () => {
+    const script = `INSERT INTO t VALUES (1, 'x''y');\n`.repeat(30_000)
+    const start = performance.now()
+    expect(split(script)).toHaveLength(30_000)
+    expect(performance.now() - start).toBeLessThan(5000)
+  })
+})
+
+describe('statementAt', () => {
+  it('finds the statement under the cursor', () => {
+    const script = 'SELECT 1;\nSELECT 2;\nSELECT 3'
+    expect(statementAt(script, 'mysql', 12)?.sql).toBe('SELECT 2')
+    expect(statementAt(script, 'mysql', script.length)?.sql).toBe('SELECT 3')
+    expect(statementAt('  ', 'mysql', 0)).toBeNull()
+  })
+})
+
+describe('judge', () => {
+  it.each<[string, Engine, string]>([
+    ['SELECT 1', 'mysql', 'read'],
+    ['(SELECT 1) UNION (SELECT 2)', 'mysql', 'read'],
+    ['WITH a AS (SELECT 1) SELECT * FROM a', 'postgres', 'read'],
+    ['WITH a AS (DELETE FROM t RETURNING *) SELECT * FROM a', 'postgres', 'write'],
+    ['WITH a AS (SELECT 1) DELETE FROM t WHERE id IN (SELECT * FROM a)', 'postgres', 'write'],
+    ['EXPLAIN DELETE FROM t', 'mysql', 'read'],
+    ['EXPLAIN ANALYZE DELETE FROM t WHERE id=1', 'postgres', 'write'],
+    ['EXPLAIN (ANALYZE, BUFFERS) SELECT 1', 'postgres', 'read'],
+    [`SELECT * FROM t INTO OUTFILE '/tmp/x'`, 'mysql', 'write'],
+    ['SELECT * INTO x FROM t', 'postgres', 'write'],
+    ['/*!50000 DROP TABLE t */', 'mysql', 'unknown'],
+    ['DROP TABLE t', 'mysql', 'schema'],
+    ['BEGIN', 'mysql', 'transaction'],
+    ['-- hello\nUPDATE t SET a=1 WHERE b=2', 'mysql', 'write'],
+  ])('%s (%s) is %s', (sql, engine, effect) => expect(judge(sql, engine).effect).toBe(effect))
+
+  it('warns about changes to every row', () => {
+    expect(judge('DELETE FROM t', 'mysql').dangers).toHaveLength(1)
+    expect(judge('UPDATE t SET a = (SELECT 1 FROM b WHERE c)', 'mysql').dangers).toHaveLength(1)
+    expect(judge('UPDATE t SET a = 1 -- WHERE id = 1', 'mysql').dangers).toHaveLength(1)
+    expect(judge('UPDATE t SET a = 1 WHERE id = 1', 'mysql').dangers).toHaveLength(0)
+    expect(judge('ALTER TABLE t DROP COLUMN a', 'mysql').dangers).toHaveLength(1)
+  })
+})
+
+describe('readOnlyObjection', () => {
+  it.each([
+    'INSERT INTO t VALUES (1)', 'DROP TABLE t', 'CALL p()', 'SET SESSION TRANSACTION READ WRITE', 'START TRANSACTION READ WRITE',
+    'SET default_transaction_read_only = off', 'SET GLOBAL x = 1', '/*! DELETE FROM t */', 'WITH x AS (INSERT INTO t VALUES (1) RETURNING 1) SELECT 1',
+    'PREPARE a FROM "DELETE FROM t"', 'NONSENSE',
+  ])('blocks %s', (sql) => expect(readOnlyObjection(sql, 'postgres') && readOnlyObjection(sql, 'mysql')).toBeTruthy())
+  it.each(['SELECT 1', 'SHOW TABLES', 'EXPLAIN SELECT 1', 'BEGIN', 'COMMIT', 'USE shop', 'SET search_path = x'])('allows %s', (sql) =>
+    expect(readOnlyObjection(sql, 'mysql')).toBeNull())
+})
+
+describe('literal and quoteIdent', () => {
+  it('cannot be broken out of', () => {
+    expect(literal(`'; DROP TABLE x; --`, 'text', 'mysql')).toBe(`'''; DROP TABLE x; --'`)
+    expect(literal(`\\'`, 'text', 'mysql')).toBe('_utf8mb4 0x5c27')
+    expect(literal(`\\'`, 'text', 'mysql', true)).toBe(`'\\\\'''`)
+    expect(literal(`\\'`, 'text', 'postgres')).toBe(`E'\\\\'''`)
+    expect(() => literal('1 OR 1=1', 'number', 'mysql')).toThrow()
+    expect(() => literal('0x41 OR 1', 'binary', 'mysql')).toThrow()
+    expect(quoteIdent('a`b', 'mysql')).toBe('`a``b`')
+    expect(quoteIdent('a"b', 'postgres')).toBe('"a""b"')
+  })
+  it('keeps big numbers exact', () => expect(literal('9223372036854775807', 'number', 'mysql')).toBe('9223372036854775807'))
+})
+
+describe('redact', () => {
+  it('hides passwords', () => {
+    for (const sql of [`CREATE USER a IDENTIFIED BY 'hunter2'`, `ALTER USER a IDENTIFIED WITH x BY "hunter2"`, `ALTER ROLE a PASSWORD 'hunter2'`, `SET PASSWORD = 'hunter2'`]) {
+      expect(redact(sql)).not.toContain('hunter2')
+    }
+  })
+})

@@ -1,0 +1,233 @@
+export type Engine = 'mysql' | 'postgres'
+export type Environment = 'development' | 'staging' | 'production'
+export type TlsMode = 'disable' | 'prefer' | 'require' | 'verify'
+
+export interface SshConfig {
+  enabled: boolean
+  host: string
+  port: number
+  user: string
+  auth: 'password' | 'key' | 'agent'
+  keyPath: string
+  /** SHA256 fingerprint the user accepted on first connect. */
+  trustedFingerprint?: string
+}
+
+export interface ConnectionProfile {
+  id: string
+  name: string
+  engine: Engine
+  host: string
+  port: number
+  user: string
+  database: string
+  environment: Environment
+  readOnly: boolean
+  tls: { mode: TlsMode; caPath: string; certPath: string; keyPath: string }
+  ssh: SshConfig
+  connectTimeoutMs: number
+  /** 0 disables the server-side statement timeout. */
+  statementTimeoutMs: number
+}
+
+export interface Secrets {
+  password?: string
+  sshPassword?: string
+  sshPassphrase?: string
+}
+export type SecretName = keyof Secrets
+
+/** What the interface may know about a stored profile: never the secrets themselves. */
+export interface ProfileSummary extends ConnectionProfile {
+  savedSecrets: SecretName[]
+}
+
+/** A value too large to send to the interface. It is shown as a preview and cannot be edited. */
+export interface ClippedCell {
+  preview: string
+  bytes: number
+}
+/** Values stay in the server's own text form, so BIGINT and DECIMAL never lose digits. */
+export type Cell = string | null | ClippedCell
+
+export type ColumnKind = 'number' | 'text' | 'binary' | 'temporal' | 'json' | 'boolean' | 'other'
+
+export interface ResultColumn {
+  name: string
+  type: string
+  kind: ColumnKind
+}
+
+export interface ResultSet {
+  statement: string
+  columns: ResultColumn[]
+  rows: Cell[][]
+  /** Rows changed, for statements that return no columns. */
+  affected: number | null
+  insertId: string | null
+  truncated: boolean
+  cancelled: boolean
+  durationMs: number
+  notices: string[]
+}
+
+export interface DbErrorInfo {
+  message: string
+  code?: string
+  detail?: string
+  hint?: string
+  /** Character offset into the failing statement. */
+  position?: number
+  data?: Record<string, string>
+}
+
+export interface StatementOutcome {
+  sql: string
+  /** Offset of the statement in the text that was run. */
+  start: number
+  results: ResultSet[]
+  error?: DbErrorInfo
+}
+
+export interface RunReport {
+  outcomes: StatementOutcome[]
+  /** Statements after a failure are not run. */
+  skipped: number
+  inTransaction: boolean
+}
+
+export type ObjectKind = 'table' | 'view' | 'materialized view' | 'procedure' | 'function'
+export interface DbObject {
+  name: string
+  kind: ObjectKind
+  /** Distinguishes overloaded PostgreSQL functions. */
+  signature?: string
+  rowEstimate: number | null
+  sizeBytes: number | null
+}
+
+export interface TableColumn {
+  name: string
+  type: string
+  kind: ColumnKind
+  nullable: boolean
+  default: string | null
+  primaryKey: boolean
+  generated: boolean
+  autoIncrement: boolean
+  comment: string
+}
+export interface TableIndex {
+  name: string
+  columns: string[]
+  unique: boolean
+  primary: boolean
+  method: string
+}
+export interface ForeignKey {
+  name: string
+  columns: string[]
+  refSchema: string
+  refTable: string
+  refColumns: string[]
+  onUpdate: string
+  onDelete: string
+}
+export interface TableDetail {
+  schema: string
+  name: string
+  kind: ObjectKind
+  columns: TableColumn[]
+  indexes: TableIndex[]
+  foreignKeys: ForeignKey[]
+  /** Columns that identify one row, or empty when the table has no usable key. */
+  rowKey: string[]
+}
+
+export interface ServerInfo {
+  version: string
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL'
+  encrypted: boolean
+  database: string
+  databases: string[]
+  schemas: string[]
+}
+
+export type FilterOp =
+  | '=' | '!=' | '<' | '<=' | '>' | '>=' | 'contains' | 'starts with' | 'in' | 'is null' | 'is not null'
+export interface ColumnFilter {
+  column: string
+  op: FilterOp
+  value: string
+}
+export interface BrowseRequest {
+  schema: string
+  table: string
+  filters: ColumnFilter[]
+  rawWhere: string
+  sort: { column: string; descending: boolean } | null
+  limit: number
+  offset: number
+}
+export interface BrowsePage {
+  result: ResultSet
+  hasMore: boolean
+  sql: string
+}
+
+export type RowChange =
+  | { type: 'insert'; values: Record<string, string | null> }
+  | {
+      type: 'update'
+      key: Record<string, string>
+      set: Record<string, string | null>
+      /** Values the user saw, used to detect a change made by someone else. */
+      before: Record<string, Cell>
+    }
+  | { type: 'delete'; key: Record<string, string> }
+
+export type ExportFormat = 'csv' | 'json' | 'sql'
+export interface ExportRequest {
+  jobId: string
+  format: ExportFormat
+  source: { sql: string } | { browse: BrowseRequest }
+  suggestedName: string
+}
+export interface ExportProgress {
+  jobId: string
+  rows: number
+}
+
+export interface HistoryEntry {
+  id: string
+  at: number
+  connectionId: string
+  connectionName: string
+  database: string
+  sql: string
+  durationMs: number
+  ok: boolean
+  rows: number | null
+  error?: string
+}
+
+export interface Settings {
+  theme: 'system' | 'light' | 'dark'
+  maxRows: number
+  pageSize: number
+  fontSize: number
+}
+
+export interface SavedTab {
+  id: string
+  title: string
+  sql: string
+  connectionId: string | null
+  filePath: string | null
+}
+
+export type Outcome<T> = { ok: true; value: T } | { ok: false; error: DbErrorInfo }
+
+export function isClipped(cell: Cell | undefined): cell is ClippedCell {
+  return typeof cell === 'object' && cell !== null
+}
