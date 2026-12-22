@@ -169,7 +169,7 @@ export class AiAccessServer implements Gateway {
     if (existing) return existing
     const secrets = await this.host.secrets(profile.id)
     if (!secrets) {
-      throw new DbError(`${profile.name} has no saved password. Ask the user to open this connection in DB Client, then try again.`, { code: 'PASSWORD_NEEDED' })
+      throw new DbError(`${profile.name} has no saved password. Ask the user to open this connection in Rowlight, then try again.`, { code: 'PASSWORD_NEEDED' })
     }
     const raced = this.workspaces.get(key)
     if (raced) return raced
@@ -243,7 +243,7 @@ export class AiAccessServer implements Gateway {
   async execute(connection: string, database: string, sql: string, reason: string, caller: Caller): Promise<ResultSet[]> {
     const { profile, access } = this.find(connection)
     if (access !== 'approve' || profile.readOnly) {
-      throw new DbError(`${profile.name} is shared for reading only. The user can change that under AI access in DB Client.`, { code: 'READ_ONLY' })
+      throw new DbError(`${profile.name} is shared for reading only. The user can change that under AI access in Rowlight.`, { code: 'READ_ONLY' })
     }
     const statements = splitStatements(sql, profile.engine)
     if (statements.length !== 1) throw new DbError('Send exactly one statement at a time.')

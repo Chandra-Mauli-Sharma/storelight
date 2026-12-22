@@ -8,6 +8,9 @@ import { log, startLog } from './log'
 import { Profiles } from './profiles'
 
 const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
+// `app.name` is still "DB Client", the name before 1.2. The data folder and the keychain entry depend
+// on it, so it must not change. Anything a person reads uses this name instead.
+const APP_NAME = 'Rowlight'
 const ORIGIN = 'app://db-client'
 const RENDERER = join(import.meta.dirname, '../renderer')
 
@@ -30,7 +33,7 @@ const isOurs = (url: string): boolean => url.startsWith(`${ORIGIN}/`) || (DEV_UR
 
 function createWindow(): void {
   window = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 900, minHeight: 560, show: false, title: 'DB Client',
+    width: 1360, height: 860, minWidth: 900, minHeight: 560, show: false, title: APP_NAME,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 18, y: 18 },
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1214' : '#eceff0',
@@ -70,10 +73,10 @@ function buildMenu(): void {
   const template: MenuItemConstructorOptions[] = [
     ...(mac
       ? [{
-          label: app.name,
+          label: APP_NAME,
           submenu: [
-            { role: 'about' }, { type: 'separator' }, { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') },
-            { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
+            { role: 'about', label: `About ${APP_NAME}` }, { type: 'separator' }, { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') },
+            { type: 'separator' }, { role: 'hide', label: `Hide ${APP_NAME}` }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit', label: `Quit ${APP_NAME}` },
           ],
         } satisfies MenuItemConstructorOptions]
       : []),
@@ -135,7 +138,7 @@ else {
   void app.whenReady().then(() => {
     const folder = app.getPath('userData')
     startLog(join(folder, 'logs'))
-    log('info', `DB Client ${app.getVersion()} started`)
+    log('info', `${APP_NAME} ${app.getVersion()} started`)
 
     protocol.handle('app', (request) => {
       const path = normalize(join(RENDERER, decodeURIComponent(new URL(request.url).pathname)))
@@ -167,6 +170,7 @@ else {
       if (event.senderFrame !== event.sender.mainFrame || !isOurs(event.senderFrame?.url ?? '')) throw new Error('Refused')
       return state!.handle(name, args)
     })
+    app.setAboutPanelOptions({ applicationName: APP_NAME, applicationVersion: app.getVersion() })
     buildMenu()
     createWindow()
     app.on('activate', () => {

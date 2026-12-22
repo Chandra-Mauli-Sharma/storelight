@@ -1,4 +1,4 @@
-# DB Client
+# Rowlight
 
 A desktop client for MySQL, MariaDB and PostgreSQL. Built with Electron, React and TypeScript.
 
@@ -25,10 +25,10 @@ A desktop client for MySQL, MariaDB and PostgreSQL. Built with Electron, React a
 AI access is off until you turn it on with the spark button at the top of the sidebar. There you choose what each connection allows, and copy the setup for your tool. For Claude Code it is:
 
 ```sh
-claude mcp add --transport stdio --scope user db-client -- "/Applications/DB Client.app/Contents/MacOS/DB Client" --mcp
+claude mcp add --transport stdio --scope user rowlight -- "/Applications/Rowlight.app/Contents/MacOS/Rowlight" --mcp
 ```
 
-DB Client must be open while the tool uses it.
+Rowlight must be open while the tool uses it.
 
 | Tool | What it does |
 |---|---|
@@ -75,12 +75,12 @@ npm run db:down
 ## Package for macOS
 
 ```sh
-npm run package:mac        # writes release/DB Client-<version>-arm64-mac.zip
+npm run package:mac        # writes release/Rowlight-<version>-arm64-mac.zip
 ```
 
 To share the app without a security warning, it must be signed with an Apple Developer ID and notarized. On a Mac, set `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`, then run the same command.
 
-A build made on Linux is unsigned, and Apple Silicon refuses to run unsigned apps. Sign it with `rcodesign sign "DB Client.app"` or build on a Mac.
+A build made on Linux is unsigned, and Apple Silicon refuses to run unsigned apps. Sign it with `rcodesign sign "Rowlight.app"` or build on a Mac.
 
 Settings, connections, history and logs are in `~/Library/Application Support/DB Client`.
 

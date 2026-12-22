@@ -1,5 +1,7 @@
 appId: com.dbclient.desktop
-productName: DB Client
+# The name people see. productName in package.json stays "DB Client": Electron derives the data
+# folder and the keychain entry from it, so changing it would lose saved connections and passwords.
+productName: Rowlight
 directories: { output: release, buildResources: build }
 files:
   - out/**
@@ -10,6 +12,7 @@ files:
   - '!**/node_modules/ssh2/lib/protocol/crypto/build/**'
 asar: true
 npmRebuild: false
+publish: null
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false

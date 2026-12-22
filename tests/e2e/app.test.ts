@@ -68,6 +68,11 @@ afterAll(async () => {
   await rm(folder, { recursive: true, force: true })
 })
 
+it('shows the new name but keeps the one that saved data depends on', async () => {
+  expect(await page.title()).toBe('Rowlight')
+  expect(await app.evaluate(({ app: a }) => a.name)).toBe('DB Client')
+})
+
 it('locks the interface away from the system', async () => {
   expect(await page.evaluate(() => [typeof (globalThis as Record<string, unknown>)['require'], typeof (globalThis as Record<string, unknown>)['process']])).toEqual(['undefined', 'undefined'])
   expect(await page.evaluate(() => fetch('https://example.com').then(() => 'reached', () => 'blocked'))).toBe('blocked')
