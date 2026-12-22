@@ -193,7 +193,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: p.engine === 'mysql' ? 'MySQL or MariaDB' : 'PostgreSQL', environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
     }))
   }
@@ -206,6 +206,7 @@ export class AiAccessServer implements Gateway {
 
   private schemaFor(profile: ConnectionProfile, database: string, schema: string): string {
     if (profile.engine === 'postgres') return schema || 'public'
+    if (profile.engine === 'sqlite') return 'main'
     const name = database || schema || profile.database
     if (!name) throw new DbError('Name a database. Use list_schemas to see them.')
     return name

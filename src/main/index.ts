@@ -1,7 +1,8 @@
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, utilityProcess, type MenuItemConstructorOptions } from 'electron'
 import type { MenuCommand } from '../shared/api'
+import { setSqliteProcess } from '../core/sqlite'
 import { App } from './handlers'
 import { runBridge } from '../mcp/bridge'
 import { log, startLog } from './log'
@@ -25,6 +26,16 @@ if (testKeychain) app.commandLine.appendSwitch('password-store', testKeychain)
 // Chromium would otherwise look for component updates that this app never uses.
 app.commandLine.appendSwitch('disable-component-update')
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+
+setSqliteProcess(() => {
+  const child = utilityProcess.fork(join(import.meta.dirname, 'sqliteHost.js'), [], { serviceName: 'Rowlight SQLite', stdio: 'ignore' })
+  return {
+    send: (message) => child.postMessage(message),
+    onMessage: (listener) => void child.on('message', listener),
+    onExit: (listener) => void child.on('exit', listener),
+    kill: () => void child.kill(),
+  }
+})
 
 let window: BrowserWindow | null = null
 let state: App | null = null

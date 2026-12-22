@@ -1,10 +1,11 @@
 # Rowlight
 
-A desktop client for MySQL, MariaDB and PostgreSQL. Built with Electron, React and TypeScript.
+A desktop client for MySQL, MariaDB, PostgreSQL and SQLite. Built with Electron, React and TypeScript.
 
 ## What it does
 
 - **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Paste a `mysql://`, `mariadb://`, `postgres://` or JDBC URL, or a whole `DATABASE_URL=` line, to fill in the form.
+- **SQLite:** open a database file, or create one. Nothing has to be installed.
 - **Queries:** an editor with completion from your own schema, several results per run, stop, formatting, manual transactions, history, saved queries, and tabs that survive a restart. Explain shows the query plan as a tree, marks the slowest step, and can run the query to measure it.
 - **Tables:** browse, sort, filter and page. Edit, add and delete rows, then review the SQL before it is saved. Follow foreign keys in both directions, filter from the right-click menu, copy as CSV, JSON, SQL or Markdown, and paste a block from a spreadsheet.
 - **Structure:** create and change tables, with their columns, indexes and foreign keys. The SQL is shown before it runs. Rename, empty or drop from the sidebar.
@@ -74,7 +75,7 @@ npm run test:e2e           # drives the real app
 npm run db:down
 ```
 
-`src/core` holds the database code and does not depend on Electron. `src/main` is the app process: storage, dialogs and the request handlers. `src/renderer` is the interface. `src/shared` is used by both sides. `src/mcp` holds the tools that AI clients see, and `src/main/ai.ts` decides what they may do. The interface has no direct access to Node, files or the network. Every request goes through `src/main/handlers.ts`.
+`src/core` holds the database code and does not depend on Electron. SQLite runs in a process of its own (`src/core/sqliteHost.ts`), because that is the only way to stop a long query. `src/main` is the app process: storage, dialogs and the request handlers. `src/renderer` is the interface. `src/shared` is used by both sides. `src/mcp` holds the tools that AI clients see, and `src/main/ai.ts` decides what they may do. The interface has no direct access to Node, files or the network. Every request goes through `src/main/handlers.ts`.
 
 ## Package for macOS
 
@@ -90,7 +91,7 @@ Settings, connections, history and logs are in `~/Library/Application Support/DB
 
 ## Not included
 
-SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. There is no user management, backup, diagram or automatic update.
+SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. SQLite cannot change the type or default of a column that exists, so the designer does not offer it. Encrypted SQLite files cannot be opened. There is no user management, backup, diagram or automatic update.
 
 ## Credits
 

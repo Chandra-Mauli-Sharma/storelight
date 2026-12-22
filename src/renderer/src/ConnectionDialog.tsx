@@ -36,15 +36,22 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
     },
   })
   const setTls = (change: Partial<ConnectionProfile['tls']>): void => set({ tls: { ...p.tls, ...change } })
+  const sqlite = p.engine === 'sqlite'
   const setEngine = (engine: Engine): void => set({
-    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port,
+    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: p.host || '127.0.0.1',
     user: p.user === 'root' && engine === 'postgres' ? 'postgres' : p.user === 'postgres' && engine === 'mysql' ? 'root' : p.user,
   })
   /** Fills in the form from a URL. The URL itself is not kept, because it usually shows the password. */
   const fillFrom = (text: string): boolean => {
     const parsed = parseConnectionUrl(text)
     if (!parsed) return false
-    const { engine, host, port, database, user, password, tls } = parsed
+    const { engine, host, port, database, user, password, tls, file } = parsed
+    if (file !== undefined) {
+      set({ engine, file })
+      setUrl('')
+      setUrlNote({ good: true, text: `Filled in the SQLite file ${file}` })
+      return true
+    }
     set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : engine === 'postgres' ? 'postgres' : 'root'), tls: { ...p.tls, ...tls } })
     if (password !== undefined) setSecrets((s) => ({ ...s, password }))
     setUrl('')
@@ -53,7 +60,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a MySQL, MariaDB or PostgreSQL URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a MySQL, MariaDB, PostgreSQL or SQLite URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -64,7 +71,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
     for (;;) {
       try {
         const info: ServerInfo = await api.testProfile(profile, secrets)
-        setOutcome({ good: true, text: `Connected to ${info.flavor} ${info.version}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
+        setOutcome({ good: true, text: info.flavor === 'SQLite' ? `The file opens with SQLite ${info.version}.` : `Connected to ${info.flavor} ${info.version}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
         break
       } catch (error) {
         const info = errorInfo(error)
@@ -105,12 +112,13 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
     }
   }
 
-  const file = (label: string, value: string, kind: FileKind, change: (path: string) => void): ReactElement => (
+  const file = (label: string, value: string, kind: FileKind, change: (path: string) => void, more?: ReactElement): ReactElement => (
     <label className="field">
       <span>{label}</span>
       <span className="with-button">
         <input value={value} onChange={(e) => change(e.target.value)} />
         <button type="button" onClick={() => void attempt(() => api.pickFile(kind)).then((path) => path && change(path))}>Choose</button>
+        {more}
       </span>
     </label>
   )
@@ -121,7 +129,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
         <button onClick={() => void test()} disabled={busy !== null || urlNote?.good === false}>{busy === 'test' ? 'Testing' : 'Test'}</button>
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={() => void save()} disabled={busy !== null || !p.host || urlNote?.good === false}>Save and connect</button>
+        <button className="primary" onClick={() => void save()} disabled={busy !== null || (sqlite ? !p.file : !p.host) || urlNote?.good === false}>Save and connect</button>
       </>
     }>
       <form className="connection-form" onSubmit={(e) => { e.preventDefault(); if (urlNote?.good !== false) void save() }}>
@@ -143,16 +151,26 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
           <div className="segments" role="radiogroup" aria-label="Database type">
             <button type="button" role="radio" aria-checked={p.engine === 'mysql'} onClick={() => setEngine('mysql')}>MySQL or MariaDB</button>
             <button type="button" role="radio" aria-checked={p.engine === 'postgres'} onClick={() => setEngine('postgres')}>PostgreSQL</button>
+            <button type="button" role="radio" aria-checked={sqlite} onClick={() => setEngine('sqlite')}>SQLite file</button>
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null} value={p.name} placeholder={p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null} value={p.name} placeholder={sqlite ? p.file?.split(/[\\/]/).at(-1) : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label className="field"><span>Environment</span>
             <select value={p.environment} onChange={(e) => set({ environment: e.target.value as ConnectionProfile['environment'] })}>
               <option value="development">Development</option><option value="staging">Staging</option><option value="production">Production</option>
             </select>
           </label>
         </div>
+        {sqlite && (
+          <>
+            <div className="row">
+              {file('Database file', p.file ?? '', 'database', (path) => set({ file: path }), <button type="button" onClick={() => void attempt(() => api.pickFile('new-database')).then((path) => path && set({ file: path }))}>Create new</button>)}
+            </div>
+            <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
+          </>
+        )}
+        {!sqlite && (<>
         <div className="row">
           <label className="field wide"><span>Host</span>
             <input value={p.host} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) set({ host: e.target.value }) }} />
@@ -225,6 +243,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
             <label className="field"><span>Stop statements after (seconds, 0 for never)</span><input type="number" min={0} value={p.statementTimeoutMs / 1000} onChange={(e) => set({ statementTimeoutMs: Math.round((e.target.valueAsNumber || 0) * 1000) })} /></label>
           </div>
         </details>
+        </>)}
         {outcome && <p className="outcome" data-good={outcome.good} role="status">{outcome.text}</p>}
       </form>
     </Modal>

@@ -3,7 +3,7 @@ import { format } from 'sql-formatter'
 import { formatter } from '../../shared/export'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
 import { judge, splitStatements, statementAt } from '../../shared/sql'
-import type { DbErrorInfo, ExportFormat, ResultSet, RunReport } from '../../shared/types'
+import type { DbErrorInfo, Engine, ExportFormat, ResultSet, RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
@@ -43,12 +43,12 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
 
   const database = tab.database || info?.database || ''
   // A new or changed table in the sidebar is worth completing too.
-  const known = useApp((s) => (tab.connectionId ? s.objects[objectsKey(tab.connectionId, database, engine === 'mysql' ? database : 'public')] : undefined))
+  const known = useApp((s) => (tab.connectionId ? s.objects[objectsKey(tab.connectionId, database, engine === 'postgres' ? 'public' : database)] : undefined))
   useEffect(() => {
     if (!info || !tab.connectionId) return
     let stale = false
     const id = tab.connectionId
-    const names = engine === 'mysql' ? (database ? [database] : []) : info.schemas.filter((s) => !['pg_catalog', 'information_schema'].includes(s)).slice(0, 5)
+    const names = engine !== 'postgres' ? (database ? [database] : []) : info.schemas.filter((s) => !['pg_catalog', 'information_schema'].includes(s)).slice(0, 5)
     void Promise.all(names.map((name) => api.columns(id, catalogDatabase(id, database), name).then((c) => [name, c] as const)))
       .then((all) => {
         if (stale) return
@@ -90,7 +90,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       setSkipped(report.skipped)
       const failed = next.findIndex((r) => r.error)
       const lastWithRows = next.findLastIndex((r) => r.set?.columns.length)
-      setShown(failed >= 0 ? failed : Math.max(lastWithRows, 0))
+      setShown(failed >= 0 ? failed : lastWithRows >= 0 ? lastWithRows : Math.max(next.length - 1, 0))
       setStatus(tab.id, { transaction: report.inTransaction })
       if (report.outcomes.some((o) => !o.error && judge(o.sql, engine).effect === 'schema')) void refreshObjects(profile.id)
       const broken = report.outcomes.at(-1)
@@ -165,7 +165,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const tidy = (): void => {
     const text = editor.current?.text() ?? ''
     try {
-      editor.current?.replace(format(text, { language: engine === 'mysql' ? 'mysql' : 'postgresql', keywordCase: 'upper', tabWidth: 2 }))
+      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
     } catch {
       toast('This SQL could not be formatted. Check it for a syntax error.', 'bad')
     }
@@ -262,7 +262,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           {running ? <Running since={startedAt} /> : !result ? <p className="empty">Results appear here.</p>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)}
-                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && planStyle(info.flavor, info.version) === 'table')} />
+                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} />}
         </div>
       </div>
@@ -292,7 +292,7 @@ export function ErrorPanel({ error, sql }: { error: DbErrorInfo; sql?: string })
   )
 }
 
-function ResultView({ set, sql, tab, engine }: { set: ResultSet; sql: string; tab: Tab; engine: 'mysql' | 'postgres' }): ReactElement {
+function ResultView({ set, sql, tab, engine }: { set: ResultSet; sql: string; tab: Tab; engine: Engine }): ReactElement {
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
   const [sort, setSort] = useState<{ index: number; descending: boolean } | null>(null)

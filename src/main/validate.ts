@@ -22,7 +22,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -47,6 +47,14 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     statementTimeoutMs: whole(p.statementTimeoutMs, 0, 86_400_000, 'Statement timeout'),
   }
   if (p.ssh?.trustedFingerprint) profile.ssh.trustedFingerprint = text(p.ssh.trustedFingerprint, 200)
+  if (profile.engine === 'sqlite') {
+    profile.file = text(p.file ?? '').trim()
+    if (!profile.file) throw new DbError('Choose a database file.')
+    if (!/^(?:\/|~\/|[a-z]:[\\/])/i.test(profile.file)) throw new DbError('Give the full path of the file, starting with / or ~/.')
+    profile.ssh.enabled = false
+    if (!profile.name) profile.name = profile.file.split(/[\\/]/).at(-1)!
+    return profile
+  }
   if (!profile.host) throw new DbError('Enter a host.')
   if (profile.ssh.enabled && !profile.ssh.host) throw new DbError('Enter an SSH host.')
   if (!profile.name) profile.name = profile.host

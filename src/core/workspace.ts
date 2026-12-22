@@ -8,6 +8,7 @@ import type { DbSession, OpenOptions, StreamSink } from './driver'
 import { DbError, toErrorInfo } from './errors'
 import { MysqlSession } from './mysql'
 import { PostgresSession } from './postgres'
+import { SqliteSession } from './sqlite'
 import { SshTunnel } from './tunnel'
 
 interface Slot {
@@ -51,7 +52,8 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    return this.profile.engine === 'mysql' ? MysqlSession.open(options) : PostgresSession.open(options)
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession }[this.profile.engine]
+    return session.open(options)
   }
 
   private slot(key: string): Slot {
@@ -82,7 +84,7 @@ export class Workspace {
       }
       const wanted = database || this.profile.database
       if (session && wanted && slot.database !== wanted) {
-        if (this.profile.engine === 'mysql') await session.useDatabase(wanted)
+        if (this.profile.engine !== 'postgres') await session.useDatabase(wanted)
         else {
           if (session.inTransaction) throw new DbError('Commit or roll back before you change database.')
           await session.close()
@@ -136,7 +138,7 @@ export class Workspace {
         outcomes.push(outcome)
         const wasOpen = session.inTransaction
         try {
-          if (options.manualCommit && !wasOpen && !/^\s*(?:begin|start|commit|rollback|end|abort|set|use)\b/i.test(s.sql)) {
+          if (options.manualCommit && !wasOpen && !/^\s*(?:begin|start|commit|rollback|end|abort|set|use|pragma|vacuum|attach|detach)\b/i.test(s.sql)) {
             await session.execute('BEGIN', { maxRows: 0 })
           }
           outcome.results = await session.execute(s.sql, { maxRows: options.maxRows })
@@ -169,7 +171,8 @@ export class Workspace {
       const abort = (): void => void session.cancel()
       signal.addEventListener('abort', abort, { once: true })
       try {
-        await session.execute('START TRANSACTION READ ONLY', { maxRows: 0 })
+        if (this.profile.engine === 'sqlite') await session.execute('PRAGMA query_only = 1', { maxRows: 0 })
+        await session.execute(this.profile.engine === 'sqlite' ? 'BEGIN' : 'START TRANSACTION READ ONLY', { maxRows: 0 })
         signal.throwIfAborted()
         const results = await session.execute(sql, { maxRows })
         signal.throwIfAborted()

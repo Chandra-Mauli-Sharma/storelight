@@ -13,8 +13,8 @@ const escapeLike = (value: string): string => value.replace(/[!%_]/g, '!$&')
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: Engine): string {
   const col = column(detail, filter.column)
   const name = quoteIdent(col.name, engine)
-  const asText = engine === 'mysql' ? `CAST(${name} AS CHAR)` : `${name}::text`
-  const like = engine === 'mysql' ? 'LIKE' : 'ILIKE'
+  const asText = { mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)` }[engine]
+  const like = engine === 'postgres' ? 'ILIKE' : 'LIKE'
   switch (filter.op) {
     case 'is null':
       return `${name} IS NULL`

@@ -23,6 +23,8 @@ const WORD = /[\p{L}\p{N}_$@]/u
 export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const tokens: Token[] = []
   const mysql = engine === 'mysql'
+  const postgres = engine === 'postgres'
+  const sqlite = engine === 'sqlite'
   let i = from
   let depth = 0
   const n = sql.length
@@ -67,7 +69,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
         if (sql[p] === '*' && sql[p + 1] === '/') {
           level--
           p += 2
-        } else if (!mysql && sql[p] === '/' && sql[p + 1] === '*') {
+        } else if (postgres && sql[p] === '/' && sql[p + 1] === '*') {
           level++
           p += 2
         } else p++
@@ -83,15 +85,20 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql))
       continue
     }
-    if (c === '`' && mysql) {
+    if (c === '`' && !postgres) {
       push('ident', i, quoted(i, '`', false))
       continue
     }
-    if (!mysql && (c === 'e' || c === 'E') && next === "'") {
+    if (c === '[' && sqlite) {
+      const close = sql.indexOf(']', i)
+      push('ident', i, close < 0 ? n : close + 1)
+      continue
+    }
+    if (postgres && (c === 'e' || c === 'E') && next === "'") {
       push('string', i, quoted(i + 1, "'", true))
       continue
     }
-    if (!mysql && c === '$') {
+    if (postgres && c === '$') {
       const tag = /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.exec(sql.slice(i, i + 80))?.[0]
       if (tag) {
         const close = sql.indexOf(tag, i + tag.length)
@@ -155,6 +162,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   let start = 0
   let atomic = 0
   let previous = ''
+  let trigger = false
   for (const t of tokenize(script, engine)) {
     if (t.kind === 'word' && engine === 'postgres') {
       // CREATE FUNCTION ... BEGIN ATOMIC a; b; END is one statement.
@@ -164,7 +172,18 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
       else if (atomic > 0 && word === 'END') atomic--
       previous = word
     }
+    if (t.kind === 'word' && engine === 'sqlite') {
+      // CREATE TRIGGER ... BEGIN a; b; END is one statement.
+      const word = t.text.toUpperCase()
+      if (word === 'TRIGGER' && ['CREATE', 'TEMP', 'TEMPORARY'].includes(previous)) trigger = true
+      else if (trigger && atomic === 0 && word === 'BEGIN') atomic = 1
+      else if (atomic > 0 && word === 'CASE') atomic++
+      else if (atomic > 0 && word === 'END') atomic--
+      previous = word
+    }
     if (t.kind === 'semicolon' && atomic === 0) {
+      trigger = false
+      previous = ''
       add(start, t.start)
       start = t.end
     }
@@ -258,6 +277,18 @@ export function judge(sql: string, engine: Engine): Judgement {
   let verb = words[0]?.text ?? ''
   const top = words.filter((w) => w.depth === (words[0]?.depth ?? 0))
 
+  if (engine === 'sqlite') {
+    if (verb === 'EXPLAIN') return { verb, effect: 'read', dangers }
+    if (verb === 'PRAGMA') {
+      const name = tokens.filter((t) => t.kind !== 'symbol').at(tokens[2]?.text === '.' ? 2 : 1)?.text.toLowerCase() ?? ''
+      const asks = /^(?:table_x?info|table_list|index_x?info|index_list|foreign_key_list|foreign_key_check|integrity_check|quick_check)$/.test(name)
+      const acts = /^(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)$/.test(name)
+      return { verb, effect: asks || (tokens.length <= (tokens[2]?.text === '.' ? 4 : 2) && !acts) ? 'read' : acts ? 'write' : 'session', dangers }
+    }
+    // Both reach other files.
+    if (verb === 'ATTACH' || verb === 'DETACH') return { verb, effect: 'unknown', dangers }
+  }
+
   if (verb === 'EXPLAIN' || verb === 'DESCRIBE' || verb === 'DESC') {
     // EXPLAIN ANALYZE really runs the statement.
     if (!words.slice(0, 12).some((w) => w.text === 'ANALYZE')) return { verb, effect: 'read', dangers }
@@ -339,6 +370,8 @@ export function quoteIdent(name: string, engine: Engine): string {
   return q + name.replaceAll(q, q + q) + q
 }
 
+const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
+
 export function qualified(schema: string, name: string, engine: Engine): string {
   return `${quoteIdent(schema, engine)}.${quoteIdent(name, engine)}`
 }
@@ -352,7 +385,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'mysql') {
     if (kind === 'number') {
       const v = value.trim()
-      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v)) throw new Error(`"${value}" is not a number.`)
+      if (!NUMBER.test(v)) throw new Error(`"${value}" is not a number.`)
       return v
     }
     if (kind === 'binary') {
@@ -365,6 +398,13 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
       const hex = Array.from(new TextEncoder().encode(value), (b) => b.toString(16).padStart(2, '0')).join('')
       return `_utf8mb4 0x${hex}`
     }
+    return `'${value.replaceAll("'", "''")}'`
+  }
+  if (engine === 'sqlite') {
+    // A SQLite column can hold any kind of value, so text in a number column is not an error.
+    if (kind === 'number' && NUMBER.test(value.trim())) return value.trim()
+    if (kind === 'binary' && /^0x(?:[0-9a-f]{2})*$/i.test(value)) return `x'${value.slice(2)}'`
+    if (value.includes('\0')) return `CAST(x'${Array.from(new TextEncoder().encode(value), (b) => b.toString(16).padStart(2, '0')).join('')}' AS TEXT)`
     return `'${value.replaceAll("'", "''")}'`
   }
   if (value.includes('\0')) throw new Error('PostgreSQL text cannot contain a NUL character.')

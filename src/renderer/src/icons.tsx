@@ -4,7 +4,7 @@ import {
   FolderSimpleIcon, FunctionIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
-import { siMariadb, siPostgresql } from 'simple-icons'
+import { siMariadb, siPostgresql, siSqlite } from 'simple-icons'
 
 // Things in a database are two-tone and coloured by kind. Actions are plain lines in the text colour.
 const icons = {
@@ -50,6 +50,7 @@ const dolphin = 'M16.405 5.501c-.115 0-.193.014-.274.033v.013h.014c.054.104.146.
 const logos = {
   mysql: { path: dolphin, box: '13.6 3.2 11 11', outline: 0.35 },
   mariadb: { path: siMariadb.path, box: '0 0 24 24', outline: 0 },
+  sqlite: { path: siSqlite.path, box: '0 0 24 24', outline: 0 },
   postgres: { path: siPostgresql.path, box: '0 0 24 24', outline: 0 },
 }
 

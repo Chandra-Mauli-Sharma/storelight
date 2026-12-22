@@ -196,7 +196,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
     setAdded((all) => [...all, copy])
     setSelection({ anchor: { row: rows.length, col: 0 }, focus: { row: rows.length, col: 0 } })
   }
-  const databaseOf = (schema: string): string => (profile?.engine === 'mysql' ? schema : tab.database)
+  const databaseOf = (schema: string): string => (profile?.engine === 'postgres' ? tab.database : schema)
   /** The filters that find the other end of a key, or null when a part of it is empty. */
   const keyFilters = (row: number, from: string[], to: string[]): ColumnFilter[] | null => {
     const list = from.map((name, i): ColumnFilter | null => {

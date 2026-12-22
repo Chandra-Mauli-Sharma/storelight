@@ -17,13 +17,14 @@ export function PlanView({ plan, measured, canMeasure, measure }: { plan: PlanNo
   }
   for (const node of plan) walk(node, 0)
   const total = steps.reduce((sum, s) => sum + s.own, 0)
+  const counted = steps.some((s) => s.node.estimatedRows !== null)
   const top = total > 0 ? steps.reduce((a, b) => (b.own > a.own ? b : a)) : null
 
   return (
     <>
       <div className="plan">
         <table>
-          <thead><tr><th>Step</th><th>{timed ? 'Share of time' : 'Share of cost'}</th><th className="num">Expected rows</th>{measured && <th className="num">Actual rows</th>}{timed && <th className="num">Time</th>}</tr></thead>
+          <thead><tr><th>Step</th>{total > 0 && <th>{timed ? 'Share of time' : 'Share of cost'}</th>}{counted && <th className="num">Expected rows</th>}{measured && <th className="num">Actual rows</th>}{timed && <th className="num">Time</th>}</tr></thead>
           <tbody>
             {steps.map(({ node, depth, own }, i) => {
               const share = total > 0 ? own / total : 0
@@ -35,11 +36,11 @@ export function PlanView({ plan, measured, canMeasure, measure }: { plan: PlanNo
                   <td style={{ paddingLeft: 14 + depth * 20 }}>
                     <strong>{node.title}</strong>
                     {node.detail && <div className="mono muted">{node.detail}</div>}
-                    {node.fullScan && rows >= LARGE && <div className="warn">Reads the whole table. An index on the filtered column may help.</div>}
+                    {node.fullScan && (!counted || rows >= LARGE) && <div className="warn">Reads the whole table. If it is large, an index on the filtered column may help.</div>}
                     {(off >= 10 || off <= 0.1) && Math.max(node.actualRows ?? 0, guess ?? 0) >= 1000 && <div className="warn">The server expected {formatCount(Math.round(guess ?? 0))} rows. Its statistics may be out of date.</div>}
                   </td>
-                  <td>{total > 0 && <span className="share"><i style={{ width: `${Math.round(share * 100)}%` }} /><span>{Math.round(share * 100)}%</span></span>}</td>
-                  <td className="num">{node.estimatedRows === null ? '' : formatCount(Math.round(node.estimatedRows))}</td>
+                  {total > 0 && <td><span className="share"><i style={{ width: `${Math.round(share * 100)}%` }} /><span>{Math.round(share * 100)}%</span></span></td>}
+                  {counted && <td className="num">{node.estimatedRows === null ? '' : formatCount(Math.round(node.estimatedRows))}</td>}
                   {measured && <td className="num">{node.actualRows === null ? '' : formatCount(Math.round(node.actualRows))}</td>}
                   {timed && <td className="num">{node.ms === null ? '' : node.ms < 1 ? `${node.ms.toFixed(2)} ms` : formatDuration(node.ms)}</td>}
                 </tr>

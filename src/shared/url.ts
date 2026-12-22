@@ -1,6 +1,6 @@
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -10,6 +10,8 @@ export interface ParsedUrl {
   user?: string
   password?: string
   database: string
+  /** The path of a SQLite file. */
+  file?: string
   tls: Partial<ConnectionProfile['tls']>
 }
 
@@ -43,11 +45,14 @@ function tlsMode(options: Map<string, string>): TlsMode | undefined {
 }
 
 /**
- * Reads a MySQL, MariaDB or PostgreSQL URL the way people copy them: from a .env line, with quotes,
+ * Reads a MySQL, MariaDB, PostgreSQL or SQLite URL, or the path of a SQLite file, the way people copy them: from a .env line, with quotes,
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
+  const file = /^(?:jdbc:)?sqlite3?:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:sqlite3?|db3?)$/i.exec(bare)?.[0]
+  // SQLAlchemy writes an absolute path with four slashes.
+  if (file) return { engine: 'sqlite', host: '', port: PORTS.sqlite, database: '', file: decode(file).replace(/^\/+/, '/').replace(/^\/([a-z]:)/i, '$1'), tls: {} }
   const found = /^(?:jdbc:)?(mysql|mysql2|mariadb|postgres|postgresql)(?:\+\w+)?:\/\/(.+)$/i.exec(bare)
   if (!found) return null
   const engine: Engine = found[1]!.toLowerCase().startsWith('postgres') ? 'postgres' : 'mysql'

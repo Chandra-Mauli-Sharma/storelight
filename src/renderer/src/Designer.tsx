@@ -20,6 +20,7 @@ export interface DesignTarget {
 export function Designer({ target, onDone, onClose }: { target: DesignTarget; onDone: (name: string) => void; onClose: () => void }): ReactElement {
   const { profile, database, schema, detail } = target
   const { engine } = profile
+  const sqlite = engine === 'sqlite'
   const [before, setBefore] = useState<TableDraft | null>(null)
   const [draft, setDraft] = useState<TableDraft | null>(() => (detail ? null : blankTable(engine)))
   const [tables, setTables] = useState<Record<string, string[]>>({})
@@ -107,14 +108,15 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                 <input aria-label={`Type of column ${i + 1}`} className="mono" list="column-types" value={c.type} disabled={!!c.locked} onChange={(e) => setColumn(c, { type: e.target.value })} />
                 <input aria-label={`Column ${i + 1} is in the primary key`} type="checkbox" checked={c.primaryKey} disabled={!!detail} onChange={(e) => setColumn(c, { primaryKey: e.target.checked, ...(e.target.checked ? { nullable: false } : {}) })} />
                 <input aria-label={`Column ${i + 1} can be empty`} type="checkbox" checked={c.nullable} disabled={!!c.locked || c.primaryKey} onChange={(e) => setColumn(c, { nullable: e.target.checked })} />
-                <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || (engine === 'postgres' && !!c.from)} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
+                <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || (engine === 'postgres' && !!c.from) || (sqlite && (!!detail || !c.primaryKey))} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
                 <input aria-label={`Default of column ${i + 1}`} className="mono" value={c.default} placeholder="None" disabled={!!c.locked || (c.autoIncrement && !c.default)} onChange={(e) => setColumn(c, { default: e.target.value })} />
-                <input aria-label={`Comment on column ${i + 1}`} value={c.comment} disabled={!!c.locked} onChange={(e) => setColumn(c, { comment: e.target.value })} />
+                <input aria-label={`Comment on column ${i + 1}`} value={c.comment} disabled={!!c.locked || sqlite} title={sqlite ? 'SQLite has no comments on columns' : undefined} onChange={(e) => setColumn(c, { comment: e.target.value })} />
                 <button className="icon-button" aria-label={`Remove column ${c.name || i + 1}`} onClick={() => removeColumn(c)}><Icon name="trash" /></button>
               </div>
             ))}
           </div>
           <button className="quiet add" onClick={() => change({ columns: [...draft.columns, newColumn(engine)] })}><Icon name="plus" size={13} />Add column</button>
+          {sqlite && detail && <p className="muted small">SQLite can add, rename and remove columns, but cannot change the type or default of one that exists.</p>}
           <p className="muted small">A default is written as SQL, so put quotes around text: 'new'.</p>
 
           <h3>Indexes</h3>
@@ -133,7 +135,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                   )}
                 </span>
                 <label className="check"><input type="checkbox" checked={x.unique} disabled={!!x.from} onChange={(e) => set({ unique: e.target.checked })} />Unique</label>
-                <button className="icon-button" aria-label={`Remove index ${x.name || i + 1}`} onClick={() => change({ indexes: draft.indexes.filter((y) => y.id !== x.id) })}><Icon name="trash" /></button>
+                <button className="icon-button" aria-label={`Remove index ${x.name || i + 1}`} disabled={sqlite && x.constraint} onClick={() => change({ indexes: draft.indexes.filter((y) => y.id !== x.id) })}><Icon name="trash" /></button>
               </div>
             )
           })}
@@ -167,11 +169,11 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                     {[...new Set([...REFERENCE_ACTIONS, k.onDelete || 'NO ACTION'])].map((a) => <option key={a} value={a}>{a.toLowerCase().replace(/^./, (x) => x.toUpperCase()).replace('null', 'NULL')}</option>)}
                   </select>
                 </label>
-                <button className="icon-button" aria-label={`Remove foreign key ${i + 1}`} onClick={() => change({ keys: draft.keys.filter((y) => y.id !== k.id) })}><Icon name="trash" /></button>
+                <button className="icon-button" aria-label={`Remove foreign key ${i + 1}`} disabled={sqlite && !!k.from} onClick={() => change({ keys: draft.keys.filter((y) => y.id !== k.id) })}><Icon name="trash" /></button>
               </div>
             )
           })}
-          <button className="quiet add" onClick={() => change({ keys: [...draft.keys, { id: draftId(), from: null, name: '', columns: [], refSchema: schema, refTable: '', refColumns: [], onDelete: 'NO ACTION' }] })}><Icon name="plus" size={13} />Add foreign key</button>
+          <button className="quiet add" disabled={sqlite && !!detail} title={sqlite && detail ? 'SQLite only takes foreign keys when a table is created' : undefined} onClick={() => change({ keys: [...draft.keys, { id: draftId(), from: null, name: '', columns: [], refSchema: schema, refTable: '', refColumns: [], onDelete: 'NO ACTION' }] })}><Icon name="plus" size={13} />Add foreign key</button>
 
           {error && <ErrorPanel error={error} />}
           {statements.length > 0 && (

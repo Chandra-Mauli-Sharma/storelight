@@ -357,8 +357,17 @@ export class App {
       return target
     },
     pickFile: async (kind) => {
+      if (kind === 'new-database') {
+        const { canceled, filePath } = await dialog.showSaveDialog(this.window(), { message: 'Create a SQLite database', defaultPath: 'database.sqlite' })
+        if (canceled || !filePath) return null
+        // An empty file is a valid empty database. The dialog may have offered to replace a real one, which is refused.
+        await writeFile(filePath, '', { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
+          throw error.code === 'EEXIST' ? new DbError('There is already a file with that name. Choose it to open it, or pick another name.') : error
+        })
+        return filePath
+      }
       const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
-        properties: ['openFile', 'showHiddenFiles'], message: kind === 'key' ? 'Choose a private key' : 'Choose a certificate',
+        properties: ['openFile', 'showHiddenFiles'], message: { key: 'Choose a private key', certificate: 'Choose a certificate', database: 'Choose a SQLite database' }[kind],
       })
       return canceled ? null : (filePaths[0] ?? null)
     },

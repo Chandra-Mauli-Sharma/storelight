@@ -13,10 +13,11 @@ export interface PlanNode {
   children: PlanNode[]
 }
 /** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
-export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table'
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite'
 
 export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'PostgreSQL') return 'postgres'
+  if (flavor === 'SQLite') return 'sqlite'
   if (flavor === 'MariaDB') return 'mariadb'
   const [major = 0, minor = 0, patch = 0] = version.split(/[^\d]+/).map(Number)
   return major > 8 || (major === 8 && (minor > 0 || patch >= 18)) ? 'mysql' : 'table'
@@ -24,6 +25,7 @@ export function planStyle(flavor: string, version: string): PlanStyle {
 
 export function explainSql(sql: string, style: PlanStyle, analyze: boolean): string {
   if (style === 'postgres') return `EXPLAIN (FORMAT JSON${analyze ? ', ANALYZE, BUFFERS' : ''}) ${sql}`
+  if (style === 'sqlite') return `EXPLAIN QUERY PLAN ${sql}`
   if (style === 'mysql') return analyze ? `EXPLAIN ANALYZE ${sql}` : `EXPLAIN FORMAT=TREE ${sql}`
   return analyze && style === 'mariadb' ? `ANALYZE ${sql}` : `EXPLAIN ${sql}`
 }
@@ -77,11 +79,24 @@ function fromTree(text: string): PlanNode[] {
   return roots
 }
 
+/** SQLite gives each step an id and the id of the step above it. It has no costs or times. */
+function fromSqlite(rows: (string | null)[][]): PlanNode[] {
+  const nodes = new Map<string, PlanNode>()
+  const roots: PlanNode[] = []
+  for (const [id, parent, , detail] of rows) {
+    const node: PlanNode = { title: detail!, detail: '', estimatedRows: null, actualRows: null, ms: null, cost: null, fullScan: /^SCAN (?!CONSTANT|\()/.test(detail!) && !/USING/.test(detail!), children: [] }
+    nodes.set(id!, node)
+    ;(nodes.get(parent!)?.children ?? roots).push(node)
+  }
+  return roots
+}
+
 const ACCESS: Record<string, string> = { ALL: 'Table scan', index: 'Index scan', range: 'Index range', ref: 'Index lookup', eq_ref: 'Unique index lookup', const: 'One row', system: 'One row' }
 
 export function readPlan(columns: string[], rows: (string | null)[][], style: PlanStyle): PlanNode[] {
   if (style === 'postgres') return (JSON.parse(rows.map((r) => r[0]).join('')) as { Plan: PostgresPlan }[]).map((p) => fromPostgres(p.Plan))
   if (style === 'mysql') return fromTree(rows.map((r) => r[0]).join('\n'))
+  if (style === 'sqlite') return fromSqlite(rows)
   return rows.map((row) => {
     const at = (name: string): string | null => row[columns.findIndex((c) => c.toLowerCase() === name)] ?? null
     const type = at('type') ?? ''

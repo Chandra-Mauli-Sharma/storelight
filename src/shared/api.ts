@@ -14,7 +14,7 @@ export interface ExportResult {
   path: string
   rows: number
 }
-export type FileKind = 'key' | 'certificate'
+export type FileKind = 'key' | 'certificate' | 'database' | 'new-database'
 
 /** Every request the interface can make. Each one is a method in src/main/handlers.ts. */
 export interface Requests {

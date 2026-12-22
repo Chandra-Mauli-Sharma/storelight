@@ -1,4 +1,4 @@
-export type Engine = 'mysql' | 'postgres'
+export type Engine = 'mysql' | 'postgres' | 'sqlite'
 export type Environment = 'development' | 'staging' | 'production'
 export type TlsMode = 'disable' | 'prefer' | 'require' | 'verify'
 
@@ -21,6 +21,8 @@ export interface ConnectionProfile {
   port: number
   user: string
   database: string
+  /** The database file. Only for SQLite, which has no server. */
+  file?: string
   environment: Environment
   readOnly: boolean
   tls: { mode: TlsMode; caPath: string; certPath: string; keyPath: string }
@@ -157,7 +159,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite'
   encrypted: boolean
   database: string
   databases: string[]

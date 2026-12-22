@@ -107,7 +107,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       const list = objects[key]
       const matches = needle && list ? list.filter((o) => o.name.toLowerCase().includes(needle)) : list
       if (needle && !matches?.length && !schema.toLowerCase().includes(needle)) return
-      out.push({ key, depth, label: schema, icon: p.engine === 'mysql' ? 'database' : 'schema', expandable: true, action: () => void openSchema(p.id, database, schema), schema: { id: p.id, database, schema } })
+      out.push({ key, depth, label: schema, icon: p.engine === 'postgres' ? 'schema' : 'database', expandable: true, action: () => void openSchema(p.id, database, schema), schema: { id: p.id, database, schema } })
       if (!open.has(key) && !(needle && matches?.length)) return
       if (list && !list.length) out.push({ key: `${key}/empty`, depth: depth + 1, label: 'Nothing here yet', expandable: false, action: () => {} })
       for (const object of matches ?? []) {
@@ -124,7 +124,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       out.push({ key: p.id, depth: 0, label: p.name, profile: p, expandable: true, action: () => void openProfile(p) })
       const info = connected[p.id]
       if (!info || (!open.has(p.id) && !needle)) continue
-      if (p.engine === 'mysql') for (const d of info.databases) addSchema(p, d, d, 1)
+      if (p.engine !== 'postgres') for (const d of info.databases) addSchema(p, d, d, 1)
       else {
         for (const d of info.databases) {
           const key = `${p.id}/${d}`

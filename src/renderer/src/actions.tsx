@@ -25,7 +25,7 @@ export async function connect(id: string): Promise<boolean> {
       secrets[sshSecret] = answer.text
       remember = answer.checked
     }
-    if (!profile.savedSecrets.includes('password')) {
+    if (profile.engine !== 'sqlite' && !profile.savedSecrets.includes('password')) {
       const answer = await ask({
         title: `Connect to ${profile.name}`, confirm: 'Connect',
         input: { label: `Password for ${profile.user}@${profile.host}`, password: true, checkbox: 'Save in the keychain' },
@@ -156,6 +156,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   const { engine } = profile
   const name = qualified(schema, object.name, engine)
   const kind = object.kind.toUpperCase()
+  if (action === 'rename' && engine === 'sqlite' && object.kind !== 'table') return toast('SQLite cannot rename a view. Create it again with the new name.', 'bad')
   let sql: string
   let next: string | null = object.name
   if (action === 'rename') {
@@ -172,7 +173,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
       body: <p>{drop ? (object.kind === 'table' ? 'This deletes the table and every row in it.' : `This deletes the ${object.kind}. The tables it reads are not touched.`) : 'This deletes every row and keeps the table.'} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
     })
     if (!yes) return
-    sql = drop ? `DROP ${kind} ${name}` : `TRUNCATE TABLE ${name}`
+    sql = drop ? `DROP ${kind} ${name}` : engine === 'sqlite' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
     if (drop) next = null
   }
   const done = await attempt(async () => { await api.applySchema(profile.id, database, [sql]); return true })
