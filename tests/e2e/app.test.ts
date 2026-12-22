@@ -241,6 +241,12 @@ it('keeps history and finds tables by name', async () => {
   await dialog('History').getByText(/UPDATE customers SET city/).waitFor()
   await shot('10-history')
   await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /^Search/ }).click()
+  await page.getByLabel('Search tables and actions').fill('cust')
+  await page.waitForTimeout(250)
+  await shot('12-palette')
+  await page.keyboard.press('Enter')
+  await page.getByRole('tab', { name: /^customers/, selected: true }).waitFor()
 })
 
 it('works with PostgreSQL in the dark theme', async () => {

@@ -1,5 +1,5 @@
 import type {
-  BrowsePage, BrowseRequest, ConnectionProfile, DbObject, ExportProgress, ExportRequest, HistoryEntry, Outcome, ProfileSummary,
+  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, DbObject, ExportProgress, ExportRequest, HistoryEntry, Outcome, ProfileSummary,
   RowChange, RunReport, SavedTab, SecretName, Secrets, ServerInfo, Settings, TableDetail,
 } from './types'
 
@@ -55,16 +55,26 @@ export interface Requests {
   getTabs(): SavedTab[]
   saveTabs(tabs: SavedTab[]): void
   setUnsavedEdits(count: number): void
+
+  aiStatus(): AiStatus
+  saveAi(settings: AiSettings): AiStatus
+  answerApproval(id: string, allow: boolean): void
 }
 export type RequestName = keyof Requests
 
 export type MenuCommand =
   | 'new-query' | 'close-tab' | 'open-file' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
+  | 'ai-access'
   | 'run' | 'run-all' | 'cancel' | 'format'
 
 export interface Bridge {
   request(name: RequestName, args: unknown[]): Promise<Outcome<unknown>>
   onExportProgress(listener: (progress: ExportProgress) => void): () => void
+  onApproval(listener: (request: ApprovalRequest) => void): () => void
+  /** The request was cancelled or timed out, so its dialog should close. */
+  onApprovalEnded(listener: (id: string) => void): () => void
+  onOpenQuery(listener: (query: { connectionId: string; database: string; sql: string; title: string }) => void): () => void
+  onAiChanged(listener: (status: AiStatus) => void): () => void
   onMenu(listener: (command: MenuCommand) => void): () => void
   readonly platform: string
 }

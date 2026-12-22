@@ -1,0 +1,295 @@
+import { chmodSync, rmSync } from 'node:fs'
+import net from 'node:net'
+import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/stdio'
+import { app } from 'electron'
+import { DbError, toErrorInfo } from '../core/errors'
+import { Workspace } from '../core/workspace'
+import { socketPath } from '../mcp/bridge'
+import { createServer, type Caller, type Gateway } from '../mcp/server'
+import { aiReadObjection, judge, redact, splitStatements } from '../shared/sql'
+import type { AiAccess, AiSettings, AiStatus, ApprovalRequest, ConnectionProfile, HistoryEntry, ResultSet, Secrets } from '../shared/types'
+import { log } from './log'
+import { inFolder, JsonFile } from './store'
+
+const READ_TIMEOUT_MS = 30_000
+const APPROVAL_TIMEOUT_MS = 5 * 60_000
+
+export interface AiHost {
+  profiles(): ConnectionProfile[]
+  /** Secrets from the keychain, or from a connection that is open now. */
+  secrets(id: string): Promise<Secrets | null>
+  remember(entries: HistoryEntry[]): Promise<void>
+  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed', value: unknown): void
+  /** Brings the app to the front so that an approval is seen. */
+  attention(): void
+}
+
+function parseAi(raw: unknown): AiSettings {
+  const r = raw as Partial<AiSettings> | null
+  const access: Record<string, AiAccess> = {}
+  for (const [id, value] of Object.entries(r?.access ?? {})) if (value === 'read' || value === 'approve') access[id] = value
+  return { enabled: r?.enabled === true, access }
+}
+
+/** Serves MCP to local AI tools over a socket that only this user account can open. */
+export class AiAccessServer implements Gateway {
+  private readonly file: JsonFile<AiSettings>
+  private readonly workspaces = new Map<string, Workspace>()
+  private readonly sockets = new Map<net.Socket, string>()
+  private readonly approvals = new Map<string, (allow: boolean) => void>()
+  private server: net.Server | null = null
+  private error: string | undefined
+
+  constructor(
+    private readonly folder: string,
+    private readonly host: AiHost,
+  ) {
+    this.file = new JsonFile<AiSettings>(inFolder(folder, 'ai-access.json'), { enabled: false, access: {} }, parseAi)
+  }
+
+  status(): AiStatus {
+    const status: AiStatus = {
+      ...this.file.get(),
+      command: process.execPath,
+      args: app.isPackaged ? ['--mcp'] : [app.getAppPath(), '--mcp'],
+      clients: [...new Set([...this.sockets.values()].filter(Boolean))],
+      temporaryLocation: process.execPath.includes('/AppTranslocation/') || process.execPath.startsWith('/Volumes/'),
+    }
+    if (this.error) status.error = this.error
+    return status
+  }
+
+  async save(raw: AiSettings): Promise<AiStatus> {
+    const next = parseAi(raw)
+    await this.file.set(next)
+    // Open sessions may hold more access than is now allowed.
+    await this.closeWorkspaces()
+    if (next.enabled) await this.start()
+    else await this.stop()
+    return this.status()
+  }
+
+  async start(): Promise<void> {
+    if (!this.file.get().enabled || this.server) return
+    const path = socketPath(this.folder)
+    // Only one copy of the app runs, so a socket found here is left over from a crash.
+    if (process.platform !== 'win32') rmSync(path, { force: true })
+    const server = net.createServer((socket) => this.accept(socket))
+    const mask = process.umask(0o077)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(path, resolve)
+      })
+      if (process.platform !== 'win32') chmodSync(path, 0o600)
+      server.on('error', (error) => log('error', `AI access: ${error.message}`))
+      this.server = server
+      this.error = undefined
+    } catch (error) {
+      server.close()
+      this.error = `AI access could not start. ${(error as Error).message}`
+      log('error', this.error)
+    } finally {
+      process.umask(mask)
+    }
+  }
+
+  async stop(): Promise<void> {
+    for (const answer of this.approvals.values()) answer(false)
+    for (const socket of this.sockets.keys()) socket.destroy()
+    this.sockets.clear()
+    const { server } = this
+    this.server = null
+    if (server) await new Promise<void>((resolve) => server.close(() => resolve()))
+    await this.closeWorkspaces()
+  }
+
+  async settled(): Promise<void> {
+    await this.file.settled()
+  }
+
+  /** Called when a connection is edited or removed. */
+  async forget(id: string, removed: boolean): Promise<void> {
+    for (const key of [`${id}/read`, `${id}/write`]) {
+      const workspace = this.workspaces.get(key)
+      this.workspaces.delete(key)
+      await workspace?.close()
+    }
+    if (removed && this.file.get().access[id]) {
+      const { [id]: _gone, ...access } = this.file.get().access
+      await this.file.set({ ...this.file.get(), access })
+    }
+  }
+
+  answer(id: string, allow: boolean): void {
+    this.approvals.get(id)?.(allow)
+  }
+
+  private async closeWorkspaces(): Promise<void> {
+    const all = [...this.workspaces.values()]
+    this.workspaces.clear()
+    await Promise.all(all.map((w) => w.close()))
+  }
+
+  private accept(socket: net.Socket): void {
+    this.sockets.set(socket, '')
+    socket.on('error', () => {})
+    const handle = serveStdio(
+      () => createServer(this, app.getVersion(), (name) => {
+        if (!this.sockets.has(socket) || this.sockets.get(socket) === name) return
+        this.sockets.set(socket, name)
+        this.host.notify('ai-changed', this.status())
+      }),
+      { transport: new StdioServerTransport(socket, socket), onerror: (error) => log('warn', `AI access: ${error.message}`) },
+    )
+    socket.on('close', () => {
+      void handle.close().catch(() => {})
+      if (this.sockets.delete(socket)) this.host.notify('ai-changed', this.status())
+    })
+  }
+
+  private shared(): { profile: ConnectionProfile; access: AiAccess }[] {
+    const { access } = this.file.get()
+    return this.host.profiles().flatMap((profile) => (access[profile.id] ? [{ profile, access: access[profile.id]! }] : []))
+  }
+
+  private find(connection: string): { profile: ConnectionProfile; access: AiAccess } {
+    const all = this.shared()
+    const byId = all.find((c) => c.profile.id === connection)
+    const byName = all.filter((c) => c.profile.name.toLowerCase() === connection.trim().toLowerCase())
+    if (byId) return byId
+    if (byName.length > 1) throw new DbError(`More than one connection is called ${connection}. Use the id from list_connections.`)
+    if (!byName[0]) throw new DbError(`No shared connection is called ${connection}. Use list_connections to see them.`)
+    return byName[0]
+  }
+
+  private async workspace(profile: ConnectionProfile, mode: 'read' | 'write'): Promise<Workspace> {
+    const key = `${profile.id}/${mode}`
+    const existing = this.workspaces.get(key)
+    if (existing) return existing
+    const secrets = await this.host.secrets(profile.id)
+    if (!secrets) {
+      throw new DbError(`${profile.name} has no saved password. Ask the user to open this connection in DB Client, then try again.`, { code: 'PASSWORD_NEEDED' })
+    }
+    const raced = this.workspaces.get(key)
+    if (raced) return raced
+    const limit = profile.statementTimeoutMs || READ_TIMEOUT_MS
+    const workspace = new Workspace(
+      mode === 'read' ? { ...profile, readOnly: true, statementTimeoutMs: Math.min(limit, READ_TIMEOUT_MS) } : profile,
+      secrets,
+    )
+    this.workspaces.set(key, workspace)
+    return workspace
+  }
+
+  private record(profile: ConnectionProfile, database: string, sql: string, caller: Caller, started: number, set: ResultSet | undefined, error?: unknown): void {
+    const entry: HistoryEntry = {
+      id: crypto.randomUUID(), at: Date.now(), connectionId: profile.id, connectionName: profile.name, database, source: caller.client,
+      sql: redact(sql).slice(0, 20_000), durationMs: performance.now() - started, ok: error === undefined, rows: set ? (set.affected ?? set.rows.length) : null,
+    }
+    if (error !== undefined) entry.error = toErrorInfo(error).message
+    void this.host.remember([entry]).catch(() => {})
+  }
+
+  connections(): ReturnType<Gateway['connections']> {
+    return this.shared().map(({ profile: p, access }) => ({
+      id: p.id, name: p.name, engine: p.engine === 'mysql' ? 'MySQL or MariaDB' : 'PostgreSQL', environment: p.environment, default_database: p.database,
+      access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
+    }))
+  }
+
+  async schemas(connection: string, database: string): ReturnType<Gateway['schemas']> {
+    const { profile } = this.find(connection)
+    const info = await (await this.workspace(profile, 'read')).info(database)
+    return { databases: info.databases, schemas: profile.engine === 'postgres' ? info.schemas : [] }
+  }
+
+  private schemaFor(profile: ConnectionProfile, database: string, schema: string): string {
+    if (profile.engine === 'postgres') return schema || 'public'
+    const name = database || schema || profile.database
+    if (!name) throw new DbError('Name a database. Use list_schemas to see them.')
+    return name
+  }
+
+  async objects(connection: string, database: string, schema: string): ReturnType<Gateway['objects']> {
+    const { profile } = this.find(connection)
+    const name = this.schemaFor(profile, database, schema)
+    return { schema: name, objects: await (await this.workspace(profile, 'read')).catalog(database, (s) => s.listObjects(name)) }
+  }
+
+  async describe(connection: string, database: string, schema: string, table: string): ReturnType<Gateway['describe']> {
+    const { profile } = this.find(connection)
+    const name = this.schemaFor(profile, database, schema)
+    return (await this.workspace(profile, 'read')).catalog(database, (s) => s.describeTable(name, table))
+  }
+
+  async query(connection: string, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {
+    const { profile } = this.find(connection)
+    const objection = aiReadObjection(sql, profile.engine)
+    if (objection) throw new DbError(`${objection} run_query only accepts plain reads.`, { code: 'NOT_A_READ' })
+    const [statement] = splitStatements(sql, profile.engine)
+    const workspace = await this.workspace(profile, 'read')
+    const started = performance.now()
+    try {
+      const set = await workspace.readOnce('ai', database, statement!.sql, maxRows, caller.signal)
+      this.record(profile, database, sql, caller, started, set)
+      return set
+    } catch (error) {
+      this.record(profile, database, sql, caller, started, undefined, error)
+      throw error
+    }
+  }
+
+  async execute(connection: string, database: string, sql: string, reason: string, caller: Caller): Promise<ResultSet[]> {
+    const { profile, access } = this.find(connection)
+    if (access !== 'approve' || profile.readOnly) {
+      throw new DbError(`${profile.name} is shared for reading only. The user can change that under AI access in DB Client.`, { code: 'READ_ONLY' })
+    }
+    const statements = splitStatements(sql, profile.engine)
+    if (statements.length !== 1) throw new DbError('Send exactly one statement at a time.')
+    const { effect, dangers } = judge(sql, profile.engine)
+    if (effect === 'transaction' || effect === 'session') throw new DbError('Transaction and session statements are not accepted. Each statement is saved on its own.')
+
+    const request: ApprovalRequest = {
+      id: crypto.randomUUID(), client: caller.client, connectionId: profile.id, connectionName: profile.name, environment: profile.environment,
+      database: database || profile.database, sql: statements[0]!.sql, reason, dangers,
+    }
+    const started = performance.now()
+    if (!(await this.approve(request, caller.signal))) {
+      const refusal = new DbError('The user did not approve this statement. It was not run. Do not try it again unless they ask.', { code: 'NOT_APPROVED' })
+      this.record(profile, request.database, sql, caller, started, undefined, refusal)
+      throw refusal
+    }
+    // Access can be withdrawn while the question is open.
+    if (this.find(profile.id).access !== 'approve') throw new DbError('The user has withdrawn access.')
+    const report = await (await this.workspace(profile, 'write')).run('ai', request.sql, { database, maxRows: 100, manualCommit: false })
+    const outcome = report.outcomes[0]!
+    this.record(profile, request.database, sql, caller, started, outcome.results.at(-1), outcome.error && new DbError(outcome.error.message))
+    if (outcome.error) throw new DbError(outcome.error.message, outcome.error)
+    return outcome.results
+  }
+
+  private approve(request: ApprovalRequest, signal: AbortSignal): Promise<boolean> {
+    return new Promise((resolve) => {
+      const done = (allow: boolean): void => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', cancel)
+        this.approvals.delete(request.id)
+        this.host.notify('approval-ended', request.id)
+        resolve(allow)
+      }
+      const cancel = (): void => done(false)
+      const timer = setTimeout(cancel, APPROVAL_TIMEOUT_MS)
+      signal.addEventListener('abort', cancel, { once: true })
+      this.approvals.set(request.id, done)
+      if (signal.aborted) return cancel()
+      this.host.notify('approval', request)
+      this.host.attention()
+    })
+  }
+
+  openInApp(connection: string, database: string, sql: string, title: string): void {
+    const { profile } = this.find(connection)
+    this.host.notify('open-query', { connectionId: profile.id, database: database || profile.database, sql, title })
+  }
+}

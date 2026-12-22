@@ -195,6 +195,27 @@ describe.each(servers)('$name', ({ name, engine, port }) => {
     }
   })
 
+  it('undoes everything a one-off read does', async () => {
+    const signal = new AbortController().signal
+    const ro = new Workspace({ ...profile, readOnly: true }, { password: 'testpw' })
+    try {
+      expect((await ro.readOnce('ai', '', 'SELECT COUNT(*) FROM nokey', 10, signal)).rows).toHaveLength(1)
+      await run(pg
+        ? `CREATE OR REPLACE FUNCTION sneaky() RETURNS int AS $$ BEGIN INSERT INTO nokey VALUES (9); RETURN 1; END $$ LANGUAGE plpgsql`
+        : `DROP FUNCTION IF EXISTS sneaky; SET GLOBAL log_bin_trust_function_creators = 1;\nDELIMITER //\nCREATE FUNCTION sneaky() RETURNS int BEGIN INSERT INTO nokey VALUES (9); RETURN 1; END//\nDELIMITER ;`)
+      if (pg) await ro.readOnce('ai', '', `SELECT set_config('default_transaction_read_only', 'off', false)`, 10, signal)
+      await expect(ro.readOnce('ai', '', 'SELECT sneaky()', 10, signal)).rejects.toThrow(/read.only/i)
+      const stop = new AbortController()
+      setTimeout(() => stop.abort(), 300)
+      const started = Date.now()
+      await expect(ro.readOnce('ai', '', pg ? 'SELECT pg_sleep(20)' : 'SELECT SLEEP(20)', 10, stop.signal)).rejects.toThrow()
+      expect(Date.now() - started).toBeLessThan(6000)
+      expect((await ro.readOnce('ai', '', 'SELECT 5', 10, signal)).rows).toEqual([['5']])
+    } finally {
+      await ro.close()
+    }
+  })
+
   it('enforces the statement timeout on the server', async () => {
     const quick = new Workspace({ ...profile, statementTimeoutMs: 500 }, { password: 'testpw' })
     try {

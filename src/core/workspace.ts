@@ -2,7 +2,7 @@ import type { Duplex } from 'node:stream'
 import { browseSql, changeSql, countSql } from '../shared/rows'
 import { readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
-  BrowsePage, BrowseRequest, ConnectionProfile, RowChange, RunReport, Secrets, ServerInfo, StatementOutcome, TableDetail,
+  BrowsePage, BrowseRequest, ConnectionProfile, ResultSet, RowChange, RunReport, Secrets, ServerInfo, StatementOutcome, TableDetail,
 } from '../shared/types'
 import type { DbSession, OpenOptions, StreamSink } from './driver'
 import { DbError, toErrorInfo } from './errors'
@@ -155,6 +155,28 @@ export class Workspace {
         outcomes,
         skipped: statements.length - outcomes.length,
         inTransaction: session.alive && session.inTransaction,
+      }
+    })
+  }
+
+  /**
+   * Runs one read inside a read-only transaction that is always rolled back, so that
+   * not even a function called by a SELECT can change data or session settings.
+   */
+  readOnce(key: string, database: string, sql: string, maxRows: number, signal: AbortSignal): Promise<ResultSet> {
+    return this.use(key, database, async (session) => {
+      signal.throwIfAborted()
+      const abort = (): void => void session.cancel()
+      signal.addEventListener('abort', abort, { once: true })
+      try {
+        await session.execute('START TRANSACTION READ ONLY', { maxRows: 0 })
+        signal.throwIfAborted()
+        const results = await session.execute(sql, { maxRows })
+        signal.throwIfAborted()
+        return results[0]!
+      } finally {
+        signal.removeEventListener('abort', abort)
+        if (session.alive) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
       }
     })
   }

@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, type MenuItemConstructorOptions } from 'electron'
 import type { MenuCommand } from '../shared/api'
 import { App } from './handlers'
+import { runBridge } from '../mcp/bridge'
 import { log, startLog } from './log'
 import { Profiles } from './profiles'
 
@@ -17,6 +18,8 @@ if (testFolder) app.setPath('userData', testFolder)
 const testKeychain = app.isPackaged ? undefined : process.env['DB_CLIENT_PASSWORD_STORE']
 if (testKeychain) app.commandLine.appendSwitch('password-store', testKeychain)
 
+// Chromium would otherwise look for component updates that this app never uses.
+app.commandLine.appendSwitch('disable-component-update')
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
 let window: BrowserWindow | null = null
@@ -29,8 +32,8 @@ function createWindow(): void {
   window = new BrowserWindow({
     width: 1360, height: 860, minWidth: 900, minHeight: 560, show: false, title: 'DB Client',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 16, y: 15 },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16191d' : '#f5f6f7',
+    trafficLightPosition: { x: 18, y: 18 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1214' : '#eceff0',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false,
@@ -101,8 +104,9 @@ function buildMenu(): void {
     {
       label: 'View',
       submenu: [
-        { label: 'Go to Table…', accelerator: 'CmdOrCtrl+P', click: send('go-to') },
+        { label: 'Search…', accelerator: 'CmdOrCtrl+K', click: send('go-to') },
         { label: 'History', accelerator: 'CmdOrCtrl+Y', click: send('history') },
+        { label: 'AI Access…', click: send('ai-access') },
         { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: send('refresh') },
         { type: 'separator' },
         { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { type: 'separator' }, { role: 'togglefullscreen' },
@@ -114,7 +118,8 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-if (!app.requestSingleInstanceLock()) app.quit()
+if (process.argv.includes('--mcp')) runBridge(app.getPath('userData'))
+else if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore()
@@ -148,7 +153,16 @@ else {
       new Profiles(folder),
       () => window!,
       (progress) => window?.webContents.send('export-progress', progress),
+      {
+        notify: (channel, value) => window?.webContents.send(channel, value),
+        attention: () => {
+          if (window?.isMinimized()) window.restore()
+          window?.show()
+          app.focus({ steal: true })
+        },
+      },
     )
+    void state.ai.start()
     ipcMain.handle('request', (event, name: string, args: unknown[]) => {
       if (event.senderFrame !== event.sender.mainFrame || !isOurs(event.senderFrame?.url ?? '')) throw new Error('Refused')
       return state!.handle(name, args)

@@ -131,7 +131,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
     return out
   }, [profiles, connected, objects, open, needle, pgSchemas])
 
-  const list = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: (i) => (rows[i]?.profile ? 34 : 26), overscan: 15, getItemKey: (i) => rows[i]!.key })
+  const list = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: (i) => (rows[i]?.profile ? 38 : 28), overscan: 15, getItemKey: (i) => rows[i]!.key })
   useEffect(() => list.measure(), [rows])
 
   const refresh = async (): Promise<void> => {
@@ -189,11 +189,11 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
             return (
               <button key={v.key} role="treeitem" aria-expanded={row.expandable ? isOpen : undefined} aria-level={row.depth + 1} title={row.title}
                 className={p ? 'node connection' : 'node'} data-current={current ? '' : undefined} data-system={SYSTEM.has(row.label) ? '' : undefined} data-off={p && !connected[p.id] ? '' : undefined}
-                style={{ height: v.size, transform: `translateY(${v.start}px)`, paddingLeft: 10 + row.depth * 14 }}
+                style={{ height: v.size, transform: `translateY(${v.start}px)`, paddingLeft: 8 + row.depth * 14 }}
                 onClick={row.action}
                 onContextMenu={(e) => { e.preventDefault(); const items = menuFor(row); if (items.length) setContext({ x: e.clientX, y: e.clientY, items }) }}>
                 {row.expandable ? <Icon name="chevron" size={12} className={isOpen ? 'chevron open' : 'chevron'} /> : <span className="indent" />}
-                {p ? <EnvironmentMark profile={p} /> : row.icon && <Icon name={row.icon} size={14} />}
+                {p ? <EngineTile profile={p} /> : row.icon && <Icon name={row.icon} size={14} />}
                 <span className="label">{row.label}</span>
                 {p?.readOnly && <Icon name="lock" size={12} />}
                 {busy ? <span className="spinner" /> : row.note && <span className="note">{row.note}</span>}
@@ -209,6 +209,11 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
 
 export function EnvironmentMark({ profile }: { profile: ProfileSummary }): ReactElement {
   return <span className="env" data-env={profile.environment} title={profile.environment} aria-hidden="true" />
+}
+
+/** A small badge that shows the kind of database, coloured by environment. */
+export function EngineTile({ profile, size = 20 }: { profile: ProfileSummary; size?: number }): ReactElement {
+  return <span className="tile" data-env={profile.environment} style={{ width: size, height: size, fontSize: size * 0.46 }} aria-hidden="true">{profile.engine === 'mysql' ? 'My' : 'Pg'}</span>
 }
 
 function ContextMenu({ x, y, items, close }: Context & { close: () => void }): ReactElement {

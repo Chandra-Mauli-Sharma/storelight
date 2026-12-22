@@ -7,6 +7,7 @@ A desktop client for MySQL, MariaDB and PostgreSQL. Built with Electron, React a
 - **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. You can paste a `mysql://` or `postgres://` URL.
 - **Queries:** an editor with completion from your own schema, several results per run, stop, formatting, manual transactions, history, and tabs that survive a restart.
 - **Tables:** browse, sort, filter and page. Edit, add and delete rows, then review the SQL before it is saved. See columns, indexes, foreign keys and the definition.
+- **AI access:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose.
 - **Exports:** CSV, JSON or SQL inserts. Whole tables and query results stream to disk, so size is not limited by memory.
 
 ## How it protects your data
@@ -19,6 +20,29 @@ A desktop client for MySQL, MariaDB and PostgreSQL. Built with Electron, React a
 - A *Read-only* connection blocks writes in the app and also sets the server session to read-only. This prevents accidents. For a hard guarantee, use a database account without write permission.
 - The history stays on this computer, and passwords in `CREATE USER` and similar statements are hidden.
 
+## AI access (MCP)
+
+AI access is off until you turn it on with the spark button at the top of the sidebar. There you choose what each connection allows, and copy the setup for your tool. For Claude Code it is:
+
+```sh
+claude mcp add --transport stdio --scope user db-client -- "/Applications/DB Client.app/Contents/MacOS/DB Client" --mcp
+```
+
+DB Client must be open while the tool uses it.
+
+| Tool | What it does |
+|---|---|
+| `list_connections`, `list_schemas`, `list_tables`, `describe_table` | Look around |
+| `run_query` | Runs one read, with a 30 second limit |
+| `execute_statement` | Runs one change, after you approve the exact SQL in the app |
+| `open_query_in_app` | Puts SQL in a tab for you to check and run |
+
+- A connection is hidden from AI tools until you share it, and passwords are never sent to them.
+- Reads run in a read-only transaction that is always rolled back. Functions known to reach files or other sessions are refused. That list cannot be complete, so share a database account with few rights when the data matters.
+- Rows that a tool reads go to the AI service behind it.
+- Everything a tool runs, or was refused, appears in History under its name.
+- The app listens on a socket file that only your user account can open. It opens no network port. Any program running as you can use it while AI access is on.
+
 ## Shortcuts
 
 | | |
@@ -26,7 +50,7 @@ A desktop client for MySQL, MariaDB and PostgreSQL. Built with Electron, React a
 | ⌘↩ / ⇧⌘↩ | Run the statement at the cursor or the selection / run all |
 | ⌘. | Stop |
 | ⌘T, ⌘W, ⌘S, ⌘O | New query, close, save, open a file |
-| ⌘P | Go to table |
+| ⌘K | Search tables, connections and actions |
 | ⌘Y | History |
 | ⌘R | Refresh |
 | ⇧⌘F | Format SQL |
@@ -46,7 +70,7 @@ npm run test:e2e           # drives the real app
 npm run db:down
 ```
 
-`src/core` holds the database code and does not depend on Electron. `src/main` is the app process: storage, dialogs and the request handlers. `src/renderer` is the interface. `src/shared` is used by both sides. The interface has no direct access to Node, files or the network. Every request goes through `src/main/handlers.ts`.
+`src/core` holds the database code and does not depend on Electron. `src/main` is the app process: storage, dialogs and the request handlers. `src/renderer` is the interface. `src/shared` is used by both sides. `src/mcp` holds the tools that AI clients see, and `src/main/ai.ts` decides what they may do. The interface has no direct access to Node, files or the network. Every request goes through `src/main/handlers.ts`.
 
 ## Package for macOS
 

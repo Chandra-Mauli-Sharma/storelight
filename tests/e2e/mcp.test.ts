@@ -1,0 +1,165 @@
+import { spawn } from 'node:child_process'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import net from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { afterAll, beforeAll, expect, it } from 'vitest'
+
+const SHOTS = process.env['SHOTS']
+const electron = createRequire(import.meta.url)('electron') as unknown as string
+const flags = process.platform === 'linux' ? ['--no-sandbox'] : []
+let app: ElectronApplication
+let page: Page
+let folder: string
+let client: Client
+let env: Record<string, string>
+const shot = async (name: string): Promise<void> => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) }) }
+
+async function call(name: string, args: Record<string, unknown> = {}): Promise<{ bad: boolean; text: string }> {
+  const result = await client.callTool({ name, arguments: args })
+  return { bad: result.isError === true, text: (result.content as { text: string }[])[0]!.text }
+}
+const share = async (access: string): Promise<void> => {
+  await page.getByRole('button', { name: 'AI access' }).click()
+  const d = page.getByRole('dialog', { name: 'AI access' })
+  await d.getByLabel('Access to Shop').selectOption(access)
+  await d.getByRole('button', { name: 'Done' }).click()
+}
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'db-client-mcp-e2e-'))
+  env = { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder }
+  app = await _electron.launch({ args: ['.', ...flags, '--password-store=basic'], env })
+  page = await app.firstWindow()
+  page.setDefaultTimeout(10_000)
+  await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
+  const d = page.getByRole('dialog', { name: 'New connection' })
+  await d.getByLabel(/^Host/).fill('mysql://root:testpw@127.0.0.1:33061/')
+  await d.getByLabel('Name', { exact: true }).fill('Shop')
+  await d.getByLabel('Save password in the keychain').uncheck()
+  await d.getByRole('button', { name: 'Save and connect' }).click()
+  const p = page.getByRole('dialog', { name: /^Connect to/ })
+  await p.getByLabel(/^Password for/).fill('testpw')
+  await p.getByLabel('Save in the keychain').uncheck()
+  await p.getByRole('button', { name: 'Connect' }).click()
+  await page.getByRole('button', { name: 'New query' }).click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.insertText('DROP DATABASE IF EXISTS mcp_e2e; CREATE DATABASE mcp_e2e; CREATE TABLE mcp_e2e.notes (id int AUTO_INCREMENT PRIMARY KEY, body text); INSERT INTO mcp_e2e.notes (body) VALUES (\'one\'), (REPEAT(\'x\', 5000));')
+  await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+Shift+Enter`)
+  await page.getByRole('dialog', { name: 'Run this statement?' }).getByRole('button', { name: 'Run it' }).click()
+  await page.getByRole('tab', { name: /2 changed/ }).waitFor()
+})
+afterAll(async () => {
+  await client?.close().catch(() => {})
+  await app?.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1 }).catch(() => {})
+  await app?.close().catch(() => {})
+  await rm(folder, { recursive: true, force: true })
+})
+
+it('is off until the person turns it on', async () => {
+  await expect(stat(join(folder, 'mcp.sock'))).rejects.toThrow()
+  const bridge = spawn(electron, ['.', ...flags, '--mcp'], { env })
+  let errors = ''
+  bridge.stderr.on('data', (b: Buffer) => { errors += b.toString() })
+  expect(await new Promise((r) => bridge.on('exit', r))).toBe(1)
+  expect(errors).toContain('turn on AI access')
+})
+
+it('connects a real MCP client through the command shown in the app', async () => {
+  await page.getByRole('button', { name: 'AI access' }).click()
+  const d = page.getByRole('dialog', { name: 'AI access' })
+  await d.getByRole('switch').check()
+  await d.getByText(/claude mcp add/).waitFor()
+  await d.getByRole('button', { name: 'Done' }).click()
+  expect((await stat(join(folder, 'mcp.sock'))).mode & 0o777).toBe(0o600)
+
+  client = new Client({ name: 'test-client', version: '1.0.0' })
+  await client.connect(new StdioClientTransport({ command: electron, args: ['.', ...flags, '--mcp'], env, stderr: 'ignore' }))
+  expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+    'describe_table', 'execute_statement', 'list_connections', 'list_schemas', 'list_tables', 'open_query_in_app', 'run_query',
+  ])
+  expect(JSON.parse((await call('list_connections')).text)).toEqual([])
+  expect((await call('run_query', { connection: 'Shop', sql: 'SELECT 1' })).bad).toBe(true)
+})
+
+it('reads, and only reads, once a connection is shared', async () => {
+  await share('read')
+  const listed = await call('list_connections')
+  expect(listed.text).toContain('Reads only')
+  expect(listed.text).not.toContain('testpw')
+  expect((await call('list_tables', { connection: 'shop', database: 'mcp_e2e' })).text).toContain('notes')
+  expect((await call('describe_table', { connection: 'Shop', database: 'mcp_e2e', table: 'notes' })).text).toContain('"primary_key":true')
+  const result = JSON.parse((await call('run_query', { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT * FROM notes ORDER BY id' })).text)
+  expect(result.rows[0]).toEqual(['1', 'one'])
+  expect(result).toMatchObject({ row_count: 2, shortened_values: true })
+  for (const sql of ['DELETE FROM notes', 'SELECT 1; SELECT 2', 'SELECT SLEEP(5)']) expect((await call('run_query', { connection: 'Shop', database: 'mcp_e2e', sql })).bad).toBe(true)
+  expect((await call('execute_statement', { connection: 'Shop', database: 'mcp_e2e', sql: 'DELETE FROM notes', reason: 'x' })).text).toContain('reading only')
+  expect((await call('run_query', { connection: 'Shop', sql: 'SELECT nope' })).text).toContain('nope')
+})
+
+it('changes data only after the person approves', async () => {
+  await share('approve')
+  const insert = { connection: 'Shop', database: 'mcp_e2e', sql: "INSERT INTO notes (body) VALUES ('from ai')", reason: 'Add the note you asked for' }
+  const declined = call('execute_statement', insert)
+  const d = page.getByRole('dialog', { name: /wants to change Shop/ })
+  await d.getByText("INSERT INTO notes (body) VALUES ('from ai')").waitFor()
+  await page.waitForTimeout(250)
+  await shot('14-approval')
+  await d.getByRole('button', { name: 'Decline' }).click()
+  expect(await declined).toMatchObject({ bad: true, text: expect.stringContaining('did not approve') as string })
+  const count = { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT COUNT(*) FROM notes' }
+  expect(JSON.parse((await call('run_query', count)).text).rows).toEqual([['2']])
+
+  const allowed = call('execute_statement', insert)
+  await d.getByRole('button', { name: 'Allow once' }).click()
+  expect(await allowed).toMatchObject({ bad: false, text: expect.stringContaining('"rows_changed":1') as string })
+  expect(JSON.parse((await call('run_query', count)).text).rows).toEqual([['3']])
+
+  // Giving up in the AI tool also closes the question in the app.
+  const stop = new AbortController()
+  const abandoned = client.callTool({ name: 'execute_statement', arguments: insert }, { signal: stop.signal })
+  await d.waitFor()
+  stop.abort()
+  await expect(abandoned).rejects.toThrow()
+  await d.waitFor({ state: 'detached' })
+})
+
+it('opens a query in the app, and keeps everything in history', async () => {
+  await call('open_query_in_app', { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT body FROM notes -- check me', title: 'Notes check' })
+  await page.getByRole('tab', { name: /^Notes check/, selected: true }).waitFor()
+  await page.getByRole('button', { name: 'AI access' }).click()
+  await page.getByText('test-client connected').waitFor()
+  await page.waitForTimeout(250)
+  await shot('13-ai-access')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'History' }).click()
+  await page.getByRole('dialog', { name: 'History' }).getByText('test-client').first().waitFor()
+  await page.keyboard.press('Escape')
+})
+
+it('still serves tools that speak the older protocol', async () => {
+  const socket = net.connect(join(folder, 'mcp.sock'))
+  const lines: string[] = []
+  let rest = ''
+  socket.on('data', (b: Buffer) => { const parts = (rest + b.toString()).split('\n'); rest = parts.pop()!; lines.push(...parts) })
+  const send = (m: object): void => void socket.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
+  send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'old-client', version: '1' } } })
+  send({ method: 'notifications/initialized' })
+  send({ id: 2, method: 'tools/call', params: { name: 'list_connections', arguments: {} } })
+  await expect.poll(() => lines.length, { timeout: 5000 }).toBeGreaterThanOrEqual(2)
+  expect(JSON.parse(lines[0]!).result.protocolVersion).toBe('2025-06-18')
+  expect(lines[1]).toContain('Shop')
+  socket.destroy()
+})
+
+it('cuts everyone off when it is turned off', async () => {
+  await page.getByRole('button', { name: 'AI access' }).click()
+  await page.getByRole('switch').uncheck()
+  await expect(call('list_connections')).rejects.toThrow()
+  await expect(stat(join(folder, 'mcp.sock'))).rejects.toThrow()
+  expect(JSON.parse(await readFile(join(folder, 'ai-access.json'), 'utf8')).enabled).toBe(false)
+})

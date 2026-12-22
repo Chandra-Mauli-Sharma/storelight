@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { Bridge, MenuCommand } from '../shared/api'
-import type { ExportProgress } from '../shared/types'
+import type { AiStatus, ApprovalRequest, ExportProgress } from '../shared/types'
 
 function listen<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, value: T): void => listener(value)
@@ -11,6 +11,10 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
 const bridge: Bridge = {
   request: (name, args) => ipcRenderer.invoke('request', name, args),
   onExportProgress: (listener) => listen<ExportProgress>('export-progress', listener),
+  onApproval: (listener) => listen<ApprovalRequest>('approval', listener),
+  onApprovalEnded: (listener) => listen<string>('approval-ended', listener),
+  onOpenQuery: (listener) => listen<Parameters<typeof listener>[0]>('open-query', listener),
+  onAiChanged: (listener) => listen<AiStatus>('ai-changed', listener),
   onMenu: (listener) => listen<MenuCommand>('menu', listener),
   platform: process.platform,
 }

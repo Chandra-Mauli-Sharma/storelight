@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { judge, literal, quoteIdent, readOnlyObjection, redact, splitStatements, statementAt } from '../../src/shared/sql'
+import { aiReadObjection, judge, literal, quoteIdent, readOnlyObjection, redact, splitStatements, statementAt } from '../../src/shared/sql'
 import type { Engine } from '../../src/shared/types'
 
 const split = (sql: string, engine: Engine = 'mysql'): string[] => splitStatements(sql, engine).map((s) => s.sql)
@@ -95,6 +95,17 @@ describe('readOnlyObjection', () => {
   ])('blocks %s', (sql) => expect(readOnlyObjection(sql, 'postgres') && readOnlyObjection(sql, 'mysql')).toBeTruthy())
   it.each(['SELECT 1', 'SHOW TABLES', 'EXPLAIN SELECT 1', 'BEGIN', 'COMMIT', 'USE shop', 'SET search_path = x'])('allows %s', (sql) =>
     expect(readOnlyObjection(sql, 'mysql')).toBeNull())
+})
+
+describe('aiReadObjection', () => {
+  it.each<[string, Engine]>([
+    ['SELECT * FROM t; DROP TABLE t', 'mysql'], ['DELETE FROM t', 'mysql'], ['SET x = 1', 'mysql'], ['BEGIN', 'postgres'], ['', 'mysql'],
+    ['SELECT pg_terminate_backend(1)', 'postgres'], ['SELECT "pg_read_file"(\'/etc/passwd\')', 'postgres'], ['SELECT pg_catalog.lo_export /* x */ (1, 2)', 'postgres'],
+    [`SELECT U&"pg_\\0072ead_file"('x')`, 'postgres'], [`SELECT LOAD_FILE('/etc/passwd')`, 'mysql'], [`SELECT 1 UNION (SELECT 2 INTO OUTFILE '/tmp/x')`, 'mysql'],
+    ['/*!50000 SELECT 1 */', 'mysql'], ['EXPLAIN ANALYZE DELETE FROM t', 'postgres'], [`SELECT set_config('a', 'b', false)`, 'postgres'],
+  ])('refuses %s', (sql, engine) => expect(aiReadObjection(sql, engine)).toBeTruthy())
+  it.each<[string, Engine]>([['SELECT sleep, get_lock FROM health', 'mysql'], ['WITH a AS (SELECT 1) SELECT * FROM a;', 'postgres'], ['SHOW TABLES', 'mysql'], ['EXPLAIN SELECT 1', 'mysql']])(
+    'allows %s', (sql, engine) => expect(aiReadObjection(sql, engine)).toBeNull())
 })
 
 describe('literal and quoteIdent', () => {

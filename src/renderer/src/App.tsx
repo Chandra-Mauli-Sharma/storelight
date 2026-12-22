@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import type { ProfileSummary, SavedTab } from '../../shared/types'
+import type { AiStatus, ProfileSummary, SavedTab } from '../../shared/types'
+import { AiAccessDialog, askApproval } from './AiAccess'
 import { closeTabs, connect, openFile } from './actions'
 import { sendCommand, useCommands } from './commands'
 import { ConnectionDialog } from './ConnectionDialog'
 import { Questions } from './dialogs'
 import { Icon } from './icons'
-import { GoTo, HistoryDialog, SettingsDialog } from './panels'
+import { HistoryDialog, Palette, SettingsDialog } from './panels'
 import { QueryTab } from './QueryTab'
 import { api } from './request'
-import { EnvironmentMark, Sidebar } from './Sidebar'
-import { attempt, dismissToast, newQuery, setState, useApp, type Tab } from './state'
+import { EngineTile, EnvironmentMark, Sidebar } from './Sidebar'
+import { attempt, dismissToast, newQuery, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null } | { type: 'settings' | 'history' | 'go-to' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null } | { type: 'settings' | 'history' | 'go-to' | 'ai-access' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -34,6 +35,16 @@ export function App(): ReactElement {
     }).finally(() => setReady(true))
   }, [])
   useEffect(() => window.bridge.onMenu(sendCommand), [])
+  const [ai, setAi] = useState<AiStatus | null>(null)
+  useEffect(() => {
+    void attempt(() => api.aiStatus()).then((s) => s && setAi(s))
+    const stop = [
+      window.bridge.onAiChanged(setAi),
+      window.bridge.onApproval(askApproval),
+      window.bridge.onOpenQuery((q) => { newQuery(q); toast('An AI tool opened a query for you to check') }),
+    ]
+    return () => stop.forEach((s) => s())
+  }, [])
 
   // Query text is saved as it is typed, so quitting or crashing never loses it.
   const lastSaved = useRef('')
@@ -53,7 +64,7 @@ export function App(): ReactElement {
 
   useCommands({
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
-    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'go-to': () => setDialog({ type: 'go-to' }),
+    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': () => setDialog({ type: 'ai-access' }),
     'close-tab': () => { if (activeTab && !dialog) void closeTabs([activeTab]) },
   })
 
@@ -72,11 +83,12 @@ export function App(): ReactElement {
     <div className="app" data-platform={window.bridge.platform} style={{ gridTemplateColumns: `${sidebar}px 1fr` }}>
       <div className="titlebar">
         <span className="grow" />
+        <button className="icon-button" aria-label="AI access" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'AI access is on') : 'AI access'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={() => setDialog({ type: 'ai-access' })}><Icon name="spark" /></button>
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
         <button className="icon-button" aria-label="Settings" title="Settings" onClick={() => setDialog({ type: 'settings' })}><Icon name="settings" /></button>
       </div>
       <Sidebar onNew={() => setDialog({ type: 'connection', profile: null })} onEdit={(p) => setDialog({ type: 'connection', profile: p })} />
-      <div className="sidebar-grip" style={{ left: sidebar - 3 }} onPointerDown={drag} />
+      <div className="sidebar-grip" style={{ left: sidebar - 6 }} onPointerDown={drag} />
       <main data-env={profile?.environment}>
         <div className="tabs">
           <div className="tab-list" role="tablist">
@@ -97,6 +109,7 @@ export function App(): ReactElement {
           </div>
           <button className="icon-button" aria-label="New query" title="New query" onClick={() => newQuery()}><Icon name="plus" /></button>
           <span className="grow" />
+          <button className="palette-button" onClick={() => setDialog({ type: 'go-to' })}><Icon name="search" size={14} />Search<kbd>{window.bridge.platform === 'darwin' ? '⌘K' : 'Ctrl K'}</kbd></button>
           {profile && (
             <span className="where" data-env={profile.environment}>
               {profile.environment === 'production' ? 'Production' : profile.environment === 'staging' ? 'Staging' : ''} <strong>{profile.name}</strong>
@@ -115,7 +128,8 @@ export function App(): ReactElement {
       {dialog?.type === 'connection' && <ConnectionDialog existing={dialog.profile} onClose={() => setDialog(null)} />}
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'history' && <HistoryDialog onClose={() => setDialog(null)} />}
-      {dialog?.type === 'go-to' && <GoTo onClose={() => setDialog(null)} />}
+      {dialog?.type === 'go-to' && <Palette onClose={() => setDialog(null)} />}
+      {dialog?.type === 'ai-access' && <AiAccessDialog status={ai} onChange={setAi} onClose={() => setDialog(null)} />}
       <Questions />
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <button key={t.id} data-tone={t.tone} onClick={() => dismissToast(t.id)}>{t.text}</button>)}
@@ -125,25 +139,27 @@ export function App(): ReactElement {
 }
 
 function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () => void }): ReactElement {
-  const mac = window.bridge.platform === 'darwin'
-  const key = (k: string): string => (mac ? `⌘${k}` : `Ctrl+${k}`)
+  const connected = useApp((s) => s.connected)
+  const connecting = useApp((s) => s.connecting)
   return (
     <div className="welcome">
-      <h1>{profiles.length ? 'Pick a connection' : 'Connect to a database'}</h1>
-      <p className="muted">{profiles.length ? 'Open one to browse its tables or write a query.' : 'MySQL, MariaDB and PostgreSQL, directly or through SSH.'}</p>
-      <div className="welcome-list">
-        {profiles.slice(0, 8).map((p) => (
-          <button key={p.id} onClick={() => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) })}>
-            <EnvironmentMark profile={p} /><span>{p.name}</span><span className="muted">{p.user}@{p.host}</span>
+      <header>
+        <h1>{profiles.length ? 'Connections' : 'Connect to a database'}</h1>
+        <p className="muted">{profiles.length ? 'Open one to browse its tables or write a query.' : 'MySQL, MariaDB and PostgreSQL, directly or through SSH.'}</p>
+      </header>
+      <div className="cards">
+        {profiles.map((p) => (
+          <button key={p.id} className="card" onClick={() => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) })}>
+            <EngineTile profile={p} size={34} />
+            <span className="card-text">
+              <strong>{p.name}</strong>
+              <span className="muted">{p.user}@{p.host}{p.database ? `/${p.database}` : ''}</span>
+            </span>
+            {connecting[p.id] ? <span className="spinner" /> : <span className="card-state" data-env={p.environment}>{connected[p.id] ? 'Connected' : p.environment === 'development' ? '' : p.environment}</span>}
           </button>
         ))}
+        <button className={profiles.length ? 'card add' : 'card add first'} onClick={onNew}><Icon name="plus" />New connection</button>
       </div>
-      <button className={profiles.length ? '' : 'primary'} onClick={onNew}>New connection</button>
-      <dl>
-        <dt>{key('T')}</dt><dd>New query</dd>
-        <dt>{key('P')}</dt><dd>Go to table</dd>
-        <dt>{mac ? '⌘↩' : 'Ctrl+Enter'}</dt><dd>Run the statement at the cursor</dd>
-      </dl>
     </div>
   )
 }

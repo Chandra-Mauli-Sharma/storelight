@@ -252,13 +252,6 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
           </>
         ) : <span className="muted"><Icon name="lock" size={13} /> {why}</span>}
         <span className="grow" />
-        {pending > 0 && (
-          <>
-            <span className="warn">{pending} unsaved</span>
-            <button onClick={discard} disabled={saving}>Discard</button>
-            <button className="primary" onClick={() => void save()} disabled={saving}>{saving ? 'Saving' : 'Review and save'}</button>
-          </>
-        )}
       </div>
       {filterOpen && <FilterBar detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
       {error ? <ErrorPanel error={error} /> : (
@@ -277,6 +270,13 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
             <Inspector column={columns[focus.col]!} cell={rows[focus.row]?.[focus.col]} onClose={() => setInspect(false)}
               onChange={canEdit(focus.row, focus.col) ? (value) => edit(focus.row, focus.col, value) : undefined} />
           )}
+        </div>
+      )}
+      {pending > 0 && (
+        <div className="savebar" role="status">
+          <span>{pending} unsaved</span>
+          <button onClick={discard} disabled={saving}>Discard</button>
+          <button className="primary" onClick={() => void save()} disabled={saving}>{saving ? 'Saving' : 'Review and save'}</button>
         </div>
       )}
       <div className="statusbar">

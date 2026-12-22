@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { HistoryEntry, Settings } from '../../shared/types'
-import { formatCount, formatDuration } from './actions'
+import { connect, formatCount, formatDuration } from './actions'
+import { sendCommand } from './commands'
 import { ask, Modal } from './dialogs'
-import { Icon } from './icons'
+import { Icon, type IconName } from './icons'
 import { api } from './request'
-import { attempt, getState, newQuery, openTable, profileOf, setState, useApp } from './state'
+import { attempt, newQuery, openTable, profileOf, setState, useApp } from './state'
 
 export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElement {
   const [search, setSearch] = useState('')
@@ -28,7 +29,7 @@ export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElemen
         {entries.map((e) => (
           <button key={e.id} onClick={() => open(e)}>
             <code>{e.sql.replace(/\s+/g, ' ').slice(0, 240)}</code>
-            <span className="muted">{new Date(e.at).toLocaleString()} on {e.connectionName}{e.database ? `, ${e.database}` : ''}. {e.ok ? `${formatCount(e.rows ?? 0)} rows, ${formatDuration(e.durationMs)}` : <span className="bad">{e.error}</span>}</span>
+            <span className="muted">{e.source && <span className="badge">{e.source}</span>}{new Date(e.at).toLocaleString()} on {e.connectionName}{e.database ? `, ${e.database}` : ''}. {e.ok ? `${formatCount(e.rows ?? 0)} rows, ${formatDuration(e.durationMs)}` : <span className="bad">{e.error}</span>}</span>
           </button>
         ))}
       </div>
@@ -62,45 +63,67 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
   )
 }
 
-export function GoTo({ onClose }: { onClose: () => void }): ReactElement {
+interface PaletteItem {
+  key: string
+  name: string
+  note: string
+  icon: IconName
+  run: () => void
+}
+
+/** Finds tables, saved connections and actions by name. */
+export function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const objects = useApp((s) => s.objects)
+  const profiles = useApp((s) => s.profiles)
   const [search, setSearch] = useState('')
   const [index, setIndex] = useState(0)
   const list = useRef<HTMLDivElement>(null)
-  const all = useMemo(() => Object.entries(objects).flatMap(([key, items]) => {
-    const [id, database, schema] = JSON.parse(key) as [string, string, string]
-    return items.filter((o) => o.kind !== 'procedure' && o.kind !== 'function').map((o) => ({ id, database, schema, name: o.name, kind: o.kind }))
-  }), [objects])
+  const items = useMemo<PaletteItem[]>(() => [
+    ...Object.entries(objects).flatMap(([key, found]) => {
+      const [id, database, schema] = JSON.parse(key) as [string, string, string]
+      return found.filter((o) => o.kind !== 'procedure' && o.kind !== 'function').map((o): PaletteItem => ({
+        key: `${key}/${o.name}`, name: o.name, note: `${schema}, ${profileOf(id)?.name ?? ''}`, icon: o.kind === 'table' ? 'table' : 'view', run: () => openTable(id, database, schema, o.name),
+      }))
+    }),
+    ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),
+    ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['history', 'History', 'history'], ['ai-access', 'AI access', 'spark'], ['settings', 'Settings', 'settings']] as const)
+      .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, run: () => sendCommand(command) })),
+  ], [objects, profiles])
   const matches = useMemo(() => {
     const needle = search.trim().toLowerCase()
+    if (!needle) return [...items.filter((i) => i.note === 'Action'), ...items.filter((i) => i.note !== 'Action')].slice(0, 60)
     const score = (name: string): number => {
       const n = name.toLowerCase()
       return n === needle ? 0 : n.startsWith(needle) ? 1 : n.includes(needle) ? 2 : 3
     }
-    return all.map((o) => ({ ...o, score: score(o.name) })).filter((o) => o.score < 3).sort((a, b) => a.score - b.score || a.name.length - b.name.length || a.name.localeCompare(b.name)).slice(0, 50)
-  }, [all, search])
+    return items.map((o) => ({ ...o, score: score(o.name) })).filter((o) => o.score < 3).sort((a, b) => a.score - b.score || a.name.length - b.name.length || a.name.localeCompare(b.name)).slice(0, 60)
+  }, [items, search])
   useEffect(() => setIndex(0), [search])
-  useEffect(() => list.current?.children[index]?.scrollIntoView({ block: 'nearest' }), [index])
+  // The braces matter: Chromium returns a promise here, which React would take for a cleanup function.
+  useEffect(() => { void list.current?.children[index]?.scrollIntoView({ block: 'nearest' }) }, [index])
   const open = (i: number): void => {
-    const m = matches[i]
-    if (!m) return
-    openTable(m.id, m.database, m.schema, m.name)
+    const match = matches[i]
+    if (!match) return
     onClose()
+    match.run()
   }
   return (
-    <Modal title="Go to table" width={520} onClose={onClose}>
-      <input autoFocus aria-label="Table name" placeholder="Table name" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => {
-        if (e.key === 'ArrowDown') { e.preventDefault(); setIndex(Math.min(index + 1, matches.length - 1)) }
-        if (e.key === 'ArrowUp') { e.preventDefault(); setIndex(Math.max(index - 1, 0)) }
-        if (e.key === 'Enter') open(index)
-      }} />
-      <div className="goto-list" ref={list}>
+    <Modal title="Search" bare width={580} onClose={onClose}>
+      <div className="palette-input">
+        <Icon name="search" />
+        <input autoFocus aria-label="Search tables and actions" placeholder="Search tables, connections and actions" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setIndex(Math.min(index + 1, matches.length - 1)) }
+          if (e.key === 'ArrowUp') { e.preventDefault(); setIndex(Math.max(index - 1, 0)) }
+          if (e.key === 'Enter') { e.preventDefault(); open(index) }
+        }} />
+      </div>
+      <div className="palette-list" ref={list}>
         {matches.map((m, i) => (
-          <button key={`${m.id}/${m.database}/${m.schema}/${m.name}`} data-current={i === index ? '' : undefined} onClick={() => open(i)}>
-            <Icon name={m.kind === 'table' ? 'table' : 'view'} size={14} /><span>{m.name}</span><span className="muted">{m.schema}, {getState().profiles.find((p) => p.id === m.id)?.name}</span>
+          <button key={m.key} data-current={i === index ? '' : undefined} onPointerMove={() => setIndex(i)} onClick={() => open(i)}>
+            <Icon name={m.icon} size={15} /><span>{m.name}</span><span className="muted">{m.note}</span>
           </button>
         ))}
-        {!matches.length && <p className="empty">{all.length ? 'No table matches.' : 'Connect to a database first. Tables from databases you have opened appear here.'}</p>}
+        {!matches.length && <p className="empty">Nothing matches. Tables appear here once you have opened their database.</p>}
       </div>
     </Modal>
   )

@@ -293,7 +293,8 @@ export function judge(sql: string, engine: Engine): Judgement {
 
   let effect: StatementEffect = 'unknown'
   if (READ.has(verb)) {
-    const intoTarget = verb === 'SELECT' && top.some((w) => w.text === 'INTO')
+    const toFile = engine === 'mysql' && words.some((w) => w.text === 'OUTFILE' || w.text === 'DUMPFILE')
+    const intoTarget = toFile || (verb === 'SELECT' && top.some((w) => w.text === 'INTO'))
     effect = intoTarget ? 'write' : 'read'
   } else if (WRITE.has(verb)) effect = 'write'
   else if (SCHEMA.has(verb)) effect = 'schema'
@@ -312,6 +313,24 @@ export function readOnlyObjection(sql: string, engine: Engine): string | null {
     if (!loosens && verb !== 'PREPARE') return null
   }
   return `This connection is read-only, so ${verb || 'this statement'} was not sent to the server.`
+}
+
+/** Functions that a SELECT can call to reach files, other servers or other sessions. */
+const REACHES_OUT =
+  /^(?:pg_(?:terminate|cancel)_backend|pg_(?:read|stat|write)_\w*file\w*|pg_ls_\w+|pg_file_\w+|pg_reload_conf|pg_rotate_logfile|pg_promote|pg_switch_wal|pg_logical_\w+|pg_(?:create|drop)_\w+|lo_\w+|dblink\w*|query_to_xml\w*|database_to_xml\w*|set_config|load_file|sys_exec|sys_eval|get_lock|release_\w*lock\w*|pg_(?:try_)?advisory_\w+|pg_sleep\w*|sleep|benchmark)$/i
+
+/** Why an AI tool may not run a statement as a plain read, or null when it may. */
+export function aiReadObjection(sql: string, engine: Engine): string | null {
+  if (splitStatements(sql, engine).length !== 1) return 'Send exactly one statement at a time.'
+  const { effect, verb } = judge(sql, engine)
+  if (effect !== 'read' || verb === 'FETCH') return `${verb || 'This statement'} is not a read.`
+  const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
+  const calls = tokens.filter((t, i) => (t.kind === 'word' || t.kind === 'ident') && tokens[i + 1]?.text === '(')
+  const outside = calls.map((t) => t.text.replace(/^["`]|["`]$/g, '')).find((n) => REACHES_OUT.test(n))
+  if (outside) return `${outside} can affect more than this query.`
+  // U&"..." can spell any name in escapes, which would hide it from the check above.
+  if (engine === 'postgres' && /\bu&"/i.test(sql)) return 'Names written as U&"..." are not accepted.'
+  return null
 }
 
 export function quoteIdent(name: string, engine: Engine): string {

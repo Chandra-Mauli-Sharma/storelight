@@ -9,7 +9,8 @@ import type { Requests } from '../shared/api'
 import { formatter } from '../shared/export'
 import { browseSql } from '../shared/rows'
 import { redact } from '../shared/sql'
-import type { ExportProgress, HistoryEntry, SavedTab, Settings, TableDetail } from '../shared/types'
+import type { ExportProgress, HistoryEntry, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
+import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
 import { inFolder, JsonFile } from './store'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
@@ -25,13 +26,26 @@ export class App {
   private readonly settingsFile: JsonFile<Settings>
   private readonly tabsFile: JsonFile<{ tabs: SavedTab[]; paths: string[] }>
   private unsavedEdits = 0
+  /** Passwords typed for connections that are open now, for the ones not in the keychain. */
+  private readonly openSecrets = new Map<string, Secrets>()
+  readonly ai: AiAccessServer
 
   constructor(
     folder: string,
     private readonly profiles: Profiles,
     private readonly window: () => BrowserWindow,
     private readonly progress: (p: ExportProgress) => void,
+    ui: Pick<AiHost, 'notify' | 'attention'>,
   ) {
+    this.ai = new AiAccessServer(folder, {
+      ...ui,
+      profiles: () => this.profiles.list(),
+      secrets: async (id) => {
+        const secrets = this.openSecrets.get(id) ?? (await this.profiles.secrets(id))
+        return secrets.password === undefined ? null : secrets
+      },
+      remember: (entries) => this.remember(entries),
+    })
     const list = <T>(raw: unknown): T[] => {
       if (!Array.isArray(raw)) throw new Error('Expected a list')
       return raw as T[]
@@ -56,9 +70,10 @@ export class App {
 
   async shutdown(): Promise<void> {
     for (const job of this.exports.values()) job.abort()
+    await this.ai.stop().catch(() => {})
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.ai.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -93,10 +108,12 @@ export class App {
       const saved = await this.profiles.save(profile, parseSecrets(secrets), forget)
       // The old settings must not stay in use.
       await this.handlers.disconnect(profile.id)
+      await this.ai.forget(profile.id, false)
       return saved
     },
     removeProfile: async (id) => {
       await this.handlers.disconnect(id)
+      await this.ai.forget(id, true)
       await this.profiles.remove(id)
     },
     trustHost: async (id, fingerprint) => {
@@ -116,7 +133,8 @@ export class App {
       const existing = this.workspaces.get(id)
       if (existing) return existing.connect()
       const secrets = parseSecrets(rawSecrets)
-      const workspace = new Workspace(this.profiles.get(id), { ...(await this.profiles.secrets(id)), ...secrets })
+      const all = { ...(await this.profiles.secrets(id)), ...secrets }
+      const workspace = new Workspace(this.profiles.get(id), all)
       try {
         const info = await workspace.connect()
         if (remember) await this.profiles.save(this.profiles.get(id), secrets, [])
@@ -126,6 +144,7 @@ export class App {
           return info
         }
         this.workspaces.set(id, workspace)
+        this.openSecrets.set(id, all)
         return info
       } catch (error) {
         await workspace.close()
@@ -135,6 +154,7 @@ export class App {
     disconnect: async (id) => {
       const workspace = this.workspaces.get(id)
       this.workspaces.delete(id)
+      this.openSecrets.delete(id)
       await workspace?.close()
     },
 
@@ -286,6 +306,9 @@ export class App {
     },
     getTabs: () => this.tabsFile.get().tabs,
     saveTabs: (tabs) => this.tabsFile.set({ ...this.tabsFile.get(), tabs: tabs.map((t) => ({ ...t, title: t.title || basename(t.filePath ?? 'Query') })) }),
+    aiStatus: () => this.ai.status(),
+    saveAi: (settings) => this.ai.save(settings),
+    answerApproval: (id, allow) => this.ai.answer(id, allow === true),
     setUnsavedEdits: (count) => {
       this.unsavedEdits = Number(count) || 0
     },

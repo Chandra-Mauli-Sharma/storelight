@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import { Icon } from './icons'
 
-export function Modal({ title, onClose, children, footer, width = 480 }: {
+export function Modal({ title, onClose, children, footer, width = 480, bare = false }: {
   title: string
+  /** Leaves out the visible title. */
+  bare?: boolean
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
@@ -15,11 +17,13 @@ export function Modal({ title, onClose, children, footer, width = 480 }: {
     return () => dialog.close()
   }, [])
   return (
-    <dialog ref={ref} className="modal" style={{ width }} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }}>
-      <header>
-        <h2>{title}</h2>
-        <button className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
-      </header>
+    <dialog ref={ref} className={bare ? 'modal bare' : 'modal'} style={{ width }} aria-label={title} onPointerDown={(e) => { if (bare && e.target === e.currentTarget) onClose() }} onCancel={(e) => { e.preventDefault(); onClose() }}>
+      {!bare && (
+        <header>
+          <h2>{title}</h2>
+          <button className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
+        </header>
+      )}
       <div className="modal-body">{children}</div>
       {footer && <footer>{footer}</footer>}
     </dialog>
@@ -30,11 +34,14 @@ export interface Question {
   title: string
   body?: ReactNode
   confirm: string
+  dismiss?: string
   danger?: boolean
   /** The person must type this before they can continue. */
   typeToConfirm?: string
   input?: { label: string; password?: boolean; checkbox?: string }
   width?: number
+  /** Closes the dialog as if it were dismissed. */
+  signal?: AbortSignal
 }
 export interface Answer {
   text: string
@@ -51,7 +58,16 @@ const changed = (next: typeof open): void => {
 
 /** Shows a dialog and resolves with the answer, or null when it is dismissed. */
 export function ask(question: Question): Promise<Answer | null> {
-  return new Promise((resolve) => changed([...open, { question, resolve, id: nextId++ }]))
+  return new Promise((resolve) => {
+    if (question.signal?.aborted) return resolve(null)
+    const id = nextId++
+    changed([...open, { question, resolve, id }])
+    question.signal?.addEventListener('abort', () => {
+      if (!open.some((q) => q.id === id)) return
+      changed(open.filter((q) => q.id !== id))
+      resolve(null)
+    })
+  })
 }
 
 export function Questions(): ReactElement | null {
@@ -73,7 +89,7 @@ function QuestionDialog({ question: q, finish }: { question: Question; finish: (
   return (
     <Modal title={q.title} width={q.width ?? 440} onClose={() => finish(null)} footer={
       <>
-        <button onClick={() => finish(null)}>Cancel</button>
+        <button onClick={() => finish(null)}>{q.dismiss ?? 'Cancel'}</button>
         <button className={q.danger ? 'danger' : 'primary'} disabled={blocked} onClick={submit} autoFocus={!q.danger && !q.input}>{q.confirm}</button>
       </>
     }>

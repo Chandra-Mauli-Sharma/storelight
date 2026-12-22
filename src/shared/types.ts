@@ -209,6 +209,36 @@ export interface HistoryEntry {
   ok: boolean
   rows: number | null
   error?: string
+  /** The AI tool that ran this, when a person did not. */
+  source?: string
+}
+
+/** What AI tools may do with one connection. A connection that is not listed is hidden from them. */
+export type AiAccess = 'read' | 'approve'
+export interface AiSettings {
+  enabled: boolean
+  access: Record<string, AiAccess>
+}
+export interface AiStatus extends AiSettings {
+  /** The command that an AI tool runs to reach this app. */
+  command: string
+  args: string[]
+  clients: string[]
+  /** macOS is running the app from a temporary place, so the command would stop working. */
+  temporaryLocation: boolean
+  error?: string
+}
+/** An AI tool is waiting for a person to allow a change. */
+export interface ApprovalRequest {
+  id: string
+  client: string
+  connectionId: string
+  connectionName: string
+  environment: Environment
+  database: string
+  sql: string
+  reason: string
+  dangers: string[]
 }
 
 export interface Settings {
