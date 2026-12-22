@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import type { AiStatus, ProfileSummary, SavedTab } from '../../shared/types'
+import type { AiStatus, DbObject, ProfileSummary, SavedTab } from '../../shared/types'
 import { AiAccessDialog, askApproval } from './AiAccess'
 import { closeTabs, connect, openFile } from './actions'
 import { sendCommand, useCommands } from './commands'
 import { ConnectionDialog } from './ConnectionDialog'
 import { Questions } from './dialogs'
-import { Icon } from './icons'
+import { Icon, type IconName } from './icons'
 import { HistoryDialog, Palette, SettingsDialog } from './panels'
 import { QueryTab } from './QueryTab'
 import { api } from './request'
-import { EngineTile, EnvironmentMark, Sidebar } from './Sidebar'
-import { attempt, dismissToast, newQuery, setState, toast, useApp, type Tab } from './state'
+import { EngineTile, Sidebar } from './Sidebar'
+import { attempt, dismissToast, newQuery, objectsKey, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
 
 type Dialog = { type: 'connection'; profile: ProfileSummary | null } | { type: 'settings' | 'history' | 'go-to' | 'ai-access' } | null
@@ -21,6 +21,7 @@ export function App(): ReactElement {
   const activeTab = useApp((s) => s.activeTab)
   const profiles = useApp((s) => s.profiles)
   const connected = useApp((s) => s.connected)
+  const objects = useApp((s) => s.objects)
   const settings = useApp((s) => s.settings)
   const status = useApp((s) => s.status)
   const toasts = useApp((s) => s.toasts)
@@ -96,10 +97,10 @@ export function App(): ReactElement {
               const s = status[t.id]
               const p = profiles.find((x) => x.id === t.connectionId)
               return (
-                <div key={t.id} className="tab" role="tab" tabIndex={0} aria-selected={t.id === activeTab} title={p ? `${t.title} on ${p.name}` : t.title}
+                <div key={t.id} className="tab" data-env={p?.environment} role="tab" tabIndex={0} aria-selected={t.id === activeTab} title={p ? `${t.title} on ${p.name}` : t.title}
                   onClick={() => setState({ activeTab: t.id })} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) setState({ activeTab: t.id }) }}
                   onAuxClick={(e) => e.button === 1 && void closeTabs([t.id])}>
-                  {p && <EnvironmentMark profile={p} />}
+                  <Icon name={tabIcon(t, objects)} size={15} />
                   <span className="label">{t.title}</span>
                   {s?.running ? <span className="spinner" /> : (s?.edits || s?.transaction) ? <span className="dot" title={s.transaction ? 'Transaction open' : 'Unsaved changes'} /> : null}
                   <button className="icon-button" aria-label={`Close ${t.title}`} onClick={(e) => { e.stopPropagation(); void closeTabs([t.id]) }}><Icon name="close" size={12} /></button>
@@ -136,6 +137,12 @@ export function App(): ReactElement {
       </div>
     </div>
   )
+}
+
+function tabIcon(tab: Tab, objects: Record<string, DbObject[]>): IconName {
+  if (tab.type === 'query') return 'query'
+  const found = objects[objectsKey(tab.connectionId, tab.database, tab.schema)]?.find((o) => o.name === tab.table)
+  return found?.kind.includes('view') ? 'view' : 'table'
 }
 
 function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () => void }): ReactElement {

@@ -23,6 +23,10 @@
   --sql-number: light-dark(#8436a6, #d3a4ee);
   --sql-comment: light-dark(#7c888c, #6f7c81);
   --sql-type: light-dark(#00795a, #6fd3ad);
+  --kind-table: light-dark(#00857c, #3fd0c3);
+  --kind-view: light-dark(#2f6fc4, #7fb4f5);
+  --kind-routine: light-dark(#8a45b0, #cf9ff0);
+  --kind-query: light-dark(#5b676b, #8d999e);
   --radius: 8px;
   --lift: 0 1px 2px light-dark(#14191b14, #0006), 0 2px 6px light-dark(#14191b0a, #0003);
   --mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
@@ -81,7 +85,7 @@ main { grid-column: 2; grid-row: 1 / 3; display: flex; flex-direction: column; m
 main[data-env='production'] { border-color: color-mix(in oklab, var(--production) 60%, transparent); }
 kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .badge { display: inline-block; padding: 0 6px; margin-right: 6px; border-radius: 5px; color: var(--accent); background: var(--accent-wash); }
-.tile { display: inline-grid; place-items: center; flex: none; font-weight: 650; letter-spacing: -0.02em; line-height: 1; color: var(--tint); background: color-mix(in oklab, var(--tint) 16%, transparent); border-radius: 28%; --tint: var(--development); }
+.tile { display: inline-grid; place-items: center; flex: none; color: var(--tint); background: color-mix(in oklab, var(--tint) 16%, transparent); border-radius: 28%; --tint: var(--development); }
 .tile[data-env='production'] { --tint: var(--production); }
 .tile[data-env='staging'] { --tint: var(--staging); }
 
@@ -93,6 +97,7 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .tree { flex: 1; margin: 0 8px 8px; overflow: auto; scrollbar-width: thin; }
 .node { position: absolute; top: 0; left: 0; width: 100%; justify-content: flex-start; padding: 0 10px 0 0; gap: 6px; text-align: left; background: none; border: 0; border-radius: 7px; transition: none; }
 .node svg { flex: none; color: var(--ink-soft); }
+.node .tile svg { color: inherit; }
 .node .label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .node .note { font-size: 11px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .node.connection { font-weight: 600; gap: 7px; }
@@ -104,15 +109,15 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .chevron.open { rotate: 90deg; }
 .flip { rotate: 180deg; }
 .indent { width: 12px; flex: none; }
-.env { width: 8px; height: 8px; flex: none; border-radius: 2px; background: var(--development); }
-.env[data-env='production'] { background: var(--production); }
-.env[data-env='staging'] { background: var(--staging); }
 
 /* Tabs */
 .tabs { display: flex; align-items: center; gap: 6px; height: 46px; flex: none; padding: 0 12px 0 8px; border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
 .tabs button, .tab { -webkit-app-region: no-drag; }
 .tab-list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tab { display: flex; align-items: center; gap: 7px; height: 30px; min-width: 92px; max-width: 210px; padding: 0 5px 0 11px; color: var(--ink-soft); border-radius: var(--radius); }
+.tab svg { flex: none; }
+.tab[data-env='production'] { --kind-table: var(--production); --kind-view: var(--production); --kind-query: var(--production); }
+.tab[data-env='staging'] { --kind-table: var(--staging); --kind-view: var(--staging); --kind-query: var(--staging); }
 .tab:hover { color: var(--ink); background: var(--hover); }
 .tab[aria-selected='true'] { color: var(--ink); background: var(--well); box-shadow: inset 0 0 0 1px var(--line); font-weight: 550; }
 .tab:focus-visible { outline-offset: -2px; }
@@ -179,7 +184,7 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .grid-th { position: absolute; top: 0; display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 10px; font: 550 12px/1 var(--sans); border-right: 1px solid var(--line-soft); }
 .grid-th[data-sortable]:hover { background: var(--hover); }
 .grid-th .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
-.grid-th svg { color: var(--staging); flex: none; }
+.grid-th svg { flex: none; }
 .grid-th .sort { color: var(--accent); }
 .grid-th .grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; z-index: 1; cursor: col-resize; }
 .grid-body { position: relative; min-width: 100%; }

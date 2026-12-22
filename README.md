@@ -87,3 +87,7 @@ Settings, connections, history and logs are in `~/Library/Application Support/DB
 ## Not included
 
 SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. There is no table designer, CSV import, user management, or automatic update.
+
+## Credits
+
+Interface icons are from [Phosphor](https://phosphoricons.com) (MIT). Database logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. The app icon is drawn in `build/icon.svg`; export it to `build/icon.png` at 1024 px after a change.

@@ -1,37 +1,56 @@
 import type { ReactElement } from 'react'
+import {
+  ArrowDownIcon, ArrowsClockwiseIcon, ArrowUpIcon, CaretRightIcon, ClockCounterClockwiseIcon, CodeIcon, CopyIcon, DatabaseIcon, DownloadSimpleIcon, EyeIcon,
+  FolderSimpleIcon, FunctionIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
+  StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
+} from '@phosphor-icons/react'
+import { siMariadb, siPostgresql } from 'simple-icons'
 
-const paths = {
-  chevron: <path d="m6 4 4 4-4 4" />,
-  table: <path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M6.5 6.5v6" />,
-  view: <><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8Z" /><circle cx="8" cy="8" r="1.8" /></>,
-  routine: <path d="M10.5 3c-2 0-2.3 1-2.6 3L7 11c-.3 1.6-.8 2.300-2.500 2.300M5 7h5.500" />,
-  database: <><ellipse cx="8" cy="4" rx="5" ry="2" /><path d="M3 4v8c0 1.100 2.200 2 5 2s5-.9 5-2V4M3 8c0 1.100 2.200 2 5 2s5-.9 5-2" /></>,
-  schema: <path d="M2.500 4.500h4l1 1.500h6v6.500h-11z" />,
-  plus: <path d="M8 3v10M3 8h10" />,
-  close: <path d="m4.500 4.500 7 7M11.500 4.500l-7 7" />,
-  play: <path d="M5 3.200 12.500 8 5 12.800z" fill="currentColor" />,
-  stop: <rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor" />,
-  refresh: <path d="M13 8a5 5 0 1 1-1.500-3.550M13 2.500v3h-3" />,
-  search: <><circle cx="7" cy="7" r="4" /><path d="m10 10 3.500 3.500" /></>,
-  history: <><circle cx="8" cy="8" r="5.500" /><path d="M8 5v3l2 1.500" /></>,
-  settings: <><path d="M2.500 5h6M11.500 5h2M2.500 11h2M7.500 11h6" /><circle cx="10" cy="5" r="1.500" /><circle cx="6" cy="11" r="1.500" /></>,
-  more: <><circle cx="4" cy="8" r=".8" fill="currentColor" /><circle cx="8" cy="8" r=".8" fill="currentColor" /><circle cx="12" cy="8" r=".8" fill="currentColor" /></>,
-  lock: <><rect x="3.500" y="7" width="9" height="6" rx="1" /><path d="M5.500 7V5a2.500 2.500 0 0 1 5 0v2" /></>,
-  download: <path d="M8 2.500v7.500M5 7.500l3 3 3-3M3 13h10" />,
-  filter: <path d="M2.500 3.500h11L9.500 8.500v4l-3-1.500V8.500z" />,
-  trash: <path d="M3 4.500h10M6 4.500v-1.500h4v1.500M4.500 4.500l.5 8.500h6l.5-8.500" />,
-  key: <><circle cx="5.500" cy="10.500" r="2.500" /><path d="m7.300 8.700 5.200-5.200M10.500 5.500l1.800 1.800" /></>,
-  spark: <path d="M7 2.500 8.300 6.200 12 7.500 8.300 8.800 7 12.500 5.700 8.800 2 7.500 5.700 6.200zM12.500 10.500v3M11 12h3" />,
-  copy: <><rect x="5.500" y="5.500" width="8" height="8" rx="1.500" /><path d="M10.500 5.500V4A1.500 1.500 0 0 0 9 2.500H4A1.500 1.500 0 0 0 2.500 4v5A1.500 1.500 0 0 0 4 10.500h1.500" /></>,
-  code: <path d="m5.500 4.500-3.500 3.500 3.500 3.500M10.500 4.500l3.500 3.500-3.500 3.500" />,
-  panel: <path d="M2.500 3.500h11v9h-11zM10 3.500v9" />,
-}
-export type IconName = keyof typeof paths
+// Things in a database are two-tone and coloured by kind. Actions are plain lines in the text colour.
+const icons = {
+  table: [TableIcon, 'duotone', '--kind-table'],
+  view: [EyeIcon, 'duotone', '--kind-view'],
+  routine: [FunctionIcon, 'bold', '--kind-routine'],
+  database: [DatabaseIcon, 'duotone'],
+  schema: [FolderSimpleIcon, 'duotone'],
+  query: [TerminalWindowIcon, 'duotone', '--kind-query'],
+  key: [KeyIcon, 'fill', '--staging'],
+  chevron: [CaretRightIcon, 'bold'],
+  ascending: [ArrowUpIcon, 'bold'],
+  descending: [ArrowDownIcon, 'bold'],
+  close: [XIcon, 'bold'],
+  plus: [PlusIcon, 'bold'],
+  play: [PlayIcon, 'fill'],
+  stop: [StopIcon, 'fill'],
+  lock: [LockSimpleIcon, 'fill'],
+  refresh: [ArrowsClockwiseIcon, 'regular'],
+  search: [MagnifyingGlassIcon, 'regular'],
+  history: [ClockCounterClockwiseIcon, 'regular'],
+  settings: [GearSixIcon, 'regular'],
+  download: [DownloadSimpleIcon, 'regular'],
+  filter: [FunnelSimpleIcon, 'regular'],
+  trash: [TrashIcon, 'regular'],
+  spark: [SparkleIcon, 'regular'],
+  copy: [CopyIcon, 'regular'],
+  code: [CodeIcon, 'regular'],
+  panel: [SidebarSimpleIcon, 'regular'],
+} satisfies Record<string, [Glyph, IconWeight, string?]>
+export type IconName = keyof typeof icons
 
 export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }): ReactElement {
-  return (
-    <svg className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {paths[name]}
-    </svg>
-  )
+  const [Shape, weight, colour]: [Glyph, IconWeight, string?] = icons[name]
+  return <Shape size={size} weight={weight} className={className} style={colour ? { color: `var(${colour})` } : undefined} mirrored={name === 'panel'} aria-hidden="true" />
+}
+
+// The MySQL logo from simple-icons without the word below the dolphin, which is unreadable at this size.
+const dolphin = 'M16.405 5.501c-.115 0-.193.014-.274.033v.013h.014c.054.104.146.18.214.273.054.107.1.214.154.32l.014-.015c.094-.066.14-.172.14-.333-.04-.047-.046-.094-.08-.14-.04-.067-.126-.1-.18-.153zM23.224 11.311c-.535-.014-.95.04-1.297.188-.1.04-.26.04-.274.167.055.053.063.14.11.214.08.134.218.313.346.407.14.11.28.216.427.31.26.16.555.255.81.416.145.094.293.213.44.313.073.05.12.14.214.172v-.02c-.046-.06-.06-.147-.105-.214-.067-.067-.134-.127-.2-.193a3.223 3.223 0 00-.695-.675c-.214-.146-.682-.35-.77-.595l-.013-.014c.146-.013.32-.066.46-.106.227-.06.435-.047.67-.106.106-.027.213-.06.32-.094v-.06c-.12-.12-.21-.283-.334-.395a8.867 8.867 0 00-1.104-.823c-.21-.134-.476-.22-.697-.334-.08-.04-.214-.06-.26-.127-.12-.146-.19-.34-.275-.514a17.69 17.69 0 01-.547-1.163c-.12-.262-.193-.523-.34-.763-.69-1.137-1.437-1.826-2.586-2.5-.247-.14-.543-.2-.856-.274-.167-.008-.334-.02-.5-.027-.11-.047-.216-.174-.31-.235-.38-.24-1.364-.76-1.644-.072-.18.434.267.862.422 1.082.115.153.26.328.34.5.047.116.06.235.107.356.106.294.207.622.347.897.073.14.153.287.247.413.054.073.146.107.167.227-.094.136-.1.334-.154.5-.24.757-.146 1.693.194 2.25.107.166.362.534.703.393.3-.12.234-.5.32-.835.02-.08.007-.133.048-.187v.015c.094.188.188.367.274.555.206.328.566.668.867.895.16.12.287.328.487.402v-.02h-.015c-.043-.058-.1-.086-.154-.133a3.445 3.445 0 01-.35-.4 8.76 8.76 0 01-.747-1.218c-.11-.21-.202-.436-.29-.643-.04-.08-.04-.2-.107-.24-.1.146-.247.273-.32.453-.127.288-.14.642-.188 1.01-.027.007-.014 0-.027.014-.214-.052-.287-.274-.367-.46-.2-.475-.233-1.238-.06-1.785.047-.14.247-.582.167-.716-.042-.127-.174-.2-.247-.303a2.478 2.478 0 01-.24-.427c-.16-.374-.24-.788-.414-1.162-.08-.173-.22-.354-.334-.513-.127-.18-.267-.307-.368-.52-.033-.073-.08-.194-.027-.274.014-.054.042-.075.094-.09.088-.072.335.022.422.062.247.1.455.194.662.334.094.066.195.193.315.226h.14c.214.047.455.014.655.073.355.114.675.28.962.46a5.953 5.953 0 012.085 2.286c.08.154.115.295.188.455.14.33.313.663.455.982.14.315.275.636.476.897.1.14.502.213.682.286.133.06.34.115.46.188.23.14.454.3.67.454.11.076.443.243.463.378z'
+const logos = {
+  mysql: { path: dolphin, box: '13.6 3.2 11 11', outline: 0.35 },
+  mariadb: { path: siMariadb.path, box: '0 0 24 24', outline: 0 },
+  postgres: { path: siPostgresql.path, box: '0 0 24 24', outline: 0 },
+}
+
+export function EngineLogo({ engine, size }: { engine: keyof typeof logos; size: number }): ReactElement {
+  const { path, box, outline } = logos[engine]
+  return <svg width={size} height={size} viewBox={box} fill="currentColor" stroke="currentColor" strokeWidth={outline} aria-hidden="true"><path d={path} /></svg>
 }

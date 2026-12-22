@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { DbObject, ProfileSummary } from '../../shared/types'
 import { connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { useCommands } from './commands'
-import { Icon, type IconName } from './icons'
+import { EngineLogo, Icon, type IconName } from './icons'
 import { api } from './request'
 import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openTable, setState, useApp } from './state'
 
@@ -193,7 +193,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
                 onClick={row.action}
                 onContextMenu={(e) => { e.preventDefault(); const items = menuFor(row); if (items.length) setContext({ x: e.clientX, y: e.clientY, items }) }}>
                 {row.expandable ? <Icon name="chevron" size={12} className={isOpen ? 'chevron open' : 'chevron'} /> : <span className="indent" />}
-                {p ? <EngineTile profile={p} /> : row.icon && <Icon name={row.icon} size={14} />}
+                {p ? <EngineTile profile={p} /> : row.icon && <Icon name={row.icon} size={16} />}
                 <span className="label">{row.label}</span>
                 {p?.readOnly && <Icon name="lock" size={12} />}
                 {busy ? <span className="spinner" /> : row.note && <span className="note">{row.note}</span>}
@@ -207,13 +207,14 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
   )
 }
 
-export function EnvironmentMark({ profile }: { profile: ProfileSummary }): ReactElement {
-  return <span className="env" data-env={profile.environment} title={profile.environment} aria-hidden="true" />
-}
-
-/** A small badge that shows the kind of database, coloured by environment. */
+/** The logo of the database, coloured by environment. MariaDB is only known once connected. */
 export function EngineTile({ profile, size = 20 }: { profile: ProfileSummary; size?: number }): ReactElement {
-  return <span className="tile" data-env={profile.environment} style={{ width: size, height: size, fontSize: size * 0.46 }} aria-hidden="true">{profile.engine === 'mysql' ? 'My' : 'Pg'}</span>
+  const flavor = useApp((s) => s.connected[profile.id]?.flavor)
+  return (
+    <span className="tile" data-env={profile.environment} style={{ width: size, height: size }} aria-hidden="true">
+      <EngineLogo engine={flavor === 'MariaDB' ? 'mariadb' : profile.engine} size={Math.round(size * 0.76)} />
+    </span>
+  )
 }
 
 function ContextMenu({ x, y, items, close }: Context & { close: () => void }): ReactElement {

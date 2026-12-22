@@ -159,7 +159,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
               style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}`} onClick={() => onSort?.(column.name)} data-sortable={onSort ? '' : undefined}>
               {keyColumns.includes(column.name) && <Icon name="key" size={12} />}
               <span className="name">{column.name}</span>
-              {sorted && <span className="sort">{sort.descending ? '↓' : '↑'}</span>}
+              {sorted && <Icon name={sort.descending ? 'descending' : 'ascending'} size={12} className="sort" />}
               <span className="grip" onPointerDown={(e) => resize(e, v.index)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); setResized((r) => ({ ...r, [`${v.index}:${column.name}`]: initialWidth(column, v.index, rows, fontSize) })) }} />
             </div>
           )
