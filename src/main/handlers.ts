@@ -269,6 +269,7 @@ export class App {
       }
     },
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
+    diagram: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.diagram(schema)),
     applySchema: async (id, database, statements) => {
       const workspace = this.workspace(id)
       const at = Date.now()

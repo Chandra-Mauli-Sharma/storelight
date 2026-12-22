@@ -26,7 +26,15 @@ export interface TableTab {
   /** Which part opens first. */
   view?: 'structure'
 }
-export type Tab = QueryTab | TableTab
+export interface DiagramTab {
+  type: 'diagram'
+  id: string
+  title: string
+  connectionId: string
+  database: string
+  schema: string
+}
+export type Tab = QueryTab | TableTab | DiagramTab
 
 export interface Toast {
   id: number
@@ -140,6 +148,14 @@ export function openTable(connectionId: string, database: string, schema: string
   )
   if (existing) return setState({ activeTab: existing.id })
   const tab: TableTab = { type: 'table', id: crypto.randomUUID(), title: filters.length ? `${table} (${filters.map((f) => f.value).join(', ')})` : table, connectionId, database, schema, table, filters }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openDiagram(connectionId: string, database: string, schema: string): void {
+  const existing = state.tabs.find((t) => t.type === 'diagram' && t.connectionId === connectionId && t.database === database && t.schema === schema)
+  if (existing) return setState({ activeTab: existing.id })
+  const profile = profileOf(connectionId)
+  const tab: DiagramTab = { type: 'diagram', id: crypto.randomUUID(), title: `${profile?.engine === 'sqlite' ? profile.name : schema} diagram`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

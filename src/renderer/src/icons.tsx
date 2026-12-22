@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import {
   ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, CaretRightIcon, ClockCounterClockwiseIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon,
-  FolderSimpleIcon, FunctionIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
+  FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
 import { siMariadb, siPostgresql, siSqlite } from 'simple-icons'
@@ -14,6 +14,7 @@ const icons = {
   database: [DatabaseIcon, 'duotone'],
   schema: [FolderSimpleIcon, 'duotone'],
   query: [TerminalWindowIcon, 'duotone', '--kind-query'],
+  diagram: [GraphIcon, 'duotone', '--kind-view'],
   key: [KeyIcon, 'fill', '--staging'],
   chevron: [CaretRightIcon, 'bold'],
   ascending: [ArrowUpIcon, 'bold'],

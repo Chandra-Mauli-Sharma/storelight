@@ -4,6 +4,7 @@ import { AiAccessDialog, askApproval } from './AiAccess'
 import { closeTabs, connect, openFile } from './actions'
 import { sendCommand, useCommands } from './commands'
 import { ConnectionDialog } from './ConnectionDialog'
+import { DiagramTab } from './DiagramTab'
 import { Questions } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { HistoryDialog, Palette, SavedQueriesDialog, SettingsDialog } from './panels'
@@ -70,6 +71,10 @@ export function App(): ReactElement {
     'close-tab': () => { if (activeTab && !dialog) void closeTabs([activeTab]) },
   })
 
+  const strip = useRef<HTMLDivElement>(null)
+  // The braces matter: Chromium returns a promise here, which React would take for a cleanup function.
+  useEffect(() => { void strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [activeTab, tabs.length, ready])
+
   const drag = (): void => {
     const move = (e: PointerEvent): void => setSidebar(Math.max(200, Math.min(520, e.clientX)))
     const up = (): void => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
@@ -94,7 +99,7 @@ export function App(): ReactElement {
       <div className="sidebar-grip" style={{ left: sidebar - 6 }} onPointerDown={drag} />
       <main data-env={profile?.environment}>
         <div className="tabs">
-          <div className="tab-list" role="tablist">
+          <div className="tab-list" role="tablist" ref={strip}>
             {tabs.map((t) => {
               const s = status[t.id]
               const p = profiles.find((x) => x.id === t.connectionId)
@@ -123,7 +128,7 @@ export function App(): ReactElement {
         </div>
         {tabs.map((t) => (
           <section key={t.id} className="tab-panel" hidden={t.id !== activeTab}>
-            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
+            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
           </section>
         ))}
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}
@@ -143,7 +148,7 @@ export function App(): ReactElement {
 }
 
 function tabIcon(tab: Tab, objects: Record<string, DbObject[]>): IconName {
-  if (tab.type === 'query') return 'query'
+  if (tab.type !== 'table') return tab.type
   const found = objects[objectsKey(tab.connectionId, tab.database, tab.schema)]?.find((o) => o.name === tab.table)
   return found?.kind.includes('view') ? 'view' : 'table'
 }

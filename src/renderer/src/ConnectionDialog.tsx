@@ -94,7 +94,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
 
   const save = async (): Promise<void> => {
     if (existing && getState().connected[existing.id]) {
-      const tabs = getState().tabs.filter((t) => t.connectionId === existing.id && (t.type === 'table' || getState().status[t.id]?.transaction))
+      const tabs = getState().tabs.filter((t) => t.connectionId === existing.id && (t.type !== 'query' || getState().status[t.id]?.transaction))
       if (tabs.length && !(await closeTabs(tabs.map((t) => t.id)))) return
     }
     setBusy('save')

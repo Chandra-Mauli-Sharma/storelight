@@ -97,7 +97,7 @@ export async function closeTabs(ids: string[]): Promise<boolean> {
 
 export async function disconnect(id: string): Promise<boolean> {
   const tables = getState().tabs.filter((t) => t.connectionId === id)
-  const risky = tables.filter((t) => t.type === 'table' || getState().status[t.id]?.transaction)
+  const risky = tables.filter((t) => t.type !== 'query' || getState().status[t.id]?.transaction)
   if (risky.length && !(await closeTabs(risky.map((t) => t.id)))) return false
   await attempt(() => api.disconnect(id))
   forgetConnection(id)

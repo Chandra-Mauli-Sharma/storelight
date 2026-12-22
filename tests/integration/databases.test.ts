@@ -122,6 +122,13 @@ describe.each(servers)('$name', ({ name, engine, port }) => {
     await expect(new Workspace({ ...profile, readOnly: true }, { password: 'testpw' }).applySchema('shop', ['DROP TABLE pets2'])).rejects.toThrow(/read-only/)
   })
 
+  it('reads a whole schema for a diagram', async () => {
+    const d = await ws.catalog('', (s) => s.diagram(schema))
+    expect(d.tables.find((t) => t.name === 'orders')?.columns.map((c) => [c.name, c.primaryKey])).toEqual([['id', true], ['item_id', false], ['note', false]])
+    expect(d.tables.some((t) => t.name === 'v')).toBe(false)
+    expect(d.keys).toContainEqual({ table: 'orders', columns: ['item_id'], refTable: 'items', refColumns: ['id'] })
+  })
+
   it('explains a query, with and without running it', async () => {
     const info = await ws.connect()
     const style = planStyle(info.flavor, info.version)

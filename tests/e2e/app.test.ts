@@ -361,6 +361,40 @@ it('shows how a query runs', async () => {
   expect(await panel().getByRole('button', { name: 'Run it and measure' }).count()).toBe(0)
 })
 
+it('asks for the values of a query', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await type('SELECT name FROM customers WHERE id = :id LIMIT :rows')
+  await run()
+  const d = dialog('Values for this query')
+  expect(await d.getByLabel('Type of rows').inputValue()).toBe('number')
+  await d.getByLabel(':rows').fill('5')
+  await d.getByLabel(':id', { exact: true }).fill('2')
+  await shot('22-params')
+  await d.getByLabel(':id', { exact: true }).press('Enter')
+  await panel().getByRole('gridcell', { name: /^Ben O/ }).waitFor()
+  await run()
+  expect(await d.getByLabel(':id', { exact: true }).inputValue()).toBe('2')
+  await page.keyboard.press('Escape')
+})
+
+it('draws the tables of a database', async () => {
+  await page.getByRole('treeitem', { name: 'e2e', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Show diagram' }).click()
+  await panel().getByText('2 tables, 1 foreign key').waitFor()
+  const card = panel().locator('.table-card', { hasText: 'orders' })
+  await shot('23-diagram')
+  const before = (await card.boundingBox())!
+  await card.locator('header').hover()
+  await page.mouse.down()
+  await page.mouse.move(before.x + 160, before.y + 90, { steps: 4 })
+  await page.mouse.up()
+  expect(Math.abs((await card.boundingBox())!.x - before.x)).toBeGreaterThan(20)
+  await panel().getByRole('button', { name: 'Copy as Mermaid' }).click()
+  expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain('customers ||--o{ orders : "customer_id"')
+  await card.locator('header').dblclick()
+  await page.getByRole('tab', { name: /^orders/, selected: true }).waitFor()
+})
+
 it('exports a whole table to a file', async () => {
   const path = join(folder, 'orders.csv')
   await app.evaluate(({ dialog: d }, filePath) => { d.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath })) as never }, path)

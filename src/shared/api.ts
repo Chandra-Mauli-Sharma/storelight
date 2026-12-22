@@ -1,3 +1,4 @@
+import type { Diagram } from './diagram'
 import type {
   AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CsvImport, CsvPreview, DbObject, ExportProgress, ExportRequest, HistoryEntry, Outcome, ProfileSummary,
   RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, Settings, TableDetail,
@@ -44,6 +45,8 @@ export interface Requests {
   cancelExport(jobId: string): void
   openCsv(): CsvPreview | null
   previewCsv(path: string, separator: string): CsvPreview
+  /** Every table of a schema with its columns and links. */
+  diagram(id: string, database: string, schema: string): Diagram
   /** Changes the structure of the database. */
   applySchema(id: string, database: string, statements: string[]): void
   /** Adds every row or none, and returns how many. */

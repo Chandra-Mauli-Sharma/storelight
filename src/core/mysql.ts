@@ -1,11 +1,12 @@
 import type { Duplex } from 'node:stream'
 import mysql, { type Connection, type ConnectionOptions } from 'mysql2'
+import type { Diagram } from '../shared/diagram'
 import { judge, literal, quoteIdent, qualified } from '../shared/sql'
 import type {
   Cell, ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableDetail, TableIndex,
 } from '../shared/types'
 import {
-  cellSize, clip, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
+  cellSize, clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
 } from './driver'
 import { DbError } from './errors'
 import { tlsOptions, type TlsOptions } from './tls'
@@ -473,6 +474,21 @@ export class MysqlSession implements DbSession {
       referencedBy: incomingKeys(incoming),
       rowKey: key?.columns ?? [],
     }
+  }
+
+  async diagram(schema: string): Promise<Diagram> {
+    const s = literal(schema, 'text', 'mysql')
+    return diagramOf(
+      await this.read(
+        `SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE, IF(c.COLUMN_KEY = 'PRI', '1', '0') FROM information_schema.COLUMNS c
+         JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME AND t.TABLE_TYPE = 'BASE TABLE'
+         WHERE c.TABLE_SCHEMA = ${s} ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`,
+      ),
+      await this.read(
+        `SELECT CONSTRAINT_NAME, TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE
+         WHERE TABLE_SCHEMA = ${s} AND REFERENCED_TABLE_SCHEMA = ${s} ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`,
+      ),
+    )
   }
 
   async columnNames(schema: string): Promise<Record<string, string[]>> {

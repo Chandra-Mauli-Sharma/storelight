@@ -5,7 +5,7 @@ import { sendCommand } from './commands'
 import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { api } from './request'
-import { attempt, newQuery, openTable, profileOf, setState, useApp } from './state'
+import { attempt, newQuery, openDiagram, openTable, profileOf, setState, useApp } from './state'
 
 export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElement {
   const [search, setSearch] = useState('')
@@ -121,6 +121,10 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
       return found.filter((o) => o.kind !== 'procedure' && o.kind !== 'function').map((o): PaletteItem => ({
         key: `${key}/${o.name}`, name: o.name, note: `${schema}, ${profileOf(id)?.name ?? ''}`, icon: o.kind === 'table' ? 'table' : 'view', run: () => openTable(id, database, schema, o.name),
       }))
+    }),
+    ...Object.keys(objects).map((key): PaletteItem => {
+      const [id, database, schema] = JSON.parse(key) as [string, string, string]
+      return { key: `${key}/diagram`, name: `${schema} diagram`, note: profileOf(id)?.name ?? '', icon: 'diagram', run: () => openDiagram(id, database, schema) }
     }),
     ...saved.map((q): PaletteItem => ({ key: q.id, name: q.name, note: 'Saved query', icon: 'saved', run: () => openSaved(q) })),
     ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),

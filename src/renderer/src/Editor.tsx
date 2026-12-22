@@ -1,4 +1,4 @@
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
+import { autocompletion, closeCompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { MySQL, PostgreSQL, sql, SQLite, type SQLNamespace } from '@codemirror/lang-sql'
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
@@ -56,7 +56,7 @@ export function Editor({ initial, engine, schema, fontSize, onChange, ref }: {
           EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' }),
           keymap.of([
             // The menu never sees a key that the editor handles, so these are sent on by hand.
-            { key: 'Mod-Enter', run: () => (sendCommand('run'), true), shift: () => (sendCommand('run-all'), true) },
+            { key: 'Mod-Enter', run: (v) => (closeCompletion(v), sendCommand('run'), true), shift: (v) => (closeCompletion(v), sendCommand('run-all'), true) },
             ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
           ]),
           lang.current.of(language(engine, schema)),

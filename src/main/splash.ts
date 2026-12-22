@@ -13,7 +13,7 @@ export function showSplash(url: string, reveal: () => void): () => void {
   const splash = new BrowserWindow({
     width: 560, height: 330, center: true, show: false, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true,
     title: 'Rowlight is starting', backgroundColor: '#0b5351',
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, javascript: false },
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, javascript: false, spellcheck: false },
   })
   splash.once('ready-to-show', () => { if (!done) splash.show() })
   splash.loadURL(url).catch((error: Error) => log('error', `The splash screen did not load: ${error.message}`))

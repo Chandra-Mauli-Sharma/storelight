@@ -115,7 +115,7 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .tabs { display: flex; align-items: center; gap: 6px; height: 46px; flex: none; padding: 0 12px 0 8px; border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
 .tabs button, .tab { -webkit-app-region: no-drag; }
 .tab-list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.tab { display: flex; align-items: center; gap: 7px; height: 30px; min-width: 92px; max-width: 210px; padding: 0 5px 0 11px; color: var(--ink-soft); border-radius: var(--radius); }
+.tab { display: flex; align-items: center; gap: 7px; height: 30px; min-width: 124px; max-width: 210px; padding: 0 5px 0 11px; color: var(--ink-soft); border-radius: var(--radius); }
 .tab svg { flex: none; }
 .tab[data-env='production'] { --kind-table: var(--production); --kind-view: var(--production); --kind-query: var(--production); }
 .tab[data-env='staging'] { --kind-table: var(--staging); --kind-view: var(--staging); --kind-query: var(--staging); }
@@ -361,3 +361,24 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .share { display: flex; align-items: center; gap: 8px; width: 150px; font-variant-numeric: tabular-nums; }
 .share i { height: 7px; min-width: 2px; background: var(--accent); border-radius: 4px; }
 .plan tr[data-top] .share i { background: var(--staging); }
+
+/* Diagram of a schema */
+.diagram { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--well); border-top: 1px solid var(--line); cursor: grab; touch-action: none; }
+.diagram:active { cursor: grabbing; }
+.diagram .canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.canvas > svg { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; }
+.canvas > svg path { fill: none; stroke: var(--ink-soft); stroke-width: 1.4; opacity: 0.55; }
+.canvas > svg circle { fill: var(--ink-soft); opacity: 0.7; }
+.canvas > svg circle.end { fill: var(--staging); opacity: 1; }
+.canvas > svg g[data-on] path { stroke: var(--accent); stroke-width: 2.4; opacity: 1; }
+.canvas > svg g[data-dim] { opacity: 0.15; }
+.table-card { position: absolute; padding-bottom: 5px; font-size: 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--lift); }
+.table-card[data-dim] { opacity: 0.25; }
+.table-card header { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); }
+.table-card header strong { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.table-card > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 22px; padding: 0 10px; white-space: nowrap; }
+.table-card > div > span:first-child { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 5px; overflow: hidden; }
+.table-card > div > .muted { max-width: 45%; overflow: hidden; font: 11px var(--mono); text-overflow: ellipsis; }
+.zoom { width: 40px; text-align: center; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.params { display: grid; grid-template-columns: auto 1fr 110px; align-items: center; gap: 8px 12px; }
+.params label { font: 12.5px var(--mono); }

@@ -12,6 +12,7 @@ import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, type CellRef } from './Grid'
 import { Icon } from './icons'
 import { PlanView } from './PlanView'
+import { withParams } from './params'
 import { api, errorInfo } from './request'
 import { attempt, catalogDatabase, getState, objectsKey, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
@@ -76,11 +77,13 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!target?.text.trim()) return
     busy.current = true
     try {
-      if (!(await connect(profile.id)) || !(await confirmRun(target.text, profile))) return
+      if (!(await connect(profile.id))) return
+      const script = await withParams(target.text, engine)
+      if (script === null || !(await confirmRun(script, profile))) return
       setStartedAt(Date.now())
       setStatus(tab.id, { running: true })
       const report: RunReport = await api.run(profile.id, {
-        tab: tab.id, database: tab.database, script: target.text, maxRows: getState().settings.maxRows, manualCommit: manual,
+        tab: tab.id, database: tab.database, script, maxRows: getState().settings.maxRows, manualCommit: manual,
       })
       const next = report.outcomes.flatMap((o): Result[] => [
         ...o.results.map((set) => ({ sql: o.sql, set })),
@@ -94,7 +97,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       setStatus(tab.id, { transaction: report.inTransaction })
       if (report.outcomes.some((o) => !o.error && judge(o.sql, engine).effect === 'schema')) void refreshObjects(profile.id)
       const broken = report.outcomes.at(-1)
-      if (broken?.error?.position !== undefined) editor.current?.reveal(target.start + broken.start + broken.error.position)
+      // Filled-in values move everything after them, so then the place is not known.
+      if (broken?.error?.position !== undefined && script === target.text) editor.current?.reveal(target.start + broken.start + broken.error.position)
     } catch (error) {
       const failure = errorInfo(error)
       setResults([{ sql: target.text, error: failure }])
@@ -113,13 +117,16 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!profile) return toast('Choose a connection first.', 'bad')
     const selected = editor.current.selection()?.text ?? statementAt(editor.current.text(), engine, editor.current.cursor())?.sql ?? ''
     const found = splitStatements(measuredSql ?? selected, engine)
-    const sql = found[0]?.sql
+    let sql = found[0]?.sql
     if (!sql) return toast('Write a query first.')
     if (found.length > 1) return toast('Select one statement to explain.', 'bad')
     if (/^explain\b/i.test(sql)) return void run(false)
     busy.current = true
     try {
       if (!(await connect(profile.id))) return
+      const filled = await withParams(sql, engine)
+      if (filled === null) return
+      sql = filled
       const server = getState().connected[profile.id]!
       const style = planStyle(server.flavor, server.version)
       setStartedAt(Date.now())

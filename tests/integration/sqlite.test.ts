@@ -76,6 +76,12 @@ it('lists and describes what is in the file', async () => {
   expect((await ws.catalog('', (s) => s.columnNames('main')))['customers']).toEqual(['id', 'name', 'code'])
 })
 
+it('reads the whole file for a diagram', async () => {
+  const d = await ws.catalog('', (s) => s.diagram('main'))
+  expect(d.tables.map((t) => t.name)).toEqual(['customers', 'log', 'orders'])
+  expect(d.keys).toEqual([{ table: 'orders', columns: ['customer'], refTable: 'customers', refColumns: ['id'] }])
+})
+
 it('browses, filters, edits and notices conflicts', async () => {
   const detail = await describe('customers')
   const request = { schema: 'main', table: 'customers', filters: [{ column: 'name', op: 'contains' as const, value: "o'b" }], rawWhere: '', sort: null, limit: 10, offset: 0 }

@@ -1,4 +1,5 @@
 import type { Duplex } from 'node:stream'
+import type { Diagram } from '../shared/diagram'
 import type {
   Cell, ConnectionProfile, DbObject, IncomingKey, ResultColumn, ResultSet, Secrets, ServerInfo, TableDetail,
 } from '../shared/types'
@@ -28,6 +29,7 @@ export interface DbSession {
   serverInfo(): Promise<ServerInfo>
   listObjects(schema: string): Promise<DbObject[]>
   describeTable(schema: string, table: string): Promise<TableDetail>
+  diagram(schema: string): Promise<Diagram>
   columnNames(schema: string): Promise<Record<string, string[]>>
   definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature'>): Promise<string>
 }
@@ -43,6 +45,25 @@ export function incomingKeys(rows: (string | null)[][]): IncomingKey[] {
     keys.set(id, key)
   }
   return [...keys.values()]
+}
+
+/** Groups rows of (table, column, type, in primary key) and of (constraint, table, column, referenced table and column). */
+export function diagramOf(columns: (string | null)[][], keys: (string | null)[][]): Diagram {
+  const tables = new Map<string, Diagram['tables'][number]>()
+  for (const [table, name, type, primary] of columns) {
+    const t = tables.get(table!) ?? { name: table!, columns: [] }
+    t.columns.push({ name: name!, type: type!, primaryKey: primary === '1' || primary === 'true' })
+    tables.set(table!, t)
+  }
+  const links = new Map<string, Diagram['keys'][number]>()
+  for (const [id, table, column, refTable, refColumn] of keys) {
+    const key = JSON.stringify([table, id])
+    const link = links.get(key) ?? { table: table!, columns: [], refTable: refTable!, refColumns: [] }
+    link.columns.push(column!)
+    link.refColumns.push(refColumn!)
+    links.set(key, link)
+  }
+  return { tables: [...tables.values()], keys: [...links.values()] }
 }
 
 export interface OpenOptions {

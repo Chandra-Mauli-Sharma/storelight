@@ -7,7 +7,7 @@ import { Designer, type DesignTarget } from './Designer'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openTable, setState, useApp } from './state'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openDiagram, openTable, setState, useApp } from './state'
 
 interface Row {
   key: string
@@ -152,7 +152,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       }
     })
   }
-  useCommands({ refresh: () => void refresh() }, activeTab?.type !== 'table')
+  useCommands({ refresh: () => void refresh() }, !activeTab || activeTab.type === 'query')
 
   const menuFor = (row: Row): Context['items'] => {
     const p = row.profile
@@ -188,6 +188,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       return [
         { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
+        { label: 'Show diagram', run: () => openDiagram(id, database, schema) },
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
       ]

@@ -1,0 +1,52 @@
+/** Named values such as :id in a query, which are asked for each time it runs. */
+import { literal, tokenize } from './sql'
+import type { Engine } from './types'
+
+export type ParamKind = 'text' | 'number' | 'sql' | 'null'
+export interface Param {
+  name: string
+  kind: ParamKind
+}
+export interface ParamValue {
+  kind: ParamKind
+  text: string
+}
+interface Place { name: string; start: number; end: number; counts: boolean }
+
+function places(sql: string, engine: Engine): Place[] {
+  const tokens = tokenize(sql, engine)
+  return tokens.flatMap((t, i): Place[] => {
+    const word = tokens[i + 1]
+    const before = sql[t.start - 1] ?? ' '
+    // Not ::casts, := assignments or a[1:n] slices.
+    if (t.text !== ':' || word?.kind !== 'word' || word.start !== t.end || /[\p{L}\p{N}_:[\])]/u.test(before) || !/^[\p{L}_]/u.test(word.text)) return []
+    return [{ name: word.text, start: t.start, end: word.end, counts: /^(?:limit|offset)$/i.test(tokens[i - 1]?.text ?? '') }]
+  })
+}
+
+export function findParams(sql: string, engine: Engine): Param[] {
+  const found = new Map<string, Param>()
+  for (const p of places(sql, engine)) {
+    // Quoted text compares correctly with a number column, but LIMIT needs a real number.
+    if (!found.has(p.name) || p.counts) found.set(p.name, { name: p.name, kind: p.counts ? 'number' : 'text' })
+  }
+  return [...found.values()]
+}
+
+export function fillParams(sql: string, engine: Engine, values: Record<string, ParamValue>): string {
+  let out = ''
+  let at = 0
+  for (const p of places(sql, engine)) {
+    const value = values[p.name]
+    if (!value) throw new Error(`Enter a value for ${p.name}.`)
+    out += sql.slice(at, p.start)
+    if (value.kind === 'null') out += 'NULL'
+    else if (value.kind === 'sql') out += value.text
+    else {
+      if (value.kind === 'number' && !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.text.trim())) throw new Error(`"${value.text}" is not a number.`)
+      out += value.kind === 'number' ? value.text.trim() : literal(value.text, 'text', engine)
+    }
+    at = p.end
+  }
+  return out + sql.slice(at)
+}

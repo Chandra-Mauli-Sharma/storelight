@@ -1,9 +1,10 @@
 import { access, constants } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { Diagram } from '../shared/diagram'
 import { judge, literal, quoteIdent } from '../shared/sql'
 import type { ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableDetail, TableIndex } from '../shared/types'
-import { clip, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
+import { clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
 import { DbError } from './errors'
 import type { HostColumn, HostReply, HostRequest, HostResult } from './sqliteHost'
 
@@ -287,6 +288,19 @@ export class SqliteSession implements DbSession {
       schema, name: table, kind: view ? 'view' : 'table', columns, indexes: all.map(({ usable: _usable, ...index }) => index),
       foreignKeys: [...foreignKeys.values()], referencedBy: incomingKeys(incoming), rowKey: view ? [] : (key ?? []),
     }
+  }
+
+  async diagram(): Promise<Diagram> {
+    const tables = `FROM pragma_table_list l WHERE l.schema = 'main' AND l.type = 'table' AND l.name NOT LIKE 'sqlite!_%' ESCAPE '!'`
+    return diagramOf(
+      await this.read(`SELECT t.name, c.name, lower(c.type), c.pk > 0 FROM (SELECT l.name ${tables}) t JOIN pragma_table_xinfo(t.name) c WHERE c.hidden <> 1 ORDER BY t.name, c.cid`),
+      // A key may spell the other table in another case, so its real name is looked up.
+      await this.read(
+        `SELECT f.id, t.name, f."from", COALESCE((SELECT m.name FROM sqlite_schema m WHERE m.type = 'table' AND m.name = f."table" COLLATE NOCASE), f."table"),
+                COALESCE(f."to", (SELECT p.name FROM pragma_table_info(f."table") p WHERE p.pk = f.seq + 1))
+         FROM (SELECT l.name ${tables}) t JOIN pragma_foreign_key_list(t.name) f ORDER BY t.name, f.id, f.seq`,
+      ),
+    )
   }
 
   async columnNames(): Promise<Record<string, string[]>> {

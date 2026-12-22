@@ -1,12 +1,13 @@
 import type { Duplex } from 'node:stream'
 import pg from 'pg'
 import Cursor from 'pg-cursor'
+import type { Diagram } from '../shared/diagram'
 import { judge, literal, qualified, quoteIdent } from '../shared/sql'
 import type {
   Cell, ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableColumn, TableDetail, TableIndex,
 } from '../shared/types'
 import {
-  cellSize, clip, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
+  cellSize, clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
 } from './driver'
 import { DbError } from './errors'
 import { tlsOptions, type TlsOptions } from './tls'
@@ -445,6 +446,31 @@ export class PostgresSession implements DbSession {
       foreignKeys: [...foreignKeys.values()], referencedBy: incomingKeys(incoming),
       rowKey: key?.columns ?? [],
     }
+  }
+
+  async diagram(schema: string): Promise<Diagram> {
+    const s = literal(schema, 'text', 'postgres')
+    // Partitions repeat their parent, so only the parent is drawn.
+    return diagramOf(
+      await this.read(
+        `SELECT c.relname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+                EXISTS (SELECT 1 FROM pg_catalog.pg_index x WHERE x.indrelid = c.oid AND x.indisprimary AND a.attnum = ANY (x.indkey))
+         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+         WHERE n.nspname = ${s} AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY c.relname, a.attnum`,
+      ),
+      await this.read(
+        `SELECT c.conname, t.relname, a.attname, r.relname, fa.attname
+         FROM pg_catalog.pg_constraint c
+         CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(col, ref, n)
+         JOIN pg_catalog.pg_class t ON t.oid = c.conrelid AND NOT t.relispartition
+         JOIN pg_catalog.pg_class r ON r.oid = c.confrelid AND r.relnamespace = t.relnamespace
+         JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.col
+         JOIN pg_catalog.pg_attribute fa ON fa.attrelid = c.confrelid AND fa.attnum = k.ref
+         WHERE n.nspname = ${s} AND c.contype = 'f' AND c.conparentid = 0 ORDER BY t.relname, c.conname, k.n`,
+      ),
+    )
   }
 
   async columnNames(schema: string): Promise<Record<string, string[]>> {

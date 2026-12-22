@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { Icon } from './icons'
 
 export function Modal({ title, onClose, children, footer, width = 480, bare = false }: {
@@ -14,6 +14,10 @@ export function Modal({ title, onClose, children, footer, width = 480, bare = fa
   useEffect(() => {
     const dialog = ref.current!
     if (!dialog.open) dialog.showModal()
+  }, [])
+  // Closed while it is still in the page, so that focus goes back to where it was.
+  useLayoutEffect(() => {
+    const dialog = ref.current!
     return () => dialog.close()
   }, [])
   return (
@@ -86,6 +90,12 @@ function QuestionDialog({ question: q, finish }: { question: Question; finish: (
   const [checked, setChecked] = useState(true)
   const blocked = q.typeToConfirm !== undefined && text !== q.typeToConfirm
   const submit = (): void => { if (!blocked) finish({ text, checked }) }
+  const enter = (e: KeyboardEvent): void => {
+    if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return
+    // Focus goes back to the editor at once, which would otherwise take this Enter for a new line.
+    e.preventDefault()
+    submit()
+  }
   return (
     <Modal title={q.title} width={q.width ?? 440} onClose={() => finish(null)} footer={
       <>
@@ -93,18 +103,18 @@ function QuestionDialog({ question: q, finish }: { question: Question; finish: (
         <button className={q.danger ? 'danger' : 'primary'} disabled={blocked} onClick={submit} autoFocus={!q.danger && !q.input}>{q.confirm}</button>
       </>
     }>
-      {q.body}
+      <div className="question" onKeyDown={enter}>{q.body}</div>
       {q.typeToConfirm !== undefined && (
         <label className="field">
           <span>Type <strong>{q.typeToConfirm}</strong> to continue</span>
-          <input autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+          <input autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={enter} />
         </label>
       )}
       {q.input && (
         <>
           <label className="field">
             <span>{q.input.label}</span>
-            <input autoFocus type={q.input.password ? 'password' : 'text'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+            <input autoFocus type={q.input.password ? 'password' : 'text'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={enter} />
           </label>
           {q.input.checkbox && (
             <label className="check"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />{q.input.checkbox}</label>
