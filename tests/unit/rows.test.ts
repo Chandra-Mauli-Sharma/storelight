@@ -7,7 +7,7 @@ const col = (name: string, type: string, kind: TableColumn['kind']): TableColumn
   name, type, kind, nullable: true, default: null, primaryKey: name === 'id', generated: false, autoIncrement: false, comment: '',
 })
 const detail: TableDetail = {
-  schema: 'shop', name: 'items', kind: 'table', indexes: [], foreignKeys: [], rowKey: ['id'],
+  schema: 'shop', name: 'items', kind: 'table', indexes: [], foreignKeys: [], referencedBy: [], rowKey: ['id'],
   columns: [col('id', 'bigint', 'number'), col('name', 'varchar(50)', 'text'), col('price', 'double', 'number')],
 }
 const request: BrowseRequest = { schema: 'shop', table: 'items', filters: [], rawWhere: '', sort: null, limit: 10, offset: 20 }

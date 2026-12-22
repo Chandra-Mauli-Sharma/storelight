@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import {
-  ArrowDownIcon, ArrowsClockwiseIcon, ArrowUpIcon, CaretRightIcon, ClockCounterClockwiseIcon, CodeIcon, CopyIcon, DatabaseIcon, DownloadSimpleIcon, EyeIcon,
+  ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, CaretRightIcon, ClockCounterClockwiseIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon,
   FolderSimpleIcon, FunctionIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
@@ -18,6 +18,9 @@ const icons = {
   chevron: [CaretRightIcon, 'bold'],
   ascending: [ArrowUpIcon, 'bold'],
   descending: [ArrowDownIcon, 'bold'],
+  follow: [ArrowSquareOutIcon, 'bold'],
+  saved: [BookmarkSimpleIcon, 'regular'],
+  upload: [UploadSimpleIcon, 'regular'],
   close: [XIcon, 'bold'],
   plus: [PlusIcon, 'bold'],
   play: [PlayIcon, 'fill'],

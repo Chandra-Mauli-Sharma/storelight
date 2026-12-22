@@ -6,14 +6,14 @@ import { sendCommand, useCommands } from './commands'
 import { ConnectionDialog } from './ConnectionDialog'
 import { Questions } from './dialogs'
 import { Icon, type IconName } from './icons'
-import { HistoryDialog, Palette, SettingsDialog } from './panels'
+import { HistoryDialog, Palette, SavedQueriesDialog, SettingsDialog } from './panels'
 import { QueryTab } from './QueryTab'
 import { api } from './request'
 import { EngineTile, Sidebar } from './Sidebar'
 import { attempt, dismissToast, newQuery, objectsKey, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null } | { type: 'settings' | 'history' | 'go-to' | 'ai-access' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'ai-access' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -66,7 +66,7 @@ export function App(): ReactElement {
 
   useCommands({
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
-    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': () => setDialog({ type: 'ai-access' }),
+    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': () => setDialog({ type: 'ai-access' }),
     'close-tab': () => { if (activeTab && !dialog) void closeTabs([activeTab]) },
   })
 
@@ -86,6 +86,7 @@ export function App(): ReactElement {
       <div className="titlebar">
         <span className="grow" />
         <button className="icon-button" aria-label="AI access" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'AI access is on') : 'AI access'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={() => setDialog({ type: 'ai-access' })}><Icon name="spark" /></button>
+        <button className="icon-button" aria-label="Saved queries" title="Saved queries" onClick={() => setDialog({ type: 'saved-queries' })}><Icon name="saved" /></button>
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
         <button className="icon-button" aria-label="Settings" title="Settings" onClick={() => setDialog({ type: 'settings' })}><Icon name="settings" /></button>
       </div>
@@ -130,6 +131,7 @@ export function App(): ReactElement {
       {dialog?.type === 'connection' && <ConnectionDialog existing={dialog.profile} onClose={() => setDialog(null)} />}
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'history' && <HistoryDialog onClose={() => setDialog(null)} />}
+      {dialog?.type === 'saved-queries' && <SavedQueriesDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'go-to' && <Palette onClose={() => setDialog(null)} />}
       {dialog?.type === 'ai-access' && <AiAccessDialog status={ai} onChange={setAi} onClose={() => setDialog(null)} />}
       <Questions />

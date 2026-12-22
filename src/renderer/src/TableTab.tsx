@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { changeSql } from '../../shared/rows'
-import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
+import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, CsvPreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
 import { isClipped } from '../../shared/types'
 import { formatCount, formatDuration } from './actions'
 import { useCommands } from './commands'
@@ -8,6 +8,8 @@ import { ask } from './dialogs'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, type CellRef } from './Grid'
 import { Icon } from './icons'
+import { ImportDialog } from './ImportDialog'
+import type { MenuItem } from './menu'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
 import { attempt, openTable, setStatus, toast, useApp, type TableTab as Tab } from './state'
@@ -63,7 +65,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
 }): ReactElement {
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
   const pageSize = useApp((s) => s.settings.pageSize)
-  const [request, setRequest] = useState<BrowseRequest>({ schema: tab.schema, table: tab.table, filters: [], rawWhere: '', sort: null, limit: pageSize, offset: 0 })
+  const [request, setRequest] = useState<BrowseRequest>({ schema: tab.schema, table: tab.table, filters: tab.filters ?? [], rawWhere: '', sort: null, limit: pageSize, offset: 0 })
   const [page, setPage] = useState<BrowsePage | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const [loading, setLoading] = useState(true)
@@ -75,6 +77,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
   const [deleted, setDeleted] = useState<Set<number>>(new Set())
   const [added, setAdded] = useState<Draft[]>([])
   const [saving, setSaving] = useState(false)
+  const [importing, setImporting] = useState<CsvPreview | null>(null)
   const exporter = useExport()
   const latest = useRef(0)
 
@@ -168,6 +171,79 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
       setSelection(null)
     }
   }
+  const pasteAt = (at: CellRef, block: (string | null)[][]): void => {
+    const extra = at.row + block.length - rows.length
+    if (extra > 0) setAdded((all) => [...all, ...Array.from({ length: extra }, (): Draft => ({}))])
+    let skipped = 0
+    for (const [r, line] of block.entries()) {
+      for (const [c, value] of line.entries()) {
+        const column = columns[at.col + c]
+        if (!column || !canEdit(at.row + r, at.col + c)) skipped++
+        // A spreadsheet has no NULL. An empty cell can only be text in a text column.
+        else edit(at.row + r, at.col + c, value ?? (column.kind === 'text' ? '' : null))
+      }
+    }
+    if (skipped) toast(`${skipped} ${skipped === 1 ? 'value does' : 'values do'} not fit here and ${skipped === 1 ? 'was' : 'were'} left out.`)
+  }
+  const duplicate = (row: number): void => {
+    if (rows[row]!.some(isClipped)) return toast('This row has a value that is too large to copy here.', 'bad')
+    const copy: Draft = {}
+    for (const [i, c] of detail.columns.entries()) {
+      const cell = rows[row]![i]
+      if (!c.autoIncrement && !c.generated && cell !== undefined) copy[c.name] = cell as string | null
+    }
+    setAdded((all) => [...all, copy])
+    setSelection({ anchor: { row: rows.length, col: 0 }, focus: { row: rows.length, col: 0 } })
+  }
+  const databaseOf = (schema: string): string => (profile?.engine === 'mysql' ? schema : tab.database)
+  /** The filters that find the other end of a key, or null when a part of it is empty. */
+  const keyFilters = (row: number, from: string[], to: string[]): ColumnFilter[] | null => {
+    const list = from.map((name, i): ColumnFilter | null => {
+      const cell = rows[row]?.[columns.findIndex((c) => c.name === name)]
+      return typeof cell === 'string' ? { column: to[i]!, op: '=', value: cell } : null
+    })
+    return list.every((f) => f !== null) ? list : null
+  }
+  const follow = (at: CellRef): (() => void) | null => {
+    const key = detail.foreignKeys.find((f) => f.columns.includes(columns[at.col]!.name))
+    const filters = key && keyFilters(at.row, key.columns, key.refColumns)
+    return filters ? () => openTable(tab.connectionId, databaseOf(key.refSchema), key.refSchema, key.refTable, filters) : null
+  }
+  const menu = (at: CellRef): MenuItem[] => {
+    const column = columns[at.col]!
+    const cell = rows[at.row]?.[at.col]
+    const items: MenuItem[] = []
+    const go = follow(at)
+    if (go) items.push({ label: 'Open the row this points to', run: go })
+    for (const key of detail.referencedBy.slice(0, 12)) {
+      const filters = keyFilters(at.row, key.refColumns, key.columns)
+      if (filters) items.push({ label: `Show ${key.table} with this ${key.columns.join(', ')}`, run: () => openTable(tab.connectionId, databaseOf(key.schema), key.schema, key.table, filters) })
+    }
+    if (items.length) items.push('line')
+    if (cell !== undefined && !isClipped(cell)) {
+      const add = (op: FilterOp): void => void filterBy(op, column.name, cell ?? '')
+      items.push(
+        { label: 'Filter by this value', run: () => add(cell === null ? 'is null' : '=') },
+        { label: 'Leave out this value', run: () => add(cell === null ? 'is not null' : '!=') }, 'line',
+      )
+    }
+    if (editable) {
+      const box = selection && [selection.anchor, selection.focus]
+      const inside = (r: number, c: number): boolean => !box || (r >= Math.min(...box.map((b) => b.row)) && r <= Math.max(...box.map((b) => b.row)) && c >= Math.min(...box.map((b) => b.col)) && c <= Math.max(...box.map((b) => b.col)))
+      items.push(
+        { label: 'Set to NULL', disabled: !detail.columns[at.col]?.nullable || !canEdit(at.row, at.col), run: () => {
+          for (let r = 0; r < rows.length; r++) for (let c = 0; c < columns.length; c++) if (inside(r, c) && canEdit(r, c) && detail.columns[c]!.nullable) edit(r, c, null)
+        } },
+        { label: 'Duplicate row', run: () => duplicate(at.row) },
+        { label: deleted.has(at.row) ? 'Keep row' : 'Delete row', danger: !deleted.has(at.row), run: removeSelected }, 'line',
+      )
+    }
+    return items
+  }
+  const filterBy = (op: FilterOp, column: string, value: string): Promise<void> => {
+    setFilterOpen(true)
+    return go({ filters: [...request.filters, { column, op, value }], offset: 0 })
+  }
   const discard = (): void => { setEdits({}); setDeleted(new Set()); setAdded([]); setSelection(null) }
 
   const changes = (): RowChange[] => {
@@ -252,16 +328,20 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
           </>
         ) : <span className="muted"><Icon name="lock" size={13} /> {why}</span>}
         <span className="grow" />
+        {detail.kind === 'table' && !profile?.readOnly && (
+          <button className="quiet" onClick={() => void attempt(() => api.openCsv()).then((file) => file && setImporting(file))}><Icon name="upload" />Import CSV</button>
+        )}
       </div>
-      {filterOpen && <FilterBar detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
+      {filterOpen && <FilterBar key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
       {error ? <ErrorPanel error={error} /> : (
         <div className="with-inspector" aria-busy={loading}>
           {page && !outOfDate && (
             <Grid columns={columns} rows={rows} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
+              engine={profile?.engine ?? 'mysql'} table={{ schema: tab.schema, name: tab.table }} menu={menu} follow={follow}
               sort={request.sort}
               onSort={(column) => void go({ offset: 0, sort: request.sort?.column !== column ? { column, descending: false } : request.sort.descending ? null : { column, descending: true } })}
               editing={{
-                canEdit, onEdit: edit,
+                canEdit, onEdit: edit, onPaste: (at, block) => (editable ? pasteAt(at, block) : toast(why, 'bad')),
                 isDirty: (r, c) => (r < loaded.length ? edits[r]?.[columns[c]!.name] !== undefined : added[r - loaded.length]?.[columns[c]!.name] !== undefined),
                 rowState: (r) => (deleted.has(r) ? 'deleted' : r >= loaded.length ? 'new' : null),
               }} />
@@ -272,6 +352,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
           )}
         </div>
       )}
+      {importing && profile && <ImportDialog tab={tab} database={database} detail={detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
       {pending > 0 && (
         <div className="savebar" role="status">
           <span>{pending} unsaved</span>
@@ -364,6 +445,20 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
           </tbody>
         </table>
       ) : <p className="muted">No foreign keys.</p>}
+      {detail.referencedBy.length > 0 && (
+        <>
+          <h3>Referenced by</h3>
+          <table>
+            <thead><tr><th>Table</th><th>Columns</th><th>Points at</th></tr></thead>
+            <tbody>{detail.referencedBy.map((k, i) => (
+              <tr key={i}>
+                <td><button className="link mono" onClick={() => openTable(tab.connectionId, tab.database === tab.schema ? k.schema : tab.database, k.schema, k.table)}>{k.table}</button></td>
+                <td className="mono">{k.columns.join(', ')}</td><td className="mono">{k.refColumns.join(', ')}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </>
+      )}
     </div>
   )
 }

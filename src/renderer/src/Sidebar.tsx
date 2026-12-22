@@ -4,6 +4,7 @@ import type { DbObject, ProfileSummary } from '../../shared/types'
 import { connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { useCommands } from './commands'
 import { EngineLogo, Icon, type IconName } from './icons'
+import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
 import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openTable, setState, useApp } from './state'
 
@@ -22,7 +23,7 @@ interface Row {
 interface Context {
   x: number
   y: number
-  items: { label: string; danger?: boolean; run: () => void }[]
+  items: MenuItem[]
 }
 
 const SYSTEM = new Set(['information_schema', 'mysql', 'performance_schema', 'sys', 'pg_catalog'])
@@ -214,28 +215,6 @@ export function EngineTile({ profile, size = 20 }: { profile: ProfileSummary; si
     <span className="tile" data-env={profile.environment} style={{ width: size, height: size }} aria-hidden="true">
       <EngineLogo engine={flavor === 'MariaDB' ? 'mariadb' : profile.engine} size={Math.round(size * 0.76)} />
     </span>
-  )
-}
-
-function ContextMenu({ x, y, items, close }: Context & { close: () => void }): ReactElement {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    ref.current?.querySelector('button')?.focus()
-    const away = (e: Event): void => { if (!ref.current?.contains(e.target as Node)) close() }
-    window.addEventListener('pointerdown', away)
-    window.addEventListener('blur', close)
-    return () => { window.removeEventListener('pointerdown', away); window.removeEventListener('blur', close) }
-  }, [])
-  return (
-    <div className="menu context" role="menu" ref={ref} style={{ left: Math.min(x, window.innerWidth - 190), top: Math.min(y, window.innerHeight - items.length * 30 - 16) }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') close()
-        const buttons = [...ref.current!.querySelectorAll('button')]
-        const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
-        if (step) buttons[(buttons.indexOf(document.activeElement as HTMLButtonElement) + step + buttons.length) % buttons.length]?.focus()
-      }}>
-      {items.map((i) => <button key={i.label} role="menuitem" data-danger={i.danger ? '' : undefined} onClick={() => { close(); i.run() }}>{i.label}</button>)}
-    </div>
   )
 }
 

@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { mainWindow } from './window'
 import { Workspace } from '../../src/core/workspace'
 import type { ConnectionProfile } from '../../src/shared/types'
@@ -68,6 +68,8 @@ afterAll(async () => {
   await db?.close()
   await rm(folder, { recursive: true, force: true })
 })
+
+afterEach(async ({ task }) => { if (task.result?.state === 'fail') await shot(`failed-${task.name.slice(0, 20)}`) })
 
 it('shows the new name but keeps the one that saved data depends on', async () => {
   expect(await page.title()).toBe('Rowlight')
@@ -222,10 +224,82 @@ it('asks before a statement that changes every row', async () => {
   expect(await value('SELECT COUNT(*) FROM customers')).toBe('3')
 })
 
+it('follows keys in both directions and filters from the menu', async () => {
+  await page.getByRole('treeitem', { name: /^orders/ }).click()
+  await panel().getByRole('tab', { name: 'Data' }).click()
+  await panel().getByRole('button', { name: 'Refresh' }).click()
+  // Customer 3 and their orders were deleted earlier.
+  const cell = panel().locator('.grid-row').first().getByRole('gridcell').nth(1)
+  await expect.poll(() => cell.textContent()).not.toBe('3')
+  await cell.hover()
+  await cell.getByRole('button', { name: 'Open the row this points to' }).click()
+  await page.getByRole('tab', { name: /^customers \(\d\)/, selected: true }).waitFor()
+  await panel().getByText('1 to 1', { exact: false }).waitFor()
+  await panel().getByRole('gridcell', { name: /Asha|Ben/ }).click({ button: 'right' })
+  await shot('15-row-menu')
+  await page.getByRole('menuitem', { name: 'Show orders with this customer_id' }).click()
+  await page.getByRole('tab', { name: /^orders \(\d\)/, selected: true }).waitFor()
+  await panel().getByRole('button', { name: 'Count exactly' }).click()
+  await panel().getByText(/of 31\d$/).waitFor()
+  await panel().getByRole('gridcell', { name: 'paid', exact: true }).or(panel().getByRole('gridcell', { name: 'shipped', exact: true })).or(panel().getByRole('gridcell', { name: 'new', exact: true })).first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Leave out this value' }).click()
+  await panel().getByText('No rows').waitFor()
+})
+
+it('copies rows as Markdown and pastes cells from a spreadsheet', async () => {
+  await page.getByRole('tab', { name: /^customers/ }).first().click()
+  const read = () => app.evaluate(({ clipboard }) => clipboard.readText())
+  await panel().getByRole('gridcell', { name: 'Asha Rao' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy as a Markdown table' }).click()
+  await expect.poll(read).toBe('| name |\n| --- |\n| Asha Rao |')
+  await app.evaluate(({ clipboard }) => clipboard.writeText('One\tone@example.com\tRome\r\nTwo\t\tOslo\r\n'))
+  await panel().getByRole('button', { name: 'Add row' }).click()
+  await panel().locator('.grid-row[data-state=new]').getByRole('gridcell').nth(1).click()
+  await page.keyboard.press(`${mod}+V`)
+  await panel().getByText('2 unsaved').waitFor()
+  await panel().getByRole('gridcell', { name: 'Oslo' }).waitFor()
+  await panel().getByRole('button', { name: 'Discard' }).click()
+})
+
+it('imports a CSV file and explains a bad one', async () => {
+  const path = join(folder, 'people.csv')
+  const pick = () => app.evaluate(({ dialog: d }, file) => { d.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [file] })) as never }, path)
+  await pick()
+  await writeFile(path, 'Name;City;Extra\nImported One;Kochi;x\n"Imported; Two";;y\n')
+  await panel().getByRole('button', { name: 'Import CSV' }).click()
+  const d = dialog('Import people.csv into customers')
+  expect(await d.getByLabel('Column for City').inputValue()).toBe('city')
+  expect(await d.getByLabel('Column for Extra').inputValue()).toBe('')
+  await shot('16-import')
+  await d.getByRole('button', { name: 'Import', exact: true }).click()
+  await page.getByText('Imported 2 rows').waitFor()
+  expect(await value("SELECT CONCAT_WS('|', name, IFNULL(city, 'NULL')) FROM customers WHERE name LIKE 'Imported;%'")).toBe('Imported; Two|NULL')
+  await writeFile(path, 'id,name\n900,Fine\n1,Clash\n')
+  await panel().getByRole('button', { name: 'Import CSV' }).click()
+  await d.getByRole('button', { name: 'Import', exact: true }).click()
+  await d.getByText(/Nothing was imported/).waitFor()
+  await d.getByRole('button', { name: 'Cancel' }).click()
+  expect(await value("SELECT COUNT(*) FROM customers WHERE id = 900")).toBe('0')
+  await value("DELETE FROM customers WHERE name LIKE 'Imported%'").catch(() => {})
+})
+
+it('saves a query and opens it again', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await type('SELECT 42 AS answer')
+  await panel().getByRole('button', { name: 'Save query' }).click()
+  await dialog('Save this query').getByLabel('Name').fill('The answer')
+  await dialog('Save this query').getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('tab', { name: /^The answer/ }).getByRole('button').click()
+  await page.getByRole('button', { name: 'Saved queries' }).click()
+  await shot('17-saved')
+  await dialog('Saved queries').getByRole('button', { name: /^The answer/ }).click()
+  await panel().getByText('answer').waitFor()
+})
+
 it('exports a whole table to a file', async () => {
   const path = join(folder, 'orders.csv')
   await app.evaluate(({ dialog: d }, filePath) => { d.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath })) as never }, path)
-  await page.getByRole('tab', { name: /^orders/ }).click()
+  await page.getByRole('tab', { name: /^orders/ }).first().click()
   await panel().getByRole('tab', { name: 'Data' }).click()
   await panel().getByRole('button', { name: 'Export' }).click()
   await page.getByRole('menuitem', { name: 'CSV' }).click()

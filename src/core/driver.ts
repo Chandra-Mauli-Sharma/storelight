@@ -1,6 +1,6 @@
 import type { Duplex } from 'node:stream'
 import type {
-  Cell, ConnectionProfile, DbObject, ResultColumn, ResultSet, Secrets, ServerInfo, TableDetail,
+  Cell, ConnectionProfile, DbObject, IncomingKey, ResultColumn, ResultSet, Secrets, ServerInfo, TableDetail,
 } from '../shared/types'
 
 export interface ExecuteOptions {
@@ -30,6 +30,19 @@ export interface DbSession {
   describeTable(schema: string, table: string): Promise<TableDetail>
   columnNames(schema: string): Promise<Record<string, string[]>>
   definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature'>): Promise<string>
+}
+
+/** Groups catalog rows of (constraint, schema, table, column, referenced column) into keys. */
+export function incomingKeys(rows: (string | null)[][]): IncomingKey[] {
+  const keys = new Map<string, IncomingKey>()
+  for (const [name, schema, table, column, refColumn] of rows) {
+    const id = JSON.stringify([schema, table, name])
+    const key = keys.get(id) ?? { schema: schema!, table: table!, columns: [], refColumns: [] }
+    key.columns.push(column!)
+    key.refColumns.push(refColumn!)
+    keys.set(id, key)
+  }
+  return [...keys.values()]
 }
 
 export interface OpenOptions {

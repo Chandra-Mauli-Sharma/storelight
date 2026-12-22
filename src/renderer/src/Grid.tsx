@@ -1,8 +1,12 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
-import { isClipped, type Cell, type ResultColumn } from '../../shared/types'
+import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn } from '../../shared/types'
+import { formatter } from '../../shared/export'
+import { readCsv } from '../../shared/csv'
 import { cellText } from './actions'
 import { Icon } from './icons'
+import { ContextMenu, type MenuItem } from './menu'
+import { api } from './request'
 import { toast, useApp } from './state'
 
 export interface CellRef {
@@ -13,7 +17,9 @@ export interface GridEditing {
   canEdit: (row: number, col: number) => boolean
   isDirty: (row: number, col: number) => boolean
   rowState: (row: number) => 'new' | 'deleted' | null
-  onEdit: (row: number, col: number, value: string) => void
+  onEdit: (row: number, col: number, value: string | null) => void
+  /** Writes a block of values from the clipboard, starting at a cell. */
+  onPaste: (at: CellRef, block: (string | null)[][]) => void
 }
 interface Props {
   columns: ResultColumn[]
@@ -23,6 +29,13 @@ interface Props {
   sort?: { column: string; descending: boolean } | null
   onSort?: (column: string) => void
   editing?: GridEditing
+  engine: Engine
+  /** The table that copied INSERT statements name. */
+  table?: { schema: string; name: string }
+  /** More entries for the menu of a cell. */
+  menu?: (at: CellRef) => MenuItem[]
+  /** Follows the foreign key in a cell. */
+  follow?: (at: CellRef) => (() => void) | null
   selection: { anchor: CellRef; focus: CellRef } | null
   onSelect: (selection: { anchor: CellRef; focus: CellRef } | null) => void
 }
@@ -36,12 +49,13 @@ function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontS
   return clamp(Math.round(longest * fontSize * 0.61) + 22, 72, 380)
 }
 
-export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, editing, selection, onSelect }: Props): ReactElement {
+export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, editing, engine, table, menu, follow, selection, onSelect }: Props): ReactElement {
   const fontSize = useApp((s) => s.settings.fontSize)
   const rowHeight = fontSize + 14
   const scroller = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const [editor, setEditor] = useState<(CellRef & { value: string }) | null>(null)
+  const [context, setContext] = useState<{ x: number; y: number; at: CellRef } | null>(null)
   const [resized, setResized] = useState<Record<string, number>>({})
 
   const signature = columns.map((c) => c.name).join('\0')
@@ -126,6 +140,39 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     toast(clipped ? 'Copied, but very large values were shortened. Export to get them in full.' : single ? 'Copied' : `Copied ${lines.length} ${lines.length === 1 ? 'row' : 'rows'}`)
   }
 
+  const onPaste = (e: ClipboardEvent): void => {
+    if (editor || !editing || !range) return
+    e.preventDefault()
+    let block: (string | null)[][]
+    try {
+      block = readCsv(e.clipboardData.getData('text/plain').replace(/\r?\n$/, ''), '\t')
+    } catch {
+      return toast('The copied cells could not be read.', 'bad')
+    }
+    if (!block.length) return
+    // One value fills everything that is selected.
+    if (block.length === 1 && block[0]!.length === 1) {
+      const value = block[0]![0]!
+      block = Array.from({ length: range.bottom - range.top + 1 }, () => Array.from({ length: range.right - range.left + 1 }, () => value))
+    }
+    editing.onPaste({ row: range.top, col: range.left }, block)
+  }
+  const copyAs = (format: ExportFormat | 'markdown'): void => {
+    if (!range) return
+    const picked = columns.slice(range.left, range.right + 1)
+    const block = rows.slice(range.top, range.bottom + 1).map((r) => picked.map((_, i) => r[range.left + i] ?? null))
+    let text: string
+    if (format === 'markdown') {
+      const line = (cells: string[]): string => `| ${cells.map((c) => c.replaceAll('|', '\\|').replace(/\r?\n/g, '<br>')).join(' | ')} |`
+      text = [line(picked.map((c) => c.name)), line(picked.map(() => '---')), ...block.map((r) => line(r.map((c) => (c === null ? 'NULL' : cellText(c)))))].join('\n')
+    } else {
+      const out = formatter(format, engine, table ?? null)
+      text = (out.open(picked) + out.rows(block) + out.close()).trimEnd()
+    }
+    void api.copy(text)
+    toast(block.some((r) => r.some(isClipped)) ? 'Copied, but very large values were shortened. Export to get them in full.' : `Copied ${block.length} ${block.length === 1 ? 'row' : 'rows'}`)
+  }
+
   const resize = (e: PointerEvent, index: number): void => {
     e.preventDefault()
     e.stopPropagation()
@@ -148,7 +195,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
 
   const cols = colsV.getVirtualItems()
   return (
-    <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} style={{ fontSize }}>
+    <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} style={{ fontSize }}>
       <div className="grid-head" style={{ width: colsV.getTotalSize(), height: rowHeight + 4 }}>
         <div className="grid-corner" style={{ width: GUTTER }} />
         {cols.map((v) => {
@@ -182,6 +229,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
                 const isEditing = editor?.row === at.row && editor.col === at.col
                 const selected = range && at.row >= range.top && at.row <= range.bottom && at.col >= range.left && at.col <= range.right
                 const focused = selection?.focus.row === at.row && selection.focus.col === at.col
+                const go = cell !== null && cell !== undefined && !isEditing ? follow?.(at) : null
                 return (
                   <div key={v.key} role="gridcell" className="grid-td" data-kind={kind} data-selected={selected ? '' : undefined} data-focused={focused ? '' : undefined}
                     data-dirty={editing?.isDirty(at.row, at.col) ? '' : undefined} style={{ left: v.start, width: v.size }}
@@ -194,7 +242,14 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
                       onSelect({ anchor: e.shiftKey && selection ? selection.anchor : at, focus: at })
                     }}
                     onPointerEnter={() => dragging.current && selection && onSelect({ anchor: selection.anchor, focus: at })}
-                    onDoubleClick={() => startEdit(at)}>
+                    onDoubleClick={() => startEdit(at)}
+                    onContextMenu={(e) => {
+                      if (isEditing) return
+                      e.preventDefault()
+                      if (!selected) onSelect({ anchor: at, focus: at })
+                      setContext({ x: e.clientX, y: e.clientY, at })
+                    }}>
+                    {go && <button className="follow" tabIndex={-1} aria-label="Open the row this points to" title="Open the row this points to" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={go}><Icon name="follow" size={12} /></button>}
                     {isEditing ? (
                       <input autoFocus className="grid-input" aria-label={columns[v.index]!.name} value={editor.value} onChange={(e) => setEditor({ ...editor, value: e.target.value })} onBlur={() => commit()}
                         onKeyDown={(e) => {
@@ -213,6 +268,15 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
           )
         })}
       </div>
+      {context && (
+        <ContextMenu x={context.x} y={context.y} close={() => setContext(null)} items={[
+          ...(menu?.(context.at) ?? []),
+          { label: 'Copy as CSV with names', run: () => copyAs('csv') },
+          { label: 'Copy as JSON', run: () => copyAs('json') },
+          { label: 'Copy as SQL inserts', run: () => copyAs('sql') },
+          { label: 'Copy as a Markdown table', run: () => copyAs('markdown') },
+        ]} />
+      )}
     </div>
   )
 }

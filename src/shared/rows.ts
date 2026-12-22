@@ -100,3 +100,32 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   const set = names.map((n) => `${quoteIdent(n, engine)} = ${literal(change.set[n]!, column(detail, n).kind, engine, readable)}`)
   return `UPDATE ${table} SET ${set.join(', ')} WHERE ${where.join(' AND ')}`
 }
+
+/** One row of a multi-row insert, in the order of `columns`. An undefined value is a gap in the file. */
+export function rowValues(row: (string | null)[], columns: string[], detail: TableDetail, engine: Engine): string {
+  return `(${columns.map((name, i) => {
+    const { kind } = column(detail, name)
+    return literal(row[i] ?? null, kind, engine)
+  }).join(', ')})`
+}
+
+export function insertSql(columns: string[], values: string[], detail: TableDetail, engine: Engine): string {
+  return `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')}) VALUES\n${values.join(',\n')}`
+}
+
+/** Splits rows so that no statement gets too large for the server. */
+export function* chunkRows(rows: (string | null)[][], maxRows = 500, maxChars = 500_000): Generator<(string | null)[][]> {
+  let part: (string | null)[][] = []
+  let size = 0
+  for (const row of rows) {
+    const chars = row.reduce((sum, v) => sum + (v?.length ?? 4), 0)
+    if (part.length && (part.length >= maxRows || size + chars > maxChars)) {
+      yield part
+      part = []
+      size = 0
+    }
+    part.push(row)
+    size += chars
+  }
+  if (part.length) yield part
+}

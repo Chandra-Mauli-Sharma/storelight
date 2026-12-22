@@ -1,6 +1,6 @@
 import type {
-  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, DbObject, ExportProgress, ExportRequest, HistoryEntry, Outcome, ProfileSummary,
-  RowChange, RunReport, SavedTab, SecretName, Secrets, ServerInfo, Settings, TableDetail,
+  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CsvImport, CsvPreview, DbObject, ExportProgress, ExportRequest, HistoryEntry, Outcome, ProfileSummary,
+  RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, Settings, TableDetail,
 } from './types'
 
 export interface RunRequest {
@@ -42,12 +42,19 @@ export interface Requests {
 
   export(id: string, database: string, request: ExportRequest): ExportResult | null
   cancelExport(jobId: string): void
+  openCsv(): CsvPreview | null
+  previewCsv(path: string, separator: string): CsvPreview
+  /** Adds every row or none, and returns how many. */
+  importCsv(id: string, database: string, schema: string, table: string, request: CsvImport): number
   saveText(suggestedName: string, content: string): string | null
   openSql(): { path: string; content: string } | null
   saveSql(path: string | null, suggestedName: string, content: string): string | null
   pickFile(kind: FileKind): string | null
   copy(text: string): void
 
+  savedQueries(): SavedQuery[]
+  saveQuery(query: SavedQuery): void
+  removeQuery(id: string): void
   history(search: string): HistoryEntry[]
   clearHistory(): void
   getSettings(): Settings
@@ -64,7 +71,7 @@ export type RequestName = keyof Requests
 
 export type MenuCommand =
   | 'new-query' | 'close-tab' | 'open-file' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
-  | 'ai-access'
+  | 'ai-access' | 'saved-queries' | 'save-query'
   | 'run' | 'run-all' | 'cancel' | 'format'
 
 export interface Bridge {

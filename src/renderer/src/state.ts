@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { DbObject, ProfileSummary, ServerInfo, Settings } from '../../shared/types'
+import type { ColumnFilter, DbObject, ProfileSummary, ServerInfo, Settings } from '../../shared/types'
 import { api, errorInfo } from './request'
 
 export interface QueryTab {
@@ -10,6 +10,8 @@ export interface QueryTab {
   database: string
   sql: string
   filePath: string | null
+  /** The saved query that this tab came from. */
+  savedId?: string
 }
 export interface TableTab {
   type: 'table'
@@ -19,6 +21,8 @@ export interface TableTab {
   database: string
   schema: string
   table: string
+  /** What the tab shows at first, when it was opened by following a key. */
+  filters?: ColumnFilter[]
 }
 export type Tab = QueryTab | TableTab
 
@@ -122,16 +126,18 @@ export function newQuery(options: Partial<Omit<QueryTab, 'type' | 'id'>> = {}): 
     type: 'query', id: crypto.randomUUID(), title: options.title ?? `Query ${n}`, connectionId,
     database: options.database ?? (inherited || (connectionId ? (state.connected[connectionId]?.database ?? '') : '')),
     sql: options.sql ?? '', filePath: options.filePath ?? null,
+    ...(options.savedId ? { savedId: options.savedId } : {}),
   }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
-export function openTable(connectionId: string, database: string, schema: string, table: string): void {
+export function openTable(connectionId: string, database: string, schema: string, table: string, filters: ColumnFilter[] = []): void {
+  const wanted = JSON.stringify(filters)
   const existing = state.tabs.find(
-    (t) => t.type === 'table' && t.connectionId === connectionId && t.database === database && t.schema === schema && t.table === table,
+    (t) => t.type === 'table' && t.connectionId === connectionId && t.database === database && t.schema === schema && t.table === table && JSON.stringify(t.filters ?? []) === wanted,
   )
   if (existing) return setState({ activeTab: existing.id })
-  const tab: TableTab = { type: 'table', id: crypto.randomUUID(), title: table, connectionId, database, schema, table }
+  const tab: TableTab = { type: 'table', id: crypto.randomUUID(), title: filters.length ? `${table} (${filters.map((f) => f.value).join(', ')})` : table, connectionId, database, schema, table, filters }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

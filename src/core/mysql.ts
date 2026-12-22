@@ -5,7 +5,7 @@ import type {
   Cell, ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableDetail, TableIndex,
 } from '../shared/types'
 import {
-  cellSize, clip, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
+  cellSize, clip, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
 } from './driver'
 import { DbError } from './errors'
 import { tlsOptions, type TlsOptions } from './tls'
@@ -422,6 +422,12 @@ export class MysqlSession implements DbSession {
        ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION`,
     )
 
+    const incoming = await this.read(
+      `SELECT CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE
+       WHERE REFERENCED_TABLE_SCHEMA = ${literal(schema, 'text', 'mysql')} AND REFERENCED_TABLE_NAME = ${literal(table, 'text', 'mysql')}
+       ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`,
+    )
+
     const indexes = new Map<string, TableIndex & { partial: boolean }>()
     for (const [name, column, nonUnique, method, subPart] of stats) {
       const index = indexes.get(name!) ?? {
@@ -464,6 +470,7 @@ export class MysqlSession implements DbSession {
       columns: cols,
       indexes: all.map(({ partial: _partial, ...index }) => index),
       foreignKeys: [...foreignKeys.values()],
+      referencedBy: incomingKeys(incoming),
       rowKey: key?.columns ?? [],
     }
   }

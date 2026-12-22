@@ -183,6 +183,31 @@ describe.each(servers)('$name', ({ name, engine, port }) => {
     expect(await apply([{ type: 'delete', key: { id: '5' } }, { type: 'delete', key: { id: '6' } }])).toBe(2)
   })
 
+  it('finds the tables that point at a table', async () => {
+    const items = await ws.catalog('', (s) => s.describeTable(schema, 'items'))
+    expect(items.referencedBy).toEqual([{ schema, table: 'orders', columns: ['item_id'], refColumns: ['id'] }])
+  })
+
+  it('imports every row or none, and says which row is wrong', async () => {
+    await run('DROP TABLE IF EXISTS imported; CREATE TABLE imported (id int PRIMARY KEY, name varchar(20), price decimal(10,2))')
+    const detail = await ws.catalog('', (s) => s.describeTable(schema, 'imported'))
+    const batches = async function* (rows: (string | null)[][]) { yield rows.slice(0, 700); yield rows.slice(700) }
+    const add = (rows: (string | null)[][], signal = new AbortController().signal) => ws.importRows('', detail, ['id', 'name', 'price'], batches(rows), signal, () => {})
+    const good = Array.from({ length: 1500 }, (_, i) => [String(i), i % 2 ? `n'\\${i}` : null, '1.50'])
+    expect(await add(good)).toBe(1500)
+    expect(await rowsOf('SELECT COUNT(*), COUNT(name), SUM(price) FROM imported')).toEqual([['1500', '750', '2250.00']])
+    expect(await rowsOf('SELECT name FROM imported WHERE id = 7')).toEqual([["n'\\7"]])
+
+    const clash = [['2000', 'a', '1'], ['2001', 'b', '1'], ['7', 'c', '1']]
+    await expect(add(clash)).rejects.toMatchObject({ message: expect.stringMatching(/^Nothing was imported/), info: { detail: 'The problem is between data rows 1 and 3.' } })
+    await expect(add([['3000', 'a', 'cheap']])).rejects.toThrow(/Nothing was imported/)
+    const stopped = new AbortController()
+    stopped.abort()
+    await expect(add([['4000', 'a', '1']], stopped.signal)).rejects.toMatchObject({ info: { code: 'CANCELLED' } })
+    expect(await rowsOf('SELECT COUNT(*) FROM imported')).toEqual([['1500']])
+    await run('DROP TABLE imported')
+  })
+
   it('refuses writes on a read-only connection, in the app and on the server', async () => {
     const ro = new Workspace({ ...profile, readOnly: true }, { password: 'testpw' })
     try {

@@ -6,7 +6,7 @@ import type {
   Cell, ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableColumn, TableDetail, TableIndex,
 } from '../shared/types'
 import {
-  cellSize, clip, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
+  cellSize, clip, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
 } from './driver'
 import { DbError } from './errors'
 import { tlsOptions, type TlsOptions } from './tls'
@@ -388,6 +388,17 @@ export class PostgresSession implements DbSession {
        WHERE c.conrelid = ${oid} AND c.contype = 'f' ORDER BY c.conname, k.n`,
     )
 
+    const incoming = await this.read(
+      `SELECT c.conname, n.nspname, t.relname, a.attname, fa.attname
+       FROM pg_catalog.pg_constraint c
+       CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(col, ref, n)
+       JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+       JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+       JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.col
+       JOIN pg_catalog.pg_attribute fa ON fa.attrelid = c.confrelid AND fa.attnum = k.ref
+       WHERE c.confrelid = ${oid} AND c.contype = 'f' AND c.conparentid = 0 ORDER BY n.nspname, t.relname, c.conname, k.n`,
+    )
+
     const indexes = new Map<string, TableIndex & { usableKey: boolean }>()
     for (const [name, primary, usable, unique, method, expression, column] of indexRows) {
       const index = indexes.get(name!) ?? {
@@ -429,7 +440,7 @@ export class PostgresSession implements DbSession {
       kind,
       columns: cols,
       indexes: all.map(({ usableKey: _usableKey, ...index }) => index),
-      foreignKeys: [...foreignKeys.values()],
+      foreignKeys: [...foreignKeys.values()], referencedBy: incomingKeys(incoming),
       rowKey: key?.columns ?? [],
     }
   }

@@ -38,7 +38,7 @@ export interface Question {
   danger?: boolean
   /** The person must type this before they can continue. */
   typeToConfirm?: string
-  input?: { label: string; password?: boolean; checkbox?: string }
+  input?: { label: string; password?: boolean; checkbox?: string; value?: string }
   width?: number
   /** Closes the dialog as if it were dismissed. */
   signal?: AbortSignal
@@ -82,7 +82,7 @@ export function Questions(): ReactElement | null {
 }
 
 function QuestionDialog({ question: q, finish }: { question: Question; finish: (a: Answer | null) => void }): ReactElement {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(q.input?.value ?? '')
   const [checked, setChecked] = useState(true)
   const blocked = q.typeToConfirm !== undefined && text !== q.typeToConfirm
   const submit = (): void => { if (!blocked) finish({ text, checked }) }

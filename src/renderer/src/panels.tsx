@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import type { HistoryEntry, Settings } from '../../shared/types'
+import type { HistoryEntry, SavedQuery, Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
 import { sendCommand } from './commands'
 import { ask, Modal } from './dialogs'
@@ -31,6 +31,41 @@ export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElemen
             <code>{e.sql.replace(/\s+/g, ' ').slice(0, 240)}</code>
             <span className="muted">{e.source && <span className="badge">{e.source}</span>}{new Date(e.at).toLocaleString()} on {e.connectionName}{e.database ? `, ${e.database}` : ''}. {e.ok ? `${formatCount(e.rows ?? 0)} rows, ${formatDuration(e.durationMs)}` : <span className="bad">{e.error}</span>}</span>
           </button>
+        ))}
+      </div>
+    </Modal>
+  )
+}
+
+export function openSaved(q: SavedQuery): void {
+  newQuery({ title: q.name, sql: q.sql, database: q.database, connectionId: profileOf(q.connectionId) ? q.connectionId : null, savedId: q.id })
+}
+
+export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactElement {
+  const [search, setSearch] = useState('')
+  const [all, setAll] = useState<SavedQuery[]>([])
+  const load = (): void => void attempt(() => api.savedQueries()).then((q) => q && setAll(q))
+  useEffect(load, [])
+  const needle = search.trim().toLowerCase()
+  const shown = all.filter((q) => q.name.toLowerCase().includes(needle) || q.sql.toLowerCase().includes(needle))
+  const remove = async (q: SavedQuery): Promise<void> => {
+    if (!(await ask({ title: `Remove ${q.name}?`, body: <p>Tabs that are open keep their text.</p>, confirm: 'Remove', danger: true }))) return
+    await attempt(() => api.removeQuery(q.id))
+    load()
+  }
+  return (
+    <Modal title="Saved queries" width={720} onClose={onClose}>
+      <div className="search"><Icon name="search" size={14} /><input autoFocus aria-label="Search saved queries" placeholder="Search names and SQL" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      <div className="saved-list">
+        {!shown.length && <p className="empty">{all.length ? 'No saved query matches.' : 'Choose Save query in a query tab to keep it here.'}</p>}
+        {shown.map((q) => (
+          <div key={q.id}>
+            <button onClick={() => { openSaved(q); onClose() }}>
+              <strong>{q.name}</strong>
+              <code>{q.sql.replace(/\s+/g, ' ').slice(0, 200)}</code>
+            </button>
+            <button className="icon-button" aria-label={`Remove ${q.name}`} title="Remove" onClick={() => void remove(q)}><Icon name="trash" /></button>
+          </div>
         ))}
       </div>
     </Modal>
@@ -78,6 +113,8 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const [search, setSearch] = useState('')
   const [index, setIndex] = useState(0)
   const list = useRef<HTMLDivElement>(null)
+  const [saved, setSaved] = useState<SavedQuery[]>([])
+  useEffect(() => void attempt(() => api.savedQueries()).then((q) => q && setSaved(q)), [])
   const items = useMemo<PaletteItem[]>(() => [
     ...Object.entries(objects).flatMap(([key, found]) => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
@@ -85,10 +122,11 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
         key: `${key}/${o.name}`, name: o.name, note: `${schema}, ${profileOf(id)?.name ?? ''}`, icon: o.kind === 'table' ? 'table' : 'view', run: () => openTable(id, database, schema, o.name),
       }))
     }),
+    ...saved.map((q): PaletteItem => ({ key: q.id, name: q.name, note: 'Saved query', icon: 'saved', run: () => openSaved(q) })),
     ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),
-    ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['history', 'History', 'history'], ['ai-access', 'AI access', 'spark'], ['settings', 'Settings', 'settings']] as const)
+    ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['saved-queries', 'Saved queries', 'saved'], ['history', 'History', 'history'], ['ai-access', 'AI access', 'spark'], ['settings', 'Settings', 'settings']] as const)
       .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, run: () => sendCommand(command) })),
-  ], [objects, profiles])
+  ], [objects, profiles, saved])
   const matches = useMemo(() => {
     const needle = search.trim().toLowerCase()
     if (!needle) return [...items.filter((i) => i.note === 'Action'), ...items.filter((i) => i.note !== 'Action')].slice(0, 60)

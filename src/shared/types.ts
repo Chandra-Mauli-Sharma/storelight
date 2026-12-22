@@ -133,6 +133,14 @@ export interface ForeignKey {
   onUpdate: string
   onDelete: string
 }
+/** Another table whose rows point at this one. */
+export interface IncomingKey {
+  schema: string
+  table: string
+  columns: string[]
+  /** The columns of this table that they point at. */
+  refColumns: string[]
+}
 export interface TableDetail {
   schema: string
   name: string
@@ -140,6 +148,7 @@ export interface TableDetail {
   columns: TableColumn[]
   indexes: TableIndex[]
   foreignKeys: ForeignKey[]
+  referencedBy: IncomingKey[]
   /** Columns that identify one row, or empty when the table has no usable key. */
   rowKey: string[]
 }
@@ -196,6 +205,30 @@ export interface ExportRequest {
 export interface ExportProgress {
   jobId: string
   rows: number
+}
+
+export interface CsvPreview {
+  path: string
+  separator: string
+  /** The first rows as they are in the file, header included. */
+  rows: (string | null)[][]
+  size: number
+}
+export interface CsvImport {
+  jobId: string
+  path: string
+  separator: string
+  header: boolean
+  /** The table column for each file column, or null to leave it out. */
+  mapping: (string | null)[]
+}
+
+export interface SavedQuery {
+  id: string
+  name: string
+  sql: string
+  connectionId: string | null
+  database: string
 }
 
 export interface HistoryEntry {

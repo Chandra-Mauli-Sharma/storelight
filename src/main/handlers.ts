@@ -9,9 +9,10 @@ import type { Requests } from '../shared/api'
 import { formatter } from '../shared/export'
 import { browseSql } from '../shared/rows'
 import { redact } from '../shared/sql'
-import type { ExportProgress, HistoryEntry, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
+import type { ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
+import { csvBatches, previewCsv } from './csvImport'
 import { inFolder, JsonFile } from './store'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
 
@@ -25,6 +26,9 @@ export class App {
   private readonly historyFile: JsonFile<HistoryEntry[]>
   private readonly settingsFile: JsonFile<Settings>
   private readonly tabsFile: JsonFile<{ tabs: SavedTab[]; paths: string[] }>
+  private readonly queriesFile: JsonFile<SavedQuery[]>
+  /** CSV files picked in a dialog. The interface may read no others. */
+  private readonly pickedCsv = new Set<string>()
   private unsavedEdits = 0
   /** Passwords typed for connections that are open now, for the ones not in the keychain. */
   private readonly openSecrets = new Map<string, Secrets>()
@@ -56,6 +60,7 @@ export class App {
       const r = raw as { tabs: unknown; paths: unknown }
       return { tabs: list<SavedTab>(r.tabs), paths: list<string>(r.paths) }
     })
+    this.queriesFile = new JsonFile<SavedQuery[]>(inFolder(folder, 'queries.json'), [], list<SavedQuery>)
     nativeTheme.themeSource = this.settingsFile.get().theme
   }
 
@@ -64,7 +69,7 @@ export class App {
     const parts: string[] = []
     if (this.unsavedEdits > 0) parts.push(`${this.unsavedEdits} unsaved row ${this.unsavedEdits === 1 ? 'change' : 'changes'}`)
     if ([...this.workspaces.values()].some((w) => w.hasOpenTransaction())) parts.push('an open transaction')
-    if (this.exports.size > 0) parts.push('a running export')
+    if (this.exports.size > 0) parts.push('a running export or import')
     return parts.length ? parts.join(' and ') : null
   }
 
@@ -73,7 +78,7 @@ export class App {
     await this.ai.stop().catch(() => {})
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.ai.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.ai.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -93,6 +98,11 @@ export class App {
   private async approve(path: string): Promise<void> {
     const state = this.tabsFile.get()
     if (!state.paths.includes(path)) await this.tabsFile.set({ ...state, paths: [path, ...state.paths].slice(0, 200) })
+  }
+
+  private csvPath(path: string): string {
+    if (!this.pickedCsv.has(path)) throw new DbError('Choose the file again.')
+    return path
   }
 
   private async askWhereToSave(name: string, filters: FileFilter[]): Promise<string | null> {
@@ -259,6 +269,53 @@ export class App {
       }
     },
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
+    openCsv: async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
+        properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv', 'tsv', 'txt'] }, { name: 'All files', extensions: ['*'] }],
+      })
+      const path = filePaths[0]
+      if (canceled || !path) return null
+      const preview = await previewCsv(path, null)
+      this.pickedCsv.add(path)
+      return preview
+    },
+    previewCsv: (path, separator) => previewCsv(this.csvPath(path), String(separator).slice(0, 1)),
+    importCsv: async (id, database, schema, table, request) => {
+      const workspace = this.workspace(id)
+      const path = this.csvPath(request.path)
+      const detail = await this.describe(id, database, schema, table)
+      const used = request.mapping.flatMap((name, i) => (name === null ? [] : [{ name, i }]))
+      if (!used.length) throw new DbError('Choose at least one column to import.')
+      if (new Set(used.map((u) => u.name)).size !== used.length) throw new DbError('Two file columns go into the same table column.')
+      const job = new AbortController()
+      this.exports.set(request.jobId, job)
+      const batches = async function* () {
+        let line = 0
+        for await (const rows of csvBatches(path, request.separator, request.header, job.signal)) {
+          yield rows.map((row) => {
+            line++
+            if (row.length > request.mapping.length) throw new DbError(`Nothing was imported. Data row ${line} has ${row.length} values, but the file has ${request.mapping.length} columns.`)
+            return used.map((u) => row[u.i] ?? null)
+          })
+        }
+      }
+      const at = Date.now()
+      let reported = 0
+      try {
+        const rows = await workspace.importRows(database, detail, used.map((u) => u.name), batches(), job.signal, (n) => {
+          if (Date.now() - reported < 200) return
+          reported = Date.now()
+          this.progress({ jobId: request.jobId, rows: n })
+        })
+        await this.remember([{
+          id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
+          sql: `-- Imported ${basename(path)} into ${schema}.${table}`, durationMs: Date.now() - at, ok: true, rows,
+        }])
+        return rows
+      } finally {
+        this.exports.delete(request.jobId)
+      }
+    },
     saveText: async (name, content) => {
       const extension = extname(name).slice(1) || 'txt'
       const path = await this.askWhereToSave(name, [{ name: extension.toUpperCase(), extensions: [extension] }])
@@ -292,6 +349,14 @@ export class App {
     },
     copy: (text) => clipboard.writeText(text),
 
+    savedQueries: () => this.queriesFile.get(),
+    saveQuery: async (query) => {
+      const { id, name, sql, connectionId, database } = query
+      if (!name.trim()) throw new DbError('Enter a name.')
+      const saved: SavedQuery = { id, name: name.trim().slice(0, 200), sql, connectionId, database }
+      await this.queriesFile.set([...this.queriesFile.get().filter((q) => q.id !== id), saved].sort((a, b) => a.name.localeCompare(b.name)))
+    },
+    removeQuery: (id) => this.queriesFile.set(this.queriesFile.get().filter((q) => q.id !== id)),
     history: (search) => {
       const needle = search.trim().toLowerCase()
       const all = this.historyFile.get()

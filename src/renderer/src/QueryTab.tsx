@@ -5,6 +5,7 @@ import { judge, statementAt } from '../../shared/sql'
 import type { DbErrorInfo, ExportFormat, ResultSet, RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { useCommands } from './commands'
+import { ask } from './dialogs'
 import { Editor, type EditorHandle } from './Editor'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, type CellRef } from './Grid'
@@ -130,7 +131,21 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       toast('Saved', 'good')
     }
   }
-  useCommands({ run: () => void run(false), 'run-all': () => void run(true), cancel: stop, format: tidy, 'save-file': () => void save() }, active)
+  const saveForLater = async (): Promise<void> => {
+    const sql = editor.current?.text() ?? ''
+    if (!sql.trim()) return toast('Write a query first.')
+    const saved = (await attempt(() => api.savedQueries())) ?? []
+    const before = saved.find((q) => q.id === tab.savedId)
+    const answer = await ask({ title: 'Save this query', confirm: 'Save', input: { label: 'Name', value: before?.name ?? tab.title }, body: <p className="muted">Find it again under Saved queries, or by searching for its name.</p> })
+    if (!answer?.text.trim()) return
+    // The same name updates the saved query. A new name makes a second one.
+    const id = saved.find((q) => q.name === answer.text.trim())?.id ?? crypto.randomUUID()
+    if (await attempt(async () => { await api.saveQuery({ id, name: answer.text, sql, connectionId: tab.connectionId, database: tab.database }); return true })) {
+      updateQuery(tab.id, { title: answer.text.trim(), savedId: id })
+      toast('Saved', 'good')
+    }
+  }
+  useCommands({ 'save-query': () => void saveForLater(), run: () => void run(false), 'run-all': () => void run(true), cancel: stop, format: tidy, 'save-file': () => void save() }, active)
 
   const switchConnection = (id: string): void => {
     if (tab.connectionId) void api.closeTab(tab.connectionId, tab.id).catch(() => {})
@@ -157,6 +172,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           : <button className="primary" onClick={() => void run(false)} title="Run the selection, or the statement at the cursor"><Icon name="play" />Run</button>}
         <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>
         <button className="quiet" onClick={tidy}>Format</button>
+        <button className="quiet" onClick={() => void saveForLater()}><Icon name="saved" />Save query</button>
         <span className="grow" />
         {status?.transaction && (
           <span className="transaction">
@@ -273,7 +289,7 @@ function ResultView({ set, sql, tab, engine }: { set: ResultSet; sql: string; ta
   return (
     <>
       <div className="with-inspector">
-        <Grid columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
+        <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
           sort={sort ? { column: set.columns[sort.index]!.name, descending: sort.descending } : null}
           onSort={(name) => {
             const index = set.columns.findIndex((c) => c.name === name)

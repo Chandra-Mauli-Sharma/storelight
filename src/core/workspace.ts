@@ -1,5 +1,5 @@
 import type { Duplex } from 'node:stream'
-import { browseSql, changeSql, countSql } from '../shared/rows'
+import { browseSql, changeSql, chunkRows, countSql, insertSql, rowValues } from '../shared/rows'
 import { readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
   BrowsePage, BrowseRequest, ConnectionProfile, ResultSet, RowChange, RunReport, Secrets, ServerInfo, StatementOutcome, TableDetail,
@@ -256,6 +256,61 @@ export class Workspace {
       }
       return statements.length
     })
+  }
+
+  /** Adds rows from `batches`, all of them or none. Returns how many were added. */
+  importRows(
+    database: string, detail: TableDetail, columns: string[], batches: AsyncIterable<(string | null)[][]>, signal: AbortSignal, progress: (rows: number) => void,
+  ): Promise<number> {
+    if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
+    const { engine } = this.profile
+    const key = `import:${crypto.randomUUID()}`
+    return this.use(key, database, async (session) => {
+      let done = 0
+      const stop = (): void => void session.cancel()
+      signal.addEventListener('abort', stop, { once: true })
+      const fail = (error: unknown, from: number, to: number): never => {
+        if (signal.aborted) throw new DbError('Import stopped. Nothing was added.', { code: 'CANCELLED' })
+        const info = toErrorInfo(error)
+        throw new DbError(`Nothing was imported. ${info.message}`, {
+          ...(info.code ? { code: info.code } : {}), detail: from === to ? `The problem is in data row ${from}.` : `The problem is between data rows ${from} and ${to}.`,
+        })
+      }
+      try {
+        await session.execute('BEGIN', { maxRows: 0 })
+        for await (const rows of batches) {
+          for (const part of chunkRows(rows)) {
+            if (signal.aborted) fail(null, 0, 0)
+            const values: string[] = []
+            for (const [i, row] of part.entries()) {
+              try {
+                values.push(rowValues(row, columns, detail, engine))
+              } catch (error) {
+                fail(error, done + i + 1, done + i + 1)
+              }
+            }
+            try {
+              const [result] = await session.execute(insertSql(columns, values, detail, engine), { maxRows: 0 })
+              if (result!.cancelled) fail(null, 0, 0)
+              if (result!.affected !== part.length) throw new DbError('The server did not accept every row.')
+            } catch (error) {
+              fail(error, done + 1, done + part.length)
+            }
+            done += part.length
+            progress(done)
+          }
+        }
+        if (signal.aborted) fail(null, 0, 0)
+        await session.execute('COMMIT', { maxRows: 0 })
+        return done
+      } catch (error) {
+        if (session.alive) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+        if (signal.aborted) throw new DbError('Import stopped. Nothing was added.', { code: 'CANCELLED' })
+        throw error
+      } finally {
+        signal.removeEventListener('abort', stop)
+      }
+    }).finally(() => this.closeSlot(key))
   }
 
   export(database: string, sql: string, sink: StreamSink, signal: AbortSignal): Promise<void> {
