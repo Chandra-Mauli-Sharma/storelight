@@ -1,0 +1,94 @@
+/** Reads the query plans of each server into one shape. */
+export interface PlanNode {
+  title: string
+  detail: string
+  /** The planner's guess, and what really happened when the statement was run. */
+  estimatedRows: number | null
+  actualRows: number | null
+  /** Milliseconds for this step and everything below it. */
+  ms: number | null
+  cost: number | null
+  /** Reads a whole table. */
+  fullScan: boolean
+  children: PlanNode[]
+}
+/** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table'
+
+export function planStyle(flavor: string, version: string): PlanStyle {
+  if (flavor === 'PostgreSQL') return 'postgres'
+  if (flavor === 'MariaDB') return 'mariadb'
+  const [major = 0, minor = 0, patch = 0] = version.split(/[^\d]+/).map(Number)
+  return major > 8 || (major === 8 && (minor > 0 || patch >= 18)) ? 'mysql' : 'table'
+}
+
+export function explainSql(sql: string, style: PlanStyle, analyze: boolean): string {
+  if (style === 'postgres') return `EXPLAIN (FORMAT JSON${analyze ? ', ANALYZE, BUFFERS' : ''}) ${sql}`
+  if (style === 'mysql') return analyze ? `EXPLAIN ANALYZE ${sql}` : `EXPLAIN FORMAT=TREE ${sql}`
+  return analyze && style === 'mariadb' ? `ANALYZE ${sql}` : `EXPLAIN ${sql}`
+}
+
+const number = (value: unknown): number | null => (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : Number(value))
+
+interface PostgresPlan extends Record<string, unknown> { Plans?: PostgresPlan[] }
+function fromPostgres(p: PostgresPlan, processes = 1): PlanNode {
+  const loops = number(p['Actual Loops']) ?? 1
+  // Parallel processes each count as a loop, but their time passes together.
+  const below = String(p['Node Type']).startsWith('Gather') ? (number(p['Workers Launched']) ?? 0) + 1 : processes
+  const text = (key: string, label = ''): string => (p[key] === undefined ? '' : `${label}${Array.isArray(p[key]) ? (p[key] as string[]).join(', ') : String(p[key])}`)
+  const on = p['Relation Name'] ? ` on ${text('Relation Name')}${p['Alias'] && p['Alias'] !== p['Relation Name'] ? ` ${text('Alias')}` : ''}` : ''
+  const actual = number(p['Actual Rows'])
+  const ms = number(p['Actual Total Time'])
+  return {
+    title: `${text('Join Type') && p['Join Type'] !== 'Inner' ? `${text('Join Type')} ` : ''}${text('Node Type')}${on}${p['Index Name'] ? ` using ${text('Index Name')}` : ''}`,
+    detail: [text('Index Cond', 'Index condition: '), text('Hash Cond', 'Join on: '), text('Merge Cond', 'Join on: '), text('Join Filter', 'Join filter: '), text('Filter', 'Filter: '), text('Sort Key', 'Sort by: '), text('Group Key', 'Group by: '), number(p['Rows Removed by Filter']) ? `${text('Rows Removed by Filter')} rows removed by the filter` : ''].filter(Boolean).join('. '),
+    estimatedRows: number(p['Plan Rows']), actualRows: actual === null ? null : actual * loops, ms: ms === null ? null : (ms * loops) / Math.min(processes, Math.max(loops, 1)), cost: number(p['Total Cost']),
+    fullScan: p['Node Type'] === 'Seq Scan',
+    children: (p.Plans ?? []).map((child) => fromPostgres(child, below)),
+  }
+}
+
+/** MySQL draws the tree with indented arrows. */
+function fromTree(text: string): PlanNode[] {
+  const roots: PlanNode[] = []
+  const stack: { depth: number; node: PlanNode }[] = []
+  for (const line of text.split('\n')) {
+    const found = /^(\s*)-> (.*)$/.exec(line)
+    if (!found) continue
+    const depth = found[1]!.length
+    const body = found[2]!
+    const estimate = /\(cost=([\d.e+]+)(?:\.\.([\d.e+]+))? rows=([\d.e+]+)\)/.exec(body)
+    const rowsOnly = estimate ? null : /\(rows=([\d.e+]+)\)/.exec(body)
+    const actual = /\(actual time=[\d.e+-]+\.\.([\d.e+-]+) rows=([\d.e+]+) loops=(\d+)\)/.exec(body)
+    const loops = Number(actual?.[3] ?? 1)
+    const title = body.replace(/\s*\((?:cost=|rows=|actual time=|never executed)[^)]*\)/g, '').trim()
+    const colon = title.indexOf(': ')
+    const node: PlanNode = {
+      title: colon > 0 ? title.slice(0, colon) : title, detail: colon > 0 ? title.slice(colon + 2) : body.includes('(never executed)') ? 'Never executed' : '',
+      cost: number(estimate?.[2] ?? estimate?.[1]), estimatedRows: number(estimate?.[3] ?? rowsOnly?.[1]),
+      actualRows: actual ? Number(actual[2]) * loops : null, ms: actual ? Number(actual[1]) * loops : null, fullScan: /^Table scan on (?!<)/.test(title), children: [],
+    }
+    while (stack.length && stack.at(-1)!.depth >= depth) stack.pop()
+    const parent = stack.at(-1)
+    if (parent) parent.node.children.push(node)
+    else roots.push(node)
+    stack.push({ depth, node })
+  }
+  return roots
+}
+
+const ACCESS: Record<string, string> = { ALL: 'Table scan', index: 'Index scan', range: 'Index range', ref: 'Index lookup', eq_ref: 'Unique index lookup', const: 'One row', system: 'One row' }
+
+export function readPlan(columns: string[], rows: (string | null)[][], style: PlanStyle): PlanNode[] {
+  if (style === 'postgres') return (JSON.parse(rows.map((r) => r[0]).join('')) as { Plan: PostgresPlan }[]).map((p) => fromPostgres(p.Plan))
+  if (style === 'mysql') return fromTree(rows.map((r) => r[0]).join('\n'))
+  return rows.map((row) => {
+    const at = (name: string): string | null => row[columns.findIndex((c) => c.toLowerCase() === name)] ?? null
+    const type = at('type') ?? ''
+    return {
+      title: at('table') ? `${ACCESS[type] ?? type} on ${at('table')}` : (at('select_type') ?? 'Step'),
+      detail: [at('key') && `Index ${at('key')}`, at('ref') && `on ${at('ref')}`, at('extra')].filter(Boolean).join('. '),
+      estimatedRows: number(at('rows')), actualRows: number(at('r_rows')), ms: null, cost: null, fullScan: type === 'ALL' && !at('table')?.startsWith('<'), children: [],
+    }
+  })
+}

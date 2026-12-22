@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { format } from 'sql-formatter'
 import { formatter } from '../../shared/export'
-import { judge, statementAt } from '../../shared/sql'
+import { explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
+import { judge, splitStatements, statementAt } from '../../shared/sql'
 import type { DbErrorInfo, ExportFormat, ResultSet, RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { useCommands } from './commands'
@@ -10,10 +11,14 @@ import { Editor, type EditorHandle } from './Editor'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, type CellRef } from './Grid'
 import { Icon } from './icons'
+import { PlanView } from './PlanView'
 import { api, errorInfo } from './request'
-import { attempt, catalogDatabase, getState, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
+import { attempt, catalogDatabase, getState, objectsKey, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
-type Result = { sql: string; set: ResultSet; error?: undefined } | { sql: string; set?: undefined; error: DbErrorInfo }
+type Result =
+  | { sql: string; set: ResultSet; error?: undefined; plan?: undefined }
+  | { sql: string; set?: undefined; error: DbErrorInfo; plan?: undefined }
+  | { sql: string; set?: undefined; error?: undefined; plan: { nodes: PlanNode[]; measured: boolean } }
 
 export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
   const profiles = useApp((s) => s.profiles)
@@ -37,6 +42,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const running = startedAt !== null
 
   const database = tab.database || info?.database || ''
+  // A new or changed table in the sidebar is worth completing too.
+  const known = useApp((s) => (tab.connectionId ? s.objects[objectsKey(tab.connectionId, database, engine === 'mysql' ? database : 'public')] : undefined))
   useEffect(() => {
     if (!info || !tab.connectionId) return
     let stale = false
@@ -57,7 +64,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       })
       .catch(() => {}) // Completion is a convenience, so a failure is not worth a message.
     return () => { stale = true }
-  }, [info, tab.connectionId, database, engine])
+  }, [info, tab.connectionId, database, engine, known])
 
   const run = async (all: boolean): Promise<void> => {
     if (busy.current || !editor.current) return
@@ -85,6 +92,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       const lastWithRows = next.findLastIndex((r) => r.set?.columns.length)
       setShown(failed >= 0 ? failed : Math.max(lastWithRows, 0))
       setStatus(tab.id, { transaction: report.inTransaction })
+      if (report.outcomes.some((o) => !o.error && judge(o.sql, engine).effect === 'schema')) void refreshObjects(profile.id)
       const broken = report.outcomes.at(-1)
       if (broken?.error?.position !== undefined) editor.current?.reveal(target.start + broken.start + broken.error.position)
     } catch (error) {
@@ -93,6 +101,45 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       setSkipped(0)
       setShown(0)
       if (failure.code === 'TRANSACTION_LOST') setStatus(tab.id, { transaction: false })
+    } finally {
+      busy.current = false
+      setStartedAt(null)
+      setStatus(tab.id, { running: false })
+    }
+  }
+  /** Shows how the server would run a statement, or how it did when `sql` is given. */
+  const explain = async (measuredSql?: string): Promise<void> => {
+    if (busy.current || !editor.current) return
+    if (!profile) return toast('Choose a connection first.', 'bad')
+    const selected = editor.current.selection()?.text ?? statementAt(editor.current.text(), engine, editor.current.cursor())?.sql ?? ''
+    const found = splitStatements(measuredSql ?? selected, engine)
+    const sql = found[0]?.sql
+    if (!sql) return toast('Write a query first.')
+    if (found.length > 1) return toast('Select one statement to explain.', 'bad')
+    if (/^explain\b/i.test(sql)) return void run(false)
+    busy.current = true
+    try {
+      if (!(await connect(profile.id))) return
+      const server = getState().connected[profile.id]!
+      const style = planStyle(server.flavor, server.version)
+      setStartedAt(Date.now())
+      setStatus(tab.id, { running: true })
+      const report = await api.run(profile.id, { tab: tab.id, database: tab.database, script: explainSql(sql, style, measuredSql !== undefined), maxRows: 10_000, manualCommit: manual })
+      const outcome = report.outcomes[0]
+      const set = outcome?.results.find((r) => r.columns.length)
+      setSkipped(0)
+      setShown(0)
+      setStatus(tab.id, { transaction: report.inTransaction })
+      if (outcome?.error) {
+        const { position: _position, ...error } = outcome.error
+        setResults([{ sql, error }])
+      } else if (!set || set.cancelled || hasClipped(set)) {
+        setResults([{ sql, error: { message: set?.cancelled ? 'Stopped' : 'The server did not return a plan that can be shown.' } }])
+      } else setResults([{ sql, plan: { nodes: readPlan(set.columns.map((c) => c.name), set.rows as (string | null)[][], style), measured: measuredSql !== undefined } }])
+    } catch (error) {
+      setResults([{ sql, error: errorInfo(error) }])
+      setSkipped(0)
+      setShown(0)
     } finally {
       busy.current = false
       setStartedAt(null)
@@ -145,7 +192,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       toast('Saved', 'good')
     }
   }
-  useCommands({ 'save-query': () => void saveForLater(), run: () => void run(false), 'run-all': () => void run(true), cancel: stop, format: tidy, 'save-file': () => void save() }, active)
+  useCommands({ 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, 'save-file': () => void save() }, active)
 
   const switchConnection = (id: string): void => {
     if (tab.connectionId) void api.closeTab(tab.connectionId, tab.id).catch(() => {})
@@ -171,6 +218,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           ? <button className="stop" onClick={stop}><Icon name="stop" />Stop</button>
           : <button className="primary" onClick={() => void run(false)} title="Run the selection, or the statement at the cursor"><Icon name="play" />Run</button>}
         <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>
+        <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>
         <button className="quiet" onClick={tidy}>Format</button>
         <button className="quiet" onClick={() => void saveForLater()}><Icon name="saved" />Save query</button>
         <span className="grow" />
@@ -205,7 +253,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             <div className="result-tabs" role="tablist">
               {results.map((r, i) => (
                 <button key={i} role="tab" aria-selected={i === shown} data-bad={r.error ? '' : undefined} title={r.sql.slice(0, 300)} onClick={() => setShown(i)}>
-                  {i + 1}. {r.error ? 'Error' : r.set.columns.length ? `${formatCount(r.set.rows.length)} rows` : `${formatCount(r.set.affected ?? 0)} changed`}
+                  {i + 1}. {r.error ? 'Error' : r.plan ? 'Plan' : r.set.columns.length ? `${formatCount(r.set.rows.length)} rows` : `${formatCount(r.set.affected ?? 0)} changed`}
                 </button>
               ))}
               {skipped > 0 && <span className="muted">{skipped} not run</span>}
@@ -213,6 +261,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           )}
           {running ? <Running since={startedAt} /> : !result ? <p className="empty">Results appear here.</p>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} />
+            : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)}
+                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && planStyle(info.flavor, info.version) === 'table')} />
             : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} />}
         </div>
       </div>

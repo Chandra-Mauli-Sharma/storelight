@@ -44,6 +44,8 @@ export interface Requests {
   cancelExport(jobId: string): void
   openCsv(): CsvPreview | null
   previewCsv(path: string, separator: string): CsvPreview
+  /** Changes the structure of the database. */
+  applySchema(id: string, database: string, statements: string[]): void
   /** Adds every row or none, and returns how many. */
   importCsv(id: string, database: string, schema: string, table: string, request: CsvImport): number
   saveText(suggestedName: string, content: string): string | null
@@ -72,7 +74,7 @@ export type RequestName = keyof Requests
 export type MenuCommand =
   | 'new-query' | 'close-tab' | 'open-file' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'ai-access' | 'saved-queries' | 'save-query'
-  | 'run' | 'run-all' | 'cancel' | 'format'
+  | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 
 export interface Bridge {
   /** The interface has something to show, so the splash screen can go. */

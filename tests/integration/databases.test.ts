@@ -3,6 +3,8 @@ import net, { type AddressInfo } from 'node:net'
 import ssh2 from 'ssh2'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Workspace } from '../../src/core/workspace'
+import { alterTableSql, blankTable, createTableSql, draftFrom, newColumn } from '../../src/shared/ddl'
+import { explainSql, planStyle, readPlan, type PlanNode } from '../../src/shared/plan'
 import type { BrowseRequest, Cell, ConnectionProfile, Engine, ResultColumn } from '../../src/shared/types'
 
 const base = (engine: Engine, port: number): ConnectionProfile => ({
@@ -63,6 +65,77 @@ describe.each(servers)('$name', ({ name, engine, port }) => {
     expect(info.databases).toContain('shop')
     // MySQL 8.4 and MariaDB 11.4 create certificates on their own. The PostgreSQL image does not.
     expect(info.encrypted).toBe(!pg)
+  })
+
+  it('creates and changes tables from a design', async () => {
+    await run(pg ? 'DROP TABLE IF EXISTS "pet s", pets2, owners CASCADE' : 'DROP TABLE IF EXISTS `pet s`, pets2, owners')
+    const read = async (table: string) => {
+      const detail = await ws.catalog('', (s) => s.describeTable(schema, table))
+      return { detail, draft: draftFrom(detail, engine, await ws.catalog('', (s) => s.definition(schema, { name: table, kind: 'table' }))) }
+    }
+    const owners = blankTable(engine)
+    owners.name = 'owners'
+    owners.columns[1] = { ...owners.columns[1]!, name: 'email', type: 'varchar(100)', nullable: false, comment: "it's \\ here" }
+    owners.indexes = [{ id: 'i', from: null, name: 'one_email', columns: ['email'], unique: true }]
+    await ws.applySchema('shop', createTableSql(schema, owners, engine))
+    const pets = blankTable(engine)
+    pets.name = 'pet s'
+    pets.columns[1] = { ...pets.columns[1]!, name: 'owner', type: engine === 'mysql' ? 'bigint unsigned' : 'bigint' }
+    pets.columns.push({ ...newColumn(engine), name: 'age', type: 'int', default: '3' })
+    pets.keys = [{ id: 'k', from: null, name: 'pet_owner', columns: ['owner'], refSchema: schema, refTable: 'owners', refColumns: ['id'], onDelete: 'CASCADE' }]
+    await ws.applySchema('shop', createTableSql(schema, pets, engine))
+
+    const first = await read('owners')
+    expect(first.detail.columns.map((c) => [c.name, c.nullable, c.primaryKey, c.autoIncrement, c.comment])).toEqual([['id', false, true, true, ''], ['email', false, false, false, "it's \\ here"]])
+    expect(first.detail.indexes.find((i) => i.name === 'one_email')).toMatchObject({ unique: true, columns: ['email'] })
+    expect(alterTableSql(schema, first.draft, structuredClone(first.draft), engine)).toEqual([])
+
+    const { draft } = await read('pet s')
+    expect(draft.keys).toMatchObject([{ name: 'pet_owner', refTable: 'owners', onDelete: 'CASCADE' }])
+    const after = structuredClone(draft)
+    after.name = 'pets2'
+    after.columns[1]!.name = 'owner_id'
+    after.columns[2] = { ...after.columns[2]!, name: 'years', type: 'bigint', nullable: false, default: '5', comment: 'Age' }
+    after.columns.push({ ...newColumn(engine), name: 'nick', type: 'varchar(20)' })
+    after.indexes.push({ id: 'n', from: null, name: 'by_years', columns: ['years', 'nick'], unique: false })
+    await ws.applySchema('shop', alterTableSql(schema, draft, after, engine))
+    const second = await read('pets2')
+    expect(second.detail.columns.map((c) => c.name)).toEqual(['id', 'owner_id', 'years', 'nick'])
+    expect(second.detail.columns[2]).toMatchObject({ nullable: false, comment: 'Age', default: '5' })
+    expect(second.detail.indexes.find((i) => i.name === 'by_years')?.columns).toEqual(['years', 'nick'])
+
+    const less = structuredClone(second.draft)
+    less.keys = []
+    less.indexes = less.indexes.filter((i) => i.name !== 'by_years')
+    less.columns = less.columns.filter((c) => c.name !== 'nick')
+    await ws.applySchema('shop', alterTableSql(schema, second.draft, less, engine))
+    const third = await read('pets2')
+    expect(third.detail.foreignKeys).toEqual([])
+    expect(third.detail.columns).toHaveLength(3)
+
+    // The second statement fails, so PostgreSQL must undo the first.
+    const table = pg ? '"pets2"' : '`pets2`'
+    await expect(ws.applySchema('shop', [`ALTER TABLE ${table} ADD COLUMN extra int`, `ALTER TABLE ${table} DROP COLUMN nope`])).rejects.toMatchObject({
+      info: { detail: expect.stringContaining(pg ? 'Nothing was changed.' : 'The first 1 of 2 statements') },
+    })
+    expect((await read('pets2')).detail.columns.some((c) => c.name === 'extra')).toBe(!pg)
+    await expect(new Workspace({ ...profile, readOnly: true }, { password: 'testpw' }).applySchema('shop', ['DROP TABLE pets2'])).rejects.toThrow(/read-only/)
+  })
+
+  it('explains a query, with and without running it', async () => {
+    const info = await ws.connect()
+    const style = planStyle(info.flavor, info.version)
+    for (const analyze of [false, true]) {
+      const report = await run(explainSql('SELECT i.name, COUNT(*) FROM items i LEFT JOIN orders o ON o.item_id = i.id GROUP BY i.name', style, analyze), 'plan')
+      const set = report.outcomes[0]!.results[0]!
+      const plan = readPlan(set.columns.map((c) => c.name), set.rows as (string | null)[][], style)
+      const flat = (nodes: PlanNode[]): PlanNode[] => nodes.flatMap((n) => [n, ...flat(n.children)])
+      const all = flat(plan)
+      expect(all.length).toBeGreaterThan(1)
+      expect(all.some((n) => n.estimatedRows !== null)).toBe(true)
+      expect(all.some((n) => n.actualRows !== null)).toBe(analyze)
+      expect(all.every((n) => n.title.length > 0)).toBe(true)
+    }
   })
 
   it('returns exact values', async () => {

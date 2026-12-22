@@ -369,7 +369,8 @@ export class PostgresSession implements DbSession {
     // Keys and columns come back one per row, so no name ever needs to be parsed.
     const indexRows = await this.read(
       `SELECT i.relname, x.indisprimary, x.indisunique AND x.indpred IS NULL AND x.indexprs IS NULL AND x.indisvalid AND x.indimmediate,
-              x.indisunique, am.amname, pg_catalog.pg_get_indexdef(x.indexrelid, k.n, true), a.attname
+              x.indisunique, am.amname, pg_catalog.pg_get_indexdef(x.indexrelid, k.n, true), a.attname,
+              EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conindid = x.indexrelid AND c.conrelid = x.indrelid)
        FROM pg_catalog.pg_index x
        JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid
        JOIN pg_catalog.pg_am am ON am.oid = i.relam
@@ -400,9 +401,10 @@ export class PostgresSession implements DbSession {
     )
 
     const indexes = new Map<string, TableIndex & { usableKey: boolean }>()
-    for (const [name, primary, usable, unique, method, expression, column] of indexRows) {
+    for (const [name, primary, usable, unique, method, expression, column, constraint] of indexRows) {
       const index = indexes.get(name!) ?? {
         name: name!, columns: [], unique: unique === 'true', primary: primary === 'true', method: method!, usableKey: usable === 'true',
+        ...(constraint === 'true' ? { constraint: true } : {}),
       }
       index.columns.push(column ?? expression!)
       indexes.set(name!, index)

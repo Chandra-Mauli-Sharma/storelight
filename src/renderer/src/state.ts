@@ -23,6 +23,8 @@ export interface TableTab {
   table: string
   /** What the tab shows at first, when it was opened by following a key. */
   filters?: ColumnFilter[]
+  /** Which part opens first. */
+  view?: 'structure'
 }
 export type Tab = QueryTab | TableTab
 
@@ -139,6 +141,36 @@ export function openTable(connectionId: string, database: string, schema: string
   if (existing) return setState({ activeTab: existing.id })
   const tab: TableTab = { type: 'table', id: crypto.randomUUID(), title: filters.length ? `${table} (${filters.map((f) => f.value).join(', ')})` : table, connectionId, database, schema, table, filters }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+/** Points open tabs at a table that was changed or renamed, and closes them when it was dropped. */
+export async function tableChanged(connectionId: string, database: string, schema: string, table: string, name: string | null, view?: 'structure'): Promise<void> {
+  const affected = (t: Tab): t is TableTab => t.type === 'table' && t.connectionId === connectionId && t.database === database && t.schema === schema && t.table === table
+  const old = state.tabs.filter(affected)
+  for (const t of old) void api.closeTab(connectionId, t.id).catch(() => {})
+  if (name === null) dropTabs(old.map((t) => t.id))
+  else {
+    // A new id makes the tab read everything again, so it cannot use a column that is gone.
+    const ids = new Map(old.map((t) => [t.id, crypto.randomUUID()]))
+    setState((s) => ({
+      tabs: s.tabs.map((t) => (affected(t) ? { type: 'table', id: ids.get(t.id)!, title: name, connectionId, database, schema, table: name, ...(view ? { view } : {}) } : t)),
+      activeTab: s.activeTab && (ids.get(s.activeTab) ?? s.activeTab),
+      status: Object.fromEntries(Object.entries(s.status).filter(([id]) => !ids.has(id))),
+    }))
+  }
+  await attempt(() => loadObjects(connectionId, database, schema, true))
+}
+
+/** Row edits that a change to this table would throw away. */
+export const hasTableEdits = (connectionId: string, schema: string, table: string): boolean =>
+  state.tabs.some((t) => t.type === 'table' && t.connectionId === connectionId && t.schema === schema && t.table === table && (state.status[t.id]?.edits ?? 0) > 0)
+
+/** Reads the loaded object lists of a connection again, after a statement that may have changed them. */
+export async function refreshObjects(connectionId: string): Promise<void> {
+  for (const key of Object.keys(state.objects)) {
+    const [id, database, schema] = JSON.parse(key) as [string, string, string]
+    if (id === connectionId) await loadObjects(id, database, schema, true).catch(() => {}) // A dropped schema has nothing to list.
+  }
 }
 
 export function updateQuery(id: string, change: Partial<QueryTab>): void {

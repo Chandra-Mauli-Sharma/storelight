@@ -258,6 +258,29 @@ export class Workspace {
     })
   }
 
+  /** Runs statements that change the structure. PostgreSQL undoes them all when one fails. MySQL cannot. */
+  applySchema(database: string, statements: string[]): Promise<void> {
+    if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
+    const together = this.profile.engine !== 'mysql'
+    const key = `schema:${crypto.randomUUID()}`
+    return this.use(key, database, async (session) => {
+      if (together) await session.execute('BEGIN', { maxRows: 0 })
+      let done = 0
+      try {
+        for (const sql of statements) {
+          await session.execute(sql, { maxRows: 0 })
+          done++
+        }
+        if (together) await session.execute('COMMIT', { maxRows: 0 })
+      } catch (error) {
+        if (together && session.alive) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+        const info = toErrorInfo(error)
+        const { position: _position, ...rest } = info
+        throw new DbError(info.message, { ...rest, detail: [info.detail, together || !done ? 'Nothing was changed.' : `The first ${done} of ${statements.length} statements were already applied.`].filter(Boolean).join(' ') })
+      }
+    }).finally(() => this.closeSlot(key))
+  }
+
   /** Adds rows from `batches`, all of them or none. Returns how many were added. */
   importRows(
     database: string, detail: TableDetail, columns: string[], batches: AsyncIterable<(string | null)[][]>, signal: AbortSignal, progress: (rows: number) => void,

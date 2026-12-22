@@ -123,6 +123,8 @@ export interface TableIndex {
   unique: boolean
   primary: boolean
   method: string
+  /** PostgreSQL made it for a constraint, so it goes away with the constraint. */
+  constraint?: boolean
 }
 export interface ForeignKey {
   name: string

@@ -1,0 +1,188 @@
+import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { alterTableSql, blankTable, COMMON_TYPES, createTableSql, draftFrom, draftId, draftProblem, newColumn, REFERENCE_ACTIONS, type ColumnDraft, type TableDraft } from '../../shared/ddl'
+import type { DbErrorInfo, ProfileSummary, TableDetail } from '../../shared/types'
+import { confirmRun } from './actions'
+import { ask, Modal } from './dialogs'
+import { Icon } from './icons'
+import { ErrorPanel } from './QueryTab'
+import { api, errorInfo } from './request'
+import { catalogDatabase, toast } from './state'
+
+export interface DesignTarget {
+  profile: ProfileSummary
+  database: string
+  schema: string
+  /** The table to change, or nothing to make a new one. */
+  detail?: TableDetail
+}
+
+/** Creates a table, or changes one. Every change is shown as SQL before it runs. */
+export function Designer({ target, onDone, onClose }: { target: DesignTarget; onDone: (name: string) => void; onClose: () => void }): ReactElement {
+  const { profile, database, schema, detail } = target
+  const { engine } = profile
+  const [before, setBefore] = useState<TableDraft | null>(null)
+  const [draft, setDraft] = useState<TableDraft | null>(() => (detail ? null : blankTable(engine)))
+  const [tables, setTables] = useState<Record<string, string[]>>({})
+  const [error, setError] = useState<DbErrorInfo | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    const catalog = catalogDatabase(profile.id, database)
+    api.columns(profile.id, catalog, schema).then(setTables, () => {}) // Only fills the lists of tables to point at.
+    if (!detail) return
+    const source = engine === 'mysql' ? api.definition(profile.id, catalog, schema, { name: detail.name, kind: 'table' }) : Promise.resolve('')
+    source.then((sql) => {
+      const read = draftFrom(detail, engine, sql)
+      setBefore(read)
+      setDraft(read)
+    }, (e: unknown) => setError(errorInfo(e)))
+  }, [])
+
+  const problem = draft && draftProblem(draft)
+  const statements = useMemo(() => {
+    if (!draft || problem) return []
+    return before ? alterTableSql(schema, before, draft, engine) : createTableSql(schema, draft, engine)
+  }, [draft, before, problem, schema, engine])
+
+  const change = (part: Partial<TableDraft>): void => { setError(null); setDraft((d) => d && { ...d, ...part }) }
+  const setColumn = (column: ColumnDraft, part: Partial<ColumnDraft>): void => {
+    if (!draft) return
+    const renamed = part.name !== undefined && column.name ? (names: string[]) => names.map((n) => (n === column.name ? part.name! : n)) : (names: string[]) => names
+    change({
+      columns: draft.columns.map((c) => (c.id === column.id ? { ...c, ...part } : c)),
+      indexes: draft.indexes.map((i) => ({ ...i, columns: renamed(i.columns) })),
+      keys: draft.keys.map((k) => ({ ...k, columns: renamed(k.columns) })),
+    })
+  }
+  const removeColumn = (column: ColumnDraft): void => {
+    if (!draft) return
+    change({
+      columns: draft.columns.filter((c) => c.id !== column.id),
+      indexes: draft.indexes.map((i) => (i.from ? i : { ...i, columns: i.columns.filter((n) => n !== column.name) })),
+      keys: draft.keys.map((k) => (k.from ? k : { ...k, columns: k.columns.filter((n) => n !== column.name) })),
+    })
+  }
+
+  const save = async (): Promise<void> => {
+    if (!draft || !statements.length || !(await confirmRun(statements.map((s) => `${s};`).join('\n'), profile))) return
+    setSaving(true)
+    setError(null)
+    try {
+      await api.applySchema(profile.id, database, statements)
+      toast(detail ? 'Table changed' : 'Table created', 'good')
+      onDone(draft.name.trim())
+    } catch (e) {
+      setError(errorInfo(e))
+      setSaving(false)
+    }
+  }
+  const close = async (): Promise<void> => {
+    if (saving) return
+    const touched = detail ? statements.length > 0 || problem : draft?.name.trim()
+    if (touched && !(await ask({ title: 'Close without saving?', body: <p>Your changes to this table have not been saved.</p>, confirm: 'Close anyway', danger: true }))) return
+    onClose()
+  }
+
+  const names = draft?.columns.map((c) => c.name.trim()).filter(Boolean) ?? []
+  return (
+    <Modal title={detail ? `Change ${detail.name}` : `New table in ${schema}`} width={980} onClose={() => void close()} footer={
+      <>
+        {problem && <span className="muted">{problem}</span>}
+        <span className="grow" />
+        <button disabled={saving} onClick={() => void close()}>Cancel</button>
+        <button className={profile.environment === 'production' ? 'danger' : 'primary'} disabled={saving || !statements.length} onClick={() => void save()}>{detail ? 'Save changes' : 'Create table'}</button>
+      </>
+    }>
+      {!draft ? (error ? <ErrorPanel error={error} /> : <p className="empty">Loading</p>) : (
+        <fieldset className="designer" disabled={saving}>
+          <datalist id="column-types">{COMMON_TYPES[engine].map((t) => <option key={t} value={t} />)}</datalist>
+          <label className="field table-name"><span>Table name</span><input autoFocus={!detail} value={draft.name} onChange={(e) => change({ name: e.target.value })} /></label>
+
+          <h3>Columns</h3>
+          <div className="draft-grid columns" role="table" aria-label="Columns">
+            <div role="row" className="head"><span>Name</span><span>Type</span><span>Key</span><span>Null</span><span title="The server numbers new rows by itself">Auto</span><span>Default</span><span>Comment</span><span /></div>
+            {draft.columns.map((c, i) => (
+              <div role="row" key={c.id} data-new={detail && !c.from ? '' : undefined} title={c.locked && `${c.locked} Only its name can be changed here.`}>
+                <input aria-label={`Name of column ${i + 1}`} value={c.name} placeholder="Name" onChange={(e) => setColumn(c, { name: e.target.value })} />
+                <input aria-label={`Type of column ${i + 1}`} className="mono" list="column-types" value={c.type} disabled={!!c.locked} onChange={(e) => setColumn(c, { type: e.target.value })} />
+                <input aria-label={`Column ${i + 1} is in the primary key`} type="checkbox" checked={c.primaryKey} disabled={!!detail} onChange={(e) => setColumn(c, { primaryKey: e.target.checked, ...(e.target.checked ? { nullable: false } : {}) })} />
+                <input aria-label={`Column ${i + 1} can be empty`} type="checkbox" checked={c.nullable} disabled={!!c.locked || c.primaryKey} onChange={(e) => setColumn(c, { nullable: e.target.checked })} />
+                <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || (engine === 'postgres' && !!c.from)} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
+                <input aria-label={`Default of column ${i + 1}`} className="mono" value={c.default} placeholder="None" disabled={!!c.locked || (c.autoIncrement && !c.default)} onChange={(e) => setColumn(c, { default: e.target.value })} />
+                <input aria-label={`Comment on column ${i + 1}`} value={c.comment} disabled={!!c.locked} onChange={(e) => setColumn(c, { comment: e.target.value })} />
+                <button className="icon-button" aria-label={`Remove column ${c.name || i + 1}`} onClick={() => removeColumn(c)}><Icon name="trash" /></button>
+              </div>
+            ))}
+          </div>
+          <button className="quiet add" onClick={() => change({ columns: [...draft.columns, newColumn(engine)] })}><Icon name="plus" size={13} />Add column</button>
+          <p className="muted small">A default is written as SQL, so put quotes around text: 'new'.</p>
+
+          <h3>Indexes</h3>
+          {draft.indexes.map((x, i) => {
+            const set = (part: Partial<typeof x>): void => change({ indexes: draft.indexes.map((y) => (y.id === x.id ? { ...y, ...part } : y)) })
+            return (
+              <div key={x.id} className="draft-line">
+                <input aria-label={`Name of index ${i + 1}`} value={x.name} placeholder="Name (optional)" disabled={!!x.from} onChange={(e) => set({ name: e.target.value })} />
+                <span className="chips">
+                  {x.columns.map((n) => <span key={n} className="chip mono">{n}{!x.from && <button className="icon-button" aria-label={`Leave ${n} out`} onClick={() => set({ columns: x.columns.filter((m) => m !== n) })}><Icon name="close" size={10} /></button>}</span>)}
+                  {!x.from && (
+                    <select aria-label={`Add a column to index ${i + 1}`} value="" onChange={(e) => set({ columns: [...x.columns, e.target.value] })}>
+                      <option value="">Add column</option>
+                      {names.filter((n) => !x.columns.includes(n)).map((n) => <option key={n}>{n}</option>)}
+                    </select>
+                  )}
+                </span>
+                <label className="check"><input type="checkbox" checked={x.unique} disabled={!!x.from} onChange={(e) => set({ unique: e.target.checked })} />Unique</label>
+                <button className="icon-button" aria-label={`Remove index ${x.name || i + 1}`} onClick={() => change({ indexes: draft.indexes.filter((y) => y.id !== x.id) })}><Icon name="trash" /></button>
+              </div>
+            )
+          })}
+          <button className="quiet add" onClick={() => change({ indexes: [...draft.indexes, { id: draftId(), from: null, name: '', columns: [], unique: false }] })}><Icon name="plus" size={13} />Add index</button>
+
+          <h3>Foreign keys</h3>
+          {draft.keys.map((k, i) => {
+            const set = (part: Partial<typeof k>): void => change({ keys: draft.keys.map((y) => (y.id === k.id ? { ...y, ...part } : y)) })
+            return (
+              <div key={k.id} className="draft-line">
+                {k.from ? <span className="grow"><span className="mono">{k.columns.join(', ')}</span> points at <span className="mono">{k.refTable} ({k.refColumns.join(', ')})</span></span> : (
+                  <>
+                    <select aria-label={`Column of foreign key ${i + 1}`} value={k.columns[0] ?? ''} onChange={(e) => set({ columns: [e.target.value] })}>
+                      <option value="" disabled>Column</option>
+                      {names.map((n) => <option key={n}>{n}</option>)}
+                    </select>
+                    <span className="muted">points at</span>
+                    <select aria-label={`Table for foreign key ${i + 1}`} value={k.refTable} onChange={(e) => set({ refTable: e.target.value, refColumns: [tables[e.target.value]?.includes('id') ? 'id' : (tables[e.target.value]?.[0] ?? '')] })}>
+                      <option value="" disabled>Table</option>
+                      {Object.keys(tables).map((t) => <option key={t}>{t}</option>)}
+                    </select>
+                    <select aria-label={`Target column of foreign key ${i + 1}`} value={k.refColumns[0] ?? ''} onChange={(e) => set({ refColumns: [e.target.value] })}>
+                      <option value="" disabled>Column</option>
+                      {(tables[k.refTable] ?? []).map((n) => <option key={n}>{n}</option>)}
+                    </select>
+                    <span className="grow" />
+                  </>
+                )}
+                <label className="inline">When its row is deleted
+                  <select value={k.onDelete || 'NO ACTION'} disabled={!!k.from} onChange={(e) => set({ onDelete: e.target.value })}>
+                    {[...new Set([...REFERENCE_ACTIONS, k.onDelete || 'NO ACTION'])].map((a) => <option key={a} value={a}>{a.toLowerCase().replace(/^./, (x) => x.toUpperCase()).replace('null', 'NULL')}</option>)}
+                  </select>
+                </label>
+                <button className="icon-button" aria-label={`Remove foreign key ${i + 1}`} onClick={() => change({ keys: draft.keys.filter((y) => y.id !== k.id) })}><Icon name="trash" /></button>
+              </div>
+            )
+          })}
+          <button className="quiet add" onClick={() => change({ keys: [...draft.keys, { id: draftId(), from: null, name: '', columns: [], refSchema: schema, refTable: '', refColumns: [], onDelete: 'NO ACTION' }] })}><Icon name="plus" size={13} />Add foreign key</button>
+
+          {error && <ErrorPanel error={error} />}
+          {statements.length > 0 && (
+            <div className="preview">
+              <h3>This will run</h3>
+              <code className="block tall">{statements.map((s) => `${s};`).join('\n')}</code>
+              {engine === 'mysql' && detail && <p className="muted small">MySQL cannot undo a change to a table, and may lock a large one while it works.</p>}
+            </div>
+          )}
+        </fieldset>
+      )}
+    </Modal>
+  )
+}

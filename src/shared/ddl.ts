@@ -1,0 +1,301 @@
+/** Turns what a person edits in the table designer into the statements that make it so. */
+import { literal, qualified, quoteIdent } from './sql'
+import type { Engine, TableDetail } from './types'
+
+export interface ColumnDraft {
+  id: string
+  /** The name in the database now, or null for a new column. */
+  from: string | null
+  name: string
+  type: string
+  nullable: boolean
+  /** A SQL expression, exactly as it goes after DEFAULT. Empty for no default. */
+  default: string
+  primaryKey: boolean
+  autoIncrement: boolean
+  comment: string
+  /** MySQL attributes that have to be repeated when the column changes, or they are lost. */
+  keep: { charset: string; onUpdate: string; invisible: boolean }
+  /** Why only the name of this column can be changed here. */
+  locked?: string
+}
+export interface IndexDraft {
+  id: string
+  from: string | null
+  name: string
+  columns: string[]
+  unique: boolean
+  constraint?: boolean
+}
+export interface KeyDraft {
+  id: string
+  from: string | null
+  name: string
+  columns: string[]
+  refSchema: string
+  refTable: string
+  refColumns: string[]
+  onDelete: string
+}
+export interface TableDraft {
+  name: string
+  columns: ColumnDraft[]
+  indexes: IndexDraft[]
+  keys: KeyDraft[]
+}
+
+export const REFERENCE_ACTIONS = ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL']
+export const COMMON_TYPES: Record<Engine, string[]> = {
+  mysql: ['int', 'bigint', 'bigint unsigned', 'tinyint(1)', 'decimal(10,2)', 'double', 'varchar(255)', 'char(36)', 'text', 'longtext', 'date', 'datetime', 'timestamp', 'json', 'blob', "enum('a','b')"],
+  postgres: ['integer', 'bigint', 'smallint', 'boolean', 'numeric(10,2)', 'double precision', 'text', 'varchar(255)', 'uuid', 'date', 'timestamp', 'timestamptz', 'jsonb', 'bytea', 'text[]'],
+}
+
+let next = 0
+export const draftId = (): string => `draft-${++next}`
+export const newColumn = (engine: Engine): ColumnDraft => ({
+  id: draftId(), from: null, name: '', type: engine === 'mysql' ? 'varchar(255)' : 'text', nullable: true, default: '', primaryKey: false, autoIncrement: false, comment: '',
+  keep: { charset: '', onUpdate: '', invisible: false },
+})
+export const blankTable = (engine: Engine): TableDraft => ({
+  name: '', indexes: [], keys: [],
+  columns: [
+    { ...newColumn(engine), name: 'id', type: engine === 'mysql' ? 'bigint unsigned' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true },
+    newColumn(engine),
+  ],
+})
+
+/** Splits at spaces, but never inside quotes or brackets. */
+function words(text: string): string[] {
+  const out: string[] = []
+  let word = ''
+  let depth = 0
+  let quote = ''
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!
+    if (quote) {
+      word += ch
+      if (ch === '\\' && quote === "'") word += text[++i] ?? ''
+      else if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === "'" || ch === '`' || ch === '"') quote = ch
+    if (ch === '(') depth++
+    if (ch === ')') depth--
+    if (/\s/.test(ch) && depth === 0) {
+      if (word) out.push(word)
+      word = ''
+    } else word += ch
+  }
+  if (word) out.push(word)
+  return out
+}
+
+const ENDS_TYPE = /^(?:CHARACTER|COLLATE|GENERATED|AS|NOT|NULL|DEFAULT|ON|AUTO_INCREMENT|COMMENT|CHECK|INVISIBLE|SRID|COLUMN_FORMAT|STORAGE|COMPRESSED|REF_SYSTEM_ID|WITHOUT|\/\*!.*)$/i
+
+/** Reads one column line of SHOW CREATE TABLE, which is the only complete description MySQL gives. */
+export function parseMysqlColumn(definition: string): Omit<ColumnDraft, 'id' | 'from' | 'name' | 'primaryKey'> {
+  const list = words(definition.replace(/\/\*!\d+\s+(INVISIBLE|SRID \d+)\s*\*\//g, '$1'))
+  const out = { type: '', nullable: true, default: '', autoIncrement: false, comment: '', keep: { charset: '', onUpdate: '', invisible: false } }
+  let i = 0
+  const type: string[] = []
+  while (i < list.length && !ENDS_TYPE.test(list[i]!)) type.push(list[i++]!)
+  out.type = type.join(' ')
+  let locked: string | undefined
+  while (i < list.length) {
+    const word = list[i]!.toUpperCase()
+    if (word === 'CHARACTER' && list[i + 1]?.toUpperCase() === 'SET') {
+      out.keep.charset += ` CHARACTER SET ${list[i + 2]}`
+      i += 3
+    } else if (word === 'COLLATE') {
+      out.keep.charset += ` COLLATE ${list[i + 1]}`
+      i += 2
+    } else if (word === 'NOT' && list[i + 1]?.toUpperCase() === 'NULL') {
+      out.nullable = false
+      i += 2
+    } else if (word === 'NULL') i++
+    else if (word === 'DEFAULT') {
+      out.default = list[i + 1] ?? ''
+      i += 2
+    } else if (word === 'ON' && list[i + 1]?.toUpperCase() === 'UPDATE') {
+      out.keep.onUpdate = list[i + 2] ?? ''
+      i += 3
+    } else if (word === 'AUTO_INCREMENT') {
+      out.autoIncrement = true
+      i++
+    } else if (word === 'INVISIBLE') {
+      out.keep.invisible = true
+      i++
+    } else if (word === 'COMMENT') {
+      const text = list[i + 1] ?? "''"
+      out.comment = text.slice(1, -1).replace(/''|\\(.)/g, (_all, escaped: string | undefined) => (escaped === undefined ? "'" : ({ n: '\n', r: '\r', t: '\t', 0: '\0' }[escaped] ?? escaped)))
+      i += 2
+    } else {
+      locked = word === 'GENERATED' || word === 'AS' ? 'It is computed from other columns.' : `It uses ${word}, which this designer would lose.`
+      break
+    }
+  }
+  // MySQL writes DEFAULT NULL out for every column that may be empty.
+  if (out.default.toUpperCase() === 'NULL') out.default = ''
+  return locked ? { ...out, locked } : out
+}
+
+export function draftFrom(detail: TableDetail, engine: Engine, createSql: string): TableDraft {
+  const lines = new Map<string, string>()
+  if (engine === 'mysql') {
+    for (const line of createSql.split('\n')) {
+      const found = /^\s+`((?:[^`]|``)+)` (.*?),?$/.exec(line)
+      if (found) lines.set(found[1]!.replaceAll('``', '`'), found[2]!)
+    }
+  }
+  return {
+    name: detail.name,
+    columns: detail.columns.map((c): ColumnDraft => {
+      const base = { id: draftId(), from: c.name, name: c.name, primaryKey: c.primaryKey }
+      if (engine === 'mysql') {
+        const line = lines.get(c.name)
+        if (line) return { ...base, ...parseMysqlColumn(line) }
+        return { ...newColumn(engine), ...base, type: c.type, nullable: c.nullable, locked: 'Its definition could not be read.' }
+      }
+      const column: ColumnDraft = {
+        ...newColumn(engine), ...base, type: c.type, nullable: c.nullable, default: c.default ?? '', autoIncrement: c.autoIncrement, comment: c.comment,
+      }
+      return c.generated ? { ...column, locked: 'Its value is generated by the server.' } : column
+    }),
+    indexes: detail.indexes.filter((i) => !i.primary).map((i) => ({ id: draftId(), from: i.name, name: i.name, columns: i.columns, unique: i.unique, ...(i.constraint ? { constraint: true } : {}) })),
+    keys: detail.foreignKeys.map((k) => ({
+      id: draftId(), from: k.name, name: k.name, columns: k.columns, refSchema: k.refSchema, refTable: k.refTable, refColumns: k.refColumns, onDelete: k.onDelete,
+    })),
+  }
+}
+
+function mysqlColumn(c: ColumnDraft): string {
+  let sql = `${c.type.trim()}${c.keep.charset}${c.nullable && !c.primaryKey ? ' NULL' : ' NOT NULL'}`
+  if (c.default.trim()) sql += ` DEFAULT ${c.default.trim()}`
+  if (c.keep.onUpdate) sql += ` ON UPDATE ${c.keep.onUpdate}`
+  if (c.autoIncrement) sql += ' AUTO_INCREMENT'
+  if (c.keep.invisible) sql += ' INVISIBLE'
+  if (c.comment) sql += ` COMMENT ${commentText(c.comment)}`
+  return sql
+}
+/** COMMENT takes only a plain string, so a backslash is doubled as the default server mode expects. */
+const commentText = (text: string): string => `'${text.replaceAll('\\', '\\\\').replaceAll("'", "''")}'`
+
+function postgresColumn(c: ColumnDraft): string {
+  let sql = c.type.trim()
+  if (c.autoIncrement) sql += ' GENERATED BY DEFAULT AS IDENTITY'
+  else if (c.default.trim()) sql += ` DEFAULT ${c.default.trim()}`
+  return c.nullable && !c.primaryKey ? sql : `${sql} NOT NULL`
+}
+
+const list = (names: string[], engine: Engine): string => names.map((n) => quoteIdent(n, engine)).join(', ')
+
+function keySql(k: KeyDraft, engine: Engine): string {
+  const name = k.name.trim() ? `CONSTRAINT ${quoteIdent(k.name.trim(), engine)} ` : ''
+  return `${name}FOREIGN KEY (${list(k.columns, engine)}) REFERENCES ${qualified(k.refSchema, k.refTable, engine)} (${list(k.refColumns, engine)})${k.onDelete && k.onDelete !== 'NO ACTION' ? ` ON DELETE ${k.onDelete}` : ''}`
+}
+
+/** What is missing or contradictory, in words, or null when the draft can be saved. */
+export function draftProblem(draft: TableDraft): string | null {
+  if (!draft.name.trim()) return 'Give the table a name.'
+  const columns = draft.columns.filter((c) => c.name.trim() || c.from)
+  if (!columns.length) return 'Add at least one column.'
+  const names = columns.map((c) => c.name.trim().toLowerCase())
+  if (names.some((n) => !n)) return 'Every column needs a name.'
+  const twice = names.find((n, i) => names.indexOf(n) !== i)
+  if (twice) return `Two columns are named ${twice}.`
+  if (columns.some((c) => !c.type.trim())) return 'Every column needs a type.'
+  if (draft.indexes.some((i) => !i.columns.length)) return 'Choose at least one column for each index.'
+  if (draft.keys.some((k) => !k.columns.length || !k.refTable || k.columns.length !== k.refColumns.length || k.refColumns.some((c) => !c))) return 'Choose both sides of each foreign key.'
+  return null
+}
+
+export function createTableSql(schema: string, draft: TableDraft, engine: Engine): string[] {
+  const table = qualified(schema, draft.name.trim(), engine)
+  const columns = draft.columns.filter((c) => c.name.trim())
+  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${engine === 'mysql' ? mysqlColumn(c) : postgresColumn(c)}`)
+  const primary = columns.filter((c) => c.primaryKey).map((c) => c.name.trim())
+  if (primary.length) lines.push(`  PRIMARY KEY (${list(primary, engine)})`)
+  if (engine === 'mysql') for (const i of draft.indexes) lines.push(`  ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${quoteIdent(i.name.trim(), engine)} ` : ''}(${list(i.columns, engine)})`)
+  for (const k of draft.keys) lines.push(`  ${keySql(k, engine)}`)
+  const out = [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
+  if (engine === 'postgres') {
+    for (const i of draft.indexes) out.push(postgresIndex(table, i))
+    for (const c of columns) if (c.comment) out.push(`COMMENT ON COLUMN ${table}.${quoteIdent(c.name.trim(), engine)} IS ${literal(c.comment, 'text', engine)}`)
+  }
+  return out
+}
+
+const postgresIndex = (table: string, i: IndexDraft): string =>
+  `CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${quoteIdent(i.name.trim(), 'postgres')} ` : ''}ON ${table} (${list(i.columns, 'postgres')})`
+
+const same = (a: ColumnDraft, b: ColumnDraft): boolean =>
+  a.type.trim() === b.type.trim() && a.nullable === b.nullable && a.default.trim() === b.default.trim() && a.comment === b.comment && a.autoIncrement === b.autoIncrement
+
+/** The statements that turn `before` into `after`. Indexes and keys are added or dropped, never altered. */
+export function alterTableSql(schema: string, before: TableDraft, after: TableDraft, engine: Engine): string[] {
+  const table = qualified(schema, before.name, engine)
+  const q = (name: string): string => quoteIdent(name.trim(), engine)
+  const old = new Map(before.columns.map((c) => [c.from!, c]))
+  const kept = after.columns.filter((c) => c.from !== null)
+  const added = after.columns.filter((c) => c.from === null && c.name.trim())
+  const dropped = before.columns.filter((c) => !kept.some((k) => k.from === c.from))
+  const gone = <T extends { from: string | null }>(a: T[], b: T[]): string[] => a.filter((x) => !b.some((y) => y.from === x.from)).map((x) => x.from!)
+  const goneKeys = gone(before.keys, after.keys)
+  const goneIndexes = gone(before.indexes, after.indexes)
+  const newIndexes = after.indexes.filter((i) => i.from === null)
+  const newKeys = after.keys.filter((k) => k.from === null)
+  const out: string[] = []
+
+  if (engine === 'mysql') {
+    const drops = [
+      ...goneKeys.map((n) => `DROP FOREIGN KEY ${q(n)}`),
+      ...goneIndexes.map((n) => `DROP INDEX ${q(n)}`),
+      ...dropped.map((c) => `DROP COLUMN ${q(c.from!)}`),
+    ]
+    // Older servers have no RENAME COLUMN, so it is only used where CHANGE would lose something.
+    const renames = kept.filter((c) => c.name.trim() !== c.from).map((c) => (c.locked ? `RENAME COLUMN ${q(c.from!)} TO ${q(c.name)}` : `CHANGE COLUMN ${q(c.from!)} ${q(c.name)} ${mysqlColumn(old.get(c.from!)!)}`))
+    const rest = [
+      ...kept.flatMap((c) => {
+        const was = old.get(c.from!)!
+        if (same(was, c)) return []
+        // The old character set may not fit the new type.
+        const next = c.type.trim() === was.type.trim() ? c : { ...c, keep: { ...c.keep, charset: /char|text|enum|set/i.test(c.type) ? c.keep.charset : '', onUpdate: /timestamp|datetime/i.test(c.type) ? c.keep.onUpdate : '' } }
+        return [`MODIFY COLUMN ${q(c.name)} ${mysqlColumn(next)}`]
+      }),
+      ...added.map((c) => `ADD COLUMN ${q(c.name)} ${mysqlColumn(c)}`),
+      ...newIndexes.map((i) => `ADD ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${q(i.name)} ` : ''}(${list(i.columns, engine)})`),
+      ...newKeys.map((k) => `ADD ${keySql(k, engine)}`),
+      ...(after.name.trim() !== before.name ? [`RENAME TO ${qualified(schema, after.name.trim(), engine)}`] : []),
+    ]
+    // As few statements as possible, because MySQL cannot undo the first of two. It refuses to
+    // rename a column of a foreign key together with other changes, so those come first.
+    for (const parts of renames.length ? [[...drops, ...renames], rest] : [[...drops, ...rest]]) {
+      if (parts.length) out.push(`ALTER TABLE ${table}\n  ${parts.join(',\n  ')}`)
+    }
+    return out
+  }
+
+  for (const name of goneKeys) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}`)
+  for (const name of goneIndexes) {
+    const constraint = before.indexes.find((i) => i.from === name)?.constraint
+    out.push(constraint ? `ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}` : `DROP INDEX ${qualified(schema, name, engine)}`)
+  }
+  for (const c of dropped) out.push(`ALTER TABLE ${table} DROP COLUMN ${q(c.from!)}`)
+  for (const c of kept) if (c.name.trim() !== c.from) out.push(`ALTER TABLE ${table} RENAME COLUMN ${q(c.from!)} TO ${q(c.name)}`)
+  for (const c of kept) {
+    const was = old.get(c.from!)!
+    const column = `ALTER TABLE ${table} ALTER COLUMN ${q(c.name)}`
+    if (c.type.trim() !== was.type.trim()) out.push(`${column} TYPE ${c.type.trim()} USING ${q(c.name)}::${c.type.trim()}`)
+    if (c.default.trim() !== was.default.trim()) out.push(c.default.trim() ? `${column} SET DEFAULT ${c.default.trim()}` : `${column} DROP DEFAULT`)
+    if (c.nullable !== was.nullable) out.push(`${column} ${c.nullable ? 'DROP' : 'SET'} NOT NULL`)
+    if (c.comment !== was.comment) out.push(`COMMENT ON COLUMN ${table}.${q(c.name)} IS ${c.comment ? literal(c.comment, 'text', engine) : 'NULL'}`)
+  }
+  for (const c of added) {
+    out.push(`ALTER TABLE ${table} ADD COLUMN ${q(c.name)} ${postgresColumn(c)}`)
+    if (c.comment) out.push(`COMMENT ON COLUMN ${table}.${q(c.name)} IS ${literal(c.comment, 'text', engine)}`)
+  }
+  for (const i of newIndexes) out.push(postgresIndex(table, i))
+  for (const k of newKeys) out.push(`ALTER TABLE ${table} ADD ${keySql(k, engine)}`)
+  if (after.name.trim() !== before.name) out.push(`ALTER TABLE ${table} RENAME TO ${q(after.name)}`)
+  return out
+}

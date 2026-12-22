@@ -1,8 +1,9 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { DbObject, ProfileSummary } from '../../shared/types'
-import { connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
+import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { useCommands } from './commands'
+import { Designer, type DesignTarget } from './Designer'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
@@ -18,6 +19,8 @@ interface Row {
   note?: string
   title?: string
   action: () => void
+  /** A schema, or a database on MySQL. */
+  schema?: { id: string; database: string; schema: string }
   object?: { database: string; schema: string; object: DbObject }
 }
 interface Context {
@@ -39,6 +42,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
   const [pgSchemas, setPgSchemas] = useState<Record<string, string[]>>({})
   const [filter, setFilter] = useState('')
   const [context, setContext] = useState<Context | null>(null)
+  const [creating, setCreating] = useState<DesignTarget | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
 
   const toggle = (key: string, force?: boolean): void => setOpen((o) => {
@@ -103,7 +107,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       const list = objects[key]
       const matches = needle && list ? list.filter((o) => o.name.toLowerCase().includes(needle)) : list
       if (needle && !matches?.length && !schema.toLowerCase().includes(needle)) return
-      out.push({ key, depth, label: schema, icon: p.engine === 'mysql' ? 'database' : 'schema', expandable: true, action: () => void openSchema(p.id, database, schema) })
+      out.push({ key, depth, label: schema, icon: p.engine === 'mysql' ? 'database' : 'schema', expandable: true, action: () => void openSchema(p.id, database, schema), schema: { id: p.id, database, schema } })
       if (!open.has(key) && !(needle && matches?.length)) return
       if (list && !list.length) out.push({ key: `${key}/empty`, depth: depth + 1, label: 'Nothing here yet', expandable: false, action: () => {} })
       for (const object of matches ?? []) {
@@ -163,10 +167,29 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
     if (row.object) {
       const [id] = JSON.parse(row.key.slice(0, row.key.indexOf(']') + 1)) as [string]
       const { database, schema, object } = row.object
+      const owner = profiles.find((x) => x.id === id)!
+      const routine = object.kind === 'procedure' || object.kind === 'function'
+      const change = (action: 'rename' | 'empty' | 'drop') => () => void changeObject(action, owner, database, schema, object)
       return [
         { label: 'Open', run: row.action },
         { label: 'Copy name', run: () => void api.copy(object.name) },
         { label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) },
+        ...(routine || owner.readOnly ? [] : [
+          'line' as const,
+          { label: 'Rename…', run: change('rename') },
+          ...(object.kind === 'table' ? [{ label: 'Empty…', danger: true, run: change('empty') }] : []),
+          { label: 'Drop…', danger: true, run: change('drop') },
+        ]),
+      ]
+    }
+    if (row.schema) {
+      const { id, database, schema } = row.schema
+      const owner = profiles.find((x) => x.id === id)!
+      return [
+        { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
+        { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
+        { label: 'Copy name', run: () => void api.copy(schema) },
+        { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
       ]
     }
     return []
@@ -203,6 +226,14 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
           })}
         </div>
       </div>
+      {creating && (
+        <Designer target={creating} onClose={() => setCreating(null)} onDone={(name) => {
+          const { profile, database, schema } = creating
+          setCreating(null)
+          void openSchema(profile.id, database, schema, true)
+          openTable(profile.id, database, schema, name)
+        }} />
+      )}
       {context && <ContextMenu {...context} close={() => setContext(null)} />}
     </nav>
   )

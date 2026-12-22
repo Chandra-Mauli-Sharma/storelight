@@ -269,6 +269,21 @@ export class App {
       }
     },
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
+    applySchema: async (id, database, statements) => {
+      const workspace = this.workspace(id)
+      const at = Date.now()
+      const entry = (ok: boolean, error?: string): HistoryEntry => ({
+        id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
+        sql: redact(statements.map((s) => `${s};`).join('\n')).slice(0, 20_000), durationMs: Date.now() - at, ok, rows: null, ...(error ? { error } : {}),
+      })
+      try {
+        await workspace.applySchema(database, statements)
+      } catch (error) {
+        await this.remember([entry(false, toErrorInfo(error).message)])
+        throw error
+      }
+      await this.remember([entry(true)])
+    },
     openCsv: async () => {
       const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
         properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv', 'tsv', 'txt'] }, { name: 'All files', extensions: ['*'] }],

@@ -326,3 +326,38 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .card.add:hover:not(:disabled) { color: var(--ink); background: none; }
 .card.add.first { justify-self: start; height: 40px; border-radius: 10px; color: var(--accent-ink); font-weight: 600; background: var(--accent); border: 0; }
 * { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--ink-soft) 45%, transparent) transparent; }
+
+/* Table designer */
+.designer { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; justify-items: start; }
+.designer > * { max-width: 100%; }
+.designer h3 { margin-top: 12px; font-size: 13px; }
+.designer .table-name { width: 300px; }
+.designer .preview { justify-self: stretch; }
+.designer .error-panel { justify-self: stretch; }
+.draft-grid { display: grid; width: 100%; grid-template-columns: minmax(130px, 1.4fr) minmax(130px, 1.3fr) 40px 40px 40px minmax(110px, 1fr) minmax(110px, 1.2fr) 28px; gap: 5px 8px; align-items: center; }
+.draft-grid > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.draft-grid .head { color: var(--ink-soft); font-size: 12px; }
+.draft-grid .head span:nth-child(n + 3):nth-child(-n + 5) { text-align: center; }
+.draft-grid input[type='checkbox'] { justify-self: center; }
+.draft-grid [data-new] input:not([type='checkbox']) { background: var(--new); }
+.draft-line { display: flex; width: 100%; align-items: center; gap: 10px; }
+.draft-line > input { width: 200px; }
+.draft-line .inline { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-soft); }
+.draft-line .inline select { color: var(--ink); }
+.chips { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 8px; background: var(--accent-wash); border-radius: 6px; }
+.chip .icon-button { width: 18px; height: 18px; margin-right: -5px; }
+.structure > .change { float: right; margin-top: 10px; }
+
+/* Query plan */
+.plan { flex: 1; min-height: 0; overflow: auto; user-select: text; }
+.plan table { width: 100%; border-collapse: collapse; }
+.plan th { position: sticky; top: 0; z-index: 1; padding: 7px 14px; text-align: left; font-weight: 500; color: var(--ink-soft); background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.plan td { padding: 7px 14px; vertical-align: top; border-bottom: 1px solid var(--line-soft); }
+.plan td .mono { overflow-wrap: anywhere; }
+.plan strong { font-weight: 550; }
+.plan .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan tr[data-top] { background: var(--dirty); }
+.share { display: flex; align-items: center; gap: 8px; width: 150px; font-variant-numeric: tabular-nums; }
+.share i { height: 7px; min-width: 2px; background: var(--accent); border-radius: 4px; }
+.plan tr[data-top] .share i { background: var(--staging); }

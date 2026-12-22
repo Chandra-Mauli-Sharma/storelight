@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { changeSql } from '../../shared/rows'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, CsvPreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
 import { isClipped } from '../../shared/types'
-import { formatCount, formatDuration } from './actions'
+import { formatCount, formatDuration, keepEditsFirst } from './actions'
 import { useCommands } from './commands'
+import { Designer } from './Designer'
 import { ask } from './dialogs'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, type CellRef } from './Grid'
@@ -12,13 +13,13 @@ import { ImportDialog } from './ImportDialog'
 import type { MenuItem } from './menu'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
-import { attempt, openTable, setStatus, toast, useApp, type TableTab as Tab } from './state'
+import { attempt, openTable, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
 
 type Draft = Record<string, string | null>
 const OPS: FilterOp[] = ['=', '!=', '<', '<=', '>', '>=', 'contains', 'starts with', 'in', 'is null', 'is not null']
 
 export function TableTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
-  const [view, setView] = useState<'data' | 'structure' | 'definition'>('data')
+  const [view, setView] = useState<'data' | 'structure' | 'definition'>(tab.view ?? 'data')
   const [detail, setDetail] = useState<TableDetail | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const { database } = tab
@@ -406,8 +407,17 @@ function FilterBar({ detail, request, apply }: { detail: TableDetail; request: B
 }
 
 function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactElement {
+  const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
+  const [changing, setChanging] = useState(false)
   return (
     <div className="structure">
+      {detail.kind === 'table' && profile && !profile.readOnly && (
+        <button className="change" onClick={() => { if (!keepEditsFirst(tab.connectionId, tab.schema, tab.table)) setChanging(true) }}>Change structure</button>
+      )}
+      {changing && profile && (
+        <Designer target={{ profile, database: tab.database, schema: tab.schema, detail }} onClose={() => setChanging(false)}
+          onDone={(name) => { setChanging(false); void tableChanged(tab.connectionId, tab.database, tab.schema, tab.table, name, 'structure') }} />
+      )}
       <h3>Columns</h3>
       <table>
         <thead><tr><th>Name</th><th>Type</th><th>Null</th><th>Default</th><th>Notes</th></tr></thead>
