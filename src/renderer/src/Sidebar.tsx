@@ -55,7 +55,7 @@ const SYSTEM: Partial<Record<Engine, Set<string>>> = {
 }
 const isSystem = (engine: Engine | undefined, name: string): boolean => engine !== undefined && SYSTEM[engine]?.has(name) === true
 
-export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p: ProfileSummary) => void; onNew: () => void }): ReactElement {
+export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; onEdit: (p: ProfileSummary) => void; onCopy: (p: ProfileSummary) => void; onNew: () => void }): ReactElement {
   const profiles = useApp((s) => s.profiles)
   const connected = useApp((s) => s.connected)
   const connecting = useApp((s) => s.connecting)
@@ -251,6 +251,8 @@ export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p
         ...(p.engine === 'sqlite' ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
         ...(p.engine === 'sqlite' || !isRelational(p.engine) ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         { label: 'Edit', run: () => onEdit(p) },
+        // Removing a connection to opened files deletes them, so there is only one for each.
+        ...(/[\\/]opened-files[\\/]/.test(p.file ?? '') ? [] : [{ label: 'Duplicate…', run: () => onCopy(p) }]),
         { label: 'Move to a folder…', run: () => void askFolder([p.id], p.folder ?? '') },
         { label: 'Remove', danger: true, run: () => void removeProfile(p) },
       ]

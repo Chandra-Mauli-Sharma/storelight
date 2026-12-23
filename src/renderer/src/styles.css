@@ -172,7 +172,13 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .exporting { color: var(--accent); }
 .segments { display: inline-flex; padding: 2px; background: var(--ground); border-radius: 9px; }
 .segments button { height: 24px; background: none; border: 0; color: var(--ink-soft); }
-.segments.engines button { padding: 0 9px; }
+.engines { display: grid; flex: 1; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.engines button { display: grid; align-content: center; justify-items: center; gap: 6px; height: 64px; padding: 6px 4px; color: var(--ink-soft); font-size: 11.5px; line-height: 1.2; white-space: normal; background: none; border-color: var(--line); border-radius: 10px; }
+.engines button:hover { color: var(--ink); background: var(--hover); }
+.engines [aria-checked='true'] { color: var(--ink); font-weight: 600; background: var(--accent-wash); border-color: var(--accent); }
+.engines [aria-checked='true'] svg { color: var(--accent); }
+.saved-list h3 { padding: 10px 10px 2px; font-size: 12px; color: var(--ink-soft); }
+.saved-list strong { font-weight: 550; }
 .segments [aria-selected='true'], .segments [aria-pressed='true'], .segments [aria-checked='true'] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 2px rgb(0 0 0 / 0.14); }
 
 /* Query */
@@ -299,9 +305,9 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .new-column input:not([type='checkbox']) { flex: 1; min-width: 0; }
 .saved-list { display: grid; align-content: start; height: 400px; margin-top: 10px; overflow: auto; }
 .saved-list > div { display: flex; align-items: center; gap: 4px; }
-.saved-list > div > button:first-child { display: grid; flex: 1; justify-items: start; gap: 2px; height: auto; min-width: 0; padding: 8px 10px; text-align: left; background: none; border-color: transparent; }
+.saved-list > div > button:first-child { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); justify-content: stretch; justify-items: start; gap: 2px; height: auto; min-width: 0; padding: 8px 10px; text-align: left; background: none; border-color: transparent; }
 .saved-list > div > button:first-child:hover { background: var(--hover); }
-.saved-list code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font: 12px var(--mono); color: var(--ink-soft); }
+.saved-list code.plain { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font: 12px var(--mono); color: var(--ink-soft); }
 .menu { position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 20; display: grid; min-width: 150px; padding: 4px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); }
 .menu.context { max-width: min(440px, 90vw); max-height: 70vh; overflow-y: auto; }
 .menu button[aria-checked='true'] { color: var(--accent); font-weight: 600; }

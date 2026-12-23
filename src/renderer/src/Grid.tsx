@@ -93,7 +93,16 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
 
   const signature = columns.map((c) => c.name).join('\0')
   // Widths come from the first page of a result and then stay put.
-  const base = useMemo(() => columns.map((c, i) => initialWidth(c, i, rows, fontSize, keyColumns.includes(c.name))), [signature, fontSize, rows.length === 0])
+  const grown = useRef<{ of: string; widths: number[] }>({ of: '', widths: [] })
+  // Other rows of the same columns can make a column wider, but never narrower, so that nothing jumps about.
+  const base = useMemo(() => {
+    const of = `${signature}/${fontSize}`
+    const before = grown.current.of === of ? grown.current.widths : []
+    const next = columns.map((c, i) => Math.max(before[i] ?? 0, initialWidth(c, i, rows, fontSize, keyColumns.includes(c.name))))
+    const same = next.length === before.length && next.every((w, i) => w === before[i])
+    if (!same) grown.current = { of, widths: next }
+    return grown.current.widths
+  }, [signature, fontSize, rows])
   const isHidden = (i: number): boolean => hidden.has(columnKey(columns[i]!, i))
   const widths = base.map((w, i) => (columns[i] && isHidden(i) ? 0 : resized[`${i}:${columns[i]?.name}`] ?? w))
 
@@ -396,6 +405,15 @@ interface InspectorProps {
   onChange: (col: number, value: string | null) => void
   onPick: (col: number) => void
   onClose: () => void
+}
+
+export function NothingPicked({ onClose }: { onClose: () => void }): ReactElement {
+  return (
+    <aside className="inspector" aria-label="Value">
+      <header><span className="grow" /><button className="icon-button" aria-label="Close value panel" onClick={onClose}><Icon name="close" /></button></header>
+      <p className="empty">Select a cell to see its value in full, or its whole row.</p>
+    </aside>
+  )
 }
 
 /** Shows one value in full, or every value of its row below each other. */

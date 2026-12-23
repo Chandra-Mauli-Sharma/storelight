@@ -321,6 +321,18 @@ it('makes a new table from an Excel file', async () => {
   await page.getByRole('tab', { name: /^customers/ }).first().click()
 })
 
+it('duplicates a connection without its password', async () => {
+  await page.getByRole('treeitem', { name: 'Shop', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Duplicate…' }).click()
+  const d = dialog('New connection')
+  expect(await d.getByLabel('Name', { exact: true }).inputValue()).toBe('Shop copy')
+  expect(await d.getByLabel(/^Host/).inputValue()).toBe('127.0.0.1')
+  expect(await d.getByLabel('Password', { exact: true }).inputValue()).toBe('')
+  await page.waitForTimeout(250)
+  await shot('17-duplicate')
+  await d.getByRole('button', { name: 'Cancel' }).click()
+})
+
 it('saves a query and opens it again', async () => {
   await page.getByRole('button', { name: 'New query' }).click()
   await type('SELECT 42 AS answer')
@@ -329,8 +341,14 @@ it('saves a query and opens it again', async () => {
   await dialog('Save this query').getByRole('button', { name: 'Save' }).click()
   await page.getByRole('tab', { name: /^The answer/ }).getByRole('button').click()
   await page.getByRole('button', { name: 'Saved queries' }).click()
+  await dialog('Saved queries').getByRole('heading', { name: 'Shop' }).waitFor()
+  await dialog('Saved queries').getByRole('button', { name: 'Rename The answer' }).click()
+  await dialog('Rename The answer').getByLabel('Name').fill('The big answer')
+  await dialog('Rename The answer').getByRole('button', { name: 'Rename' }).click()
+  await dialog('Saved queries').getByRole('button', { name: /^The big answer/ }).waitFor()
+  await page.waitForTimeout(250)
   await shot('17-saved')
-  await dialog('Saved queries').getByRole('button', { name: /^The answer/ }).click()
+  await dialog('Saved queries').getByRole('button', { name: /^The big answer/ }).click()
   await panel().getByText('answer').waitFor()
 })
 

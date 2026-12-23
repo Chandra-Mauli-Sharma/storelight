@@ -21,7 +21,7 @@ import { attempt, dismissToast, getState, newQuery, objectsKey, setState, toast,
 import { TableTab } from './TableTab'
 import { UsersTab } from './UsersTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'ai-access' | 'shortcuts' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'ai-access' | 'shortcuts' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -146,6 +146,14 @@ export function App(): ReactElement {
   // The braces matter: Chromium returns a promise here, which React would take for a cleanup function.
   useEffect(() => { void strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [activeTab, tabs.length, ready])
 
+  // The strip gets narrower when a connection is chosen or the window is, and the tab in front stays in sight.
+  useEffect(() => {
+    if (!strip.current) return
+    const watch = new ResizeObserver(() => { void strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) })
+    watch.observe(strip.current)
+    return () => watch.disconnect()
+  }, [ready])
+
   const drag = (): void => {
     const move = (e: PointerEvent): void => setSidebar(Math.max(200, Math.min(520, e.clientX)))
     const up = (): void => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
@@ -166,7 +174,7 @@ export function App(): ReactElement {
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
         <button className="icon-button" aria-label="Settings" title="Settings" onClick={() => setDialog({ type: 'settings' })}><Icon name="settings" /></button>
       </div>
-      <Sidebar hidden={hidden} onNew={() => setDialog({ type: 'connection', profile: null })} onEdit={(p) => setDialog({ type: 'connection', profile: p })} />
+      <Sidebar hidden={hidden} onNew={() => setDialog({ type: 'connection', profile: null })} onEdit={(p) => setDialog({ type: 'connection', profile: p })} onCopy={(copied) => setDialog({ type: 'connection', profile: null, copied })} />
       <div className="sidebar-grip" hidden={hidden} style={{ left: sidebar - 6 }} onPointerDown={drag} />
       <main data-env={profile?.environment}>
         <div className="tabs" data-crowded={tabs.length > 5 ? '' : undefined}>
@@ -209,7 +217,7 @@ export function App(): ReactElement {
         ))}
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}
       </main>
-      {dialog?.type === 'connection' && <ConnectionDialog existing={dialog.profile} onClose={() => setDialog(null)} />}
+      {dialog?.type === 'connection' && <ConnectionDialog existing={dialog.profile} {...(dialog.copied ? { copied: dialog.copied } : {})} onClose={() => setDialog(null)} />}
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'history' && <HistoryDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'saved-queries' && <SavedQueriesDialog onClose={() => setDialog(null)} />}

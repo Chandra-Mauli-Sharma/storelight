@@ -12,7 +12,7 @@ import { useCommands } from './commands'
 import { ask } from './dialogs'
 import { Editor, type EditorHandle } from './Editor'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
-import { Grid, Inspector, type CellRef, isBlock, SelectionSummary } from './Grid'
+import { Grid, Inspector, NothingPicked, type CellRef, isBlock, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import type { KnownTable } from '../../shared/entities'
 import { NOTHING_KNOWN, type Known } from './dialects'
@@ -581,6 +581,7 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
             setSelection(null)
             setSort((s) => (s?.index !== index ? { index, descending: false } : s.descending ? null : { index, descending: true }))
           }} />
+        {inspect && !(column && focus) && <NothingPicked onClose={() => setInspect(false)} />}
         {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)} />}
       </div>}
       {pending > 0 && (

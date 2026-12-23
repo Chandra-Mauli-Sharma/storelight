@@ -5,6 +5,7 @@ import { parseConnectionUrl, PORTS } from '../../shared/url'
 import { closeTabs, connect, forgetConnection } from './actions'
 import { ask, Modal } from './dialogs'
 import { api, errorInfo, SAVED_IN } from './request'
+import { EngineLogo } from './icons'
 import { attempt, getState, setState } from './state'
 
 const blank = (): ConnectionProfile => ({
@@ -18,8 +19,15 @@ const blank = (): ConnectionProfile => ({
 const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default' }
 const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse' }
 
-export function ConnectionDialog({ existing, onClose }: { existing: ProfileSummary | null; onClose: () => void }): ReactElement {
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'sqlite', 'clickhouse', 'mongodb', 'redis']
+
+export function ConnectionDialog({ existing, copied, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
+    if (copied) {
+      // Passwords stay with the connection they were saved for.
+      const { savedSecrets: _secrets, ...profile } = copied
+      return { ...profile, id: crypto.randomUUID(), name: `${copied.name} copy` }
+    }
     if (!existing) return blank()
     const { savedSecrets: _saved, ...profile } = existing
     return profile
@@ -28,6 +36,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   const [remember, setRemember] = useState(existing ? existing.savedSecrets.includes('password') : true)
   const [busy, setBusy] = useState<'test' | 'save' | null>(null)
   const [outcome, setOutcome] = useState<{ good: boolean; text: string } | null>(null)
+  const [visible, setVisible] = useState(false)
   const [url, setUrl] = useState('')
   const [urlNote, setUrlNote] = useState<{ good: boolean; text: string } | null>(null)
 
@@ -143,7 +152,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
       <form className="connection-form" onSubmit={(e) => { e.preventDefault(); if (urlNote?.good !== false) void save() }}>
         <button type="submit" hidden />
         <label className="field url-field"><span>Paste a connection URL to fill in the form</span>
-          <input className="mono" autoFocus={!existing} spellCheck={false} autoComplete="off" value={url} placeholder="mysql://user:password@host:3306/database" aria-invalid={urlNote?.good === false}
+          <input className="mono" autoFocus={!existing && !copied} spellCheck={false} autoComplete="off" value={url} placeholder="mysql://user:password@host:3306/database" aria-invalid={urlNote?.good === false}
             onPaste={(e) => {
               if (e.currentTarget.selectionEnd! - e.currentTarget.selectionStart! < url.length) return // Pasting into the middle of what is there.
               e.preventDefault()
@@ -156,18 +165,14 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
           {urlNote && <span className={urlNote.good ? 'small good' : 'small bad'} role="status">{urlNote.text}</span>}
         </label>
         <div className="row">
-          <div className="segments engines" role="radiogroup" aria-label="Database type">
-            <button type="button" role="radio" aria-checked={p.engine === 'mysql'} onClick={() => setEngine('mysql')}>MySQL or MariaDB</button>
-            <button type="button" role="radio" aria-checked={p.engine === 'postgres'} onClick={() => setEngine('postgres')}>PostgreSQL</button>
-            <button type="button" role="radio" aria-checked={p.engine === 'mssql'} onClick={() => setEngine('mssql')}>SQL Server</button>
-            <button type="button" role="radio" aria-checked={click} onClick={() => setEngine('clickhouse')}>ClickHouse</button>
-            <button type="button" role="radio" aria-checked={mongo} onClick={() => setEngine('mongodb')}>MongoDB</button>
-            <button type="button" role="radio" aria-checked={redis} onClick={() => setEngine('redis')}>Redis</button>
-            <button type="button" role="radio" aria-checked={sqlite} onClick={() => setEngine('sqlite')}>SQLite file</button>
+          <div className="engines" role="radiogroup" aria-label="Database type">
+            {ENGINES.map((e) => (
+              <button key={e} type="button" role="radio" aria-checked={p.engine === e} onClick={() => setEngine(e)}><EngineLogo engine={e} size={22} /><span>{e === 'mysql' ? 'MySQL, MariaDB' : NAMES[e]}</span></button>
+            ))}
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null} value={p.name} placeholder={sqlite ? p.file?.split(/[\\/]/).at(-1) : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={sqlite ? p.file?.split(/[\\/]/).at(-1) : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
@@ -193,7 +198,10 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
         </div>
         <div className="row">
           <label className="field"><span>User</span><input value={p.user} placeholder={redis ? 'Usually empty' : ''} onChange={(e) => set({ user: e.target.value })} /></label>
-          <label className="field"><span>Password</span><input type="password" value={secrets.password ?? ''} placeholder={saved('password') || (redis || click ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} /></label>
+          <label className="field"><span>Password</span><span className="with-button">
+            <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (redis || click ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+            {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
+          </span></label>
         </div>
         <div className="row">
           <label className="field"><span>Database</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>

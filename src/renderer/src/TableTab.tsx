@@ -9,7 +9,7 @@ import { useCommands } from './commands'
 import { Designer } from './Designer'
 import { ask } from './dialogs'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
-import { Grid, Inspector, type CellRef, SelectionSummary } from './Grid'
+import { Grid, Inspector, NothingPicked, type CellRef, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import { useUndo } from './undo'
 import { optionsOf } from '../../shared/options'
@@ -360,6 +360,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
                 rowState: (r) => (deleted.has(r) ? 'deleted' : r >= loaded.length ? 'new' : null),
               }} />
           )}
+          {inspect && !(focus && columns[focus.col]) && <NothingPicked onClose={() => setInspect(false)} />}
           {inspect && focus && columns[focus.col] && (
             <Inspector columns={columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)}
               canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)} />
@@ -378,7 +379,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         <button className="icon-button" aria-label="Previous page" disabled={request.offset === 0 || loading} onClick={() => void go({ offset: Math.max(0, request.offset - request.limit) })}><Icon name="chevron" className="flip" /></button>
         <span>{loaded.length ? `${formatCount(from)} to ${formatCount(to)}` : `No ${noun}s`}{total !== null ? ` of ${formatCount(Number(total))}` : !filters && estimate ? ` of about ${formatCount(estimate)}` : ''}</span>
         <button className="icon-button" aria-label="Next page" disabled={!page?.hasMore || loading} onClick={() => void go({ offset: request.offset + request.limit })}><Icon name="chevron" /></button>
-        {total === null && <button className="link" onClick={() => void count()}>Count exactly</button>}
+        {total === null && loaded.length > 0 && <button className="link" onClick={() => void count()}>Count exactly</button>}
         {page && <span className="muted">{formatDuration(page.result.durationMs)}</span>}
         {hiddenColumns.size > 0 && <button className="link" onClick={() => setHiddenColumns(new Set())}>Show {hiddenColumns.size} hidden</button>}
         <SelectionSummary hidden={hiddenColumns} columns={columns} rows={rows} selection={selection} />

@@ -7,7 +7,8 @@ import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { api } from './request'
 import { Keys, type Shortcut, shortcutOf } from './shortcuts'
-import { attempt, newQuery, openActivity, openDiagram, openTable, openUsers, profileOf, setState, useApp } from './state'
+import { Sql } from './Sql'
+import { attempt, newQuery, openActivity, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
 
 const dayOf = (at: number): string => {
   const date = new Date(at).toDateString()
@@ -58,7 +59,20 @@ export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactE
   const load = (): void => void attempt(() => api.savedQueries()).then((q) => q && setAll(q))
   useEffect(load, [])
   const needle = search.trim().toLowerCase()
-  const shown = all.filter((q) => q.name.toLowerCase().includes(needle) || q.sql.toLowerCase().includes(needle))
+  const profiles = useApp((s) => s.profiles)
+  const here = useApp((s) => s.tabs.find((t) => t.id === s.activeTab)?.connectionId ?? null)
+  const place = (q: SavedQuery): string => profiles.find((p) => p.id === q.connectionId)?.name ?? 'Any connection'
+  const matches = all.filter((q) => [q.name, q.sql, place(q)].some((text) => text.toLowerCase().includes(needle)))
+  // The queries of the connection that is in front come first.
+  const shown = matches.toSorted((a, b) => Number(b.connectionId === here) - Number(a.connectionId === here) || place(a).localeCompare(place(b)) || a.name.localeCompare(b.name))
+  const rename = async (q: SavedQuery): Promise<void> => {
+    const answer = await ask({ title: `Rename ${q.name}`, confirm: 'Rename', input: { label: 'Name', value: q.name }, body: <></> })
+    const name = answer?.text.trim()
+    if (!name || name === q.name) return
+    if (all.some((x) => x.id !== q.id && x.name === name)) return toast('Another query has this name.', 'bad')
+    await attempt(() => api.saveQuery({ ...q, name }))
+    load()
+  }
   const remove = async (q: SavedQuery): Promise<void> => {
     if (!(await ask({ title: `Remove ${q.name}?`, body: <p>Tabs that are open keep their text.</p>, confirm: 'Remove', danger: true }))) return
     await attempt(() => api.removeQuery(q.id))
@@ -69,14 +83,16 @@ export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactE
       <div className="search"><Icon name="search" size={14} /><input autoFocus aria-label="Search saved queries" placeholder="Search names and SQL" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <div className="saved-list">
         {!shown.length && <p className="empty">{all.length ? 'No saved query matches.' : 'Choose Save query in a query tab to keep it here.'}</p>}
-        {shown.map((q) => (
-          <div key={q.id}>
+        {shown.map((q, i) => (<Fragment key={q.id}>
+          {(i === 0 || place(q) !== place(shown[i - 1]!)) && <h3>{place(q)}</h3>}
+          <div>
             <button onClick={() => { openSaved(q); onClose() }}>
               <strong>{q.name}</strong>
-              <code>{q.sql.replace(/\s+/g, ' ').slice(0, 200)}</code>
+              <Sql engine={profiles.find((p) => p.id === q.connectionId)?.engine} text={q.sql.replace(/\s+/g, ' ').slice(0, 200)} className="plain" />
             </button>
+            <button className="icon-button" aria-label={`Rename ${q.name}`} title="Rename" onClick={() => void rename(q)}><Icon name="edit" /></button>
             <button className="icon-button" aria-label={`Remove ${q.name}`} title="Remove" onClick={() => void remove(q)}><Icon name="trash" /></button>
-          </div>
+          </div></Fragment>
         ))}
       </div>
     </Modal>
