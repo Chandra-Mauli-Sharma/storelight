@@ -563,11 +563,11 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
       <div className="statusbar">
         <span>{formatCount(set.rows.length)} {set.rows.length === 1 ? 'row' : 'rows'}</span>
         <span className="muted">{formatDuration(set.durationMs)}</span>
-        {set.truncated && <span className="warn">Stopped at the row limit. Export to get every row.</span>}
+        {set.truncated && <span className="warn hint" title="Export to get every row">Stopped at the row limit. Export to get every row.</span>}
         {set.cancelled && <span className="warn">Stopped early</span>}
         {set.notices.length > 0 && <span className="notice" title={set.notices.join('\n')}>{set.notices[0]}</span>}
         {!drawn && from && !locked && <button className="quiet" disabled={saving} onClick={() => { setDrafts({ ...drafts, added: [...drafts.added, {}] }); const at = { row: rows.length, col: 0 }; setSelection({ anchor: at, focus: at }) }}><Icon name="plus" />Add row</button>}
-        {!drawn && !pending && (from && !locked ? <span className="muted">Double-click to edit {from.detail.name}</span> : why && <span className="muted" title={why}><Icon name="lock" size={12} /> {why}</span>)}
+        {!drawn && !pending && (from && !locked ? <span className="hint">Double-click to edit {from.detail.name}</span> : why && <span className="hint" title={why}><Icon name="lock" size={12} /> {why}</span>)}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />
