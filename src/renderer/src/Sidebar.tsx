@@ -37,6 +37,8 @@ interface Context {
   items: MenuItem[]
 }
 
+/** Databases that SQL Server keeps for itself. */
+const MS_SYSTEM = new Set(['master', 'model', 'msdb', 'tempdb'])
 const SYSTEM = new Set(['information_schema', 'INFORMATION_SCHEMA', 'mysql', 'performance_schema', 'sys', 'pg_catalog'])
 
 export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void; onNew: () => void }): ReactElement {
@@ -204,8 +206,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       return [
         connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
-        ...(p.engine === 'sqlite' ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
-        ...(p.engine === 'sqlite' || p.engine === 'mssql' ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
+        ...(p.engine === 'sqlite' ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }, { label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         { label: 'Edit', run: () => onEdit(p) },
         { label: 'Move to a folder…', run: () => void askFolder([p.id], p.folder ?? '') },
         { label: 'Remove', danger: true, run: () => void removeProfile(p) },
@@ -246,7 +247,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
         { label: 'Copy name', run: () => void api.copy(database) },
         { label: 'Refresh', run: () => void openCatalog(id, database, true) },
-        ...(profiles.find((x) => x.id === id)!.engine === 'mssql' ? [] : backups(id, database)),
+        ...(profiles.find((x) => x.id === id)!.engine === 'mssql' && MS_SYSTEM.has(database) ? [] : backups(id, database)),
       ]
     }
     if (row.schema) {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import type { DbErrorInfo, ProfileSummary } from '../../shared/types'
+import { hasSchemas, type DbErrorInfo, type ProfileSummary } from '../../shared/types'
 import {
-  accountLabel, allOf, blankUser, databaseLabel, draftOf, dropUserSql, futureRights, GRANT_OPTION, presetOf, presetRights, rightsFor, sameAccount, scopeId, SEQUENCES, storedDatabase, userProblem, userSql,
+  accountLabel, allOf, blankUser, databaseLabel, draftOf, dropUserSql, futureRights, GRANT_OPTION, presetOf, presetRights, rightsFor, sameAccount, scopeId, SEQUENCES, storedDatabase, userProblem, userSql, withAccess,
   type Account, type DbUser, type Dialect, type Preset, type Scope, type UserDraft, type UsersInfo,
 } from '../../shared/users'
 import { useCommands } from './commands'
@@ -43,9 +43,9 @@ export function UsersTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   /** Shows an account, or the form for a new one when there is none. */
   const show = async (from: UsersInfo, account: Account | null, where = catalog): Promise<UserDraft | null> => {
     const found = account && from.users.find((u) => sameAccount(u, account))
-    const { scopes, other: rest } = found || from.dialect.engine === 'postgres'
+    const { scopes, other: rest } = found || hasSchemas(from.dialect.engine)
       ? await api.userRights(tab.connectionId, where, found ?? { name: '', host: '' }, from.dialect) : { scopes: [], other: [] }
-    const next = found ? draftOf(found, scopes) : blankUser(from.dialect, scopes)
+    const next = found ? draftOf(found, scopes, from.dialect) : blankUser(from.dialect, scopes)
     setPicked(found ? { name: found.name, host: found.host } : null)
     setBefore(found ? next : null)
     setDraft(next)
@@ -101,14 +101,14 @@ export function UsersTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     })
     if (!yes || !(await apply(statements))) return
     toast(before ? 'User changed' : 'User created', 'good')
-    const wanted = { ...draft, password: '' }
+    const wanted = { ...withAccess(before, draft, d), password: '' }
     const now = await load({ name: draft.name, host: draft.role && d.flavor === 'MariaDB' ? '' : draft.host })
     // An empty schema has no tables to hold a right, so it is left out.
     if (now && userSql({ ...now, scopes: now.scopes.filter((s) => s.tables !== 0) }, { ...wanted, scopes: wanted.scopes.filter((s) => s.tables !== 0) }, d).length) toast('The server kept some rights as they were. They may have been given by another account.', 'bad')
   }
   const remove = async (): Promise<void> => {
     if (!user || !d || !before) return
-    const sql = dropUserSql(user, before.scopes, d)
+    const sql = dropUserSql(user, before.scopes, d, info?.users.flatMap((u) => (u.memberOf.some((m) => sameAccount(m, user)) ? [u.host ? u.name : (u.users?.find((x) => x.database === d.database)?.name ?? u.name)] : [])))
     const yes = await ask({
       title: `Remove ${accountLabel(user)}?`, confirm: 'Remove', danger: true, typeToConfirm: user.name, width: 560,
       body: <><p>Programs that sign in as this user stop working. It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p><code className="block">{sql.map((s) => `${s};`).join('\n')}</code></>,
@@ -172,6 +172,7 @@ export function UsersTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
 function AccountForm({ draft, isNew, self, info, dialect: d, change }: { draft: UserDraft; isNew: boolean; self: boolean; info: UsersInfo; dialect: Dialect; change: (part: Partial<UserDraft>) => void }): ReactElement {
   const [visible, setVisible] = useState(false)
   const postgres = d.engine === 'postgres'
+  const mssql = d.engine === 'mssql'
   const generate = (): void => {
     // Letters and digits that are not mistaken for each other. 58 symbols, so bytes above the last full round are thrown away.
     const symbols = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789'
@@ -187,11 +188,11 @@ function AccountForm({ draft, isNew, self, info, dialect: d, change }: { draft: 
       {isNew && (
         <div className="user-line">
           <label className="field"><span>Name</span><input autoFocus value={draft.name} onChange={(e) => change({ name: e.target.value })} /></label>
-          {!postgres && !(draft.role && d.flavor === 'MariaDB') && <label className="field"><span>Can connect from</span><input value={draft.host} title="A host name or address. % means anywhere." onChange={(e) => change({ host: e.target.value })} /></label>}
-          {d.roles && <label className="check"><input type="checkbox" checked={draft.role} onChange={(e) => change({ role: e.target.checked, password: '' })} />A role that others can join, without signing in</label>}
+          {!postgres && !mssql && !(draft.role && d.flavor === 'MariaDB') && <label className="field"><span>Can connect from</span><input value={draft.host} title="A host name or address. % means anywhere." onChange={(e) => change({ host: e.target.value })} /></label>}
+          {d.roles && <label className="check"><input type="checkbox" checked={draft.role} onChange={(e) => change({ role: e.target.checked, password: '', ...(mssql ? { host: e.target.checked ? (d.database ?? '') : '', superuser: false, createDb: false } : {}) })} />A role that others can join, without signing in</label>}
         </div>
       )}
-      {!draft.role && (
+      {!draft.role && !draft.noPassword && (
         <div className="user-line">
           <label className="field"><span>{isNew ? 'Password' : 'New password'}</span><input type={visible ? 'text' : 'password'} autoComplete="new-password" spellCheck={false} placeholder={isNew ? '' : 'Unchanged'} value={draft.password} onChange={(e) => change({ password: e.target.value })} /></label>
           <button className="quiet" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>
@@ -201,7 +202,13 @@ function AccountForm({ draft, isNew, self, info, dialect: d, change }: { draft: 
       )}
       <div className="user-line checks">
         {postgres && !isNew && <label className="check"><input type="checkbox" checked={!draft.role} disabled={self} onChange={(e) => change({ role: !e.target.checked })} />Can sign in</label>}
-        {!postgres && !isNew && !draft.role && <label className="check"><input type="checkbox" checked={draft.locked} disabled={self} onChange={(e) => change({ locked: e.target.checked })} />Locked, cannot sign in</label>}
+        {!postgres && !isNew && !draft.role && !(mssql && draft.host) && <label className="check"><input type="checkbox" checked={draft.locked} disabled={self} onChange={(e) => change({ locked: e.target.checked })} />Locked, cannot sign in</label>}
+        {mssql && !draft.role && !draft.host && (
+          <>
+            <label className="check"><input type="checkbox" checked={draft.createDb} onChange={(e) => change({ createDb: e.target.checked })} />Can create databases</label>
+            <label className="check"><input type="checkbox" checked={draft.superuser} disabled={self} onChange={(e) => change({ superuser: e.target.checked })} />Administrator, may do everything</label>
+          </>
+        )}
         {postgres && (
           <>
             <label className="check"><input type="checkbox" checked={draft.createDb} onChange={(e) => change({ createDb: e.target.checked })} />Can create databases</label>
@@ -245,6 +252,7 @@ function Rights({ locked, draft, dialect: d, profile, databases, database, chang
     if (!draft.scopes.some((s) => scopeId(s) === scopeId(scope))) change({ scopes: [...draft.scopes, { ...scope, rights: allOf(scope.kind === 'server' ? [] : presetRights('read', scope.kind, d)) }] })
     setAdding('')
   }
+  if (draft.superuser && d.engine === 'mssql') return <><h3>Rights</h3><p className="muted">An administrator may do everything, whatever is chosen for each database.</p></>
   if (draft.superuser && postgres) return <><h3>Rights</h3><p className="muted">A superuser may do everything, whatever is chosen for each database.</p></>
   const line = (s: Scope): ReactElement => <ScopeLine key={scopeId(s)} locked={locked} scope={s} dialect={d} onChange={set} />
   if (postgres) {
@@ -255,6 +263,17 @@ function Rights({ locked, draft, dialect: d, profile, databases, database, chang
         <h3>Schemas in <select aria-label="Database to show" value={database} onChange={(e) => onDatabase(e.target.value)}>{databases.map((n) => <option key={n}>{n}</option>)}</select></h3>
         {draft.scopes.filter((s) => s.kind === 'schema').map(line)}
         <p className="muted small">Rights on tables count for every table and view that a schema has now. New tables only follow when you choose that, and only the ones that you create with this connection.</p>
+      </>
+    )
+  }
+  if (d.engine === 'mssql') {
+    return (
+      <>
+        <h3>Rights in <select aria-label="Database to show" value={database} onChange={(e) => onDatabase(e.target.value)}>{databases.map((n) => <option key={n}>{n}</option>)}</select></h3>
+        {draft.scopes.filter((s) => s.kind === 'database').map(line)}
+        {draft.scopes.some((s) => s.kind === 'schema') && <h3>Only in one schema</h3>}
+        {draft.scopes.filter((s) => s.kind === 'schema').map(line)}
+        <p className="muted small">Rights also count for tables that are made later. Rights that come from a role are not shown here.</p>
       </>
     )
   }
@@ -287,7 +306,7 @@ function ScopeLine({ locked, scope, dialect: d, onChange }: { locked: boolean; s
   const title = scope.kind === 'server' ? 'The whole server' : scope.kind === 'schema' ? scope.name : scope.kind === 'table' ? `${scope.database}.${scope.name}` : databaseLabel(scope.database, d)
   const update = (rights: Scope['rights'], follow = (scope.future?.length ?? 0) > 0): void => onChange({ ...scope, rights, ...(scope.future ? { future: follow ? futureRights(rights) : [] } : {}) })
   const known = rightsFor(scope.kind, d)
-  const all = [...new Set([...known, ...(postgres ? [] : [GRANT_OPTION]), ...Object.keys(scope.rights)])]
+  const all = [...new Set([...known, ...(hasSchemas(d.engine) ? [] : [GRANT_OPTION]), ...Object.keys(scope.rights)])]
   const held = Object.keys(scope.rights)
   const boxes = (
     <fieldset className="rights" disabled={locked}>
@@ -314,7 +333,7 @@ function ScopeLine({ locked, scope, dialect: d, onChange }: { locked: boolean; s
         <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide details' : held.length ? `${held.length} ${held.length === 1 ? 'right' : 'rights'}` : 'Details'}</button>
         <span className="grow" />
         {scope.kind === 'schema' && <span className="muted small">{scope.tables === 0 ? 'No tables yet' : `${scope.tables} ${scope.tables === 1 ? 'table' : 'tables'}`}</span>}
-        {scope.kind === 'schema' && <label className="check"><input type="checkbox" checked={(scope.future?.length ?? 0) > 0} disabled={locked || !futureRights(scope.rights).length && !scope.future?.length} onChange={(e) => update(scope.rights, e.target.checked)} />New tables too</label>}
+        {postgres && scope.kind === 'schema' && <label className="check"><input type="checkbox" checked={(scope.future?.length ?? 0) > 0} disabled={locked || !futureRights(scope.rights).length && !scope.future?.length} onChange={(e) => update(scope.rights, e.target.checked)} />New tables too</label>}
       </div>
       {open && boxes}
     </div>

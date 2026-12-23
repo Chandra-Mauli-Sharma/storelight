@@ -2,7 +2,7 @@
 import { literal, quoteIdent } from './sql'
 import type { Engine, ServerInfo } from './types'
 
-/** PostgreSQL users and MariaDB roles have no host. */
+/** PostgreSQL users and MariaDB roles have no host. For SQL Server it is the database that a role or a user without a login lives in. */
 export interface Account { name: string; host: string }
 export interface DbUser extends Account {
   /** A role holds rights for others and does not sign in. */
@@ -15,6 +15,10 @@ export interface DbUser extends Account {
   memberOf: Account[]
   /** The server needs it, so it is only shown. */
   system: boolean
+  /** SQL Server: the users that belong to a login, in every database that can be read. */
+  users?: { database: string; name: string }[]
+  /** SQL Server: signs in with Windows, a certificate or not at all, so it has no password here. */
+  noPassword?: boolean
 }
 export interface UsersInfo {
   users: DbUser[]
@@ -32,6 +36,8 @@ export interface Dialect {
   literalNames: boolean
   /** Rights that hold for the whole server. */
   serverRights: string[]
+  /** SQL Server: the database whose users, roles and rights are shown. */
+  database?: string
 }
 export type ScopeKind = 'server' | 'database' | 'schema' | 'table'
 export interface Scope {
@@ -65,6 +71,9 @@ export interface UserDraft {
   createRole: boolean
   memberOf: Account[]
   scopes: Scope[]
+  /** SQL Server: the name of the login's user in the database that is shown, or empty when it has none. */
+  user?: string
+  noPassword?: boolean
 }
 
 const DATA = ['SELECT', 'INSERT', 'UPDATE', 'DELETE']
@@ -74,10 +83,13 @@ export const SEQUENCES = 'SEQUENCES'
 const MY_TABLE = [...DATA, 'CREATE', 'ALTER', 'DROP', 'INDEX', 'REFERENCES', 'TRIGGER', 'CREATE VIEW', 'SHOW VIEW']
 const MY_DATABASE = [...MY_TABLE, 'EXECUTE', 'CREATE ROUTINE', 'ALTER ROUTINE', 'EVENT', 'CREATE TEMPORARY TABLES', 'LOCK TABLES']
 export const GRANT_OPTION = 'GRANT OPTION'
+const MS_DATABASE = ['CONNECT', ...DATA, 'EXECUTE', 'REFERENCES', 'ALTER', 'CREATE TABLE', 'CREATE VIEW', 'CREATE PROCEDURE', 'CREATE FUNCTION', 'VIEW DEFINITION']
+const MS_SCHEMA = [...DATA, 'EXECUTE', 'REFERENCES', 'ALTER', 'VIEW DEFINITION']
 
 /** The rights that can be given at this level. */
 export function rightsFor(kind: ScopeKind, d: Dialect): string[] {
   if (d.engine === 'postgres') return kind === 'database' ? ['CONNECT', 'CREATE', 'TEMPORARY'] : ['USAGE', 'CREATE', ...PG_TABLE, SEQUENCES]
+  if (d.engine === 'mssql') return kind === 'database' ? MS_DATABASE : MS_SCHEMA
   if (kind === 'server') return [...new Set([...MY_DATABASE, ...d.serverRights])]
   return [...(kind === 'table' ? MY_TABLE : MY_DATABASE), ...(d.flavor === 'MariaDB' ? ['DELETE HISTORY'] : [])]
 }
@@ -87,6 +99,7 @@ export function presetRights(preset: Preset, kind: ScopeKind, d: Dialect): strin
   if (preset === 'none') return []
   if (preset === 'all') return rightsFor(kind, d)
   if (d.engine === 'postgres') return preset === 'read' ? ['USAGE', 'SELECT'] : ['USAGE', ...DATA, SEQUENCES]
+  if (d.engine === 'mssql') return [...(kind === 'database' ? ['CONNECT'] : []), ...(preset === 'read' ? ['SELECT'] : [...DATA, 'EXECUTE'])]
   const view = kind === 'table' ? [] : ['SHOW VIEW']
   return preset === 'read' ? ['SELECT', ...view] : [...DATA, ...view, ...(kind === 'table' ? [] : ['EXECUTE'])]
 }
@@ -150,11 +163,11 @@ export function parseMysqlGrants(lines: string[], account: Account, d: Dialect):
 
 const MASK = '••••••'
 function textSql(value: string, d: Dialect): string {
-  if (d.engine === 'postgres') return literal(value, 'text', 'postgres')
+  if (d.engine === 'postgres' || d.engine === 'mssql') return literal(value, 'text', d.engine)
   if (value.includes('\0')) throw new Error('This cannot contain a NUL character.')
   return `'${(d.literalBackslash ? value : value.replaceAll('\\', '\\\\')).replaceAll("'", "''")}'`
 }
-export const accountSql = (a: Account, d: Dialect): string => (d.engine === 'postgres' ? quoteIdent(a.name, 'postgres') : a.host ? `${textSql(a.name, d)}@${textSql(a.host, d)}` : quoteIdent(a.name, 'mysql'))
+export const accountSql = (a: Account, d: Dialect): string => (d.engine === 'postgres' || d.engine === 'mssql' ? quoteIdent(a.name, d.engine) : a.host ? `${textSql(a.name, d)}@${textSql(a.host, d)}` : quoteIdent(a.name, 'mysql'))
 
 function scopeSql(before: Scope | undefined, after: Scope, account: string, d: Dialect): string[] {
   const had = before?.rights ?? {}
@@ -170,6 +183,12 @@ function scopeSql(before: Scope | undefined, after: Scope, account: string, d: D
       const all = plain.length > 1 && !Object.keys(had).length && rightsFor(after.kind, d).every((r) => plain.includes(r))
       out.push(`GRANT ${all ? 'ALL PRIVILEGES' : plain.join(', ') || 'USAGE'} ON ${on} TO ${account}${add.includes(GRANT_OPTION) ? ' WITH GRANT OPTION' : ''}`)
     }
+    return out
+  }
+  if (d.engine === 'mssql') {
+    const on = `ON ${after.kind === 'database' ? `DATABASE::${quoteIdent(after.database, 'mssql')}` : `SCHEMA::${quoteIdent(after.name, 'mssql')}`}`
+    if (remove.length) out.push(`REVOKE ${remove.join(', ')} ${on} FROM ${account}`)
+    if (add.length) out.push(`GRANT ${add.join(', ')} ${on} TO ${account}`)
     return out
   }
   if (after.kind === 'database') {
@@ -204,15 +223,50 @@ function scopeSql(before: Scope | undefined, after: Scope, account: string, d: D
 /** Rights on tables made later follow the ones chosen for the tables there are. */
 export const futureRights = (rights: Scope['rights']): string[] => [...PG_TABLE, SEQUENCES].filter((r) => rights[r] === 'all')
 
-export const draftOf = (user: DbUser, scopes: Scope[]): UserDraft => ({
+export const draftOf = (user: DbUser, scopes: Scope[], d?: Dialect): UserDraft => ({
+  ...(d?.engine === 'mssql' ? { user: user.host ? user.name : (user.users?.find((u) => u.database === d.database)?.name ?? ''), noPassword: user.noPassword ?? false } : {}),
   name: user.name, host: user.host, role: user.role, password: '', locked: user.locked, superuser: user.superuser, createDb: user.createDb, createRole: user.createRole, memberOf: user.memberOf, scopes,
 })
 export const blankUser = (d: Dialect, scopes: Scope[]): UserDraft => ({
   name: '', host: d.engine === 'mysql' ? '%' : '', role: false, password: '', locked: false, superuser: false, createDb: false, createRole: false, memberOf: [], scopes,
 })
 
+/** A login needs a user in a database before it can have rights there, and that user can always connect. */
+export function withAccess(before: UserDraft | null, after: UserDraft, d: Dialect): UserDraft {
+  if (d.engine !== 'mssql' || after.role || before?.user || after.host) return after
+  if (!after.memberOf.length && !after.scopes.some((s) => Object.keys(s.rights).length)) return after
+  return { ...after, user: after.user || after.name, scopes: after.scopes.map((s) => (s.kind === 'database' ? { ...s, rights: { CONNECT: 'all', ...s.rights } } : s)) }
+}
+
+function mssqlUserSql(before: UserDraft | null, draft: UserDraft, d: Dialect, mask: boolean): string[] {
+  const out: string[] = []
+  const after = withAccess(before, draft, d)
+  const login = quoteIdent(after.name, 'mssql')
+  const password = after.password ? (mask ? `'${MASK}'` : textSql(after.password, d)) : ''
+  if (!before) out.push(after.role ? `CREATE ROLE ${login}` : `CREATE LOGIN ${login} WITH PASSWORD = ${password}`)
+  else if (password) out.push(`ALTER ${after.host ? 'USER' : 'LOGIN'} ${login} WITH PASSWORD = ${password}`)
+  if ((before?.locked ?? false) !== after.locked) out.push(`ALTER LOGIN ${login} ${after.locked ? 'DISABLE' : 'ENABLE'}`)
+  for (const [now, was, role] of [[after.superuser, before?.superuser, 'sysadmin'], [after.createDb, before?.createDb, 'dbcreator']] as const) {
+    if (now !== (was ?? false)) out.push(`ALTER SERVER ROLE ${role} ${now ? 'ADD' : 'DROP'} MEMBER ${login}`)
+  }
+  const user = quoteIdent(after.role || after.host ? after.name : after.user || after.name, 'mssql')
+  if (!after.role && !after.host && !before?.user && after.user) out.push(`CREATE USER ${user} FOR LOGIN ${login}`)
+  const old = new Map((before?.scopes ?? []).map((s) => [scopeId(s), s]))
+  for (const s of after.scopes) {
+    // Making the user already lets it connect.
+    const was = old.get(scopeId(s)) ?? { ...s, rights: {} }
+    const made = !after.role && !before?.user && s.kind === 'database' && !after.host
+    out.push(...scopeSql(made ? { ...was, rights: { ...was.rights, CONNECT: 'all' } } : was, made && after.user ? { ...s, rights: { ...s.rights, CONNECT: 'all' } } : made ? { ...s, rights: { CONNECT: 'all' } } : s, user, d))
+  }
+  const roles = before?.memberOf ?? []
+  for (const r of roles) if (!after.memberOf.some((x) => sameAccount(x, r))) out.push(`ALTER ROLE ${quoteIdent(r.name, 'mssql')} DROP MEMBER ${user}`)
+  for (const r of after.memberOf) if (!roles.some((x) => sameAccount(x, r))) out.push(`ALTER ROLE ${quoteIdent(r.name, 'mssql')} ADD MEMBER ${user}`)
+  return out
+}
+
 /** The statements that turn `before` into `after`, or that create the account. `mask` hides the password, to show them. */
 export function userSql(before: UserDraft | null, after: UserDraft, d: Dialect, mask = false): string[] {
+  if (d.engine === 'mssql') return mssqlUserSql(before, after, d, mask)
   const out: string[] = []
   const postgres = d.engine === 'postgres'
   const host = after.role && d.flavor === 'MariaDB' ? '' : after.host
@@ -252,9 +306,17 @@ export function userSql(before: UserDraft | null, after: UserDraft, d: Dialect, 
   return out
 }
 
-/** PostgreSQL refuses to drop a role that still has rights, so those go first. */
-export function dropUserSql(user: DbUser, scopes: Scope[], d: Dialect): string[] {
+/**
+ * PostgreSQL refuses to drop a role that still has rights, so those go first. SQL Server would leave
+ * the users of a login behind in each database. `members` are those of a role, which must leave it.
+ */
+export function dropUserSql(user: DbUser, scopes: Scope[], d: Dialect, members: string[] = []): string[] {
   const account = accountSql(user, d)
+  if (d.engine === 'mssql') {
+    if (user.role) return [...members.map((m) => `ALTER ROLE ${account} DROP MEMBER ${quoteIdent(m, 'mssql')}`), `DROP ROLE ${account}`]
+    if (user.host) return [`DROP USER ${account}`]
+    return [...(user.users ?? []).filter((u) => u.name !== 'dbo').map((u) => `EXEC ${quoteIdent(u.database, 'mssql')}.sys.sp_executesql ${literal(`DROP USER ${quoteIdent(u.name, 'mssql')}`, 'text', 'mssql')}`), `DROP LOGIN ${account}`]
+  }
   if (d.engine !== 'postgres') return [`DROP ${user.role ? 'ROLE' : 'USER'} ${account}`]
   return [...scopes.flatMap((s) => scopeSql(s, { ...s, rights: {}, future: [] }, account, d)), `DROP ROLE ${account}`]
 }

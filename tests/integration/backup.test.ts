@@ -26,7 +26,7 @@ describe.each([['MySQL', 33061, 'tests-mysql-1', 'mysqldump'], ['MariaDB', 33062
   }
   const backup = async (database: string): Promise<{ text: string; rows: number }> => {
     let text = ''
-    const rows = await ws.backupMysql(database, { write: async (t) => { text += t }, progress: () => {} }, signal())
+    const rows = await ws.backupScript(database, { write: async (t) => { text += t }, progress: () => {} }, signal())
     return { text: text.replace(/^-- Rowlight.*\n/, ''), rows }
   }
   const checksums = async (database: string): Promise<unknown> => {

@@ -10,6 +10,7 @@ import type {
 } from '../shared/types'
 import { FIND_LIMIT, hasSchemas, isClipped } from '../shared/types'
 import { backupMysql, type BackupSink } from './backup'
+import { backupMssql } from './backupMssql'
 import type { DbSession, OpenOptions, StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
 import { DbError, toErrorInfo } from './errors'
@@ -457,9 +458,9 @@ export class Workspace {
     }
   }
 
-  /** Writes a script that builds a MySQL database again. Returns how many rows it holds. */
-  backupMysql(database: string, sink: BackupSink, signal: AbortSignal): Promise<number> {
-    return this.apart(database, signal, (session) => backupMysql(session, database, sink, signal))
+  /** Writes a script that builds a MySQL or SQL Server database again. Returns how many rows it holds. */
+  backupScript(database: string, sink: BackupSink, signal: AbortSignal): Promise<number> {
+    return this.apart(database, signal, (session) => (this.profile.engine === 'mssql' ? backupMssql : backupMysql)(session, database, sink, signal))
   }
 
   /** Copies a SQLite file as it is at this moment, also while something is writing to it. */
@@ -499,11 +500,12 @@ export class Workspace {
     }
   }
 
-  /** Runs a SQL file of any size into a MySQL or SQLite database. Returns how many statements it had. */
+  /** Runs a SQL file of any size into a MySQL, SQL Server or SQLite database. Returns how many statements it had. */
   restoreScript(database: string, text: AsyncIterable<string>, signal: AbortSignal, progress: (statements: number) => void): Promise<number> {
     const { engine, readOnly } = this.profile
     if (readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
     const sqlite = engine === 'sqlite'
+    const together = engine !== 'mysql'
     return this.apart(database, signal, async (session) => {
       const reader = new ScriptReader(engine)
       let done = 0
@@ -513,24 +515,24 @@ export class Workspace {
         try {
           const objection = restoreObjection(sql, database, engine)
           if (objection) throw new DbError(objection)
-          if (sqlite) {
+          if (together) {
             // The whole file is one transaction, so its own are left out. A PRAGMA may only work before it.
-            if (/^(?:begin|commit|end|rollback)\b/i.test(sql)) return
-            if (!begun && !/^pragma\b/i.test(sql)) { await session.execute('BEGIN', { maxRows: 0 }); begun = true }
+            if ((sqlite ? /^(?:begin|commit|end|rollback)\b/i : /^(?:begin\s+tran|commit|rollback)/i).test(sql)) return
+            if (!begun && !(sqlite && /^pragma\b/i.test(sql))) { await session.execute('BEGIN', { maxRows: 0 }); begun = true }
           }
           await session.execute(sql, { maxRows: 1 })
           progress(++done)
         } catch (error) {
           signal.throwIfAborted()
           const { position: _position, message, ...info } = toErrorInfo(error)
-          const after = sqlite || !done ? 'Nothing was changed.' : `The ${done === 1 ? 'statement' : `${done} statements`} before it already ran, so the database is partly restored.`
+          const after = together || !done ? 'Nothing was changed.' : `The ${done === 1 ? 'statement' : `${done} statements`} before it already ran, so the database is partly restored.`
           throw new DbError(message, { ...info, detail: `This is statement ${done + 1} in the file. ${after}\n${sql.slice(0, 300)}` })
         }
       }
       for await (const piece of text) for (const sql of reader.push(piece)) await run(sql)
       for (const sql of reader.end()) await run(sql)
       signal.throwIfAborted()
-      if (begun || (!sqlite && done)) await session.execute('COMMIT', { maxRows: 0 })
+      if (begun || (!together && done)) await session.execute('COMMIT', { maxRows: 0 })
       return done
     })
   }

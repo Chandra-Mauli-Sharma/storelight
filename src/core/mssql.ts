@@ -118,7 +118,7 @@ function serverError(error: unknown, sql: string): unknown {
 }
 
 /** Writes a column's type the way it is declared. Needs `c` for the column, `t` for its type and `b` for the type below that. */
-const TYPE = `CASE WHEN t.is_user_defined = 1 THEN QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name)
+export const COLUMN_TYPE = `CASE WHEN t.is_user_defined = 1 THEN QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name)
   WHEN t.name IN ('nvarchar', 'nchar') THEN t.name + '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(c.max_length / 2 AS varchar(9)) END + ')'
   WHEN t.name IN ('varchar', 'char', 'varbinary', 'binary') THEN t.name + '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(c.max_length AS varchar(9)) END + ')'
   WHEN t.name IN ('decimal', 'numeric') THEN t.name + '(' + CAST(c.precision AS varchar(9)) + ',' + CAST(c.scale AS varchar(9)) + ')'
@@ -337,7 +337,7 @@ export class MssqlSession implements DbSession {
     )
     // Thousands of system procedures have arguments that nobody asked for.
     const parameters = schema === 'sys' ? [] : await this.read(
-      `SELECT c.object_id, c.name + ' ' + ${TYPE} + CASE WHEN c.is_output = 1 THEN ' OUTPUT' ELSE '' END
+      `SELECT c.object_id, c.name + ' ' + ${COLUMN_TYPE} + CASE WHEN c.is_output = 1 THEN ' OUTPUT' ELSE '' END
        FROM sys.parameters c JOIN sys.objects o ON o.object_id = c.object_id ${TYPES} WHERE o.schema_id = SCHEMA_ID(${s}) AND c.parameter_id > 0 ORDER BY c.object_id, c.parameter_id`,
     )
     const signatures = new Map<string, string[]>()
@@ -364,7 +364,7 @@ export class MssqlSession implements DbSession {
   async describeTable(schema: string, table: string): Promise<TableDetail> {
     const { id, kind } = await this.relation(schema, table)
     const columns = await this.read(
-      `SELECT c.name, ${TYPE}, COALESCE(b.name, t.name), c.is_nullable, d.definition, c.is_identity, CASE WHEN c.is_computed = 1 OR COALESCE(b.name, t.name) = 'timestamp' OR c.generated_always_type > 0 THEN 1 ELSE 0 END,
+      `SELECT c.name, ${COLUMN_TYPE}, COALESCE(b.name, t.name), c.is_nullable, d.definition, c.is_identity, CASE WHEN c.is_computed = 1 OR COALESCE(b.name, t.name) = 'timestamp' OR c.generated_always_type > 0 THEN 1 ELSE 0 END,
          (SELECT CAST(x.value AS nvarchar(4000)) FROM sys.extended_properties x WHERE x.class = 1 AND x.major_id = c.object_id AND x.minor_id = c.column_id AND x.name = 'MS_Description')
        FROM sys.all_columns c ${TYPES} LEFT JOIN sys.default_constraints d ON d.object_id = c.default_object_id WHERE c.object_id = ${id} ORDER BY c.column_id`,
     )
@@ -415,7 +415,7 @@ export class MssqlSession implements DbSession {
     const s = n(schema)
     return diagramOf(
       await this.read(
-        `SELECT o.name, c.name, ${TYPE}, CASE WHEN EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.index_columns x ON x.object_id = i.object_id AND x.index_id = i.index_id WHERE i.object_id = o.object_id AND i.is_primary_key = 1 AND x.column_id = c.column_id) THEN 1 ELSE 0 END
+        `SELECT o.name, c.name, ${COLUMN_TYPE}, CASE WHEN EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.index_columns x ON x.object_id = i.object_id AND x.index_id = i.index_id WHERE i.object_id = o.object_id AND i.is_primary_key = 1 AND x.column_id = c.column_id) THEN 1 ELSE 0 END
          FROM sys.tables o JOIN sys.columns c ON c.object_id = o.object_id ${TYPES} WHERE o.schema_id = SCHEMA_ID(${s}) ORDER BY o.name, c.column_id`,
       ),
       await this.read(

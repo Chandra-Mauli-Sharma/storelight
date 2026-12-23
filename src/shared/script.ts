@@ -49,6 +49,13 @@ export class ScriptReader {
 /** Why a file must not be run into `database`, or null when nothing speaks against this statement. */
 export function restoreObjection(sql: string, database: string, engine: Engine): string | null {
   if (/^\\/.test(sql) || /^copy\s[\s\S]*\sfrom\s+stdin/i.test(sql)) return 'This file was written for the psql program.'
+  if (engine === 'mssql') {
+    const [, verb, name] = /^(use|(?:create|alter|drop)\s+database(?:\s+if\s+exists)?)\s+(\[(?:[^\]]|\]\])+\]|[^\s;]+)/i.exec(sql.replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, '')) ?? []
+    if (!verb) return null
+    const plain = name!.startsWith('[') ? name!.slice(1, -1).replaceAll(']]', ']') : name!
+    if (!/^use/i.test(verb)) return `This file makes, changes or deletes the database ${plain}. Remove that part, and restore it into a database that exists.`
+    return plain.toLowerCase() === database.toLowerCase() ? null : `This file is for the database ${plain}, not ${database}.`
+  }
   if (engine !== 'mysql') return null
   // mysqldump hides some commands in comments that MySQL runs.
   const bare = sql.replace(/^\/\*M?!\d*\s*/, '').replace(/\/\*[\s\S]*?\*\//g, ' ')

@@ -298,7 +298,7 @@ export class App {
           else {
             const failed = new Promise<never>((_, reject) => file.on('error', (error) => { job.abort(); reject(error) }))
             failed.catch(() => {})
-            const work = workspace.backupMysql(database, {
+            const work = workspace.backupScript(database, {
               write: async (text) => { if (!file.write(text)) await once(file, 'drain', { signal: job.signal }) },
               progress: (n, table) => {
                 if (Date.now() - reported < 200) return

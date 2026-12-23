@@ -1,6 +1,6 @@
 import type { Engine } from '../shared/types'
 import { accountSql, parseMysqlGrants, SEQUENCES, type Account, type DbUser, type Dialect, type Scope, type UserRights, type UsersInfo } from '../shared/users'
-import { literal } from '../shared/sql'
+import { literal, quoteIdent } from '../shared/sql'
 import type { DbSession } from './driver'
 import { DbError } from './errors'
 
@@ -16,8 +16,8 @@ const maybe = (session: DbSession) => (sql: string): Promise<Rows | null> => rea
 })
 
 export async function readUsers(session: DbSession, engine: Engine): Promise<UsersInfo> {
-  if (engine === 'mssql') throw new DbError('Users of SQL Server cannot be managed here yet.')
   if (engine === 'sqlite') throw new DbError('A SQLite file has no users.')
+  if (engine === 'mssql') return mssqlUsers(session)
   const read = reader(session)
   const { flavor } = await session.serverInfo()
   if (engine === 'postgres') {
@@ -68,6 +68,7 @@ export async function readUsers(session: DbSession, engine: Engine): Promise<Use
 }
 
 export async function readRights(session: DbSession, engine: Engine, account: Account, dialect: Dialect): Promise<UserRights> {
+  if (engine === 'mssql') return mssqlRights(session, account, dialect)
   const read = reader(session)
   if (engine === 'mysql') {
     const lines = (await read(`SHOW GRANTS FOR ${accountSql(account, dialect)}`)).map((r) => r[0]!)
@@ -112,4 +113,79 @@ export async function readRights(session: DbSession, engine: Engine, account: Ac
      WHERE a.grantee = ${id} AND d.defaclrole = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user) AND ((d.defaclobjtype = 'r' AND a.privilege_type <> 'MAINTAIN') OR (d.defaclobjtype = 'S' AND a.privilege_type = 'USAGE'))`,
   )) schemas.get(name!)?.future?.push(right!)
   return { scopes: [...databases.values(), ...schemas.values()], other: [] }
+}
+
+async function mssqlUsers(session: DbSession): Promise<UsersInfo> {
+  const read = reader(session)
+  const { databases, database } = await session.serverInfo()
+  const [self] = await read('SELECT SUSER_SNAME()')
+  // Certificates and server roles are left out, because nobody signs in with them.
+  const logins = await read(
+    `SELECT p.name, CONVERT(varchar(200), p.sid, 1), p.is_disabled, p.type, CASE WHEN p.name LIKE '##%' OR p.name LIKE 'NT SERVICE\\%' OR p.name LIKE 'NT AUTHORITY\\%' THEN 1 ELSE 0 END,
+       COALESCE((SELECT MAX(CASE WHEN r.name = 'sysadmin' THEN 1 ELSE 0 END) FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id = m.role_principal_id WHERE m.member_principal_id = p.principal_id), 0),
+       COALESCE((SELECT MAX(CASE WHEN r.name = 'dbcreator' THEN 1 ELSE 0 END) FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id = m.role_principal_id WHERE m.member_principal_id = p.principal_id), 0)
+     FROM sys.server_principals p WHERE p.type IN ('S', 'U', 'G', 'E', 'X') ORDER BY 5, p.name`,
+  )
+  // One database that cannot be read must not hide the others.
+  const users: { database: string; name: string; sid: string }[] = []
+  for (const name of databases) {
+    const rows = await maybe(session)(`SELECT name, CONVERT(varchar(200), sid, 1) FROM ${quoteIdent(name, 'mssql')}.sys.database_principals WHERE type IN ('S', 'U', 'G', 'E', 'X') AND sid IS NOT NULL`)
+    for (const [user, sid] of rows ?? []) users.push({ database: name, name: user!, sid: sid! })
+  }
+  const principals = await read(
+    `SELECT name, type, CONVERT(varchar(200), sid, 1), authentication_type, CASE WHEN is_fixed_role = 1 THEN 1 ELSE 0 END, principal_id FROM sys.database_principals
+     WHERE type IN ('R', 'S', 'U', 'G', 'E', 'X') AND name NOT IN ('public', 'dbo', 'guest', 'sys', 'INFORMATION_SCHEMA') ORDER BY is_fixed_role, type DESC, name`,
+  )
+  const members = await read('SELECT m.member_principal_id, r.name, u.name FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id JOIN sys.database_principals u ON u.principal_id = m.member_principal_id')
+  const memberOf = (user: string | undefined): Account[] => members.filter((m) => m[2] === user).map((m) => ({ name: m[1]!, host: database }))
+  const plain = { superuser: false, createDb: false, createRole: false }
+  const sids = new Set(logins.map((l) => l[1]))
+  return {
+    self: { name: self![0]!, host: '' },
+    dialect: { engine: 'mssql', flavor: 'SQL Server', roles: true, literalBackslash: true, literalNames: true, serverRights: [], database },
+    users: [
+      ...logins.map(([name, sid, disabled, type, system, admin, creator]): DbUser => {
+        const own = users.filter((u) => u.sid === sid).map(({ database: where, name: user }) => ({ database: where, name: user }))
+        return {
+          name: name!, host: '', role: false, locked: disabled === '1', superuser: admin === '1', createDb: creator === '1', createRole: false, system: system === '1',
+          memberOf: memberOf(own.find((u) => u.database === database)?.name), users: own, noPassword: type!.trim() !== 'S',
+        }
+      }),
+      ...principals.filter((p) => p[1]!.trim() === 'R' || !sids.has(p[2]!)).map(([name, type, , authentication, fixed]): DbUser => ({
+        ...plain, name: name!, host: database, role: type!.trim() === 'R', locked: false, memberOf: memberOf(name!), system: fixed === '1', noPassword: authentication !== '2',
+      })),
+    ],
+  }
+}
+
+async function mssqlRights(session: DbSession, account: Account, dialect: Dialect): Promise<UserRights> {
+  const read = reader(session)
+  const text = (value: string): string => literal(value, 'text', 'mssql')
+  const { database = '' } = dialect
+  const [found] = !account.name ? [['0', '']] : account.host
+    ? await read(`SELECT principal_id, name FROM sys.database_principals WHERE name = ${text(account.name)}`)
+    : await read(`SELECT COALESCE(u.principal_id, 0), COALESCE(u.name, ''), l.principal_id FROM sys.server_principals l LEFT JOIN sys.database_principals u ON u.sid = l.sid WHERE l.name = ${text(account.name)}`)
+  if (!found) throw new DbError(`${account.name} no longer exists.`, { code: 'NOT_FOUND' })
+  const other: string[] = []
+  if (found[2]) {
+    for (const [name] of await read(`SELECT r.name FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id = m.role_principal_id WHERE m.member_principal_id = ${found[2]} AND r.name NOT IN ('sysadmin', 'dbcreator')`)) other.push(`Member of the server role ${name}`)
+    for (const [state, right, kind] of await read(`SELECT state_desc, permission_name, class_desc FROM sys.server_permissions WHERE grantee_principal_id = ${found[2]} AND NOT (type = 'COSQ' AND state = 'G')`)) other.push(`${state!.replaceAll('_', ' ')} ${right} on the ${kind!.toLowerCase()}`)
+  }
+  if (found[1] === 'dbo') return { scopes: [], other: [...other, `Is the owner of ${database}, so it may do everything there`] }
+  const scopes = new Map<string, Scope>([['0/0', { kind: 'database', database, name: '', rights: {}, everyone: [] }]])
+  for (const [id, name, tables] of await read(
+    `SELECT s.schema_id, s.name, (SELECT COUNT(*) FROM sys.objects o WHERE o.schema_id = s.schema_id AND o.type IN ('U', 'V')) FROM sys.schemas s
+     WHERE s.schema_id < 16384 AND s.name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') ORDER BY CASE WHEN s.name = 'dbo' THEN 0 ELSE 1 END, s.name`,
+  )) scopes.set(`3/${id}`, { kind: 'schema', database, name: name!, rights: {}, everyone: [], tables: Number(tables) })
+  for (const [who, kind, id, column, state, right, what] of await read(
+    `SELECT grantee_principal_id, class, major_id, minor_id, state_desc, permission_name,
+       COALESCE(CASE class WHEN 0 THEN DB_NAME() WHEN 1 THEN QUOTENAME(OBJECT_SCHEMA_NAME(major_id)) + '.' + QUOTENAME(OBJECT_NAME(major_id)) + COALESCE(' (' + QUOTENAME(COL_NAME(major_id, NULLIF(minor_id, 0))) + ')', '') WHEN 3 THEN 'schema ' + SCHEMA_NAME(major_id) END, LOWER(class_desc) + ' ' + CAST(major_id AS varchar(20)))
+     FROM sys.database_permissions WHERE grantee_principal_id IN (0, ${found[0]}) AND NOT (grantee_principal_id = 0 AND class = 1) ORDER BY class, major_id, minor_id, permission_name`,
+  )) {
+    const scope = column === '0' && state === 'GRANT' ? scopes.get(`${kind}/${id}`) : undefined
+    if (who === '0') scope?.everyone.push(right!)
+    else if (scope) scope.rights[right!] = 'all'
+    else other.push(`${state!.replaceAll('_', ' ')} ${right} on ${what}`)
+  }
+  return { scopes: [...scopes.values()], other }
 }
