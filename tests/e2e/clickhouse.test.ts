@@ -24,7 +24,9 @@ const server = async (sql: string): Promise<void> => {
 }
 
 /** Stands in for both kinds of AI service. */
-interface Asked { path: string; key: string | undefined; body: { model: string; system?: { text: string }[]; messages: { role: string; content: string }[] } }
+interface Asked { path: string; key: string | undefined; body: { model: string; tools?: unknown[]; system?: { text: string }[]; messages: { role: string; content: string }[] } }
+/** Queries that the service asks for before it answers with `next`. */
+let calls: string[] = []
 const asked: Asked[] = []
 let next: string | { status: number; message: string } = ''
 let hold = false
@@ -40,7 +42,8 @@ function startService(): Promise<Server> {
       asked.push({ path, key, body: JSON.parse(text) })
       if (typeof next !== 'string') return json(next.status, { type: 'error', error: { type: 'x', message: next.message } })
       res.writeHead(200, { 'content-type': 'text/event-stream' })
-      const pieces = next.match(/[\s\S]{1,7}/g)!
+      const call = calls.shift()
+      const pieces = call !== undefined ? [] : next.match(/[\s\S]{1,7}/g)!
       if (path.endsWith('/messages')) {
         const event = (type: string, value: object): void => void res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`)
         event('message_start', { message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } })
@@ -48,11 +51,23 @@ function startService(): Promise<Server> {
         for (const p of pieces) event('content_block_delta', { index: 0, delta: { type: 'text_delta', text: p } })
         if (hold) return
         event('content_block_stop', { index: 0 })
-        event('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 9 } })
+        if (call !== undefined) {
+          event('content_block_start', { index: 1, content_block: { type: 'tool_use', id: `t${asked.length}`, name: 'run_query', input: {} } })
+          for (const p of JSON.stringify({ sql: call }).match(/[\s\S]{1,9}/g)!) event('content_block_delta', { index: 1, delta: { type: 'input_json_delta', partial_json: p } })
+          event('content_block_stop', { index: 1 })
+        }
+        event('message_delta', { delta: { stop_reason: call !== undefined ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 9 } })
         event('message_stop', {})
       } else {
         for (const p of pieces) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: p }, finish_reason: null }] })}\n\n`)
-        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`)
+        if (call !== undefined) {
+          const input = JSON.stringify({ sql: call })
+          const part = (value: object): void => void res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, ...value }] }, finish_reason: null }] })}\n\n`)
+          part({ id: 'c1', type: 'function', function: { name: 'run_query', arguments: '' } })
+          part({ function: { arguments: input.slice(0, 8) } })
+          part({ function: { arguments: input.slice(8) } })
+        }
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: call !== undefined ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`)
       }
       res.end()
     })
@@ -224,6 +239,40 @@ it('turns words into a filter, which waits for Apply', async () => {
   await page.getByRole('tab', { name: /^Query 1/ }).click()
 })
 
+it('runs queries only once that is allowed, and only ones that read', async () => {
+  expect(asked.every((a) => a.body.tools === undefined)).toBe(true)
+  const box = ask().getByLabel('Let it run read-only queries here')
+  await box.click()
+  const d = dialog('Let Ask AI run queries here?')
+  await d.getByText('are sent to Claude').waitFor()
+  await page.waitForTimeout(250)
+  await shot('ask-allow')
+  await d.getByRole('button', { name: 'Cancel' }).click()
+  expect(await box.isChecked()).toBe(false)
+  await box.click()
+  await d.getByRole('button', { name: 'Allow' }).click()
+  await vi.waitFor(async () => expect(await box.isChecked()).toBe(true))
+
+  calls = ['SELECT count() AS n FROM visits', 'ALTER TABLE visits DELETE WHERE 1', 'SELECT 1; DROP TABLE visits', "SELECT * FROM url('http://127.0.0.1:1/', CSV)"]
+  next = 'There were 50,000 visits.'
+  const before = asked.length
+  await question('How many visits were there?')
+  await ask().getByText('There were 50,000 visits.').waitFor()
+  expect(asked).toHaveLength(before + 5)
+  const results = asked.slice(before + 1).map((a) => (a.body.messages.at(-1)!.content as unknown as { type: string; content: string; is_error?: boolean }[])[0]!)
+  expect(results[0]).toMatchObject({ type: 'tool_result', content: expect.stringContaining('50000') as string })
+  expect(results.slice(1).map((r) => r.is_error)).toEqual([true, true, true])
+  await ask().getByText('Ran 1 query, and 3 refused or failed').click()
+  await ask().getByText('ALTER TABLE visits DELETE WHERE 1').scrollIntoViewIfNeeded()
+  await shot('ask-explore')
+  await page.getByRole('button', { name: 'History' }).click()
+  await dialog('History').getByText('Ask AI').first().waitFor()
+  await page.keyboard.press('Escape')
+  await dialog('History').waitFor({ state: 'detached' })
+  const left = await fetch('http://127.0.0.1:18123/?query=' + encodeURIComponent('SELECT count() FROM web.visits'), { headers: { 'X-ClickHouse-User': 'root', 'X-ClickHouse-Key': 'testpw' } })
+  expect((await left.text()).trim()).toBe('50000')
+})
+
 it('can be stopped, and says what went wrong', async () => {
   hold = true
   next = 'This goes on and on'
@@ -253,6 +302,17 @@ it('works with other services, and does not take the key along', async () => {
   await ask().getByText('Hello from the other one.').waitFor()
   expect(asked.at(-1)).toMatchObject({ path: '/v1/chat/completions', body: { model: 'claude-haiku-5-5' } })
   expect(asked.at(-1)!.key).toBeUndefined()
+  // What was allowed for one service is not allowed for the next.
+  expect(asked.at(-1)!.body.tools).toBeUndefined()
+  await ask().getByLabel('Let it run read-only queries here').click()
+  await dialog('Let Ask AI run queries here?').getByText('are sent to your service').waitFor()
+  await dialog('Let Ask AI run queries here?').getByRole('button', { name: 'Allow' }).click()
+  await vi.waitFor(async () => expect(await ask().getByLabel('Let it run read-only queries here').isChecked()).toBe(true))
+  calls = ["SELECT count() AS n FROM visits WHERE country = 'IN'"]
+  next = 'India has 16,667.'
+  await question('How many from India?')
+  await ask().getByText('India has 16,667.').waitFor()
+  expect(asked.at(-1)!.body.messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c1', content: expect.stringContaining('16667') as string })
   await ask().getByRole('button', { name: 'Close the assistant' }).click()
   await ask().waitFor({ state: 'hidden' })
   expect(problems).toEqual([])

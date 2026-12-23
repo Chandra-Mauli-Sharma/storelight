@@ -20,10 +20,11 @@ import { redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import { Assistant } from './assistant'
-import { describeSchema, instructions, likelyTables, question, type AssistantTurn } from '../shared/assistant'
+import { describeSchema, instructions, likelyTables, question, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { canBeOpen, hasSchemas } from '../shared/types'
 import type { StreamSink } from '../core/driver'
 import type { ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
+import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
 import { backupText, openBackup } from './backupFile'
@@ -162,6 +163,7 @@ export class App {
     assistant: () => this.assistant.status(),
     saveAssistant: (settings, key) => this.assistant.save(settings, String(key).trim()),
     forgetAssistant: () => this.assistant.forget(),
+    setExploring: (id, allow) => { this.profiles.get(id); return this.assistant.setExploring(id, allow === true) },
     assistantModels: (settings, key) => this.assistant.models(settings, String(key).trim()),
     stopAssistant: (id) => this.assistant.stop(id),
     askAssistant: async (id, request) => {
@@ -170,7 +172,21 @@ export class App {
       if (!last?.text.trim()) throw new DbError('Write a question first.')
       const place = await this.schemaFor(id, request.database, request.turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n'), request.sql)
       const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, request.extra, engine) }]
-      return this.assistant.ask(request.id, instructions(engine, place.version, place.database, place.schema), turns, (text) => this.ui.notify('assistant-text', { id: request.id, text }))
+      const tell = (piece: Omit<AssistantPiece, 'id'>): void => this.ui.notify('assistant-text', { id: request.id, ...piece } satisfies AssistantPiece)
+      const explores = this.assistant.status().explores.includes(id)
+      const read = async (sql: string, signal: AbortSignal): Promise<string> => {
+        // Asked each time, because it can be withdrawn while an answer is written.
+        if (!this.assistant.status().explores.includes(id)) throw new DbError('The person no longer allows queries.')
+        try {
+          const set = await this.ai.read(this.profiles.get(id), request.database, sql, 100, { client: 'Ask AI', signal })
+          tell({ step: { sql, rows: set.rows.length } })
+          return JSON.stringify(compactResult(set))
+        } catch (error) {
+          if (!signal.aborted) tell({ step: { sql, rows: 0, error: toErrorInfo(error).message } })
+          throw error
+        }
+      }
+      return this.assistant.ask(request.id, instructions(engine, place.version, place.database, place.schema, explores), turns, (text) => tell({ text }), explores ? read : undefined)
     },
     listProfiles: () => this.profiles.list(),
     saveProfile: async (raw, secrets, forget) => {
@@ -184,6 +200,7 @@ export class App {
     removeProfile: async (id) => {
       await this.handlers.disconnect(id)
       await this.ai.forget(id, true)
+      await this.assistant.setExploring(id, false)
       await this.profiles.remove(id)
     },
     setFolder: async (ids, folder) => {

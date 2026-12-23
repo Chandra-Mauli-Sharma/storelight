@@ -227,7 +227,11 @@ export class AiAccessServer implements Gateway {
   }
 
   async query(connection: string, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {
-    const { profile } = this.find(connection)
+    return this.read(this.find(connection).profile, database, sql, maxRows, caller)
+  }
+
+  /** Runs one read on a connection that the caller is allowed to use. */
+  async read(profile: ConnectionProfile, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {
     const objection = aiReadObjection(sql, profile.engine)
     if (objection) throw new DbError(`${objection} run_query only accepts plain reads.`, { code: 'NOT_A_READ' })
     const [statement] = splitStatements(sql, profile.engine)

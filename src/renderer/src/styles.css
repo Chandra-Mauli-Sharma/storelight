@@ -527,3 +527,6 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .ask-setup .field { flex: none; }
 .ask-actions { display: flex; align-items: center; gap: 8px; }
 .ask-rows { flex: none; padding: 8px 14px 0; }
+.ask-steps summary { color: var(--ink-soft); font-size: 12px; }
+.ask-steps > div { margin-top: 8px; }
+.ask-steps code.block { margin: 0 0 3px; }

@@ -92,7 +92,7 @@ The [guide](docs/GUIDE.md) describes each one, with its limits.
 
 ## AI
 
-**Ask for a query in plain words.** Beside the editor you can have a query written, explained, fixed or made faster by Claude, OpenAI, a model on your own computer with Ollama, or another service. You use your own account there. The service gets the names and types of your tables and columns and the query you ask about, and rows only if you add them to a question. Nothing runs until you press Run.
+**Ask for a query in plain words.** Beside the editor you can have a query written, explained, fixed or made faster by Claude, OpenAI, a model on your own computer with Ollama, or another service. You use your own account there. The service gets the names and types of your tables and columns and the query you ask about, and rows only if you add them to a question, or let it run read-only queries to find the answer itself. That is off until you allow it for a connection.
 
 <img src="docs/images/ask.png" alt="A question in plain words, with the query that answers it">
 

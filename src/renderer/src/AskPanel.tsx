@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactElement, type Ref } from 'react'
-import { describeRows, readAnswer, SENT_ROWS, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../../shared/assistant'
+import { describeRows, readAnswer, SENT_ROWS, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantStep, type AssistantTurn } from '../../shared/assistant'
 import type { DbErrorInfo, ResultSet } from '../../shared/types'
+import { ask } from './dialogs'
 import { Icon } from './icons'
 import { api, errorInfo, SAVED_IN } from './request'
 import { toast } from './state'
@@ -17,6 +18,8 @@ interface Exchange {
   error: string
   extra: string
   answer: string
+  /** Queries that were run to find the answer. */
+  steps: AssistantStep[]
   state: 'writing' | 'done' | 'failed'
   problem?: DbErrorInfo
 }
@@ -50,7 +53,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   const change = (id: string, next: (e: Exchange) => Exchange): void => setLog((all) => all.map((e) => (e.id === id ? next(e) : e)))
 
   useEffect(() => { void api.assistant().then((s) => { setStatus(s); setSetup(!s.ready) }, (error) => toast(errorInfo(error).message, 'bad')) }, [])
-  useEffect(() => window.bridge.onAssistantText(({ id, text: piece }) => change(id, (e) => (e.state === 'writing' ? { ...e, answer: e.answer + piece } : e))), [])
+  useEffect(() => window.bridge.onAssistantText(({ id, text: piece, step }) => change(id, (e) => (e.state === 'writing' ? { ...e, answer: e.answer + (piece ?? ''), steps: step ? [...e.steps, step] : e.steps } : e))), [])
   const latest = useRef(writing)
   latest.current = writing
   useEffect(() => () => { if (latest.current) void api.stopAssistant(latest.current.id).catch(() => {}) }, [])
@@ -63,7 +66,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
     if (!question.trim() || latest.current) return
     if (!connection) return toast('Choose a connection first.', 'bad')
     if (!status?.ready) { waiting.current = [question, about]; return setSetup(true) }
-    const exchange: Exchange = { id: crypto.randomUUID(), question: question.trim(), sql: about?.sql ?? current(), error: about?.error ?? '', extra: about?.extra ?? '', answer: '', state: 'writing' }
+    const exchange: Exchange = { id: crypto.randomUUID(), question: question.trim(), sql: about?.sql ?? current(), error: about?.error ?? '', extra: about?.extra ?? '', answer: '', steps: [], state: 'writing' }
     latest.current = exchange
     const turns: AssistantTurn[] = log.filter((e) => e.state === 'done' && e.answer).slice(-8).flatMap((e) => [{ role: 'user', text: e.question }, { role: 'assistant', text: e.answer }])
     setLog((all) => [...all, exchange])
@@ -85,6 +88,16 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
     void send(question, about)
   }, [status, setup])
 
+  const explores = connection !== null && (status?.explores.includes(connection) ?? false)
+  const service = !status || status.service === 'other' ? 'your service' : status.service === 'ollama' ? 'Ollama' : SERVICES[status.service].name
+  const allow = async (yes: boolean): Promise<void> => {
+    if (!connection) return
+    if (yes && !(await ask({
+      title: 'Let Ask AI run queries here?', confirm: 'Allow', width: 480,
+      body: <><p>It can then look at your data to answer a question, on this connection only. Each query is shown with the answer and kept in History.</p><p>The rows those queries return are sent to {service}{status?.service === 'ollama' ? ', on the computer where it runs' : ''}. It decides by itself which tables to read.</p><p className="muted">Storelight refuses statements that change data. For a hard guarantee, connect with a database user that can only read.</p></>,
+    }))) return
+    try { setStatus(await api.setExploring(connection, yes)) } catch (error) { toast(errorInfo(error).message, 'bad') }
+  }
   const quick = (label: string, question: string): ReactElement => (
     <button disabled={Boolean(writing)} onClick={() => { const sql = current(); if (sql) void send(question, { sql }); else toast('Write a query first.') }}>{label}</button>
   )
@@ -105,7 +118,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
             {!log.length && (
               <div className="ask-start">
                 <p>Say what you want to know, and you get a query for this database. You decide if it runs.</p>
-                <p className="muted small">With each question, {status.service === 'ollama' ? 'Ollama' : SERVICES[status.service].name.replace(/^Another.*/, 'your service')} gets the names, types and comments of tables and columns, and the query at the cursor. “Fix with AI” adds the error from the server. Rows stay here unless you add them to a question.</p>
+                <p className="muted small">With each question, {service} gets the names, types and comments of tables and columns, and the query at the cursor. “Fix with AI” adds the error from the server. {explores ? 'It may also run queries here, and gets the rows they return.' : 'Rows stay here unless you add them to a question.'}</p>
               </div>
             )}
             {log.map((e) => <Answer key={e.id} exchange={e} onUse={(code) => onUse(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
@@ -114,6 +127,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
             {quick('Explain query', 'Explain what this query does.')}
             {quick('Make it faster', 'How can this query be made faster? Think of the way it is written and of the indexes there are.')}
           </div>
+          {connection && <label className="check small ask-rows"><input type="checkbox" checked={explores} disabled={Boolean(writing)} onChange={(e) => void allow(e.target.checked)} />Let it run read-only queries here</label>}
           {result && result.set.rows.length > 0 && (
             <label className="check small ask-rows"><input type="checkbox" checked={rows !== null} onChange={(e) => setChosen(e.target.checked ? result.set : null)} />
               Send {result.set.rows.length <= SENT_ROWS && !result.set.truncated ? 'the rows below the query' : `the first ${SENT_ROWS} rows`} too
@@ -132,10 +146,17 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
 
 function Answer({ exchange: e, onUse, onRetry, onSetUp }: { exchange: Exchange; onUse: (code: string) => void; onRetry: () => void; onSetUp: () => void }): ReactElement {
   const parts = readAnswer(e.answer)
+  const ran = e.steps.filter((s) => !s.error).length
   return (
     <article>
       <p className="ask-question">{e.question}</p>
       <div className="ask-answer" aria-live="polite" aria-busy={e.state === 'writing'}>
+        {e.steps.length > 0 && (
+          <details className="ask-steps">
+            <summary>Ran {ran} {ran === 1 ? 'query' : 'queries'}{ran < e.steps.length ? `, and ${e.steps.length - ran} refused or failed` : ''}</summary>
+            {e.steps.map((s, i) => <div key={i}><code className="block">{s.sql}</code><p className={s.error ? 'bad small' : 'muted small'}>{s.error ?? `${s.rows} ${s.rows === 1 ? 'row' : 'rows'} sent`}</p></div>)}
+          </details>
+        )}
         {parts.map((part, i) => (part.type === 'text' ? <p key={i}>{inline(part.text)}</p> : (
           <div key={i} className="ask-code">
             <code className="block tall">{part.text}</code>

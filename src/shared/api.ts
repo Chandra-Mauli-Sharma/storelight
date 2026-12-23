@@ -1,4 +1,4 @@
-import type { AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
+import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { SchemaShape } from './compare'
 import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
@@ -110,6 +110,8 @@ export interface Requests {
   /** With an empty key, the saved one stays. */
   saveAssistant(settings: AssistantSettings, key: string): AssistantStatus
   forgetAssistant(): AssistantStatus
+  /** Lets the assistant run queries that only read on a connection, or not. */
+  setExploring(connection: string, allow: boolean): AssistantStatus
   assistantModels(settings: AssistantSettings, key: string): string[]
   /** Gives the whole answer. Its pieces come through onAssistantText before that. */
   askAssistant(connection: string, request: AssistantRequest): string
@@ -132,7 +134,7 @@ export interface Bridge {
   onApprovalEnded(listener: (id: string) => void): () => void
   onOpenQuery(listener: (query: { connectionId: string; database: string; sql: string; title: string }) => void): () => void
   onAiChanged(listener: (status: AiStatus) => void): () => void
-  onAssistantText(listener: (piece: { id: string; text: string }) => void): () => void
+  onAssistantText(listener: (piece: AssistantPiece) => void): () => void
   onMenu(listener: (command: MenuCommand) => void): () => void
   readonly platform: string
 }

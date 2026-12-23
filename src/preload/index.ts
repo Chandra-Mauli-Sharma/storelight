@@ -1,3 +1,4 @@
+import type { AssistantPiece } from '../shared/assistant'
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { Bridge, MenuCommand } from '../shared/api'
 import type { AiStatus, ApprovalRequest, ExportProgress } from '../shared/types'
@@ -16,7 +17,7 @@ const bridge: Bridge = {
   onApprovalEnded: (listener) => listen<string>('approval-ended', listener),
   onOpenQuery: (listener) => listen<Parameters<typeof listener>[0]>('open-query', listener),
   onAiChanged: (listener) => listen<AiStatus>('ai-changed', listener),
-  onAssistantText: (listener) => listen<{ id: string; text: string }>('assistant-text', listener),
+  onAssistantText: (listener) => listen<AssistantPiece>('assistant-text', listener),
   onMenu: (listener) => listen<MenuCommand>('menu', listener),
   platform: process.platform,
 }

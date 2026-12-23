@@ -54,9 +54,10 @@ Press *Ask AI* above a query, or ⌘I, and choose a service the first time:
 
 - *Explain with AI* under a query plan puts the plan in plain words. *Write with AI* in the filter of a table turns words into a condition, which is used after you press Apply.
 - Nothing is sent before you ask something. The service that you chose bills your own account.
-- With a question go the names, types and comments of tables and columns, the query at the cursor, and what was said before in the same panel. After an error, *Fix with AI* also sends what the server said, and that can quote a value. Rows are not part of it, unless you tick *Send the rows too* for the result that is shown. The next result starts without the tick.
+- With a question go the names, types and comments of tables and columns, the query at the cursor, and what was said before in the same panel. After an error, *Fix with AI* also sends what the server said, and that can quote a value. Rows are not part of it, unless you allow queries as described below, or tick the box that sends the rows too for the result that is shown. The next result starts without the tick.
+- *Let it run read-only queries here* is off until you tick it, separately for each connection. Ask AI can then look for an answer in the data by itself, with up to 12 queries for one question. The rows they return, 100 at most for each query, go to the service. Each query is shown with the answer and kept in History. Statements that change data are refused, and no query runs longer than 30 seconds. Choosing another service turns this off again.
 - Passwords in `CREATE USER` and similar statements are hidden before a query is sent. Other values that you typed in the query are not.
-- An answer is only text until you put it in the editor and run it, and the usual questions for production come then too.
+- A query in an answer is only text until you put it in the editor and run it, and the usual questions for production come then too.
 - The API key is encrypted with a key in the system keychain, and forgotten when you change the service or its address.
 
 ## AI access (MCP)
