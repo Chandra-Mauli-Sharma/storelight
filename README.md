@@ -92,6 +92,14 @@ To share the app without a security warning, it must be signed with an Apple Dev
 
 A build made on Linux is unsigned, and Apple Silicon refuses to run unsigned apps. Sign it with `rcodesign sign "Rowlight.app"` or build on a Mac.
 
+### Through npm
+
+```sh
+node npm/build.mjs         # writes the package to release/npm, from the signed app in release/mac-arm64
+```
+
+`npx rowlight@latest` then installs, updates and opens the app. macOS does not mark files that npm downloads, so an app that is signed without an Apple account opens without a warning. The package is marked private until it is decided where to publish it. Give another name for an organization: `node npm/build.mjs @team/rowlight`.
+
 Settings, connections, history and logs are in `~/Library/Application Support/DB Client`.
 
 ## Not included
