@@ -9,7 +9,7 @@ SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, 
 
 [Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions)
 
-<img src="https://chandra-mauli-sharma.github.io/storelight/img/table.webp" alt="Storelight, a database GUI, showing the orders table of a PostgreSQL database beside the list of tables">
+<img src="https://chandra-mauli-sharma.github.io/storelight/img/table.webp" alt="Storelight, a database GUI, showing the orders table of a PostgreSQL database with one row opened as a form">
 
 </div>
 
@@ -40,9 +40,11 @@ No database at hand? Choose **Try sample data** when it opens, or **Query a file
 
 ### SQL editor and charts
 
-Completion from your own schema, several results per run, saved queries and history. Turn any result into a line or bar chart.
+Autocomplete suggests your own tables, columns, functions and enum values, and writes whole joins from your foreign keys. Get several results per run, saved queries and history. Turn any result into a line or bar chart.
 
 <img src="https://chandra-mauli-sharma.github.io/storelight/img/chart.webp" alt="A SQL query in the editor with its result drawn as a line chart by month">
+
+<img src="https://chandra-mauli-sharma.github.io/storelight/img/complete.webp" alt="SQL autocomplete suggesting joins and tables of the open database">
 
 ### Query plans you can read
 

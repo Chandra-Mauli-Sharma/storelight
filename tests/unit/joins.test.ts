@@ -23,5 +23,6 @@ it('completes what comes after ON, with the names given to tables', () => {
 
 it('does not offer a table twice, and stays quiet elsewhere', () => {
   expect(texts('SELECT * FROM orders JOIN customers ON customers.id = orders.customer_id JOIN ').some((t) => t.startsWith('customers'))).toBe(false)
+  expect(texts('SELECT * FROM orders o JOIN items i ON i.order_id = o.id JOIN ')).toEqual(['customers ON customers.id = o.customer_id', '"Notes" ON o.x = "Notes".a AND o.y = "Notes".b'])
   for (const sql of ['', 'SELECT * FROM orders ', 'SELECT * FROM orders JOIN customers ', "SELECT 'x JOIN ", 'SELECT * FROM orders JOIN customers ON true WHERE ', 'SELECT * FROM nowhere JOIN ']) expect(texts(sql), sql).toEqual([])
 })

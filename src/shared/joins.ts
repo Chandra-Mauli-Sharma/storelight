@@ -46,13 +46,14 @@ export function joinHints(sql: string, engine: Engine, keys: DiagramKey[]): Join
   if (on < 0 && ((last === join && gap) || (last === join + 1 && !gap && tokens[last]!.kind === 'word'))) {
     const known = last === join ? tables : tables.slice(0, -1)
     const from = last === join ? sql.length : tokens[last]!.start
+    // A table that is in the statement already is rarely joined once more.
+    const fresh = (table: string): boolean => !known.some((t) => same(t.table, table))
     const out = known.toReversed().flatMap((t) => keys.flatMap((k) => {
-      if (same(k.table, k.refTable) || !k.refColumns.length) return []
-      if (same(k.table, t.table)) return [`${name(k.refTable)} ON ${pairs(k, t.as, k.refTable)}`]
-      return same(k.refTable, t.table) ? [`${name(k.table)} ON ${pairs(k, k.table, t.as)}`] : []
+      if (!k.refColumns.length) return []
+      if (same(k.table, t.table) && fresh(k.refTable)) return [`${name(k.refTable)} ON ${pairs(k, t.as, k.refTable)}`]
+      return same(k.refTable, t.table) && fresh(k.table) ? [`${name(k.table)} ON ${pairs(k, k.table, t.as)}`] : []
     }))
-    // A table that is there already would need another name.
-    return [...new Set(out)].filter((text) => !known.some((t) => text.startsWith(`${name(t.as)} ON `))).map((text) => ({ text, from }))
+    return [...new Set(out)].map((text) => ({ text, from }))
   }
   // Right after ON, or in the first word after it.
   if (on > 0 && ((last === on && gap) || (last === on + 1 && !gap && tokens[last]!.kind === 'word'))) {

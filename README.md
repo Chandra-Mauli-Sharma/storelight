@@ -36,11 +36,22 @@ This installs Storelight without an administrator and opens it. Run it again to 
 
 **Query and chart**
 
-Completion from your own schema, SQL on CSV, Excel and JSON files, several results per run, saved queries and history. Turn any result into a chart.
+SQL on CSV, Excel and JSON files, several results per run, saved queries and history. Turn any result into a chart.
 
 <img src="docs/images/chart.png" alt="A query with its result drawn as a line chart">
 
 </td>
+<td width="50%" valign="top">
+
+**Write SQL faster**
+
+The editor suggests your own tables, columns, functions and enum values, going by where the cursor is, and writes whole joins from your foreign keys.
+
+<img src="docs/images/complete.png" alt="The editor suggesting joins and tables of the open database">
+
+</td>
+</tr>
+<tr>
 <td width="50%" valign="top">
 
 **See why a query is slow**
@@ -50,8 +61,6 @@ Explain draws the plan as a tree and marks the slowest step. It can also run the
 <img src="docs/images/plan.png" alt="The plan of a query with the time of each step">
 
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
 
 **Understand a database**
@@ -61,7 +70,9 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 <img src="docs/images/diagram.png" alt="A diagram of six linked tables">
 
 </td>
-<td width="50%" valign="top">
+</tr>
+<tr>
+<td colspan="2" valign="top">
 
 **Do the whole job**
 
