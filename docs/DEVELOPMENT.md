@@ -1,0 +1,49 @@
+# Developing Rowlight
+
+## Run and test
+
+Needs Node 22.12 or later. Docker is needed only for the integration and end-to-end tests.
+
+```sh
+npm install
+npm run dev                # start the app with live reload
+npm run typecheck
+npm test                   # unit tests
+npm run db:up              # throwaway databases on ports 33061, 33062, 54321 and 14331
+npm run test:integration
+npm run test:e2e           # drives the real app
+npm run db:down
+```
+
+`src/core` holds the database code and does not depend on Electron. SQLite runs in a process of its own (`src/core/sqliteHost.ts`), because that is the only way to stop a long query. `src/main` is the app process: storage, dialogs and the request handlers. `src/renderer` is the interface. `src/shared` is used by both sides. `src/mcp` holds the tools that AI clients see, and `src/main/ai.ts` decides what they may do. The interface has no direct access to Node, files or the network. Every request goes through `src/main/handlers.ts`.
+
+## Package for macOS
+
+```sh
+npm run package:mac        # writes release/Rowlight-<version>-arm64-mac.zip
+```
+
+To share the app without a security warning, it must be signed with an Apple Developer ID and notarized. On a Mac, set `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`, then run the same command.
+
+A build made on Linux is unsigned, and Apple Silicon refuses to run unsigned apps. Sign it with `rcodesign sign "Rowlight.app"` or build on a Mac.
+
+## Package for every system
+
+```sh
+npm run package            # builds the apps for macOS, Windows and Linux into release/
+node npm/build.mjs         # writes the npm packages to release/npm
+```
+
+Sign the two Mac apps before the second step. `npx rowlight@latest` then installs, updates and opens the app. A small package picks one of six others, so only the app for that computer is downloaded. macOS and Windows warn about files from a browser, and npm does not mark its files as such. The packages are marked private, so they cannot be published by accident. To publish, pack them (`npm pack`), put `npm/publish.mjs` in the same folder as the `.tgz` files, sign in with `npm login`, and run `node publish.mjs public`, or `node publish.mjs @my-team` for an organization on npm.
+
+## GitHub
+
+`check.yml` runs every test on each push to `main`. `release.yml` builds the packages on macOS, Windows and Linux, installs one on each and opens it. Start it by hand under Actions to try that without publishing.
+
+To publish, set the repository variable `NPM_TARGET` to `public` or `@my-team`, and start `release.yml` by hand with **Publish to npm** ticked, or push a tag such as `v1.22.0` that matches the version in `package.json`.
+
+npm accepts a workflow without a token only for packages that exist. The first version therefore needs an npm token as the repository secret `NPM_TOKEN`, with a short life, permission to publish, and two-factor bypass. Afterwards run `npm trust github <package> --repo <owner>/rowlight --file release.yml --allow-publish` for each of the seven packages, and delete the secret and the token.
+
+`release.yml` opens the app on Apple silicon, 64-bit Windows and 64-bit Linux. The apps for Intel Macs and for ARM versions of Windows and Linux are built, but have not been run on such a computer.
+
+The app icon is drawn in `build/icon.svg`. Export it to `build/icon.png` at 1024 px after a change.
