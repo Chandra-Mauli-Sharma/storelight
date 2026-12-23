@@ -8,7 +8,7 @@ import { Designer, type DesignTarget } from './Designer'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openDiagram, openTable, setState, useApp } from './state'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openCompare, openDiagram, openTable, setState, useApp } from './state'
 
 interface Row {
   key: string
@@ -211,6 +211,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
         { label: 'Show diagram', run: () => openDiagram(id, database, schema) },
+        ...(owner.engine === 'sqlite' || SYSTEM.has(schema) ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
         ...(owner.engine === 'postgres' || SYSTEM.has(schema) ? [] : backups(id, database)),

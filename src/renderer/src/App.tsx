@@ -4,6 +4,7 @@ import { ActivityTab } from './ActivityTab'
 import { AiAccessDialog, askApproval } from './AiAccess'
 import { closeTabs, connect, openFile } from './actions'
 import { sendCommand, useCommands } from './commands'
+import { CompareTab } from './CompareTab'
 import { ConnectionDialog } from './ConnectionDialog'
 import { DiagramTab } from './DiagramTab'
 import { Questions } from './dialogs'
@@ -129,7 +130,7 @@ export function App(): ReactElement {
         </div>
         {tabs.map((t) => (
           <section key={t.id} className="tab-panel" hidden={t.id !== activeTab}>
-            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
+            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
           </section>
         ))}
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}

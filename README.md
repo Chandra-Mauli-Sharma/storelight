@@ -11,6 +11,8 @@ A desktop client for MySQL, MariaDB, PostgreSQL and SQLite. Built with Electron,
 - **Tables:** browse, sort, filter and page. Edit, add and delete rows, then review the SQL before it is saved. Follow foreign keys in both directions, filter from the right-click menu, copy as CSV, JSON, SQL or Markdown, and paste a block from a spreadsheet.
 - **Structure:** create and change tables, with their columns, indexes and foreign keys. The SQL is shown before it runs. Rename, empty or drop from the sidebar.
 - **Diagram:** right-click a database or schema to see its tables and how they are linked. Drag to arrange, or copy it as Mermaid.
+- **Compare:** right-click a database and choose *Compare with…* to see how its tables differ from another one, such as staging and production. Rowlight writes the SQL that makes them alike, and nothing changes until you run it. Views, routines, triggers and partitions are not compared.
+- **Server activity:** right-click a connection to see what the server is running, who waits for whom, and to stop a query or close a connection.
 - **Imports:** CSV files into a table. Every row is added, or none.
 - **AI access:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose.
 - **Exports:** CSV, JSON or SQL inserts. Whole tables and query results stream to disk, so size is not limited by memory.

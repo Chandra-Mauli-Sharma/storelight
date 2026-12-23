@@ -409,6 +409,27 @@ it('shows what the server runs and stops it', async () => {
   await page.getByRole('button', { name: 'Close Shop activity' }).click()
 })
 
+it('compares two databases and writes the SQL', async () => {
+  await db.run('seed', 'DROP DATABASE IF EXISTS e2e_old; CREATE DATABASE e2e_old; CREATE TABLE e2e_old.customers (id int AUTO_INCREMENT PRIMARY KEY, name varchar(40) NOT NULL, email varchar(120), fax varchar(20)); CREATE TABLE e2e_old.notes (id int PRIMARY KEY)', { database: '', maxRows: 1, manualCommit: false })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
+  await page.getByRole('treeitem', { name: 'e2e', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Compare with…' }).click()
+  await panel().getByLabel('Make this: database').selectOption('e2e_old')
+  await panel().getByRole('button', { name: 'Compare', exact: true }).click()
+  await panel().getByText('3 differences, 0 tables the same').waitFor()
+  await panel().getByText('Column fax is extra').waitFor()
+  // Whatever would lose data has to be chosen.
+  expect(await panel().getByRole('checkbox').evaluateAll((all) => all.map((c) => (c as HTMLInputElement).checked))).toEqual([false, true, false])
+  await shot('26-compare')
+  await panel().getByRole('button', { name: 'Write SQL for Shop, 1 chosen' }).click()
+  await panel().locator('.cm-content', { hasText: 'CREATE TABLE `orders`' }).waitFor()
+  expect(await panel().locator('.cm-content').textContent()).not.toMatch(/DROP/)
+  await page.getByRole('button', { name: 'Close Update e2e_old' }).click()
+  await page.getByRole('button', { name: 'Close Compare e2e' }).click()
+  await db.run('seed', 'DROP DATABASE e2e_old', { database: '', maxRows: 1, manualCommit: false })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
+})
+
 it('backs up a database and restores it into another', async () => {
   const path = join(folder, 'e2e.sql')
   await db.run('seed', 'DROP DATABASE IF EXISTS e2e_copy; CREATE DATABASE e2e_copy', { database: '', maxRows: 1, manualCommit: false })

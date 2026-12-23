@@ -1,6 +1,7 @@
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { browseSql, changeSql, chunkRows, countSql, insertSql, rowValues } from '../shared/rows'
+import type { SchemaShape } from '../shared/compare'
 import { restoreObjection, ScriptReader } from '../shared/script'
 import { literal, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
@@ -13,6 +14,7 @@ import { DbError, toErrorInfo } from './errors'
 import { MysqlSession } from './mysql'
 import { pgBackup, pgRestore, type PgJob } from './pgTools'
 import { PostgresSession } from './postgres'
+import { readShape } from './shape'
 import { SqliteSession } from './sqlite'
 import { SshTunnel } from './tunnel'
 
@@ -344,6 +346,11 @@ export class Workspace {
         signal.removeEventListener('abort', stop)
       }
     }).finally(() => this.closeSlot(key))
+  }
+
+  shape(database: string, schema: string): Promise<SchemaShape> {
+    const key = `shape:${crypto.randomUUID()}`
+    return this.use(key, database, (session) => readShape(session, this.profile.engine, schema)).finally(() => this.closeSlot(key))
   }
 
   processes(key: string): Promise<ServerProcess[]> {

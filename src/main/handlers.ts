@@ -350,6 +350,7 @@ export class App {
     },
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
     diagram: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.diagram(schema)),
+    shape: (id, database, schema) => this.workspace(id).shape(database, schema),
     activity: (id, tab) => this.workspace(id).processes(tab),
     stopProcess: async (id, tab, process, what) => {
       const workspace = this.workspace(id)

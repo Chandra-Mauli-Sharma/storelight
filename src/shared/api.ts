@@ -1,3 +1,4 @@
+import type { SchemaShape } from './compare'
 import type { Diagram } from './diagram'
 import type {
   AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CsvImport, CsvPreview, DbObject, ExportProgress, ExportRequest, HistoryEntry, Outcome, ProfileSummary,
@@ -51,6 +52,8 @@ export interface Requests {
   previewCsv(path: string, separator: string): CsvPreview
   /** Every table of a schema with its columns and links. */
   diagram(id: string, database: string, schema: string): Diagram
+  /** Every table of a schema in full, for comparing two of them. */
+  shape(id: string, database: string, schema: string): SchemaShape
   activity(id: string, tab: string): ServerProcess[]
   stopProcess(id: string, tab: string, process: ServerProcess, what: 'query' | 'connection'): void
   /** Changes the structure of the database. */
