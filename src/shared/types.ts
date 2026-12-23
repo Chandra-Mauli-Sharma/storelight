@@ -21,6 +21,8 @@ export interface ConnectionProfile {
   port: number
   user: string
   database: string
+  /** Groups connections in the sidebar. */
+  folder?: string
   /** The database file. Only for SQLite, which has no server. */
   file?: string
   environment: Environment
@@ -58,6 +60,8 @@ export interface ResultColumn {
   name: string
   type: string
   kind: ColumnKind
+  /** The table column that it comes from. PostgreSQL gives both as numbers. */
+  origin?: { schema: string; table: string; column: string }
 }
 
 export interface ResultSet {
@@ -98,12 +102,14 @@ export interface RunReport {
   inTransaction: boolean
 }
 
-export type ObjectKind = 'table' | 'view' | 'materialized view' | 'procedure' | 'function'
+export type ObjectKind = 'table' | 'view' | 'materialized view' | 'procedure' | 'function' | 'trigger'
 export interface DbObject {
   name: string
   kind: ObjectKind
-  /** Distinguishes overloaded PostgreSQL functions. */
+  /** The arguments of a routine. Distinguishes overloaded PostgreSQL functions. */
   signature?: string
+  /** What a trigger belongs to. */
+  table?: string
   rowEstimate: number | null
   sizeBytes: number | null
 }
@@ -293,6 +299,9 @@ export interface SavedTab {
   sql: string
   connectionId: string | null
   filePath: string | null
+  /** Tabs that an older version saved have neither of these. */
+  database?: string
+  whole?: true
 }
 
 export type Outcome<T> = { ok: true; value: T } | { ok: false; error: DbErrorInfo }
@@ -351,3 +360,9 @@ export interface CopyResult {
   notes: string[]
   error?: string
 }
+
+/** The table behind a query result, when its rows can be edited, or why they cannot. */
+export type ResultSource =
+  /** For each column of the result, the table column that it shows. */
+  | { detail: TableDetail; columns: (string | null)[] }
+  | { why: string }

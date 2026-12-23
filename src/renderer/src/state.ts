@@ -12,6 +12,8 @@ export interface QueryTab {
   filePath: string | null
   /** The saved query that this tab came from. */
   savedId?: string
+  /** The statements only make sense together, so they always run together. */
+  whole?: true
 }
 export interface TableTab {
   type: 'table'
@@ -167,6 +169,7 @@ export function newQuery(options: Partial<Omit<QueryTab, 'type' | 'id'>> = {}): 
     database: options.database ?? (inherited || (connectionId ? (state.connected[connectionId]?.database ?? '') : '')),
     sql: options.sql ?? '', filePath: options.filePath ?? null,
     ...(options.savedId ? { savedId: options.savedId } : {}),
+    ...(options.whole ? { whole: true } : {}),
   }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }

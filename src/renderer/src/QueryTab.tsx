@@ -3,8 +3,8 @@ import { format } from 'sql-formatter'
 import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { formatter } from '../../shared/export'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
-import { judge, splitStatements, statementAt } from '../../shared/sql'
-import type { DbErrorInfo, Engine, ExportFormat, ResultSet, RunReport } from '../../shared/types'
+import { judge, splitStatements, statementAt, asScript } from '../../shared/sql'
+import { isClipped, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { ChartView } from './ChartView'
 import { useCommands } from './commands'
@@ -16,6 +16,7 @@ import { Icon } from './icons'
 import { PlanView } from './PlanView'
 import { withParams } from './params'
 import { api, errorInfo } from './request'
+import { saveRows } from './saveRows'
 import { attempt, catalogDatabase, getState, objectsKey, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
 type Result =
@@ -43,6 +44,17 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const pane = useRef<HTMLDivElement>(null)
   const busy = useRef(false)
   const running = startedAt !== null
+  /** Row changes that are not saved yet, by the result they belong to. */
+  const [drafts, setDrafts] = useState<Map<ResultSet, RowDrafts>>(new Map())
+  const unsaved = [...drafts.values()].reduce((sum, d) => sum + countDrafts(d), 0)
+  useEffect(() => setStatus(tab.id, { edits: unsaved }), [unsaved, tab.id])
+  /** A new result takes the place of the old ones, so ask first when that would lose changes. */
+  const leaveEdits = async (): Promise<boolean> => {
+    if (!unsaved) return true
+    const yes = await ask({ title: 'Discard your changes?', body: <p>You have {unsaved} unsaved {unsaved === 1 ? 'change' : 'changes'} in the results.</p>, confirm: 'Discard', danger: true })
+    if (yes) setDrafts(new Map())
+    return yes !== null
+  }
   /** The chart stays when a query runs again and returns the same columns. */
   const [chart, setChart] = useState<ChartMemory | null>(null)
 
@@ -76,12 +88,14 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!profile) return toast('Choose a connection first.', 'bad')
     const text = editor.current.text()
     const selection = editor.current.selection()
-    const statement = all ? null : statementAt(text, engine, editor.current.cursor())
-    const target = selection && !all ? selection : all ? { text, start: 0 } : statement && { text: statement.sql, start: statement.start }
+    const everything = all || tab.whole === true
+    const statement = everything ? null : statementAt(text, engine, editor.current.cursor())
+    const single = statement && asScript(statement.sql, engine)
+    const target = selection && !all ? selection : everything ? { text, start: 0 } : single && { text: single.text, start: statement.start - single.lead }
     if (!target?.text.trim()) return
     busy.current = true
     try {
-      if (!(await connect(profile.id))) return
+      if (!(await leaveEdits()) || !(await connect(profile.id))) return
       const script = await withParams(target.text, engine)
       if (script === null || !(await confirmRun(script, profile))) return
       setStartedAt(Date.now())
@@ -127,7 +141,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (/^explain\b/i.test(sql)) return void run(false)
     busy.current = true
     try {
-      if (!(await connect(profile.id))) return
+      if (!(await leaveEdits()) || !(await connect(profile.id))) return
       const filled = await withParams(sql, engine)
       if (filled === null) return
       sql = filled
@@ -205,7 +219,26 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   }
   useCommands({ 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, 'save-file': () => void save() }, active)
 
-  const switchConnection = (id: string): void => {
+  /** Runs the query of one result again, to show what the server made of the changes. */
+  const reload = async (index: number, sql: string): Promise<void> => {
+    if (busy.current || !profile) return
+    busy.current = true
+    setStatus(tab.id, { running: true })
+    try {
+      const report = await api.run(profile.id, { tab: tab.id, database: tab.database, script: sql, maxRows: getState().settings.maxRows, manualCommit: false })
+      const outcome = report.outcomes[0]
+      const set = outcome?.results[0]
+      setResults((all) => all.map((r, i) => (i !== index ? r : outcome?.error ? { sql, error: outcome.error } : set ? { sql, set } : r)))
+    } catch (error) {
+      toast(errorInfo(error).message, 'bad')
+    } finally {
+      busy.current = false
+      setStatus(tab.id, { running: false })
+    }
+  }
+
+  const switchConnection = async (id: string): Promise<void> => {
+    if (!(await leaveEdits())) return
     if (tab.connectionId) void api.closeTab(tab.connectionId, tab.id).catch(() => {})
     updateQuery(tab.id, { connectionId: id, database: connected[id]?.database ?? '' })
     setResults([])
@@ -227,8 +260,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       <div className="toolbar">
         {running
           ? <button className="stop" onClick={stop}><Icon name="stop" />Stop</button>
-          : <button className="primary" onClick={() => void run(false)} title="Run the selection, or the statement at the cursor"><Icon name="play" />Run</button>}
-        <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>
+          : <button className="primary" onClick={() => void run(false)} title={tab.whole ? 'Run the selection, or every statement here' : 'Run the selection, or the statement at the cursor'}><Icon name="play" />{tab.whole ? 'Run all' : 'Run'}</button>}
+        {!tab.whole && <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>}
         <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>
         <button className="quiet" onClick={tidy}>Format</button>
         <button className="quiet" onClick={() => void saveForLater()}><Icon name="saved" />Save query</button>
@@ -243,7 +276,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         <label className="check" title="Hold changes in a transaction until you commit them">
           <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />Commit manually
         </label>
-        <select aria-label="Connection" value={tab.connectionId ?? ''} disabled={running || status?.transaction} onChange={(e) => switchConnection(e.target.value)}>
+        <select aria-label="Connection" value={tab.connectionId ?? ''} disabled={running || status?.transaction} onChange={(e) => void switchConnection(e.target.value)}>
           <option value="" disabled>Choose a connection</option>
           {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
@@ -274,7 +307,9 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite'].includes(planStyle(info.flavor, info.version)))} />
-            : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} chart={chart} setChart={setChart} />}
+            : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} chart={chart} setChart={setChart}
+                profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={() => reload(shown, result.sql)}
+                setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
       </div>
     </div>
@@ -303,30 +338,135 @@ export function ErrorPanel({ error, sql }: { error: DbErrorInfo; sql?: string })
   )
 }
 
+type Draft = Record<number, string | null>
+/** Changed values by row and column of the result as it came from the server. */
+interface RowDrafts { edits: Record<number, Draft>; deleted: ReadonlySet<number> }
+const NO_DRAFTS: RowDrafts = { edits: {}, deleted: new Set() }
+const countDrafts = (d: RowDrafts): number => d.deleted.size + Object.keys(d.edits).filter((r) => !d.deleted.has(Number(r))).length
+
+interface ResultProps {
+  set: ResultSet
+  sql: string
+  tab: Tab
+  engine: Engine
+  profile: ProfileSummary | undefined
+  /** An open transaction could hold the same rows, so nothing is edited beside it. */
+  locked: boolean
+  chart: ChartMemory | null
+  setChart: (chart: ChartMemory | null) => void
+  drafts: RowDrafts
+  setDrafts: (drafts: RowDrafts) => void
+  reload: () => Promise<void>
+}
 interface ChartMemory { columns: string; config: ChartConfig }
 const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c) => c.name))
 
-function ResultView({ set, sql, tab, engine, chart, setChart }: { set: ResultSet; sql: string; tab: Tab; engine: Engine; chart: ChartMemory | null; setChart: (chart: ChartMemory | null) => void }): ReactElement {
+function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, drafts, setDrafts, reload }: ResultProps): ReactElement {
   const drawn = chart?.columns === columnsOf(set) && set.rows.length > 0 ? chart.config : null
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
   const [sort, setSort] = useState<{ index: number; descending: boolean } | null>(null)
   const exporter = useExport()
 
-  const rows = useMemo(() => {
-    if (!sort) return set.rows
+  const [source, setSource] = useState<ResultSource | null>(null)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    let current = true
+    setSource(null)
+    setSelection(null)
+    if (!set.columns.length || !profile || profile.readOnly) return
+    // Without this the rows can only be read, which needs no message.
+    api.resultSource(profile.id, catalogDatabase(profile.id, tab.database), sql, set.columns).then((s) => { if (current) setSource(s) }, () => {})
+    return () => { current = false }
+  }, [set])
+
+  /** The rows in the order shown, by their place in the result. */
+  const order = useMemo(() => {
+    const all = set.rows.map((_, i) => i)
+    if (!sort) return all
     const numeric = set.columns[sort.index]?.kind === 'number'
     const direction = sort.descending ? -1 : 1
     const text = (v: ResultSet['rows'][number][number]): string => (typeof v === 'string' ? v : v ? v.preview : '')
-    return set.rows.toSorted((a, b) => {
-      const x = a[sort.index] ?? null
-      const y = b[sort.index] ?? null
+    return all.toSorted((a, b) => {
+      const x = set.rows[a]![sort.index] ?? null
+      const y = set.rows[b]![sort.index] ?? null
       // NULL sorts last either way.
       if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1
       const order = numeric ? Number(text(x)) - Number(text(y)) : text(x) < text(y) ? -1 : text(x) > text(y) ? 1 : 0
       return order * direction
     })
   }, [set, sort])
+  const rows = useMemo<Cell[][]>(() => order.map((i) => (drafts.edits[i] ? set.rows[i]!.map((cell, c) => { const d = drafts.edits[i]![c]; return d === undefined ? cell : d }) : set.rows[i]!)), [order, set, drafts])
+
+  const from = source && 'detail' in source ? source : null
+  const why = profile?.readOnly ? 'This connection is read-only' : locked ? 'Commit first. Rows are not edited beside an open transaction' : source && 'why' in source ? source.why : null
+  const pending = countDrafts(drafts)
+  const canEdit = (row: number, col: number): boolean => {
+    const name = from?.columns[col]
+    const target = name ? from!.detail.columns.find((c) => c.name === name) : undefined
+    if (!target || target.generated || locked || saving || drafts.deleted.has(order[row]!)) return false
+    // The same column twice could be given two values.
+    if (from!.columns.indexOf(name!) !== col) return false
+    if (engine === 'mysql' && target.kind === 'other') return false
+    return !isClipped(set.rows[order[row]!]?.[col])
+  }
+  const withEdit = (all: RowDrafts['edits'], row: number, col: number, value: string | null): RowDrafts['edits'] => {
+    const at = order[row]!
+    const draft = { ...all[at], [col]: value }
+    if (set.rows[at]![col] === value) delete draft[col]
+    const next = { ...all, [at]: draft }
+    if (!Object.keys(draft).length) delete next[at]
+    return next
+  }
+  const edit = (row: number, col: number, value: string | null): void => setDrafts({ ...drafts, edits: withEdit(drafts.edits, row, col, value) })
+  const paste = (at: CellRef, block: (string | null)[][]): void => {
+    if (!from) return toast(why ?? 'These rows cannot be edited', 'bad')
+    let edits = drafts.edits
+    let left = 0
+    for (const [r, line] of block.entries()) {
+      for (const [c, value] of line.entries()) {
+        if (at.row + r < rows.length && canEdit(at.row + r, at.col + c)) edits = withEdit(edits, at.row + r, at.col + c, value ?? (set.columns[at.col + c]!.kind === 'text' ? '' : null))
+        else left++
+      }
+    }
+    setDrafts({ ...drafts, edits })
+    if (left) toast(`${left} ${left === 1 ? 'value does' : 'values do'} not fit here and ${left === 1 ? 'was' : 'were'} left out.`)
+  }
+  const remove = (at: CellRef): void => {
+    const box = selection ?? { anchor: at, focus: at }
+    const deleted = new Set(drafts.deleted)
+    const keep = deleted.has(order[at.row]!)
+    for (let r = Math.min(box.anchor.row, box.focus.row); r <= Math.max(box.anchor.row, box.focus.row); r++) {
+      if (keep) deleted.delete(order[r]!)
+      else deleted.add(order[r]!)
+    }
+    setDrafts({ ...drafts, deleted })
+  }
+  const changes = (): RowChange[] => {
+    const { detail, columns } = from!
+    const keyOf = (row: number): Record<string, string> => Object.fromEntries(detail.rowKey.map((name) => {
+      const cell = set.rows[row]![columns.indexOf(name)]
+      if (typeof cell !== 'string') throw new Error(`Row ${row + 1} has no usable value in ${name}.`)
+      return [name, cell]
+    }))
+    return [
+      ...[...drafts.deleted].map((r): RowChange => ({ type: 'delete', key: keyOf(r) })),
+      ...Object.entries(drafts.edits).filter(([r]) => !drafts.deleted.has(Number(r))).map(([r, draft]): RowChange => ({
+        type: 'update', key: keyOf(Number(r)),
+        set: Object.fromEntries(Object.entries(draft).map(([c, value]) => [columns[Number(c)]!, value])),
+        before: Object.fromEntries(Object.keys(draft).map((c) => [columns[Number(c)]!, set.rows[Number(r)]![Number(c)]!])),
+      })),
+    ]
+  }
+  const save = async (): Promise<void> => {
+    if (!from || !profile || !pending || saving) return
+    // A connection of its own, so that nothing the query left behind is touched.
+    const slot = `${tab.id}:edit`
+    if (!(await saveRows(profile, slot, catalogDatabase(profile.id, tab.database) || (engine === 'mysql' ? from.detail.schema : ''), from.detail, changes, setSaving))) return
+    void api.closeTab(profile.id, slot).catch(() => {})
+    setDrafts(NO_DRAFTS)
+    await reload()
+  }
 
   const exportAs = async (format: ExportFormat): Promise<void> => {
     const complete = !set.truncated && !hasClipped(set)
@@ -355,20 +495,36 @@ function ResultView({ set, sql, tab, engine, chart, setChart }: { set: ResultSet
     <>
       {drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
         <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
+          {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})}
+          editing={{
+            canEdit, onEdit: edit, onPaste: paste, isDirty: (r, c) => drafts.edits[order[r]!]?.[c] !== undefined, rowState: (r) => (drafts.deleted.has(order[r]!) ? 'deleted' : null),
+          }}
+          menu={(at) => (!from || locked ? [] : [
+            { label: 'Set to NULL', disabled: !canEdit(at.row, at.col) || !from.detail.columns.find((c) => c.name === from.columns[at.col])?.nullable, run: () => edit(at.row, at.col, null) },
+            { label: drafts.deleted.has(order[at.row]!) ? 'Keep row' : 'Delete row', danger: !drafts.deleted.has(order[at.row]!), run: () => remove(at) }, 'line',
+          ])}
           sort={sort ? { column: set.columns[sort.index]!.name, descending: sort.descending } : null}
           onSort={(name) => {
             const index = set.columns.findIndex((c) => c.name === name)
             setSelection(null)
             setSort((s) => (s?.index !== index ? { index, descending: false } : s.descending ? null : { index, descending: true }))
           }} />
-        {inspect && column && focus && <Inspector column={column} cell={rows[focus.row]?.[focus.col]} onClose={() => setInspect(false)} />}
+        {inspect && column && focus && <Inspector column={column} cell={rows[focus.row]?.[focus.col]} onClose={() => setInspect(false)} onChange={canEdit(focus.row, focus.col) ? (value) => edit(focus.row, focus.col, value) : undefined} />}
       </div>}
+      {pending > 0 && (
+        <div className="savebar" role="status">
+          <span>{pending} unsaved</span>
+          <button onClick={() => setDrafts(NO_DRAFTS)} disabled={saving}>Discard</button>
+          <button className="primary" onClick={() => void save()} disabled={saving || !from || locked}>{saving ? 'Saving' : 'Review and save'}</button>
+        </div>
+      )}
       <div className="statusbar">
         <span>{formatCount(set.rows.length)} {set.rows.length === 1 ? 'row' : 'rows'}</span>
         <span className="muted">{formatDuration(set.durationMs)}</span>
         {set.truncated && <span className="warn">Stopped at the row limit. Export to get every row.</span>}
         {set.cancelled && <span className="warn">Stopped early</span>}
         {set.notices.length > 0 && <span className="notice" title={set.notices.join('\n')}>{set.notices[0]}</span>}
+        {!drawn && !pending && (from && !locked ? <span className="muted">Double-click to edit {from.detail.name}</span> : why && <span className="muted" title={why}><Icon name="lock" size={12} /> {why}</span>)}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <ExportMenu onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />

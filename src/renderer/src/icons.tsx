@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import {
   ChartBarIcon,
+  LightningIcon,
   UsersIcon,
   GitDiffIcon,
   PulseIcon,
@@ -15,6 +16,8 @@ const icons = {
   table: [TableIcon, 'duotone', '--kind-table'],
   view: [EyeIcon, 'duotone', '--kind-view'],
   routine: [FunctionIcon, 'bold', '--kind-routine'],
+  trigger: [LightningIcon, 'duotone', '--kind-routine'],
+  folder: [FolderSimpleIcon, 'duotone'],
   database: [DatabaseIcon, 'duotone'],
   schema: [FolderSimpleIcon, 'duotone'],
   query: [TerminalWindowIcon, 'duotone', '--kind-query'],

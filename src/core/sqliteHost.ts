@@ -15,6 +15,7 @@ export type HostRequest = { id: number } & (
 export interface HostColumn {
   name: string
   type: string | null
+  origin?: { schema: string; table: string; column: string }
   /** Every value read so far is a number. */
   numeric: boolean
 }
@@ -70,7 +71,10 @@ const prepare = (sql: string): StatementSync => {
   return statement
 }
 const columnsOf = (statement: StatementSync, numeric: boolean[]): HostColumn[] =>
-  statement.columns().map((c, i) => ({ name: c.name, type: c.type, numeric: numeric[i] ?? true }))
+  statement.columns().map((c, i) => ({
+    name: c.name, type: c.type, numeric: numeric[i] ?? true,
+    ...(c.table && c.column ? { origin: { schema: c.database ?? 'main', table: c.table, column: c.column } } : {}),
+  }))
 
 function handle(request: HostRequest): HostResult {
   const empty = { columns: [], rows: [], truncated: false, changes: '0', lastId: '0' }

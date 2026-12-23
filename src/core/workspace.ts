@@ -2,10 +2,11 @@ import { createServer, type AddressInfo, type Server } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValues } from '../shared/rows'
 import type { SchemaShape } from '../shared/compare'
+import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
 import { literal, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
-  BrowsePage, BrowseRequest, ConnectionProfile, FindRequest, Found, ResultSet, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableDetail,
+  BrowsePage, BrowseRequest, ConnectionProfile, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableDetail,
 } from '../shared/types'
 import { FIND_LIMIT, isClipped } from '../shared/types'
 import { backupMysql, type BackupSink } from './backup'
@@ -259,6 +260,40 @@ export class Workspace {
         const samples = [...new Set(hits.map((h) => (isClipped(h) ? h.preview : (h ?? ''))))].slice(0, 3).map((value) => around(value, request.text))
         return [{ column, rows: hits.length, more, samples }]
       })
+    })
+  }
+
+  /** Finds out whether the rows of a query result can be edited, and through which table. */
+  async resultSource(database: string, sql: string, columns: ResultColumn[]): Promise<ResultSource> {
+    const { engine } = this.profile
+    const table = singleTable(sql, engine)
+    if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
+    const origins = columns.map((c) => c.origin ?? null)
+    const found = origins.filter((o) => o !== null)
+    const [first] = found
+    if (!first || found.some((o) => o.table !== first.table || o.schema !== first.schema)) return { why: 'These columns do not come straight from a table' }
+    return this.catalog(database, async (session) => {
+      let place = { schema: first.schema, table: first.table }
+      let names = origins.map((o) => o?.column ?? null)
+      if (engine === 'postgres') {
+        const [set] = await session.execute(
+          `SELECT n.nspname, c.relname, a.attnum::text, a.attname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+           WHERE c.oid = ${Math.trunc(Number(first.table))} AND a.attnum > 0`, { maxRows: 5000 },
+        )
+        const rows = set!.rows as string[][]
+        if (!rows.length) return { why: 'That table no longer exists' }
+        place = { schema: rows[0]![0]!, table: rows[0]![1]! }
+        const byNumber = new Map(rows.map((r) => [r[2]!, r[3]!]))
+        names = names.map((n) => (n === null ? null : (byNumber.get(n) ?? null)))
+      }
+      // A view shows columns of another table, whose rows are not the ones that were asked for.
+      if (place.table.toLowerCase() !== table.toLowerCase() || (engine === 'sqlite' && place.schema !== 'main')) return { why: 'Views cannot be edited here' }
+      const detail = await session.describeTable(place.schema, place.table)
+      if (detail.kind !== 'table') return { why: 'Views cannot be edited here' }
+      if (!detail.rowKey.length) return { why: `${detail.name} has no primary key, so its rows cannot be edited safely` }
+      const missing = detail.rowKey.filter((k) => !names.includes(k))
+      if (missing.length) return { why: `Add ${missing.join(', ')} to the query to edit its rows` }
+      return { detail, columns: names }
     })
   }
 

@@ -65,7 +65,7 @@ it('returns exact values and says what they are', async () => {
 })
 
 it('lists and describes what is in the file', async () => {
-  expect((await ws.catalog('', (s) => s.listObjects('main'))).map((o) => [o.name, o.kind])).toEqual([['big', 'view'], ['customers', 'table'], ['log', 'table'], ['orders', 'table']])
+  expect((await ws.catalog('', (s) => s.listObjects('main'))).map((o) => [o.name, o.kind])).toEqual([['big', 'view'], ['customers', 'table'], ['log', 'table'], ['orders', 'table'], ['noted', 'trigger']])
   const orders = await describe('orders')
   expect(orders).toMatchObject({ rowKey: ['id'], foreignKeys: [{ columns: ['customer'], refTable: 'customers', refColumns: ['id'], onDelete: 'CASCADE' }] })
   expect(orders.columns.find((c) => c.name === 'id')).toMatchObject({ autoIncrement: true, nullable: false, primaryKey: true })

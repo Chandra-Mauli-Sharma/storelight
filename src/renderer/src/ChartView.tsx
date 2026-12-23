@@ -216,8 +216,11 @@ function Plot({ data, type, width, height }: { data: ChartData; type: 'bar' | 'l
           <>
             {at !== null && <line className="cross" x1={px(at)} x2={px(at)} y1={top} y2={py(y0)} />}
             {lines.map((d, n) => <path key={series[n]!.name} className="line" style={{ stroke: colour(n) }} d={d} />)}
-            {series.map((s, n) => s.values.map((v, i) => (v !== null && (i === at || s.values.length === 1 || (s.values[i - 1] ?? null) === null && (s.values[i + 1] ?? null) === null && points.length < 200)
-              ? <circle key={`${n}/${i}`} className="mark" style={{ fill: colour(n) }} cx={px(i)} cy={py(v)} r={4.5} /> : null)))}
+            {series.map((s, n) => s.values.map((v, i) => {
+              if (v === null) return null
+              const alone = s.values.length === 1 || ((s.values[i - 1] ?? null) === null && (s.values[i + 1] ?? null) === null && points.length < 200)
+              return i === at || alone ? <circle key={`${n}/${i}`} className={alone ? 'mark' : 'mark hovered'} style={{ fill: colour(n) }} cx={px(i)} cy={py(v)} r={4.5} /> : null
+            }))}
           </>
         )}
       </svg>
@@ -236,7 +239,7 @@ async function picture(svg: SVGSVGElement, title: string, legend: string[]): Pro
     const target = to[i] as SVGElement
     target.setAttribute('style', ['fill', 'stroke', 'stroke-width', 'font-size', 'opacity', 'stroke-linejoin'].map((p) => `${p}:${style.getPropertyValue(p)}`).join(';') + ';font-family:system-ui,sans-serif')
   }
-  for (const cross of copy.querySelectorAll('.cross, [data-on]')) cross.remove()
+  for (const cross of copy.querySelectorAll('.cross, .hovered, [data-on]')) cross.remove()
   copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   const [width, height] = [svg.width.baseVal.value, svg.height.baseVal.value]
   const image = new Image()

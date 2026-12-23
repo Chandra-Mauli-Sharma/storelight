@@ -2,7 +2,7 @@ import type { SchemaShape } from './compare'
 import type { Diagram } from './diagram'
 import type {
   AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CopyRequest, CopyResult, CsvImport, CsvPreview, DbObject, ExportProgress, ExportRequest, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
-  RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
+  ResultColumn, ResultSource, RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
 
@@ -24,6 +24,8 @@ export interface Requests {
   listProfiles(): ProfileSummary[]
   saveProfile(profile: ConnectionProfile, secrets: Secrets, forget: SecretName[]): ProfileSummary
   removeProfile(id: string): void
+  /** Moves connections into a folder, or out of any with an empty name. They stay connected. */
+  setFolder(ids: string[], folder: string): void
   trustHost(id: string, fingerprint: string): void
   testProfile(profile: ConnectionProfile, secrets: Secrets): ServerInfo
   connect(id: string, secrets: Secrets, remember: boolean): ServerInfo
@@ -33,8 +35,9 @@ export interface Requests {
   objects(id: string, database: string, schema: string): DbObject[]
   table(id: string, database: string, schema: string, table: string): TableDetail
   columns(id: string, database: string, schema: string): Record<string, string[]>
-  definition(id: string, database: string, schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature'>): string
+  definition(id: string, database: string, schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>): string
 
+  resultSource(id: string, database: string, sql: string, columns: ResultColumn[]): ResultSource
   run(id: string, request: RunRequest): RunReport
   cancel(id: string, tab: string): void
   endTransaction(id: string, tab: string, action: 'commit' | 'rollback'): void

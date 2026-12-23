@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aiReadObjection, judge, literal, quoteIdent, readOnlyObjection, redact, splitStatements, statementAt } from '../../src/shared/sql'
+import { aiReadObjection, judge, literal, quoteIdent, readOnlyObjection, redact, splitStatements, asScript, statementAt } from '../../src/shared/sql'
 import type { Engine } from '../../src/shared/types'
 
 const split = (sql: string, engine: Engine = 'mysql'): string[] => splitStatements(sql, engine).map((s) => s.sql)
@@ -127,5 +127,15 @@ describe('redact', () => {
     for (const sql of [`CREATE USER a IDENTIFIED BY 'hunter2'`, `ALTER USER a IDENTIFIED WITH x BY "hunter2"`, `ALTER ROLE a PASSWORD 'hunter2'`, `SET PASSWORD = 'hunter2'`]) {
       expect(redact(sql)).not.toContain('hunter2')
     }
+  })
+})
+
+describe('asScript', () => {
+  it('keeps the body of a routine in one piece', () => {
+    const body = "CREATE PROCEDURE p()\nBEGIN\n  SELECT 'a//b';\n  SELECT 2;\nEND"
+    const { text, lead } = asScript(body, 'mysql')
+    expect(splitStatements(text, 'mysql').map((s) => s.sql)).toEqual([body])
+    expect(text.slice(lead)).toBe(body)
+    expect(asScript('SELECT 1', 'mysql')).toEqual({ text: 'SELECT 1', lead: 0 })
   })
 })

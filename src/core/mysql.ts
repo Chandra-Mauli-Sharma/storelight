@@ -29,6 +29,9 @@ interface RawField {
   name: string
   columnType: number
   characterSet: number
+  schema: string
+  orgTable: string
+  orgName: string
 }
 interface Header {
   affectedRows: number | string
@@ -43,6 +46,12 @@ const utf8: Decode = (b) => (b === null ? null : b.toString('utf8'))
 const bits: Decode = (b) => (b === null ? null : b.length ? BigInt('0x' + b.toString('hex')).toString() : '0')
 
 function describeField(field: RawField): { column: ResultColumn; decode: Decode } {
+  const { column, decode } = describeType(field)
+  if (field.orgTable && field.orgName) column.origin = { schema: field.schema, table: field.orgTable, column: field.orgName }
+  return { column, decode }
+}
+
+function describeType(field: RawField): { column: ResultColumn; decode: Decode } {
   const binaryName = field.characterSet === BINARY_CHARSET ? BINARY_NAMES[field.columnType] : undefined
   if (binaryName) return { column: { name: field.name, type: binaryName, kind: 'binary' }, decode: hex }
   const [type, kind] = TYPE_NAMES[field.columnType] ?? ['unknown', 'other']
@@ -387,6 +396,13 @@ export class MysqlSession implements DbSession {
     const routines = await this.read(
       `SELECT ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ${s} ORDER BY ROUTINE_NAME`,
     )
+    const parameters = await this.read(
+      `SELECT ROUTINE_TYPE, SPECIFIC_NAME, PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER FROM information_schema.PARAMETERS
+       WHERE SPECIFIC_SCHEMA = ${s} AND ORDINAL_POSITION > 0 ORDER BY SPECIFIC_NAME, ORDINAL_POSITION`,
+    )
+    const signature = (type: string, name: string): string =>
+      parameters.filter((p) => p[0] === type && p[1] === name).map(([, , mode, arg, dataType]) => `${mode && mode !== 'IN' ? `${mode} ` : ''}${arg} ${dataType}`).join(', ')
+    const triggers = await this.read(`SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ${s} ORDER BY TRIGGER_NAME`)
     return [
       ...tables.map(([name, type, rows, size]): DbObject => {
         const view = type!.includes('VIEW')
@@ -398,8 +414,9 @@ export class MysqlSession implements DbSession {
         }
       }),
       ...routines.map(([name, type]): DbObject => ({
-        name: name!, kind: type === 'PROCEDURE' ? 'procedure' : 'function', rowEstimate: null, sizeBytes: null,
+        name: name!, kind: type === 'PROCEDURE' ? 'procedure' : 'function', signature: signature(type!, name!), rowEstimate: null, sizeBytes: null,
       })),
+      ...triggers.map(([name, table]): DbObject => ({ name: name!, kind: 'trigger', table: table!, rowEstimate: null, sizeBytes: null })),
     ]
   }
 
@@ -501,7 +518,7 @@ export class MysqlSession implements DbSession {
   }
 
   async definition(schema: string, object: { name: string; kind: ObjectKind }): Promise<string> {
-    const what = { table: 'TABLE', view: 'VIEW', 'materialized view': 'VIEW', procedure: 'PROCEDURE', function: 'FUNCTION' }[object.kind]
+    const what = { table: 'TABLE', view: 'VIEW', 'materialized view': 'VIEW', procedure: 'PROCEDURE', function: 'FUNCTION', trigger: 'TRIGGER' }[object.kind]
     const [row] = await this.read(`SHOW CREATE ${what} ${qualified(schema, object.name, 'mysql')}`)
     const text = row?.[what === 'TABLE' || what === 'VIEW' ? 1 : 2]
     if (!text) throw new DbError('Your account is not allowed to see this definition.')

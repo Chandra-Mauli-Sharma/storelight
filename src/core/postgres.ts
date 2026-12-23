@@ -9,6 +9,7 @@ import type {
 import {
   cellSize, clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
 } from './driver'
+import { triggerKey } from '../shared/routines'
 import { DbError } from './errors'
 import { tlsOptions, type TlsOptions } from './tls'
 
@@ -26,6 +27,8 @@ const RAW_TYPES = { getTypeParser: (oid: number) => (oid === BOOL ? bool : keep)
 interface Field {
   name: string
   dataTypeID: number
+  tableID: number
+  columnID: number
 }
 
 async function dialServer(options: OpenOptions): Promise<{ client: pg.Client; encrypted: boolean }> {
@@ -265,6 +268,7 @@ export class PostgresSession implements DbSession {
       name: field.name,
       type: this.typeNames.get(field.dataTypeID) ?? '',
       kind: KINDS[field.dataTypeID] ?? 'other',
+      ...(field.tableID && field.columnID > 0 ? { origin: { schema: '', table: String(field.tableID), column: String(field.columnID) } } : {}),
     }
   }
 
@@ -334,6 +338,10 @@ export class PostgresSession implements DbSession {
        FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = ${s} AND p.prokind IN ('f', 'p') ORDER BY p.proname`,
     )
+    const triggers = await this.read(
+      `SELECT t.tgname, c.relname FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = ${s} AND NOT t.tgisinternal ORDER BY t.tgname, c.relname`,
+    )
     return [
       ...relations.map(([name, relkind, tuples, size]): DbObject => ({
         name: name!,
@@ -345,6 +353,7 @@ export class PostgresSession implements DbSession {
       ...routines.map(([name, prokind, args]): DbObject => ({
         name: name!, kind: prokind === 'p' ? 'procedure' : 'function', signature: args ?? '', rowEstimate: null, sizeBytes: null,
       })),
+      ...triggers.map(([name, table]): DbObject => ({ name: name!, kind: 'trigger', table: table!, rowEstimate: null, sizeBytes: null })),
     ]
   }
 
@@ -485,7 +494,15 @@ export class PostgresSession implements DbSession {
     return { ...out }
   }
 
-  async definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature'>): Promise<string> {
+  async definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>): Promise<string> {
+    if (object.kind === 'trigger') {
+      const [row] = await this.read(
+        `SELECT pg_catalog.pg_get_triggerdef(t.oid, true) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         WHERE ${triggerKey(schema, object.table ?? '')} AND t.tgname = ${literal(object.name, 'text', 'postgres')} AND NOT t.tgisinternal`,
+      )
+      if (!row?.[0]) throw new DbError(`${object.name} no longer exists.`, { code: 'NOT_FOUND' })
+      return row[0]
+    }
     const name = qualified(schema, object.name, 'postgres')
     if (object.kind === 'procedure' || object.kind === 'function') {
       const [row] = await this.read(

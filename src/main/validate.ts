@@ -46,6 +46,8 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     connectTimeoutMs: whole(p.connectTimeoutMs, 1000, 120_000, 'Connection timeout'),
     statementTimeoutMs: whole(p.statementTimeoutMs, 0, 86_400_000, 'Statement timeout'),
   }
+  const folder = text(p.folder ?? '', 100).trim()
+  if (folder) profile.folder = folder
   if (p.ssh?.trustedFingerprint) profile.ssh.trustedFingerprint = text(p.ssh.trustedFingerprint, 200)
   if (profile.engine === 'sqlite') {
     profile.file = text(p.file ?? '').trim()

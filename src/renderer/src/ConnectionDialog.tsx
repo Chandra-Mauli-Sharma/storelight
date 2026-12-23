@@ -37,6 +37,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   })
   const setTls = (change: Partial<ConnectionProfile['tls']>): void => set({ tls: { ...p.tls, ...change } })
   const sqlite = p.engine === 'sqlite'
+  const folders = [...new Set(getState().profiles.flatMap((x) => x.folder ?? []))]
   const setEngine = (engine: Engine): void => set({
     engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: p.host || '127.0.0.1',
     user: p.user === 'root' && engine === 'postgres' ? 'postgres' : p.user === 'postgres' && engine === 'mysql' ? 'root' : p.user,
@@ -156,6 +157,8 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
         </div>
         <div className="row">
           <label className="field wide"><span>Name</span><input autoFocus={existing !== null} value={p.name} placeholder={sqlite ? p.file?.split(/[\\/]/).at(-1) : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
+          <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
             <select value={p.environment} onChange={(e) => set({ environment: e.target.value as ConnectionProfile['environment'] })}>
               <option value="development">Development</option><option value="staging">Staging</option><option value="production">Production</option>

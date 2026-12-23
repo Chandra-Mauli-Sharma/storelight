@@ -1,9 +1,10 @@
+import { dropSql, isRelation } from '../../shared/routines'
 import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
 import { isClipped } from '../../shared/types'
 import { ask } from './dialogs'
 import { api, errorInfo, SAVED_IN } from './request'
-import { attempt, dropTabs, getState, hasTableEdits, newQuery, profileOf, setState, tableChanged, toast } from './state'
+import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, profileOf, setState, tableChanged, toast } from './state'
 
 /** Connects, asking for a password or for trust in an SSH host when needed. */
 export async function connect(id: string): Promise<boolean> {
@@ -151,9 +152,10 @@ export function keepEditsFirst(connectionId: string, schema: string, table: stri
 }
 
 /** Renames, empties or drops a table or view, after asking. */
-export async function changeObject(action: 'rename' | 'empty' | 'drop', profile: ProfileSummary, database: string, schema: string, object: Pick<DbObject, 'name' | 'kind'>): Promise<void> {
-  if (keepEditsFirst(profile.id, schema, object.name)) return
+export async function changeObject(action: 'rename' | 'empty' | 'drop', profile: ProfileSummary, database: string, schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>): Promise<void> {
+  if (isRelation(object.kind) && keepEditsFirst(profile.id, schema, object.name)) return
   const { engine } = profile
+  const relation = isRelation(object.kind)
   const name = qualified(schema, object.name, engine)
   const kind = object.kind.toUpperCase()
   if (action === 'rename' && engine === 'sqlite' && object.kind !== 'table') return toast('SQLite cannot rename a view. Create it again with the new name.', 'bad')
@@ -170,16 +172,17 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
     const yes = await ask({
       title: drop ? `Drop ${object.name}?` : `Empty ${object.name}?`, danger: true, confirm: drop ? `Drop ${object.kind}` : 'Delete every row',
       ...(production || object.kind === 'table' ? { typeToConfirm: object.name } : {}),
-      body: <p>{drop ? (object.kind === 'table' ? 'This deletes the table and every row in it.' : `This deletes the ${object.kind}. The tables it reads are not touched.`) : 'This deletes every row and keeps the table.'} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
+      body: <p>{drop ? (object.kind === 'table' ? 'This deletes the table and every row in it.' : `This deletes the ${object.kind}. ${relation ? 'The tables it reads are' : 'Tables and rows are'} not touched.`) : 'This deletes every row and keeps the table.'} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
     })
     if (!yes) return
-    sql = drop ? `DROP ${kind} ${name}` : engine === 'sqlite' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
+    sql = drop ? dropSql(engine, schema, object) : engine === 'sqlite' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
     if (drop) next = null
   }
   const done = await attempt(async () => { await api.applySchema(profile.id, database, [sql]); return true })
   if (!done) return
   toast(action === 'rename' ? `Renamed to ${next}` : action === 'drop' ? `Dropped ${object.name}` : `Emptied ${object.name}`, 'good')
-  await tableChanged(profile.id, database, schema, object.name, next)
+  if (relation) await tableChanged(profile.id, database, schema, object.name, next)
+  else await attempt(() => loadObjects(profile.id, database, schema, true))
 }
 
 export async function openFile(): Promise<void> {

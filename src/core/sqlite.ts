@@ -35,8 +35,9 @@ export function sqliteKind(type: string): ColumnKind {
   return 'text'
 }
 
-function resultColumn({ name, type, numeric }: HostColumn, rows: number): ResultColumn {
-  return type ? { name, type: type.toLowerCase(), kind: sqliteKind(type) } : { name, type: '', kind: numeric && rows > 0 ? 'number' : 'text' }
+function resultColumn({ name, type, numeric, origin }: HostColumn, rows: number): ResultColumn {
+  const from = origin ? { origin } : {}
+  return type ? { name, type: type.toLowerCase(), kind: sqliteKind(type), ...from } : { ...from, name, type: '', kind: numeric && rows > 0 ? 'number' : 'text' }
 }
 
 function friendly(error: { message: string; code?: number }): DbError {
@@ -236,7 +237,11 @@ export class SqliteSession implements DbSession {
   async listObjects(): Promise<DbObject[]> {
     // Virtual tables keep their data in "shadow" tables that nobody should edit.
     const rows = await this.read(`SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name COLLATE NOCASE`)
-    return rows.map(([name, type]) => ({ name: name!, kind: type === 'view' ? 'view' : 'table', rowEstimate: null, sizeBytes: null }))
+    const triggers = await this.read("SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger' ORDER BY name COLLATE NOCASE")
+    return [
+      ...rows.map(([name, type]): DbObject => ({ name: name!, kind: type === 'view' ? 'view' : 'table', rowEstimate: null, sizeBytes: null })),
+      ...triggers.map(([name, table]): DbObject => ({ name: name!, kind: 'trigger', table: table!, rowEstimate: null, sizeBytes: null })),
+    ]
   }
 
   async describeTable(schema: string, table: string): Promise<TableDetail> {
@@ -315,7 +320,7 @@ export class SqliteSession implements DbSession {
   async definition(_schema: string, object: { name: string; kind: ObjectKind }): Promise<string> {
     const name = literal(object.name, 'text', 'sqlite')
     // The table first, then the indexes and triggers that belong to it.
-    const rows = await this.read(`SELECT sql FROM sqlite_schema WHERE tbl_name = ${name} AND sql IS NOT NULL ORDER BY name <> ${name}, type, name`)
+    const rows = await this.read(`SELECT sql FROM sqlite_schema WHERE ${object.kind === 'trigger' ? `type = 'trigger' AND name = ${name}` : `tbl_name = ${name}`} AND sql IS NOT NULL ORDER BY name <> ${name}, type, name`)
     if (!rows.length) throw new DbError(`${quoteIdent(object.name, 'sqlite')} no longer exists.`, { code: 'NOT_FOUND' })
     return rows.map((r) => `${r[0]};`).join('\n\n')
   }

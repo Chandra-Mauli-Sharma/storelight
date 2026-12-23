@@ -31,7 +31,7 @@ export interface DbSession {
   describeTable(schema: string, table: string): Promise<TableDetail>
   diagram(schema: string): Promise<Diagram>
   columnNames(schema: string): Promise<Record<string, string[]>>
-  definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature'>): Promise<string>
+  definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>): Promise<string>
 }
 
 /** Groups catalog rows of (constraint, schema, table, column, referenced column) into keys. */

@@ -130,6 +130,9 @@ export class App {
       await this.ai.forget(id, true)
       await this.profiles.remove(id)
     },
+    setFolder: async (ids, folder) => {
+      for (const id of ids) await this.profiles.save(parseProfile({ ...this.profiles.get(id), folder }), {}, [])
+    },
     trustHost: async (id, fingerprint) => {
       const profile = this.profiles.get(id)
       await this.profiles.save(parseProfile({ ...profile, ssh: { ...profile.ssh, trustedFingerprint: fingerprint } }), {}, [])
@@ -178,6 +181,7 @@ export class App {
     columns: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.columnNames(schema)),
     definition: (id, database, schema, object) => this.workspace(id).catalog(database, (s) => s.definition(schema, object)),
 
+    resultSource: (id, database, sql, columns) => this.workspace(id).resultSource(database, sql, columns),
     run: async (id, request) => {
       const workspace = this.workspace(id)
       const at = Date.now()

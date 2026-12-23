@@ -36,7 +36,10 @@ export function App(): ReactElement {
   useEffect(() => {
     void attempt(async () => {
       const [list, saved, stored] = await Promise.all([api.listProfiles(), api.getSettings(), api.getTabs()])
-      const restored = stored.map((t): Tab => ({ type: 'query', id: t.id, title: t.title, sql: t.sql, connectionId: list.some((p) => p.id === t.connectionId) ? t.connectionId : null, database: '', filePath: t.filePath }))
+      const restored = stored.map((t): Tab => {
+        const known = list.some((p) => p.id === t.connectionId)
+        return { type: 'query', id: t.id, title: t.title, sql: t.sql, connectionId: known ? t.connectionId : null, database: known ? (t.database ?? '') : '', filePath: t.filePath, ...(t.whole ? { whole: true } : {}) }
+      })
       setState({ profiles: list, settings: saved, tabs: restored, activeTab: restored[0]?.id ?? null })
     }).finally(() => setReady(true))
   }, [])
@@ -58,7 +61,7 @@ export function App(): ReactElement {
   useEffect(() => {
     if (!ready) return
     const timer = setTimeout(() => {
-      const list = tabs.flatMap((t): SavedTab[] => (t.type === 'query' ? [{ id: t.id, title: t.title, sql: t.sql, connectionId: t.connectionId, filePath: t.filePath }] : []))
+      const list = tabs.flatMap((t): SavedTab[] => (t.type === 'query' ? [{ id: t.id, title: t.title, sql: t.sql, connectionId: t.connectionId, filePath: t.filePath, database: t.database, ...(t.whole ? { whole: true } : {}) }] : []))
       const text = JSON.stringify(list)
       if (text === lastSaved.current) return
       lastSaved.current = text

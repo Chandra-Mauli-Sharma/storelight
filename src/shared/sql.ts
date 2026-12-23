@@ -251,6 +251,23 @@ export function statementAt(script: string, engine: Engine, offset: number): Sta
   return best ?? all[0] ?? null
 }
 
+/** Something that ends a routine and is not used inside it, not even in a comment or a web address. */
+export function freeDelimiter(sql: string): string {
+  let end = '//'
+  while (sql.includes(end)) end += '/'
+  return end
+}
+
+/**
+ * A script that holds just this statement. The body of a MySQL routine has semicolons of its own,
+ * so without another delimiter it would be cut in pieces. `lead` is the length of what was added before it.
+ */
+export function asScript(sql: string, engine: Engine): { text: string; lead: number } {
+  if (engine !== 'mysql' || splitStatements(sql, engine).length < 2) return { text: sql, lead: 0 }
+  const lead = `DELIMITER ${freeDelimiter(sql)}\n`
+  return { text: lead + sql, lead: lead.length }
+}
+
 export type StatementEffect = 'read' | 'write' | 'schema' | 'transaction' | 'session' | 'unknown'
 export interface Judgement {
   verb: string

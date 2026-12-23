@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { isRelation } from '../../shared/routines'
 import type { HistoryEntry, SavedQuery, Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
 import { sendCommand } from './commands'
@@ -118,7 +119,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const items = useMemo<PaletteItem[]>(() => [
     ...Object.entries(objects).flatMap(([key, found]) => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
-      return found.filter((o) => o.kind !== 'procedure' && o.kind !== 'function').map((o): PaletteItem => ({
+      return found.filter((o) => isRelation(o.kind)).map((o): PaletteItem => ({
         key: `${key}/${o.name}`, name: o.name, note: `${schema}, ${profileOf(id)?.name ?? ''}`, icon: o.kind === 'table' ? 'table' : 'view', run: () => openTable(id, database, schema, o.name),
       }))
     }),

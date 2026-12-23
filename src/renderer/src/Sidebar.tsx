@@ -1,11 +1,13 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
 import type { DbObject, ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
 import { CopyDialog, type CopySource } from './CopyDialog'
 import { Designer, type DesignTarget } from './Designer'
+import { ask } from './dialogs'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
@@ -26,6 +28,7 @@ interface Row {
   /** A PostgreSQL database, which holds schemas. */
   catalog?: { id: string; database: string }
   object?: { database: string; schema: string; object: DbObject }
+  folder?: { name: string; ids: string[] }
 }
 interface Context {
   x: number
@@ -100,9 +103,24 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
   }, [connected])
 
   const openObject = async (id: string, database: string, schema: string, object: DbObject): Promise<void> => {
-    if (object.kind !== 'procedure' && object.kind !== 'function') return openTable(id, database, schema, object.name)
-    const sql = await attempt(() => api.definition(id, catalogDatabase(id, database), schema, object))
-    if (sql) newQuery({ title: object.name, connectionId: id, database, sql })
+    if (isRelation(object.kind)) return openTable(id, database, schema, object.name)
+    await openScript(id, database, schema, object)
+  }
+  /** Opens a script that replaces the object once it is changed and run. */
+  const openScript = async (id: string, database: string, schema: string, object: DbObject): Promise<void> => {
+    const { engine } = profiles.find((p) => p.id === id)!
+    const definition = await attempt(() => api.definition(id, catalogDatabase(id, database), schema, object))
+    if (definition) newQuery({ title: object.name, connectionId: id, database, whole: true, sql: editScript(engine, schema, object, definition) })
+  }
+  const moveTo = async (ids: string[], folder: string): Promise<void> => {
+    await attempt(async () => { await api.setFolder(ids, folder); setState({ profiles: await api.listProfiles() }) })
+  }
+  const askFolder = async (ids: string[], value: string, rename = false): Promise<void> => {
+    const answer = await ask({
+      title: rename ? 'Rename folder' : 'Move to a folder', confirm: rename ? 'Rename' : 'Move', input: { label: 'Folder name', value },
+      body: <p className="muted">{rename ? 'Leave it empty to take the folder away. Its connections stay.' : 'Use the name of a folder you have, or a new one. Leave it empty for none.'}</p>,
+    })
+    if (answer) await moveTo(ids, answer.text.trim())
   }
 
   const needle = filter.trim().toLowerCase()
@@ -118,24 +136,37 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       if (list && !list.length) out.push({ key: `${key}/empty`, depth: depth + 1, label: 'Nothing here yet', expandable: false, action: () => {} })
       for (const object of matches ?? []) {
         out.push({
-          key: `${key}/${object.kind}/${object.name}/${object.signature ?? ''}`, depth: depth + 1, label: object.name, expandable: false,
-          icon: object.kind === 'table' ? 'table' : object.kind.includes('view') ? 'view' : 'routine',
+          key: `${key}/${object.kind}/${object.name}/${object.signature ?? object.table ?? ''}`, depth: depth + 1, label: object.name, expandable: false,
+          icon: object.kind === 'table' ? 'table' : object.kind.includes('view') ? 'view' : object.kind === 'trigger' ? 'trigger' : 'routine',
           note: object.rowEstimate !== null ? compact(object.rowEstimate) : '',
-          title: [object.name + (object.signature !== undefined ? `(${object.signature})` : ''), object.kind, object.rowEstimate !== null && `about ${formatCount(object.rowEstimate)} rows`, object.sizeBytes !== null && formatBytes(object.sizeBytes)].filter(Boolean).join('\n'),
+          title: [object.name + (object.signature !== undefined ? `(${object.signature})` : ''), object.table ? `trigger on ${object.table}` : object.kind, object.rowEstimate !== null && `about ${formatCount(object.rowEstimate)} rows`, object.sizeBytes !== null && formatBytes(object.sizeBytes)].filter(Boolean).join('\n'),
           action: () => void openObject(p.id, database, schema, object), object: { database, schema, object },
         })
       }
     }
-    for (const p of profiles) {
-      out.push({ key: p.id, depth: 0, label: p.name, profile: p, expandable: true, action: () => void openProfile(p) })
+    // Folders come first, in the order of their names.
+    const folders = [...new Set(profiles.flatMap((p) => p.folder ?? []))].sort((a, b) => a.localeCompare(b))
+    const sorted = [...folders.flatMap((f) => profiles.filter((p) => p.folder === f)), ...profiles.filter((p) => !p.folder)]
+    let folder = ''
+    for (const p of sorted) {
+      if (p.folder && p.folder !== folder) {
+        folder = p.folder
+        const inside = sorted.filter((x) => x.folder === p.folder)
+        const key = `folder/${folder}`
+        out.push({ key, depth: 0, label: folder, icon: 'folder', expandable: true, note: String(inside.length), action: () => toggle(key), folder: { name: folder, ids: inside.map((x) => x.id) } })
+      }
+      // A folder is open until it is closed.
+      if (p.folder && open.has(`folder/${p.folder}`) && !needle) continue
+      const base = p.folder ? 1 : 0
+      out.push({ key: p.id, depth: base, label: p.name, profile: p, expandable: true, action: () => void openProfile(p) })
       const info = connected[p.id]
       if (!info || (!open.has(p.id) && !needle)) continue
-      if (p.engine !== 'postgres') for (const d of info.databases) addSchema(p, d, d, 1)
+      if (p.engine !== 'postgres') for (const d of info.databases) addSchema(p, d, d, base + 1)
       else {
         for (const d of info.databases) {
           const key = `${p.id}/${d}`
-          out.push({ key, depth: 1, label: d, icon: 'database', expandable: true, action: () => void openPgDatabase(p.id, d), catalog: { id: p.id, database: d } })
-          if (open.has(key)) for (const s of pgSchemas[key] ?? []) addSchema(p, d, s, 2)
+          out.push({ key, depth: base + 1, label: d, icon: 'database', expandable: true, action: () => void openPgDatabase(p.id, d), catalog: { id: p.id, database: d } })
+          if (open.has(key)) for (const s of pgSchemas[key] ?? []) addSchema(p, d, s, base + 2)
         }
       }
     }
@@ -162,12 +193,17 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
 
   const menuFor = (row: Row): Context['items'] => {
     const p = row.profile
+    if (row.folder) {
+      const { name, ids } = row.folder
+      return [{ label: 'Rename folder…', run: () => void askFolder(ids, name, true) }, { label: 'Take folder away', run: () => void moveTo(ids, '') }]
+    }
     if (p) {
       return [
         connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
         ...(p.engine === 'sqlite' ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }, { label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         { label: 'Edit', run: () => onEdit(p) },
+        { label: 'Move to a folder…', run: () => void askFolder([p.id], p.folder ?? '') },
         { label: 'Remove', danger: true, run: () => void removeProfile(p) },
       ]
     }
@@ -175,16 +211,18 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       const [id] = JSON.parse(row.key.slice(0, row.key.indexOf(']') + 1)) as [string]
       const { database, schema, object } = row.object
       const owner = profiles.find((x) => x.id === id)!
-      const routine = object.kind === 'procedure' || object.kind === 'function'
+      const relation = isRelation(object.kind)
       const change = (action: 'rename' | 'empty' | 'drop') => () => void changeObject(action, owner, database, schema, object)
       return [
-        { label: 'Open', run: row.action },
+        ...(relation ? [{ label: 'Open', run: row.action }] : []),
+        ...(object.kind === 'procedure' || object.kind === 'function' ? [{ label: 'Run…', run: () => newQuery({ title: `Run ${object.name}`, connectionId: id, database, whole: true, sql: callScript(owner.engine, schema, object) }) }] : []),
+        ...(object.kind === 'table' || owner.readOnly ? [] : [{ label: 'Edit…', run: () => void openScript(id, database, schema, object) }]),
         { label: 'Copy name', run: () => void api.copy(object.name) },
         { label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) },
         ...(object.kind === 'table' ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }] : []),
-        ...(routine || owner.readOnly ? [] : [
+        ...(owner.readOnly ? [] : [
           'line' as const,
-          { label: 'Rename…', run: change('rename') },
+          ...(relation ? [{ label: 'Rename…', run: change('rename') }] : []),
           ...(object.kind === 'table' ? [{ label: 'Empty…', danger: true, run: change('empty') }] : []),
           { label: 'Drop…', danger: true, run: change('drop') },
         ]),
@@ -212,6 +250,10 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       const owner = profiles.find((x) => x.id === id)!
       return [
         { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
+        ...(owner.readOnly || SYSTEM.has(schema) ? [] : (owner.engine === 'sqlite' ? ['view', 'trigger'] as const : ['view', 'function', 'procedure', 'trigger'] as const).map((kind) => ({
+          label: `New ${kind}…`, run: () => newQuery({ title: `New ${kind}`, connectionId: id, database, whole: true, sql: newScript(owner.engine, schema, kind) }),
+        }))),
+        'line',
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
         { label: 'Find a value…', run: () => openFind(id, database, schema) },
         { label: 'Show diagram', run: () => openDiagram(id, database, schema) },
@@ -237,7 +279,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
           {list.getVirtualItems().map((v) => {
             const row = rows[v.index]!
             const p = row.profile
-            const isOpen = open.has(row.key) && (!p || Boolean(connected[p.id]))
+            const isOpen = row.folder ? !open.has(row.key) : open.has(row.key) && (!p || Boolean(connected[p.id]))
             const current = row.object && activeTab?.type === 'table' && activeTab.table === row.object.object.name && activeTab.schema === row.object.schema && activeTab.database === row.object.database && row.key.includes(activeTab.connectionId)
             const busy = loading.has(row.key) || (p && connecting[p.id])
             return (

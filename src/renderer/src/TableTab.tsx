@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { changeSql } from '../../shared/rows'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, CsvPreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
 import { isClipped } from '../../shared/types'
 import { formatCount, formatDuration, keepEditsFirst } from './actions'
@@ -13,6 +12,7 @@ import { ImportDialog } from './ImportDialog'
 import type { MenuItem } from './menu'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
+import { saveRows } from './saveRows'
 import { attempt, openTable, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
 
 type Draft = Record<string, string | null>
@@ -265,38 +265,9 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
   }
   const save = async (): Promise<void> => {
     if (!pending || !profile || saving) return
-    let list: RowChange[]
-    let sql: string[]
-    try {
-      list = changes()
-      sql = list.map((c) => changeSql(c, detail, profile.engine, true))
-    } catch (e) {
-      return toast(errorInfo(e).message, 'bad')
-    }
-    const production = profile.environment === 'production'
-    const yes = await ask({
-      title: `Save ${list.length} ${list.length === 1 ? 'change' : 'changes'}?`, width: 680, danger: production,
-      confirm: production ? 'Save to production' : 'Save',
-      body: (
-        <>
-          <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}These run together. If one fails, none are saved.</p>
-          <code className="block tall">{sql.slice(0, 200).map((s) => `${s};`).join('\n')}{sql.length > 200 ? `\n-- and ${sql.length - 200} more` : ''}</code>
-        </>
-      ),
-    })
-    if (!yes) return
-    setSaving(true)
-    try {
-      const count = await api.applyChanges(tab.connectionId, tab.id, database, tab.schema, tab.table, list)
-      toast(`Saved ${count} ${count === 1 ? 'change' : 'changes'}`, 'good')
-      setTotal(null)
-      await load(request)
-    } catch (e) {
-      const info = errorInfo(e)
-      await ask({ title: 'Your changes were not saved', width: 560, confirm: 'OK', body: <ErrorPanel error={info} /> })
-    } finally {
-      setSaving(false)
-    }
+    if (!(await saveRows(profile, tab.id, database, detail, changes, setSaving))) return
+    setTotal(null)
+    await load(request)
   }
   useCommands({
     refresh: () => void go({}), 'save-file': () => void save(),

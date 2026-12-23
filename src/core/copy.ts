@@ -1,6 +1,7 @@
 import { compareSchemas, parseMysqlTable, type SchemaShape, type TableDiff } from '../shared/compare'
 import { convertTable, convertValue } from '../shared/convert'
 import { createTableSql, draftFrom } from '../shared/ddl'
+import { isRelation } from '../shared/routines'
 import { chunkRows, insertSql, rowValues } from '../shared/rows'
 import { literal, qualified, quoteIdent } from '../shared/sql'
 import type { CopyRequest, CopyResult, TableDetail } from '../shared/types'
@@ -38,7 +39,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
   let unfinished = ''
   return to.workspace.apart(to.database, signal, async (target) => {
     const run = async (sql: string): Promise<void> => void (await target.execute(sql, { maxRows: 0 }))
-    const there = new Set((await target.listObjects(to.schema)).filter((o) => o.kind !== 'procedure' && o.kind !== 'function').map((o) => o.name))
+    const there = new Set((await target.listObjects(to.schema)).filter((o) => isRelation(o.kind)).map((o) => o.name))
     const wanted = request.tables.filter((t) => !there.has(t))
 
     // The same server on both sides can make an exact copy. Otherwise the types are translated.
