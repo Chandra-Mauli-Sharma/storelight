@@ -68,14 +68,16 @@ export function usedUp(counter: CheckCounter, engine: Engine): number | null {
 const starts = (long: string[], short: string[]): boolean => short.length <= long.length && short.every((c, i) => long[i] === c)
 const list = (columns: string[]): string => columns.join(', ')
 
-export function dropIndexSql(schema: string, index: CheckIndex, engine: Engine, partitioned: boolean): string {
+// The longest name that every server takes, with room for the ending.
+export const indexNameOf = (table: string, columns: string[]): string => `${`${table}_${columns.join('_')}`.slice(0, 56)}_idx`
+
+export function dropIndexSql(schema: string, index: Pick<CheckIndex, 'table' | 'name'>, engine: Engine, partitioned: boolean): string {
   const name = quoteIdent(index.name, engine)
   if (engine === 'postgres') return `DROP INDEX ${partitioned ? '' : 'CONCURRENTLY '}${qualified(schema, index.name, engine)};`
   return engine === 'sqlite' ? `DROP INDEX ${name};` : `DROP INDEX ${name} ON ${qualified(schema, index.table, engine)};`
 }
 export function createIndexSql(schema: string, table: string, columns: string[], engine: Engine, partitioned: boolean): string {
-  // The longest name that every server takes, with room for the ending.
-  const name = quoteIdent(`${`${table}_${columns.join('_')}`.slice(0, 56)}_idx`, engine)
+  const name = quoteIdent(indexNameOf(table, columns), engine)
   return `CREATE INDEX ${engine === 'postgres' && !partitioned ? 'CONCURRENTLY ' : ''}${name} ON ${engine === 'sqlite' ? quoteIdent(table, engine) : qualified(schema, table, engine)} (${columns.map((c) => quoteIdent(c, engine)).join(', ')});`
 }
 
@@ -133,6 +135,17 @@ export function findingsOf(report: CheckReport, schema: string, engine: Engine):
   const order: FindingKind[] = ['counter', 'broken', 'no-key', 'storage', 'no-index', 'dead', 'double', 'unused']
   return out.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (b.bytes ?? 0) - (a.bytes ?? 0) || a.table.localeCompare(b.table))
 }
+
+/** The findings as a model reads them, without any SQL, because the app has that already. */
+export function findingsText(report: CheckReport, findings: Finding[]): string {
+  const size = new Map(report.tables.map((t) => [t.name, t]))
+  const lines = findings.slice(0, 200).map((f) => {
+    const t = size.get(f.table)
+    return JSON.stringify({ finding: f.kind, table: f.table, about: f.what, ...(f.bytes ? { size: sizeText(f.bytes) } : {}), ...(t?.rows != null ? { rows: t.rows } : {}) })
+  })
+  return `What a check-up of this database found${findings.length > lines.length ? `, the first ${lines.length} of ${findings.length}` : ''}. ${report.since ? `The server has counted the use of indexes since ${report.since}.` : 'It is not known since when the use of indexes is counted.'}\n${lines.join('\n')}`
+}
+export const CHECKUP_QUESTION = 'Which of these findings should I deal with first, and why? Go by what they mean for this database: the size of the tables, what they seem to be for, and how they are linked. Name at most five, the most important first, with what to do and what to look out for. Say which ones can be left alone. The app already has the SQL, so do not write any. Suggest a primary key only from columns in the list of tables.'
 
 export function sizeText(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB']

@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { findingsOf, sizeText, type CheckReport, type FindingKind } from '../../shared/checkup'
+import { readAnswer, type AssistantStatus } from '../../shared/assistant'
+import { CHECKUP_QUESTION, findingsOf, findingsText, sizeText, type CheckReport, type FindingKind } from '../../shared/checkup'
 import type { DbErrorInfo } from '../../shared/types'
 import { formatCount } from './actions'
+import { inline, SetUp } from './AskPanel'
+import { Modal } from './dialogs'
 import { useCommands } from './commands'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
@@ -20,6 +23,8 @@ const ABOUT: Record<FindingKind, { title: string; why: string }> = {
 }
 
 /** What could be better about the keys and indexes of a database, and which tables are the largest. */
+interface Advice { id: string; text: string; writing: boolean; problem?: string }
+
 export function CheckupTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
   const [report, setReport] = useState<CheckReport | null>(null)
@@ -27,6 +32,29 @@ export function CheckupTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const loading = useRef(false)
   const [busy, setBusy] = useState(false)
   const engine = profile?.engine ?? 'mysql'
+
+  const [advice, setAdvice] = useState<Advice | null>(null)
+  const [setup, setSetup] = useState<AssistantStatus | null>(null)
+  const latest = useRef<Advice | null>(null)
+  latest.current = advice
+  const stop = (): void => { if (latest.current?.writing) void api.stopAssistant(latest.current.id).catch(() => {}) }
+  useEffect(() => stop, [])
+  useEffect(() => window.bridge.onAssistantText(({ id, text }) => setAdvice((a) => (a?.id === id && a.writing ? { ...a, text: a.text + (text ?? '') } : a))), [])
+  const advise = async (): Promise<void> => {
+    if (!report || latest.current?.writing) return
+    const id = crypto.randomUUID()
+    const change = (next: Partial<Advice>): void => setAdvice((a) => (a?.id === id ? { ...a, ...next } : a))
+    try {
+      const status = await api.assistant()
+      if (!status.ready) return setSetup(status)
+      setAdvice({ id, text: '', writing: true })
+      const text = await api.askAssistant(tab.connectionId, { id, database: tab.database, turns: [{ role: 'user', text: CHECKUP_QUESTION }], sql: '', error: '', extra: findingsText(report, findingsOf(report, tab.schema, engine)), direct: true })
+      change({ text, writing: false })
+    } catch (e) {
+      const { message } = errorInfo(e)
+      setAdvice((a) => ({ id, text: a?.id === id ? a.text : '', writing: false, problem: message }))
+    }
+  }
 
   const load = async (): Promise<void> => {
     if (loading.current) return
@@ -52,12 +80,14 @@ export function CheckupTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const show = (sql: string[]): void => void newQuery({ title: 'Check-up', connectionId: tab.connectionId, database: tab.database, sql: sql.join('\n') })
   const since = report?.since ? new Date(report.since) : null
   const counted = report?.indexes.some((i) => i.uses !== null) ?? false
+  if (setup) return <><div className="tab-body" /><Modal title="Set up Ask AI" width={460} onClose={() => setSetup(null)}><SetUp status={setup} onSaved={(s) => { setSetup(s.ready ? null : s); if (s.ready) void advise() }} /></Modal></>
   return (
     <div className="tab-body checkup">
       <div className="toolbar">
         <h2>{tab.title}</h2>
         <span className="grow" />
         {report && <span className="muted">{formatCount(report.tables.length)} {report.tables.length === 1 ? 'table' : 'tables'}{all ? `, ${sizeText(all)}` : ''}</span>}
+        {total > 0 && <button className="quiet" disabled={advice?.writing} title="Sends these findings, with the names of tables and columns, to the AI service you chose" onClick={() => void advise()}><Icon name="spark" />What to do first</button>}
         <button className="quiet" disabled={busy} onClick={() => void load()}><Icon name="refresh" />Check again</button>
       </div>
       {error && <ErrorPanel error={error} />}
@@ -66,6 +96,16 @@ export function CheckupTab({ tab, active }: { tab: Tab; active: boolean }): Reac
           {!report.tables.length ? <p className="empty">There are no tables here yet.</p>
             : !total ? <p className="checkup-good"><Icon name="check" size={18} />Nothing to improve here.</p>
             : <p className="muted">{total === 1 ? 'One thing' : `${total} things`} to look at. Nothing is changed until you run the SQL yourself.</p>}
+          {advice && (
+            <section className="advice" aria-label="What to do first" aria-live="polite" aria-busy={advice.writing}>
+              <header><Icon name="spark" /><h3>What to do first</h3><span className="grow" />
+                {advice.writing ? <button className="quiet" onClick={stop}><Icon name="stop" />Stop</button> : <button className="icon-button" aria-label="Close the advice" title="Close" onClick={() => setAdvice(null)}><Icon name="close" size={13} /></button>}
+              </header>
+              {readAnswer(advice.text).map((part, i) => (part.type === 'text' ? <p key={i}>{inline(part.text)}</p> : <code key={i} className="block">{part.text}</code>))}
+              {advice.writing && !advice.text && <p className="muted ask-wait" role="status"><span className="spinner" />Thinking</p>}
+              {advice.problem && <p className="outcome" role="alert">{advice.problem}</p>}
+            </section>
+          )}
           {found.map(([kind, items]) => {
             const sql = items.flatMap((f) => (f.sql ? [f.sql] : []))
             return (

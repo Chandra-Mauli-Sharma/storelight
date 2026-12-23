@@ -26,6 +26,7 @@ import { commentAt, queryFrom, writingQuestion } from '../../shared/assistant'
 import { optionsOf } from '../../shared/options'
 import { Keys } from './shortcuts'
 import { Icon } from './icons'
+import { FasterDialog } from './FasterDialog'
 import { PlanView } from './PlanView'
 import { withParams } from './params'
 import { api, errorInfo } from './request'
@@ -298,6 +299,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     await new Promise(requestAnimationFrame)
     asker.current?.ask('This query failed. Fix it.', { sql, error: [error.message, error.detail, error.hint].filter(Boolean).join('\n') })
   }
+  const [faster, setFaster] = useState<{ sql: string; nodes: PlanNode[]; measured: boolean } | null>(null)
   const explainPlan = async (plan: { nodes: PlanNode[]; measured: boolean }, sql: string): Promise<void> => {
     setAsking(true)
     await new Promise(requestAnimationFrame)
@@ -409,13 +411,14 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           )}
           {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><Keys keys="Mod Enter" /> runs {tab.whole ? 'everything' : 'the statement at the cursor'}</p><p><Keys keys="Mod I" /> asks AI to write it</p></div>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} onFix={() => void fix(result.error, result.sql)} />
-            : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)}
+            : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} tab={tab} engine={engine} chart={chart} setChart={setChart}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} active={active} reload={(repeated) => reload(shown, result.sql, repeated)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
       </div>
+      {faster && profile && <FasterDialog connection={profile.id} database={database} sql={faster.sql} plan={faster.nodes} measured={faster.measured} onUse={(code) => useAnswer(code, faster.sql)} onClose={() => setFaster(null)} />}
       {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={tab.database} current={currentSql} result={result?.set?.columns.length ? { sql: result.sql, set: result.set } : null} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))} onUse={useAnswer} tables={names.catalog.tables} keys={names.keys} onRun={(code, old) => { useAnswer(code, old); void run(false) }} onClose={() => setAsking(false)} />}
       </div>
     </div>

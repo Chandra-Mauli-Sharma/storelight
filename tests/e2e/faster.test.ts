@@ -1,0 +1,160 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { Workspace } from '../../src/core/workspace'
+import type { ConnectionProfile, Engine } from '../../src/shared/types'
+import { mainWindow } from './window'
+
+const SHOTS = process.env['SHOTS']
+let app: ElectronApplication
+let page: Page
+let folder: string
+let service: Server
+/** What the stand-in for the AI service answers next, and what it was sent. */
+let answer = ''
+const asked: string[] = []
+const problems: string[] = []
+const shot = async (name: string): Promise<void> => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `faster-${name}.png`) }) }
+const panel = () => page.locator('.tab-panel:not([hidden])')
+const dialog = (name: string | RegExp) => page.getByRole('dialog', { name })
+const profile = (id: string, name: string, engine: Engine, more: Partial<ConnectionProfile>): ConnectionProfile => ({
+  id, name, engine, host: '127.0.0.1', port: 54321, user: 'postgres', database: '', environment: 'development', readOnly: false,
+  tls: { mode: 'prefer', caPath: '', certPath: '', keyPath: '' }, ssh: { enabled: false, host: '', port: 22, user: '', auth: 'agent', keyPath: '' }, connectTimeoutMs: 8000, statementTimeoutMs: 0, ...more,
+})
+const ROWS = 300_000
+const server = new Workspace(profile('seed', 'seed', 'postgres', {}), { password: 'testpw' })
+const onServer = async (sql: string, database = ''): Promise<string | null> => {
+  const { outcomes } = await server.run('t', sql, { database, maxRows: 5, manualCommit: false })
+  const bad = outcomes.find((o) => o.error)
+  if (bad) throw new Error(bad.error!.message)
+  return outcomes.at(-1)!.results.at(-1)?.rows[0]?.[0] as string | null
+}
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'db-client-faster-'))
+  service = createServer((req, res) => {
+    let text = ''
+    req.on('data', (d) => { text += d }).on('end', () => {
+      asked.push((JSON.parse(text) as { messages: { content: string }[] }).messages.map((m) => m.content).join('\n'))
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`)
+    })
+  })
+  await new Promise<void>((done) => service.listen(0, '127.0.0.1', done))
+  const file = join(folder, 'shop.db')
+  const lite = new DatabaseSync(file)
+  lite.exec(`CREATE TABLE sales (id INTEGER PRIMARY KEY, buyer int, total int); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${ROWS}) INSERT INTO sales SELECT i, i % 50000, i % 97 FROM n`)
+  lite.close()
+  await onServer('DROP DATABASE IF EXISTS faster', 'postgres')
+  await onServer('CREATE DATABASE faster', 'postgres')
+  await onServer(`CREATE TABLE sales (id int PRIMARY KEY, buyer int, total int); INSERT INTO sales SELECT i, i % 50000, i % 97 FROM generate_series(1, ${ROWS}) i; ANALYZE sales`, 'faster')
+  await writeFile(join(folder, 'connections.json'), JSON.stringify([
+    { profile: profile('lite', 'Lite', 'sqlite', { host: '', user: '', port: 1, file }), secrets: {} }, { profile: profile('pg', 'Postgres', 'postgres', { database: 'faster' }), secrets: {} },
+  ]))
+  await writeFile(join(folder, 'assistant.json'), JSON.stringify({ service: 'other', url: `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1`, model: 'stand-in', explores: [] }))
+  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder } })
+  page = await mainWindow(app)
+  page.setDefaultTimeout(10_000)
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
+  page.on('pageerror', (e) => problems.push(e.message))
+}, 40_000)
+afterAll(async () => {
+  await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
+  await app?.close().catch(() => {})
+  service?.close()
+  await onServer('DROP DATABASE IF EXISTS faster WITH (FORCE)', 'postgres')
+  await server.close()
+  await rm(folder, { recursive: true, force: true })
+})
+afterEach(async ({ task }) => { if (task.result?.state === 'fail') await shot(`failed-${task.name.slice(0, 20)}`) })
+
+const write = async (sql: string): Promise<void> => {
+  await panel().locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Delete')
+  await panel().locator('.cm-content').fill(sql)
+}
+const say = (ideas: object[]): string => `\`\`\`json\n${JSON.stringify(ideas)}\n\`\`\``
+const QUERY = 'SELECT id, total FROM sales WHERE buyer = 4242 ORDER BY id'
+
+it.each([['Lite', 'main.sales'], ['Postgres', 'public.sales']])('times each idea on %s, and creates an index only when told', async (name, table) => {
+  await page.getByRole('treeitem', { name: new RegExp(`^${name}`) }).click()
+  if (name === 'Postgres') {
+    await dialog(/^Connect to/).getByLabel(/^Password for/).fill('testpw')
+    const save = dialog(/^Connect to/).getByRole('checkbox')
+    if (await save.isChecked()) await save.uncheck()
+    await dialog(/^Connect to/).getByRole('button', { name: 'Connect' }).click()
+  }
+  await expect.poll(() => page.getByRole('treeitem', { name: /^sales/ }).count()).toBe(name === 'Lite' ? 1 : 2)
+  await page.getByRole('button', { name: 'New query' }).click()
+  await panel().getByLabel('Connection').selectOption({ label: name })
+  await write(QUERY)
+  await panel().getByRole('button', { name: 'Explain', exact: true }).click()
+  await panel().getByRole('button', { name: 'Make it faster with AI' }).click()
+  const d = dialog('Make it faster with AI')
+  await d.getByText('An index is created only when you say so.').waitFor()
+  await page.waitForTimeout(250)
+  await shot(`${name}-start`)
+  answer = say([
+    { kind: 'index', title: 'Index the buyer', why: 'The server reads every sale to find those of one buyer.', table, columns: ['buyer'] },
+    { kind: 'rewrite', title: 'Look up by key', why: 'It says the same in another way.', sql: `${QUERY.replace('ORDER BY', 'AND id > 0 ORDER BY')};` },
+    { kind: 'rewrite', title: 'Leave some out', why: 'Wrong on purpose.', sql: 'SELECT id, total FROM sales WHERE buyer = 4242 AND id > 200000 ORDER BY id' },
+    { kind: 'rewrite', title: 'Broken', why: 'Has a typo.', sql: 'SELECT id, totl FROM sales' },
+    { kind: 'rewrite', title: 'Clean up', why: 'Not a read.', sql: 'DELETE FROM sales' },
+  ])
+  await d.getByRole('button', { name: 'Find faster ways' }).click()
+  const idea = (title: string) => d.getByRole('listitem', { name: title })
+  await idea('Broken').getByText(/totl/).last().waitFor()
+  await idea('Look up by key').getByText('The same rows').waitFor()
+  await idea('Leave some out').getByText('Other rows than before').waitFor()
+  await expect.poll(() => d.getByRole('button', { name: 'Look again' }).count()).toBe(1)
+  expect(await d.getByRole('listitem').count()).toBe(4)
+  expect(asked.at(-1)).toContain('ms now')
+  expect(asked.at(-1)).toContain('buyer = 4242')
+  // The rows stay here.
+  expect(asked.at(-1)).not.toContain('204242')
+  await shot(`${name}-ideas`)
+  await idea('Index the buyer').getByRole('button', { name: 'Create and time it' }).click()
+  await dialog('Create this index?').getByText('This changes').waitFor()
+  await shot(`${name}-confirm`)
+  await dialog('Create this index?').getByRole('button', { name: 'Create it' }).click()
+  await idea('Index the buyer').getByText(/times faster/).waitFor()
+  await shot(`${name}-index`)
+  if (name === 'Postgres') expect(await onServer("SELECT string_agg(indexname, ',' ORDER BY indexname) FROM pg_indexes WHERE tablename = 'sales'", 'faster')).toBe('sales_buyer_idx,sales_pkey')
+  await idea('Index the buyer').getByRole('button', { name: 'Remove it again' }).click()
+  await dialog('Run this statement?').getByRole('button', { name: 'Run it' }).click()
+  await idea('Index the buyer').getByRole('button', { name: 'Create and time it' }).waitFor()
+  if (name === 'Postgres') expect(await onServer("SELECT count(*) FROM pg_indexes WHERE tablename = 'sales'", 'faster')).toBe('1')
+  // Nothing to improve is an answer too.
+  answer = 'This query is as fast as it can be.'
+  await d.getByRole('button', { name: 'Look again' }).click()
+  await d.getByText(answer).waitFor()
+  answer = say([{ kind: 'rewrite', title: 'Look up by key', why: '', sql: `${QUERY} LIMIT 100` }])
+  await d.getByRole('button', { name: /^(?:Look again|Find faster ways)$/ }).click()
+  await idea('Look up by key').getByText('The same rows').waitFor()
+  await idea('Look up by key').getByRole('button', { name: 'Put in editor' }).click()
+  await d.waitFor({ state: 'detached' })
+  expect(await panel().locator('.cm-content').textContent()).toBe(`${QUERY} LIMIT 100`)
+}, 60_000)
+
+it('says what to do first after a check-up', async () => {
+  await onServer('CREATE TABLE loose (a int); CREATE INDEX loose_a ON loose (a); CREATE INDEX loose_a2 ON loose (a)', 'faster')
+  await page.getByRole('treeitem', { name: 'public', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Check up…' }).click()
+  await panel().getByText('loose_a2 on a. loose_a on a does the same work.').waitFor()
+  answer = 'Start with **loose**, because it has no key.\n\nThe index `loose_a2` can wait.'
+  await panel().getByRole('button', { name: 'What to do first' }).click()
+  const advice = panel().getByRole('region', { name: 'What to do first' })
+  await advice.getByText('The index loose_a2 can wait.').waitFor()
+  await shot('advice')
+  expect(asked.at(-1)).toContain('"finding":"double","table":"loose"')
+  expect(asked.at(-1)).not.toContain('DROP INDEX')
+  await advice.getByRole('button', { name: 'Close the advice' }).click()
+  await advice.waitFor({ state: 'detached' })
+  await vi.waitFor(() => expect(problems).toEqual([]))
+})

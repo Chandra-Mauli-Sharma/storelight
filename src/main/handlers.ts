@@ -19,6 +19,7 @@ import { browseSql } from '../shared/rows'
 import { changeRedis, rowToKey } from '../shared/redis'
 import { redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
+import { createHash } from 'node:crypto'
 import { CARD_ROWS, MAX_CARDS, type Dashboard } from '../shared/dashboard'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import { checkUp } from '../core/checkup'
@@ -27,7 +28,8 @@ import { Assistant } from './assistant'
 import { describeSchema, instructions, likelyTables, question, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { canBeOpen, hasSchemas } from '../shared/types'
 import type { StreamSink } from '../core/driver'
-import type { ExportFormat, ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail, TextFormat } from '../shared/types'
+import type { Timing } from '../shared/speedup'
+import type { ExportFormat, ExportProgress, HistoryEntry, ResultSet, SavedQuery, SavedTab, Secrets, Settings, TableDetail, TextFormat } from '../shared/types'
 import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -50,6 +52,7 @@ const shortNote = (sheet: SheetWriter | null): { note?: string } => (sheet?.shor
 export class App {
   private readonly workspaces = new Map<string, Workspace>()
   private readonly exports = new Map<string, AbortController>()
+  private readonly timers = new Map<string, AbortController>()
   private readonly historyFile: JsonFile<HistoryEntry[]>
   private readonly settingsFile: JsonFile<Settings>
   private readonly tabsFile: JsonFile<{ tabs: SavedTab[]; paths: string[] }>
@@ -178,7 +181,7 @@ export class App {
     forgetAssistant: () => this.assistant.forget(),
     setExploring: (id, allow) => { this.profiles.get(id); return this.assistant.setExploring(id, allow === true) },
     assistantModels: (settings, key) => this.assistant.models(settings, String(key).trim()),
-    stopAssistant: (id) => this.assistant.stop(id),
+    stopAssistant: (id) => { this.assistant.stop(id); this.timers.get(id)?.abort() },
     askAssistant: async (id, request) => {
       const { engine } = this.workspace(id).profile
       const last = request.turns.at(-1)
@@ -776,6 +779,35 @@ export class App {
       // One that nothing refers to could be cleaned up before it is clicked.
       this.notes.add(note)
       note.show()
+    },
+    timeQuery: async (job, id, database, sql) => {
+      const stopped = new AbortController()
+      this.timers.set(job, stopped)
+      const late = AbortSignal.timeout(32_000)
+      let best: Timing | null = null
+      let spent = 0
+      try {
+        // The first run also fills the caches of the server. A slow query is run only once.
+        for (let run = 0; run < 3 && spent < 2000; run++) {
+          const started = performance.now()
+          let set: ResultSet
+          try {
+            set = await this.ai.read(this.profiles.get(id), database, sql, CARD_ROWS, { client: 'Ask AI', signal: AbortSignal.any([stopped.signal, late]) })
+          } catch (error) {
+            if (stopped.signal.aborted) throw new DbError('Stopped')
+            const limit = Math.min(this.profiles.get(id).statementTimeoutMs || 30_000, 30_000)
+            if (performance.now() - started > limit * 0.95) throw new DbError('The query takes too long to be timed.', { code: 'TOO_SLOW' })
+            throw error
+          }
+          spent += set.durationMs
+          if (best && best.ms <= set.durationMs) continue
+          const rows = set.rows.map((r) => JSON.stringify(r)).sort()
+          best = { ms: set.durationMs, rows: rows.length, truncated: set.truncated, digest: createHash('sha256').update(`${set.columns.length}\n${rows.join('\n')}`).digest('hex') }
+        }
+        return best!
+      } finally {
+        this.timers.delete(job)
+      }
     },
     tryCard: async (id, database, sql) => {
       try {

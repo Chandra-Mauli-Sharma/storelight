@@ -8,7 +8,7 @@ interface Step { node: PlanNode; depth: number; own: number }
 const LARGE = 10_000
 
 /** A query plan as a tree, with the steps that cost the most easy to find. */
-export function PlanView({ plan, measured, canMeasure, measure, onAsk }: { plan: PlanNode[]; measured: boolean; canMeasure: boolean; measure: () => void; onAsk: () => void }): ReactElement {
+export function PlanView({ plan, measured, canMeasure, measure, onAsk, onFaster }: { plan: PlanNode[]; measured: boolean; canMeasure: boolean; measure: () => void; onAsk: () => void; onFaster?: (() => void) | undefined }): ReactElement {
   const timed = plan.some((n) => n.ms !== null)
   const weight = (n: PlanNode): number => (timed ? n.ms : n.cost) ?? 0
   const steps: Step[] = []
@@ -54,6 +54,7 @@ export function PlanView({ plan, measured, canMeasure, measure, onAsk }: { plan:
         <span className="muted">{measured ? 'Measured by running the query' : 'Estimated by the server. The query was not run.'}</span>
         <span className="grow" />
         <button className="quiet" onClick={onAsk}><Icon name="spark" />Explain with AI</button>
+        {onFaster && <button className="quiet" onClick={onFaster}><Icon name="spark" />Make it faster with AI</button>}
         {!measured && canMeasure && <button className="quiet" onClick={measure}>Run it and measure</button>}
       </div>
     </>

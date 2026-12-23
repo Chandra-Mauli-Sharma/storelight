@@ -746,3 +746,23 @@ code.plain { font: inherit; }
 .size-bar i { display: block; height: 100%; background: var(--series-1); border-radius: 4px; }
 .checkup-good { display: flex; align-items: center; gap: 8px; font-weight: 550; }
 .saved-list code.short { margin-left: 8px; padding: 1px 6px; color: var(--ink-soft); font: 11.5px var(--mono); background: var(--well); border-radius: 5px; }
+
+/* Faster ways to run a query */
+/* Rows of a grid that can scroll would otherwise shrink to nothing. */
+.modal-body:has(> .faster-sql) { grid-auto-rows: max-content; }
+.faster-sql { max-height: 120px; overflow: auto; }
+.faster-now { margin: 10px 0 0; }
+.faster { margin: 12px 0 0; padding: 0; list-style: none; }
+.faster li { padding: 12px 0; border-top: 1px solid var(--line-soft); }
+.faster header, .faster footer { display: flex; align-items: center; gap: 10px; }
+.faster header { justify-content: space-between; }
+.faster header strong { font-weight: 550; }
+.faster li p { margin: 4px 0 8px; line-height: 1.45; }
+.faster li .block { max-height: 180px; overflow: auto; }
+.faster footer { flex-wrap: wrap; min-height: 32px; margin-top: 8px; }
+.speed { padding: 2px 8px; font-weight: 550; background: var(--well); border-radius: 99px; }
+.speed[data-speed='faster'] { background: var(--new); }
+.speed[data-speed='slower'] { background: var(--gone); }
+
+.checkup-page .advice { max-width: 760px; padding: 8px 16px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.checkup-page .advice > p { max-width: none; margin: 6px 0 0; white-space: pre-wrap; }

@@ -3,6 +3,7 @@ import type { ColumnSummary } from './columnSummary'
 import type { Dashboard } from './dashboard'
 import type { CheckReport } from './checkup'
 import type { SchemaShape } from './compare'
+import type { Timing } from './speedup'
 import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
@@ -114,6 +115,8 @@ export interface Requests {
   /** Shows a notification of the system. A click on it opens the dashboard. */
   notify(title: string, body: string, dashboard: string): void
   /** Runs a query that the assistant wrote for a card, only if it is a plain read. The rows stay in the app. */
+  /** Runs a query that only reads up to three times. Fails with TOO_SLOW when it does not end in time. `job` is for stopAssistant. */
+  timeQuery(job: string, connection: string, database: string, sql: string): Timing
   tryCard(connection: string, database: string, sql: string): ResultSet
   savedQueries(): SavedQuery[]
   saveQuery(query: SavedQuery): void
