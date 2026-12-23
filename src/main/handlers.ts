@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { basename, extname } from 'node:path'
 import { clipboard, dialog, nativeTheme, type BrowserWindow, type FileFilter } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
+import { readRights, readUsers } from '../core/users'
 import { Workspace } from '../core/workspace'
 import type { Requests } from '../shared/api'
 import { formatter } from '../shared/export'
@@ -69,7 +70,7 @@ export class App {
   /** What would be lost by closing now, in words, or null. */
   pendingWork(): string | null {
     const parts: string[] = []
-    if (this.unsavedEdits > 0) parts.push(`${this.unsavedEdits} unsaved row ${this.unsavedEdits === 1 ? 'change' : 'changes'}`)
+    if (this.unsavedEdits > 0) parts.push(`${this.unsavedEdits} unsaved ${this.unsavedEdits === 1 ? 'change' : 'changes'}`)
     if ([...this.workspaces.values()].some((w) => w.hasOpenTransaction())) parts.push('an open transaction')
     if (this.exports.size > 0) parts.push('a running export, import or backup')
     return parts.length ? parts.join(' and ') : null
@@ -351,6 +352,8 @@ export class App {
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
     diagram: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.diagram(schema)),
     shape: (id, database, schema) => this.workspace(id).shape(database, schema),
+    users: (id, database) => { const w = this.workspace(id); return w.catalog(database, (s) => readUsers(s, w.profile.engine)) },
+    userRights: (id, database, account, dialect) => { const w = this.workspace(id); return w.catalog(database, (s) => readRights(s, w.profile.engine, account, dialect)) },
     activity: (id, tab) => this.workspace(id).processes(tab),
     stopProcess: async (id, tab, process, what) => {
       const workspace = this.workspace(id)

@@ -11,6 +11,7 @@ A desktop client for MySQL, MariaDB, PostgreSQL and SQLite. Built with Electron,
 - **Tables:** browse, sort, filter and page. Edit, add and delete rows, then review the SQL before it is saved. Follow foreign keys in both directions, filter from the right-click menu, copy as CSV, JSON, SQL or Markdown, and paste a block from a spreadsheet.
 - **Structure:** create and change tables, with their columns, indexes and foreign keys. The SQL is shown before it runs. Rename, empty or drop from the sidebar.
 - **Diagram:** right-click a database or schema to see its tables and how they are linked. Drag to arrange, or copy it as Mermaid.
+- **Users and rights:** right-click a connection to create users and roles, change passwords, lock or remove accounts, and choose what each may do on a server, database, schema or table. The SQL is shown before it runs. Rights on single columns, routines and single PostgreSQL tables are left to SQL.
 - **Compare:** right-click a database and choose *Compare with…* to see how its tables differ from another one, such as staging and production. Rowlight writes the SQL that makes them alike, and nothing changes until you run it. Views, routines, triggers and partitions are not compared.
 - **Server activity:** right-click a connection to see what the server is running, who waits for whom, and to stop a query or close a connection.
 - **Imports:** CSV files into a table. Every row is added, or none.
@@ -95,7 +96,7 @@ Settings, connections, history and logs are in `~/Library/Application Support/DB
 
 ## Not included
 
-SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. SQLite cannot change the type or default of a column that exists, so the designer does not offer it. Encrypted SQLite files cannot be opened. A backup leaves out user accounts, their rights and server settings, and restoring one never replaces tables that exist. There is no user management or automatic update.
+SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. SQLite cannot change the type or default of a column that exists, so the designer does not offer it. Encrypted SQLite files cannot be opened. A backup leaves out user accounts, their rights and server settings, and restoring one never replaces tables that exist. There is no automatic update.
 
 ## Credits
 

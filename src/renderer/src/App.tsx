@@ -15,6 +15,7 @@ import { api } from './request'
 import { EngineTile, Sidebar } from './Sidebar'
 import { attempt, dismissToast, newQuery, objectsKey, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
+import { UsersTab } from './UsersTab'
 
 type Dialog = { type: 'connection'; profile: ProfileSummary | null } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'ai-access' } | null
 
@@ -130,7 +131,7 @@ export function App(): ReactElement {
         </div>
         {tabs.map((t) => (
           <section key={t.id} className="tab-panel" hidden={t.id !== activeTab}>
-            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
+            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'users' ? <UsersTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
           </section>
         ))}
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}

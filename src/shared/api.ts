@@ -4,6 +4,7 @@ import type {
   AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CsvImport, CsvPreview, DbObject, ExportProgress, ExportRequest, HistoryEntry, Outcome, ProfileSummary,
   RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
 } from './types'
+import type { Account, Dialect, UserRights, UsersInfo } from './users'
 
 export interface RunRequest {
   tab: string
@@ -54,6 +55,9 @@ export interface Requests {
   diagram(id: string, database: string, schema: string): Diagram
   /** Every table of a schema in full, for comparing two of them. */
   shape(id: string, database: string, schema: string): SchemaShape
+  users(id: string, database: string): UsersInfo
+  /** For PostgreSQL, an empty name gives what everyone has. */
+  userRights(id: string, database: string, account: Account, dialect: Dialect): UserRights
   activity(id: string, tab: string): ServerProcess[]
   stopProcess(id: string, tab: string, process: ServerProcess, what: 'query' | 'connection'): void
   /** Changes the structure of the database. */

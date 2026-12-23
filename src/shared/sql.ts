@@ -416,5 +416,5 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
 export function redact(sql: string): string {
   return sql
     .replace(/(\bidentified\s+(?:with\s+\S+\s+)?(?:by|as)\s+(?:password\s+)?)(?:'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
-    .replace(/(\bpassword\s*(?:=\s*|\(\s*)?)(?:'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
+    .replace(/(\bpassword\s*(?:=\s*|\(\s*)?)(?:E?'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
 }

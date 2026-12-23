@@ -385,6 +385,31 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .differences input { margin-top: 3px; }
 .differences ul { margin: 3px 0 0; padding-left: 16px; color: var(--ink-soft); overflow-wrap: anywhere; }
 
+/* Users and rights */
+.users { flex-direction: row; }
+.users aside { display: flex; flex: none; flex-direction: column; width: 240px; border-right: 1px solid var(--line); }
+.user-list { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 8px; }
+.user-list button { width: 100%; justify-content: space-between; background: none; border: 0; }
+.user-list button > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.user-list [aria-pressed='true'], .user-list [aria-pressed='true']:hover:not(:disabled) { background: var(--accent-wash); font-weight: 550; }
+.user-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.user-form { flex: 1; min-width: 0; min-height: 0; padding: 14px 18px; overflow: auto; }
+.user-pane fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.user-pane header { display: flex; align-items: center; gap: 12px; }
+.user-pane h2 { margin: 0; font-size: 16px; user-select: text; }
+.user-pane h3 { margin: 20px 0 8px; font-size: 13px; }
+.user-line { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-top: 12px; }
+.user-line .field { flex: none; }
+.user-line .field input { width: 230px; }
+.user-line .check { min-height: 30px; }
+.scope { padding: 8px 12px; border: 1px solid var(--line-soft); }
+.scope + .scope { border-top: 0; }
+.scope + p { margin-top: 8px; }
+.scope > div:first-child { display: flex; align-items: center; gap: 12px; }
+.scope strong { min-width: 150px; overflow-wrap: anywhere; }
+.rights { display: grid; flex: 1; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 12px; }
+.user-pane .scope > .rights { padding: 10px 0 4px; }
+
 /* Diagram of a schema */
 .diagram { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--well); border-top: 1px solid var(--line); cursor: grab; touch-action: none; }
 .diagram:active { cursor: grabbing; }

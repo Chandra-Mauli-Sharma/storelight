@@ -49,7 +49,14 @@ export interface CompareTab {
   database: string
   schema: string
 }
-export type Tab = QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
+export interface UsersTab {
+  type: 'users'
+  id: string
+  title: string
+  connectionId: string
+  database: ''
+}
+export type Tab = UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
 
 export interface Toast {
   id: number
@@ -178,6 +185,13 @@ export function openActivity(connectionId: string): void {
   const existing = state.tabs.find((t) => t.type === 'activity' && t.connectionId === connectionId)
   if (existing) return setState({ activeTab: existing.id })
   const tab: ActivityTab = { type: 'activity', id: crypto.randomUUID(), title: `${profileOf(connectionId)?.name ?? ''} activity`, connectionId, database: '' }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openUsers(connectionId: string): void {
+  const existing = state.tabs.find((t) => t.type === 'users' && t.connectionId === connectionId)
+  if (existing) return setState({ activeTab: existing.id })
+  const tab: UsersTab = { type: 'users', id: crypto.randomUUID(), title: `${profileOf(connectionId)?.name ?? ''} users`, connectionId, database: '' }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

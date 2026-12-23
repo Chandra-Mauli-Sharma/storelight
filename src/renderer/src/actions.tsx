@@ -84,7 +84,7 @@ export async function closeTabs(ids: string[]): Promise<boolean> {
   const edits = at.reduce((sum, s) => sum + (s?.edits ?? 0), 0)
   const open = at.some((s) => s?.transaction)
   if (edits || open) {
-    const what = [edits ? `${edits} unsaved row ${edits === 1 ? 'change' : 'changes'}` : '', open ? 'an open transaction' : ''].filter(Boolean).join(' and ')
+    const what = [edits ? `${edits} unsaved ${edits === 1 ? 'change' : 'changes'}` : '', open ? 'an open transaction' : ''].filter(Boolean).join(' and ')
     if (!(await ask({ title: 'Close and lose your work?', body: <p>You have {what}.</p>, confirm: 'Close anyway', danger: true }))) return false
   }
   for (const id of ids) {

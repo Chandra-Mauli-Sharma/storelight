@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
 import {
+  UsersIcon,
   GitDiffIcon,
   PulseIcon,
   ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, CaretRightIcon, ClockCounterClockwiseIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon,
@@ -17,6 +18,7 @@ const icons = {
   schema: [FolderSimpleIcon, 'duotone'],
   query: [TerminalWindowIcon, 'duotone', '--kind-query'],
   diagram: [GraphIcon, 'duotone', '--kind-view'],
+  users: [UsersIcon, 'duotone', '--kind-routine'],
   compare: [GitDiffIcon, 'duotone', '--kind-view'],
   activity: [PulseIcon, 'bold', '--kind-query'],
   key: [KeyIcon, 'fill', '--staging'],
