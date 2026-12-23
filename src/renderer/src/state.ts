@@ -182,7 +182,8 @@ export function openTable(connectionId: string, database: string, schema: string
     (t) => t.type === 'table' && t.connectionId === connectionId && t.database === database && t.schema === schema && t.table === table && JSON.stringify(t.filters ?? []) === wanted,
   )
   if (existing) return setState({ activeTab: existing.id })
-  const tab: TableTab = { type: 'table', id: crypto.randomUUID(), title: filters.length ? `${table} (${filters.map((f) => f.value).join(', ')})` : table, connectionId, database, schema, table, filters }
+  const name = table === '*' && state.profiles.find((p) => p.id === connectionId)?.engine === 'redis' ? 'All keys' : table
+  const tab: TableTab = { type: 'table', id: crypto.randomUUID(), title: filters.length ? `${name} (${filters.map((f) => f.value).join(', ')})` : name, connectionId, database, schema, table, filters }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

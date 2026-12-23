@@ -4,17 +4,19 @@ import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValue
 import type { SchemaShape } from '../shared/compare'
 import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
+import { isHashTable, redisColumns, redisWord } from '../shared/redis'
 import { judge, literal, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
   BrowsePage, BrowseRequest, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
-import { FIND_LIMIT, hasSchemas, isClipped } from '../shared/types'
+import { FIND_LIMIT, hasSchemas, isClipped, isSql } from '../shared/types'
 import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
 import { emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
 import { DbError, toErrorInfo } from './errors'
 import { MongoSession, mongoColumn } from './mongo'
+import { RedisSession } from './redis'
 import { cellOf, gatherFields, mainType, namesOf, rowOf } from './mongoValues'
 import { MssqlSession } from './mssql'
 import { MysqlSession } from './mysql'
@@ -65,7 +67,7 @@ export class Workspace {
   private readonly slots = new Map<string, Slot>()
   private tunnel: Promise<SshTunnel> | null = null
   private closed = false
-  /** The fields of MongoDB collections that have been seen, so that a column keeps its place and type while the connection is open. */
+  /** The fields of MongoDB collections and Redis hashes that have been seen, so that a column keeps its place and type while the connection is open. */
   private readonly fields = new Map<string, TableColumn[]>()
 
   constructor(
@@ -82,7 +84,7 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession }[this.profile.engine]
     return session.open(options)
   }
 
@@ -152,6 +154,7 @@ export class Workspace {
 
   async describe(database: string, schema: string, table: string): Promise<TableDetail> {
     const detail = await this.catalog(database, (s) => s.describeTable(schema, table))
+    if (this.profile.engine === 'redis') return this.withKnownFields(detail)
     if (this.profile.engine !== 'mongodb') return detail
     const place = JSON.stringify([schema, table])
     const now = new Map(detail.columns.map((c) => [c.name, c]))
@@ -159,6 +162,23 @@ export class Workspace {
     const columns = [...known, ...detail.columns.filter((c) => !known.some((k) => k.name === c.name))]
     this.fields.set(place, columns)
     return { ...detail, columns }
+  }
+
+  /** Which hash fields a page shows depends on its keys, so a field that was seen keeps its column. */
+  private withKnownFields(detail: TableDetail): TableDetail {
+    const place = JSON.stringify([detail.schema, detail.name])
+    const known = this.fields.get(place)
+    // Once a group turned out to hold different things, it stays shown that way.
+    const columns = !known ? detail.columns : isHashTable({ columns: known }) && isHashTable(detail) ? [...known, ...detail.columns.filter((c) => !known.some((k) => k.name === c.name))] : redisColumns(null)
+    this.fields.set(place, columns)
+    return { ...detail, columns }
+  }
+
+  private async browseKeys(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
+    const { columns, rows, hasMore, durationMs, note } = await this.use(key, database, (session) => (session as RedisSession).browseKeys(request, detail))
+    this.fields.set(JSON.stringify([detail.schema, detail.name]), columns)
+    const sql = `SCAN 0 MATCH ${redisWord(request.rawWhere.trim() || request.table)}`
+    return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows, durationMs }, hasMore, sql, ...(note ? { note } : {}) }
   }
 
   /** One page of documents, in the columns of the collection. A field that was not seen before becomes a new column. */
@@ -226,8 +246,8 @@ export class Workspace {
       signal.throwIfAborted()
       const abort = (): void => void session.cancel()
       signal.addEventListener('abort', abort, { once: true })
-      // Commands that change something were refused before this. MongoDB has no transaction that is only for reading.
-      if (this.profile.engine === 'mongodb') {
+      // Commands that change something were refused before this. MongoDB and Redis have no transaction that is only for reading.
+      if (!isSql(this.profile.engine)) {
         try {
           const [result] = await session.execute(sql, { maxRows })
           signal.throwIfAborted()
@@ -276,6 +296,7 @@ export class Workspace {
   browse(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
     // One extra row shows whether there is another page.
     const { engine } = this.profile
+    if (engine === 'redis') return this.browseKeys(key, database, request, detail)
     if (engine === 'mongodb') return this.browseDocuments(key, database, request, detail)
     const sql = browseSql({ ...request, limit: request.limit + 1 }, detail, engine)
     return this.use(key, database, async (session) => {
@@ -287,6 +308,7 @@ export class Workspace {
   }
 
   count(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<string> {
+    if (this.profile.engine === 'redis') return this.use(key, database, (session) => (session as RedisSession).countKeys(request, detail))
     return this.use(key, database, async (session) => {
       const [result] = await session.execute(countSql(request, detail, this.profile.engine), { maxRows: 1 })
       return String(result!.rows[0]![0])
@@ -295,6 +317,7 @@ export class Workspace {
 
   /** Finds the columns of a table that hold a value. */
   find(key: string, database: string, detail: TableDetail, request: FindRequest): Promise<Found[]> {
+    if (this.profile.engine === 'redis') return Promise.resolve([])
     const search = request.text === '' ? null : findSql(detail, request, this.profile.engine)
     if (!search) return Promise.resolve([])
     if (this.profile.engine === 'mongodb') return this.findInDocuments(key, database, detail, request, search)
@@ -332,6 +355,7 @@ export class Workspace {
   async resultSource(database: string, sql: string, columns: ResultColumn[]): Promise<ResultSource> {
     const { engine } = this.profile
     if (engine === 'mongodb') return { why: 'Open the collection itself to edit its documents' }
+    if (engine === 'redis') return { why: 'Open the group of keys to edit them' }
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
     const origins = columns.map((c) => c.origin ?? null)
@@ -380,6 +404,7 @@ export class Workspace {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
     const { engine } = this.profile
     const statements = changes.map((change) => ({ change, sql: changeSql(change, detail, engine) }))
+    if (engine === 'redis') return this.use(key, database, async (session) => { await (session as RedisSession).saveKeys(statements, detail); return changes.length })
     return this.use(key, database, async (session) => {
       await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
@@ -609,6 +634,12 @@ export class Workspace {
     }
     const key = `export:${crypto.randomUUID()}`
     return this.use(key, database, (session) => session.stream(sql, sink, signal)).finally(() => this.closeSlot(key))
+  }
+
+  /** Every key of a group that passes the filters. */
+  exportKeys(database: string, request: BrowseRequest, detail: TableDetail, sink: StreamSink, signal: AbortSignal): Promise<void> {
+    const key = `export:${crypto.randomUUID()}`
+    return this.use(key, database, (session) => (session as RedisSession).streamKeys(request, detail, sink, signal)).finally(() => this.closeSlot(key))
   }
 
   async closeSlot(key: string): Promise<void> {

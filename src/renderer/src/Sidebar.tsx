@@ -1,7 +1,8 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
-import { hasSchemas, isSql, mainSchema, type DbObject, type FilePreview, type ProfileSummary } from '../../shared/types'
+import { ALL_KEYS } from '../../shared/redis'
+import { hasSchemas, isSql, mainSchema, rowNoun, type DbObject, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
@@ -152,10 +153,10 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       if (list && !list.length) out.push({ key: `${key}/empty`, depth: depth + 1, label: 'Nothing here yet', expandable: false, action: () => {} })
       for (const object of matches ?? []) {
         out.push({
-          key: `${key}/${object.kind}/${object.name}/${object.signature ?? object.table ?? ''}`, depth: depth + 1, label: object.name, expandable: false,
+          key: `${key}/${object.kind}/${object.name}/${object.signature ?? object.table ?? ''}`, depth: depth + 1, label: p.engine === 'redis' && object.name === ALL_KEYS ? 'All keys' : object.name, expandable: false,
           icon: object.kind === 'table' ? 'table' : object.kind.includes('view') ? 'view' : object.kind === 'trigger' ? 'trigger' : object.kind === 'event' ? 'event' : 'routine',
           note: object.rowEstimate !== null ? compact(object.rowEstimate) : '',
-          title: [object.name + (object.signature !== undefined ? `(${object.signature})` : ''), object.table ? `trigger on ${object.table}` : p.engine === 'mongodb' && object.kind === 'table' ? 'collection' : object.kind, object.rowEstimate !== null && `about ${formatCount(object.rowEstimate)} ${isSql(p.engine) ? 'rows' : 'documents'}`, object.sizeBytes !== null && formatBytes(object.sizeBytes)].filter(Boolean).join('\n'),
+          title: [object.name + (object.signature !== undefined ? `(${object.signature})` : ''), object.table ? `trigger on ${object.table}` : p.engine === 'mongodb' && object.kind === 'table' ? 'collection' : p.engine === 'redis' ? 'keys' : object.kind, object.rowEstimate !== null && `about ${formatCount(object.rowEstimate)} ${rowNoun(p.engine)}s`, object.sizeBytes !== null && formatBytes(object.sizeBytes)].filter(Boolean).join('\n'),
           action: () => void openObject(p.id, database, schema, object), object: { database, schema, object },
         })
       }
@@ -234,9 +235,9 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         ...(object.kind === 'procedure' || object.kind === 'function' ? [{ label: 'Run…', run: () => newQuery({ title: `Run ${object.name}`, connectionId: id, database, whole: true, sql: callScript(owner.engine, schema, object) }) }] : []),
         ...(object.kind === 'table' || owner.readOnly || !isSql(owner.engine) ? [] : [{ label: 'Edit…', run: () => void openScript(id, database, schema, object) }]),
         { label: 'Copy name', run: () => void api.copy(object.name) },
-        { label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) },
+        ...(owner.engine === 'redis' ? [] : [{ label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) }]),
         ...(object.kind === 'table' && isSql(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
-        ...(owner.readOnly ? [] : [
+        ...(owner.readOnly || owner.engine === 'redis' ? [] : [
           'line' as const,
           ...(relation ? [{ label: 'Rename…', run: change('rename') }] : []),
           ...(object.kind === 'table' && isSql(owner.engine) ? [{ label: 'Fill with test data…', run: () => setFilling({ profile: owner, database, schema, table: object.name }) }] : []),
@@ -266,14 +267,14 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       const { id, database, schema } = row.schema
       const owner = profiles.find((x) => x.id === id)!
       return [
-        owner.engine === 'mongodb' ? { label: 'New collection…', disabled: owner.readOnly || MONGO_SYSTEM.has(schema), run: () => void newCollection(id, schema) } : { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
-        { label: owner.engine === 'mongodb' ? 'New collection from a file…' : 'New table from a file…', disabled: owner.readOnly || SYSTEM.has(schema) || (owner.engine === 'mongodb' && MONGO_SYSTEM.has(schema)), run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) },
-        ...(owner.readOnly || SYSTEM.has(schema) ? [] : ({ sqlite: ['view', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mssql: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'], mongodb: [] } as const)[owner.engine].map((kind) => ({
+        ...(owner.engine === 'redis' ? [] : [owner.engine === 'mongodb' ? { label: 'New collection…', disabled: owner.readOnly || MONGO_SYSTEM.has(schema), run: () => void newCollection(id, schema) } : { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
+        { label: owner.engine === 'mongodb' ? 'New collection from a file…' : 'New table from a file…', disabled: owner.readOnly || SYSTEM.has(schema) || (owner.engine === 'mongodb' && MONGO_SYSTEM.has(schema)), run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }]),
+        ...(owner.readOnly || SYSTEM.has(schema) ? [] : ({ sqlite: ['view', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mssql: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'], mongodb: [], redis: [] } as const)[owner.engine].map((kind) => ({
           label: `New ${kind}…`, run: () => newQuery({ title: `New ${kind}`, connectionId: id, database, whole: true, sql: newScript(owner.engine, schema, kind) }),
         }))),
-        'line',
+        ...(owner.engine === 'redis' ? [] : ['line' as const]),
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
-        { label: 'Find a value…', run: () => openFind(id, database, schema) },
+        ...(owner.engine === 'redis' ? [] : [{ label: 'Find a value…', run: () => openFind(id, database, schema) }]),
         ...(isSql(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }] : []),
         ...(SYSTEM.has(schema) || !isSql(owner.engine) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
         ...(owner.engine === 'sqlite' || !isSql(owner.engine) || SYSTEM.has(schema) ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),

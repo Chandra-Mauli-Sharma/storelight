@@ -51,6 +51,7 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
   mssql: ['int', 'bigint', 'smallint', 'tinyint', 'bit', 'decimal(10,2)', 'money', 'float', 'nvarchar(255)', 'nvarchar(max)', 'varchar(255)', 'uniqueidentifier', 'date', 'datetime2', 'datetimeoffset', 'varbinary(max)', 'rowversion'],
   sqlite: ['integer', 'text', 'real', 'numeric', 'blob', 'boolean', 'date', 'datetime', 'json'],
   mongodb: [],
+  redis: [],
 }
 
 let next = 0
@@ -62,7 +63,7 @@ export const newColumn = (engine: Engine): ColumnDraft => ({
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId' }[engine], nullable: false, primaryKey: true, autoIncrement: true },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text' }[engine], nullable: false, primaryKey: true, autoIncrement: true },
     newColumn(engine),
   ],
 })
@@ -247,6 +248,7 @@ export function draftProblem(draft: TableDraft): string | null {
 export function createTableSql(schema: string, draft: TableDraft, engine: Engine): string[] {
   // A collection has no columns of its own.
   if (engine === 'mongodb') return [`db.createCollection(${JSON.stringify(draft.name.trim())})`]
+  if (engine === 'redis') throw new Error('Redis has no tables. Add a key instead.')
   const table = qualified(schema, draft.name.trim(), engine)
   const columns = draft.columns.filter((c) => c.name.trim())
   const primary = columns.filter((c) => c.primaryKey).map((c) => c.name.trim())

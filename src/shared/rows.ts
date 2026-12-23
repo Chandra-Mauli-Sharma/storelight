@@ -1,5 +1,6 @@
 /** Builds the SQL for browsing and editing table rows. Used for both the preview and the real run. */
 import { browseMongo, changeMongo, countMongo, documentText, findMongo, insertMongo } from './mongo'
+import { changeRedis } from './redis'
 import { literal, qualified, quoteIdent } from './sql'
 import { FIND_LIMIT, isClipped, type BrowseRequest, type Cell, type ColumnFilter, type Engine, type FindRequest, type RowChange, type TableColumn, type TableDetail } from './types'
 
@@ -11,7 +12,9 @@ function column(detail: TableDetail, name: string): TableColumn {
 
 const escapeLike = (value: string): string => value.replace(/[!%_]/g, '!$&')
 
-type SqlEngine = Exclude<Engine, 'mongodb'>
+/** Keys are read step by step, which no single command can say. */
+const NO_SQL = 'Redis keys are not read with a statement.'
+type SqlEngine = Exclude<Engine, 'mongodb' | 'redis'>
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
@@ -46,6 +49,7 @@ function whereSql(request: BrowseRequest, detail: TableDetail, engine: SqlEngine
 
 export function browseSql(request: BrowseRequest, detail: TableDetail, engine: Engine, paged = true): string {
   if (engine === 'mongodb') return browseMongo(request, detail, paged)
+  if (engine === 'redis') throw new Error(NO_SQL)
   const order: string[] = []
   if (request.sort) {
     order.push(`${quoteIdent(column(detail, request.sort.column).name, engine)}${request.sort.descending ? ' DESC' : ''}`)
@@ -61,6 +65,7 @@ export function browseSql(request: BrowseRequest, detail: TableDetail, engine: E
 
 export function countSql(request: BrowseRequest, detail: TableDetail, engine: Engine): string {
   if (engine === 'mongodb') return countMongo(request, detail)
+  if (engine === 'redis') throw new Error(NO_SQL)
   return `SELECT ${engine === 'mssql' ? 'COUNT_BIG' : 'COUNT'}(*) FROM ${qualified(detail.schema, detail.name, engine)}${whereSql(request, detail, engine)}`
 }
 
@@ -70,6 +75,7 @@ export function countSql(request: BrowseRequest, detail: TableDetail, engine: En
  */
 export function findSql(detail: TableDetail, { text, exact }: FindRequest, engine: Engine): { sql: string; columns: string[] } | null {
   if (engine === 'mongodb') return findMongo(detail, { text, exact }, FIND_LIMIT + 1)
+  if (engine === 'redis') return null
   const number = /^[+-]?\d+(?:\.\d+)?$/.test(text.trim())
   const searched = detail.columns.filter((c) => c.kind !== 'binary' && !(exact && c.kind === 'json') && !(engine === 'mysql' && c.kind === 'other') && (c.kind !== 'number' || /^[+-]?[\d.]+$/.test(text.trim())))
   if (!searched.length) return null
@@ -111,6 +117,7 @@ function keySql(key: Record<string, string>, detail: TableDetail, engine: Engine
 
 export function changeSql(change: RowChange, detail: TableDetail, engine: Engine, readable = false): string {
   if (engine === 'mongodb') return changeMongo(change, detail)
+  if (engine === 'redis') return changeRedis(change, detail)
   const table = qualified(detail.schema, detail.name, engine)
   if (change.type === 'delete') {
     return `DELETE FROM ${table} WHERE ${keySql(change.key, detail, engine, readable).join(' AND ')}`

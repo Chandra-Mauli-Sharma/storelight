@@ -10,6 +10,7 @@ import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } f
 import type { Engine } from '../../shared/types'
 import { sendCommand } from './commands'
 import { mongoLanguage } from './mongoEditor'
+import { redisLanguage } from './redisEditor'
 
 export interface EditorHandle {
   text(): string
@@ -29,7 +30,7 @@ const highlight = HighlightStyle.define([
   { tag: [t.typeName, t.standard(t.name)], color: 'var(--sql-type)' },
 ])
 
-const language = (engine: Engine, schema: Record<string, string[]>) => (engine === 'mongodb' ? mongoLanguage(schema) :
+const language = (engine: Engine, schema: Record<string, string[]>) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) :
   sql({ dialect: { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL }[engine], schema, upperCaseKeywords: true }))
 
 export function Editor({ initial, engine, schema, fontSize, onChange, ref }: {
@@ -53,7 +54,7 @@ export function Editor({ initial, engine, schema, fontSize, onChange, ref }: {
         doc: initial,
         extensions: [
           lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
-          autocompletion({ activateOnTyping: true }), highlightSelectionMatches(), search({ top: true }), syntaxHighlighting(highlight), placeholder(engine === 'mongodb' ? 'Write a command here, such as db.orders.find({ status: "paid" })' : 'Write SQL here'),
+          autocompletion({ activateOnTyping: true }), highlightSelectionMatches(), search({ top: true }), syntaxHighlighting(highlight), placeholder(engine === 'mongodb' ? 'Write a command here, such as db.orders.find({ status: "paid" })' : engine === 'redis' ? 'Write a command on each line, such as HGETALL user:42' : 'Write SQL here'),
           EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' }),
           keymap.of([
             // The menu never sees a key that the editor handles, so these are sent on by hand.

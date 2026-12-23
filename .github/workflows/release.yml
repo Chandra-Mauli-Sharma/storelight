@@ -51,7 +51,7 @@ jobs:
     needs: build
     if: (github.ref_type == 'tag' || inputs.publish) && vars.NPM_TARGET != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     # npm trusts this workflow by its name (a "trusted publisher"), so it needs no token. Only the first version of a
     # package cannot be published that way. For that, add a short-lived npm token as the secret NPM_TOKEN and delete it after.
     permissions: { contents: read, id-token: write }

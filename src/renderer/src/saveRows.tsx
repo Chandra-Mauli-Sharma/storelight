@@ -23,7 +23,7 @@ export async function saveRows(profile: ProfileSummary, tab: string, database: s
     body: (
       <>
         <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}{getState().connected[profile.id]?.atomic === false ? 'These run one after the other, because this MongoDB server has no replica set. If one fails, the ones before it stay.' : 'These run together. If one fails, none are saved.'}</p>
-        <code className="block tall">{sql.slice(0, 200).map((s) => `${s};`).join('\n')}{sql.length > 200 ? `\n-- and ${sql.length - 200} more` : ''}</code>
+        <code className="block tall">{sql.slice(0, 200).map((s) => (profile.engine === 'redis' ? s : `${s};`)).join('\n')}{sql.length > 200 ? `\n${profile.engine === 'redis' ? '#' : '--'} and ${sql.length - 200} more` : ''}</code>
       </>
     ),
   })

@@ -3,7 +3,7 @@ import { mongoCollection } from '../../shared/mongo'
 import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
 import { renameSql } from '../../shared/ddl'
-import { isClipped } from '../../shared/types'
+import { canBeOpen, isClipped } from '../../shared/types'
 import { ask } from './dialogs'
 import { api, errorInfo, SAVED_IN } from './request'
 import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, profileOf, setState, tableChanged, toast } from './state'
@@ -28,24 +28,31 @@ export async function connect(id: string): Promise<boolean> {
       secrets[sshSecret] = answer.text
       remember = answer.checked
     }
-    if (profile.engine !== 'sqlite' && (profile.engine !== 'mongodb' || profile.user) && !profile.savedSecrets.includes('password')) {
+    const askPassword = async (): Promise<boolean> => {
       const answer = await ask({
-        title: `Connect to ${profile.name}`, confirm: 'Connect',
-        input: { label: `Password for ${profile.user}@${profile.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
+        title: `Connect to ${profile!.name}`, confirm: 'Connect',
+        input: { label: `Password for ${profile!.user && `${profile!.user}@`}${profile!.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
       })
       if (!answer) return false
       secrets.password = answer.text
       remember = remember && answer.checked
+      return true
     }
-    remember = remember && Object.keys(secrets).length > 0
+    if (!canBeOpen(profile) && !profile.savedSecrets.includes('password') && !(await askPassword())) return false
     for (;;) {
       try {
-        const info = await api.connect(id, secrets, remember)
-        const profiles = remember ? await api.listProfiles() : getState().profiles
+        const keep = remember && Object.keys(secrets).length > 0
+        const info = await api.connect(id, secrets, keep)
+        const profiles = keep ? await api.listProfiles() : getState().profiles
         setState((s) => ({ connected: { ...s.connected, [id]: info }, profiles }))
         return true
       } catch (error) {
         const info = errorInfo(error)
+        // Many Redis servers have no password, so it is asked for once the server wants one.
+        if (info.code === 'NOAUTH' && secrets.password === undefined) {
+          if (!(await askPassword())) return false
+          continue
+        }
         if (info.code !== 'SSH_HOST_KEY_UNKNOWN') {
           toast(`${profile.name}: ${info.message}`, 'bad')
           return false

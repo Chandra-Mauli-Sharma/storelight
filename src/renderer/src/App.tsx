@@ -168,7 +168,7 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
     <div className="welcome">
       <header>
         <h1>{profiles.length ? 'Connections' : 'Connect to a database'}</h1>
-        <p className="muted">{profiles.length ? 'Open one to browse its tables or write a query.' : 'MySQL, MariaDB, PostgreSQL, SQL Server, SQLite and MongoDB.'}</p>
+        <p className="muted">{profiles.length ? 'Open one to browse its tables or write a query.' : 'MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, MongoDB and Redis.'}</p>
       </header>
       <div className="cards">
         {profiles.map((p) => (

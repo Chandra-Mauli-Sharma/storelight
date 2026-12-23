@@ -1,6 +1,6 @@
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -121,8 +121,28 @@ function mongoUrl(url: string): ParsedUrl | null {
   return result
 }
 
+/** The URL of a Redis or Valkey server. The part after the host is the number of a database, and two s mean TLS. */
+function redisUrl(url: string): ParsedUrl | null {
+  const safe = /^(?:rediss|valkeys):/i.test(url)
+  const rest = url.replace(/^[^/]*\/\//, '')
+  const found = /^(?:([^@]*)@)?(\[[0-9a-f:.%]+\]|[^\s:@/?[\]]+)(?::(\d+))?(?:\/([^?]*))?(?:\?(.*))?$/i.exec(rest) ?? /^(.*)@(\[[0-9a-f:.%]+\]|[^\s:@/?[\]]+)(?::(\d+))?(?:\/([^?]*))?(?:\?(.*))?$/i.exec(rest)
+  if (!found) return null
+  const [, account, host, port, path, query] = found
+  const options = new URLSearchParams(query ?? '')
+  const number = path || options.get('db') || ''
+  if ((number && !/^\d+$/.test(number)) || (port && (Number(port) < 1 || Number(port) > 65535))) return null
+  const at = account?.indexOf(':') ?? -1
+  const user = account ? decode(at < 0 ? account : account.slice(0, at)) : ''
+  const password = account && at >= 0 ? decode(account.slice(at + 1)) : undefined
+  return {
+    engine: 'redis', host: host!.replace(/^\[|\]$/g, ''), port: Number(port ?? PORTS.redis), database: number ? `db${Number(number)}` : '',
+    // This user is the one that a password alone belongs to.
+    user: user === 'default' ? '' : user, ...(password ? { password } : {}), tls: { mode: safe ? (/^(?:none|optional)$/i.test(options.get('ssl_cert_reqs') ?? '') ? 'require' : 'verify') : 'disable' },
+  }
+}
+
 /**
- * Reads a MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite file, the way people copy them: from a .env line, with quotes,
+ * Reads a Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite file, the way people copy them: from a .env line, with quotes,
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
@@ -130,6 +150,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (settings) return settings
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
+  if (/^(?:redis|valkey)s?:\/\//i.test(bare)) return redisUrl(bare)
   const file = /^(?:jdbc:)?sqlite3?:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:sqlite3?|db3?)$/i.exec(bare)?.[0]
   // SQLAlchemy writes an absolute path with four slashes.
   if (file) return { engine: 'sqlite', host: '', port: PORTS.sqlite, database: '', file: decode(file).replace(/^\/+/, '/').replace(/^\/([a-z]:)/i, '$1'), tls: {} }

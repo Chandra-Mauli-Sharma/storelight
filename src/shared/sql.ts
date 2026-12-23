@@ -6,7 +6,8 @@
  * and statements begin and end.
  */
 import { judgeMongo, mongoAiObjection, mongoLiteral, splitMongo } from './mongo'
-import type { ColumnKind, Engine } from './types'
+import { judgeRedis, redactRedis, redisAiObjection, redisWord, splitRedis } from './redis'
+import { isSql, type ColumnKind, type Engine } from './types'
 
 type TokenKind = 'word' | 'string' | 'ident' | 'comment' | 'hint' | 'semicolon' | 'symbol'
 interface Token {
@@ -152,6 +153,7 @@ export interface Statement {
 /** Splits a script into statements. Understands the mysql client's DELIMITER command. */
 export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'mongodb') return splitMongo(script)
+  if (engine === 'redis') return splitRedis(script)
   const out: Statement[] = []
   const add = (start: number, end: number): void => {
     const raw = script.slice(start, end)
@@ -388,6 +390,7 @@ function judgeTsql(sql: string): Judgement {
 export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'mssql') return judgeTsql(sql)
   if (engine === 'mongodb') return judgeMongo(sql)
+  if (engine === 'redis') return judgeRedis(sql)
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const words = tokens.filter((t) => t.kind === 'word').map((t) => ({ text: t.text.toUpperCase(), depth: t.depth }))
   const dangers: string[] = []
@@ -457,7 +460,7 @@ export function judge(sql: string, engine: Engine): Judgement {
 export function readOnlyObjection(sql: string, engine: Engine): string | null {
   const { effect, verb } = judge(sql, engine)
   if (effect === 'read') return null
-  if (engine === 'mongodb' && effect === 'session') return null
+  if (!isSql(engine) && (effect === 'session' || effect === 'transaction')) return null
   if (effect === 'transaction' || effect === 'session') {
     // These could switch the server's own read-only guard off.
     const loosens = /read\s+write|read_only|session_authorization|\brole\b|\b(?:global|persist)\b|^\s*(?:discard|reset)\s+all/i.test(sql)
@@ -476,6 +479,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   const { effect, verb } = judge(sql, engine)
   if (effect !== 'read' || verb === 'FETCH') return `${verb || 'This statement'} is not a read.`
   if (engine === 'mongodb') return mongoAiObjection(sql)
+  if (engine === 'redis') return redisAiObjection(sql)
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const calls = tokens.filter((t, i) => (t.kind === 'word' || t.kind === 'ident') && tokens[i + 1]?.text === '(')
   const outside = calls.map((t) => t.text.replace(/^["`[]|["`\]]$/g, '')).find((n) => REACHES_OUT.test(n))
@@ -503,6 +507,7 @@ export function qualified(schema: string, name: string, engine: Engine): string 
  * With `readable`, text that would run as hex is shown as an ordinary string. Only for display.
  */
 export function literal(value: string | null, kind: ColumnKind, engine: Engine, readable = false): string {
+  if (engine === 'redis') return redisWord(value ?? '')
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'mysql') {
@@ -553,7 +558,8 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
 }
 
 /** Removes passwords before a statement is written to the history file. */
-export function redact(sql: string): string {
+export function redact(sql: string, engine?: Engine): string {
+  if (engine === 'redis') return redactRedis(sql)
   return sql
     // MongoDB's createUser and updateUser.
     .replace(/(["']?\bpwd["']?\s*:\s*)(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/g, "$1'***'")

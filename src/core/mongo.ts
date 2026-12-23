@@ -1,6 +1,4 @@
-import { createServer, type AddressInfo, type Server } from 'node:net'
-import { connect as tlsConnect } from 'node:tls'
-import type { Duplex } from 'node:stream'
+import type { AddressInfo, Server } from 'node:net'
 import {
   MongoClient, MongoServerError, MongoServerSelectionError, type AbstractCursor, type AnyBulkWriteOperation, type ClientSession, type Db, type Document, type Filter, type MongoClientOptions, type Sort,
 } from 'mongodb'
@@ -8,6 +6,7 @@ import type { Diagram } from '../shared/diagram'
 import { mongoCollection, mongoKey, mongoKind, parseMongo, type MongoCall, MongoSyntaxError } from '../shared/mongo'
 import type { Cell, ColumnKind, ConnectionProfile, DbObject, ResultColumn, ResultSet, ServerInfo, TableColumn, TableDetail } from '../shared/types'
 import { cellSize, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
+import { openDoor, speaksTls } from './door'
 import { DbError } from './errors'
 import { columnsOf, gatherFields, jsonText, mainType, namesOf, READ_AS, rowOf, toBson, type FieldStats } from './mongoValues'
 import { tlsOptions } from './tls'
@@ -29,33 +28,6 @@ export function mongoOptions(text: string): MongoClientOptions {
     out[known] = OPTIONS[known] === 'number' ? Number(value) : OPTIONS[known] === 'flag' ? /^(?:true|1)$/i.test(value) : known === 'compressors' ? value.split(',') : known === 'w' && /^\d+$/.test(value) ? Number(value) : value
   }
   return out
-}
-
-/** A door on this computer that leads through the SSH tunnel, because the driver can only connect to an address. */
-async function openDoor(dial: () => Promise<Duplex>): Promise<Server> {
-  const door = createServer((socket) => {
-    socket.on('error', () => {})
-    dial().then((channel) => {
-      channel.on('error', () => socket.destroy())
-      channel.on('close', () => socket.destroy())
-      socket.on('close', () => channel.destroy())
-      socket.pipe(channel).pipe(socket)
-    }, () => socket.destroy())
-  })
-  await new Promise<void>((resolve, reject) => { door.once('error', reject); door.listen(0, '127.0.0.1', resolve) })
-  return door
-}
-
-/** Whether something at this address answers in TLS. MongoDB does not say so by itself. */
-function speaksTls(host: string, port: number, timeout: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = tlsConnect({ host, port, rejectUnauthorized: false })
-    const done = (yes: boolean): void => { clearTimeout(timer); socket.destroy(); resolve(yes) }
-    const timer = setTimeout(() => done(false), timeout)
-    socket.once('secureConnect', () => done(true))
-    socket.once('error', (error: NodeJS.ErrnoException) => done(/CERTIFICATE_REQUIRED|HANDSHAKE_FAILURE/.test(error.code ?? '')))
-    socket.once('close', () => done(false))
-  })
 }
 
 const hostAndPort = (text: string, port: number): [string, number] => {

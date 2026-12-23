@@ -9,7 +9,7 @@ npm install
 npm run dev                # start the app with live reload
 npm run typecheck
 npm test                   # unit tests
-npm run db:up              # throwaway databases on ports 33061, 33062, 54321 and 14331
+npm run db:up              # throwaway databases on ports 33061, 33062, 54321, 14331, 27018, 27019, 63791 and 63792
 npm run test:integration
 npm run test:e2e           # drives the real app
 npm run db:down

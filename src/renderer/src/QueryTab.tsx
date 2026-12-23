@@ -133,6 +133,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const explain = async (measuredSql?: string): Promise<void> => {
     if (busy.current || !editor.current) return
     if (!profile) return toast('Choose a connection first.', 'bad')
+    if (engine === 'redis') return
     if (!isSql(engine)) return toast('Add .explain() after the command to see how the server runs it.')
     const selected = editor.current.selection()?.text ?? statementAt(editor.current.text(), engine, editor.current.cursor())?.sql ?? ''
     const found = splitStatements(measuredSql ?? selected, engine)
@@ -189,7 +190,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     }
   }
   const tidy = (): void => {
-    if (engine === 'mongodb') return
+    if (engine === 'mongodb' || engine === 'redis') return
     const text = editor.current?.text() ?? ''
     try {
       editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))

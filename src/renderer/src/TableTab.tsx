@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
-import { hasSchemas, isClipped, isSql } from '../../shared/types'
+import { isHashTable } from '../../shared/redis'
+import { hasSchemas, isClipped, isSql, rowNoun, type Engine } from '../../shared/types'
 import { formatCount, formatDuration, keepEditsFirst } from './actions'
 import { useCommands } from './commands'
 import { Designer } from './Designer'
@@ -23,6 +24,7 @@ export function TableTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const [detail, setDetail] = useState<TableDetail | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const { database } = tab
+  const redis = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId)?.engine === 'redis')
 
   const loadDetail = useCallback(async () => {
     try {
@@ -38,11 +40,11 @@ export function TableTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     <div className="tab-body">
       <div className="toolbar">
         <div className="segments" role="tablist">
-          {(['data', 'structure', 'definition'] as const).map((v) => (
+          {(['data', 'structure', 'definition'] as const).filter((v) => v !== 'definition' || !redis).map((v) => (
             <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{v[0]!.toUpperCase() + v.slice(1)}</button>
           ))}
         </div>
-        <span className="muted path">{tab.schema}.{tab.table}</span>
+        <span className="muted path">{redis ? tab.schema : `${tab.schema}.${tab.table}`}</span>
         <span className="grow" />
         {detail?.kind !== 'table' && detail && <span className="muted">{detail.kind}</span>}
       </div>
@@ -83,7 +85,8 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
   const latest = useRef(0)
 
   const pending = Object.keys(edits).filter((r) => !deleted.has(Number(r))).length + deleted.size + added.length
-  const noun = isSql(profile?.engine) ? 'row' : 'document'
+  const noun = rowNoun(profile?.engine)
+  const redis = profile?.engine === 'redis'
   const editable = detail.kind === 'table' && detail.rowKey.length > 0 && !profile?.readOnly
   const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? 'Views cannot be edited here' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : 'No primary key, so rows cannot be edited safely'
 
@@ -140,6 +143,8 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
     const column = detail.columns[col]
     // MongoDB never lets the _id of a document change.
     if (profile?.engine === 'mongodb' && column?.name === '_id' && row < loaded.length) return false
+    // Redis never changes the type of a key.
+    if (redis && column?.name === 'type' && column.type === 'type' && row < loaded.length) return false
     if (!editable || !column || column.generated || deleted.has(row) || saving) return false
     if (/^(?:geometry|point|linestring|polygon|multi|geomcollection)/i.test(column.type) && profile?.engine === 'mysql') return false
     return !isClipped(loaded[row]?.[col])
@@ -261,7 +266,8 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
       ...[...deleted].map((r): RowChange => ({ type: 'delete', key: keyOf(r) })),
       ...Object.entries(edits).filter(([r]) => !deleted.has(Number(r))).map(([r, set]): RowChange => ({
         type: 'update', key: keyOf(Number(r)), set,
-        before: Object.fromEntries(Object.keys(set).map((name) => [name, loaded[Number(r)]![columns.findIndex((c) => c.name === name)]!])),
+        // Redis has another command for each type.
+        before: Object.fromEntries([...Object.keys(set), ...(redis && columns.some((c) => c.name === 'type' && c.type === 'type') ? ['type'] : [])].map((name) => [name, loaded[Number(r)]![columns.findIndex((c) => c.name === name)]!])),
       })),
       ...added.map((values): RowChange => ({ type: 'insert', values })),
     ]
@@ -303,11 +309,11 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
           </>
         ) : <span className="muted"><Icon name="lock" size={13} /> {why}</span>}
         <span className="grow" />
-        {detail.kind === 'table' && !profile?.readOnly && (
+        {detail.kind === 'table' && !profile?.readOnly && !redis && (
           <button className="quiet" onClick={() => void attempt(() => api.openImport()).then((file) => file && setImporting(file))}><Icon name="upload" />Import</button>
         )}
       </div>
-      {filterOpen && <FilterBar mongo={!isSql(profile?.engine)} key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
+      {filterOpen && <FilterBar engine={profile?.engine ?? 'mysql'} key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
       {error ? <ErrorPanel error={error} /> : (
         <div className="with-inspector" aria-busy={loading}>
           {page && !outOfDate && (
@@ -341,6 +347,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
         <button className="icon-button" aria-label="Next page" disabled={!page?.hasMore || loading} onClick={() => void go({ offset: request.offset + request.limit })}><Icon name="chevron" /></button>
         {total === null && <button className="link" onClick={() => void count()}>Count exactly</button>}
         {page && <span className="muted">{formatDuration(page.result.durationMs)}</span>}
+        {page?.note && <span className="muted">{page.note}</span>}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} />
@@ -350,7 +357,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
   )
 }
 
-function FilterBar({ detail, request, apply, mongo }: { mongo: boolean; detail: TableDetail; request: BrowseRequest; apply: (filters: ColumnFilter[], raw: string) => void }): ReactElement {
+function FilterBar({ detail, request, apply, engine }: { engine: Engine; detail: TableDetail; request: BrowseRequest; apply: (filters: ColumnFilter[], raw: string) => void }): ReactElement {
   const blank = (): ColumnFilter => ({ column: detail.columns[0]?.name ?? '', op: '=', value: '' })
   const [filters, setFilters] = useState<ColumnFilter[]>(request.filters.length ? request.filters : [blank()])
   const [raw, setRaw] = useState(request.rawWhere)
@@ -369,7 +376,7 @@ function FilterBar({ detail, request, apply, mongo }: { mongo: boolean; detail: 
         </div>
       ))}
       <div>
-        <label className="raw"><span className="muted">{mongo ? 'Filter' : 'WHERE'}</span><input aria-label={mongo ? 'MongoDB filter' : 'SQL condition'} value={raw} placeholder={mongo ? 'Optional MongoDB filter, such as { "address.city": "Pune", total: { $gt: 100 } }' : "Optional SQL condition, such as total > 100 AND status <> 'paid'"} onChange={(e) => setRaw(e.target.value)} /></label>
+        <label className="raw"><span className="muted">{engine === 'redis' ? 'Keys like' : engine === 'mongodb' ? 'Filter' : 'WHERE'}</span><input aria-label={engine === 'redis' ? 'Key pattern' : engine === 'mongodb' ? 'MongoDB filter' : 'SQL condition'} value={raw} placeholder={engine === 'redis' ? 'Optional pattern, such as user:4* or *session*' : engine === 'mongodb' ? 'Optional MongoDB filter, such as { "address.city": "Pune", total: { $gt: 100 } }' : "Optional SQL condition, such as total > 100 AND status <> 'paid'"} onChange={(e) => setRaw(e.target.value)} /></label>
       </div>
       <div>
         <button type="submit" className="primary">Apply</button>
@@ -386,7 +393,8 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
   const sql = isSql(profile?.engine)
   return (
     <div className="structure">
-      {!sql && <p className="muted">Documents have no fixed fields. These were found in a sample of them.</p>}
+      {profile?.engine === 'redis' && <p className="muted">{isHashTable(detail) ? 'Every key looked at here is a hash, so each field has a column.' : 'These keys hold different kinds of values, or are not hashes, so each shows its whole value.'}</p>}
+      {profile?.engine === 'mongodb' && <p className="muted">Documents have no fixed fields. These were found in a sample of them.</p>}
       {detail.kind === 'table' && profile && !profile.readOnly && sql && (
         <button className="change" onClick={() => { if (!keepEditsFirst(tab.connectionId, tab.schema, tab.table)) setChanging(true) }}>Change structure</button>
       )}
@@ -409,8 +417,8 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
           ))}
         </tbody>
       </table>
-      <h3>Indexes</h3>
-      {detail.indexes.length ? (
+      {profile?.engine !== 'redis' && <h3>Indexes</h3>}
+      {profile?.engine === 'redis' ? null : detail.indexes.length ? (
         <table>
           <thead><tr><th>Name</th><th>Columns</th><th>Unique</th><th>Method</th></tr></thead>
           <tbody>{detail.indexes.map((i) => <tr key={i.name}><td>{i.name}</td><td className="mono">{i.columns.join(', ')}</td><td>{i.unique ? 'Yes' : 'No'}</td><td>{i.method}</td></tr>)}</tbody>

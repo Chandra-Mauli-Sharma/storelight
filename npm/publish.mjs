@@ -39,11 +39,30 @@ const base = `${scope}/storelight`
 const appName = (system) => `${base}-${system}`
 console.log(`Publishing ${base} ${version} as ${user}, for ${open ? 'everyone' : `members of ${where}`}: ${apps.map((a) => a.match[1]).join(', ')}\n`)
 
+/** npm takes a package at once, but can need many minutes until it can be downloaded. */
+async function downloadable(names) {
+  const until = Date.now() + 40 * 60_000
+  let waiting = names
+  for (;;) {
+    const ready = await Promise.all(waiting.map(async (name) => {
+      const answer = await fetch(`https://registry.npmjs.org/${name}/-/${name.split('/')[1]}-${version}.tgz`, { method: 'HEAD', cache: 'no-store' }).catch(() => null)
+      return answer?.ok === true
+    }))
+    waiting = waiting.filter((_, i) => !ready[i])
+    if (!waiting.length) return
+    if (Date.now() > until) throw new Error(`npm has not made these available yet: ${waiting.join(', ')}. Run this again later, and it goes on from here.`)
+    console.log(`Waiting for npm: ${waiting.join(', ')}`)
+    await new Promise((resolve) => setTimeout(resolve, 30_000))
+  }
+}
+
 const work = mkdtempSync(join(tmpdir(), 'storelight-publish-'))
 try {
   // The small package comes last, because it points at the others.
   for (const { file, match } of [...apps, launcher]) {
     const system = match[1]
+    // Until then the installer would find no app, and `latest` would be broken for everyone.
+    if (!system && open) await downloadable(apps.map((a) => appName(a.match[1])))
     const name = system ? appName(system) : base
     if (quiet(['view', `${name}@${version}`, 'version']) === version) { console.log(`${name} is already there`); continue }
     const folder = join(work, system ?? 'launcher')
@@ -78,8 +97,9 @@ try {
     try { npm(['publish', '--access', 'public', '--loglevel', 'warn'], { cwd: from, stdio: 'inherit' }); short = `\nor\n  npx storelight@latest` } catch { console.log('\nnpm did not accept the plain name storelight.') }
   }
   console.log(`\nDone. Install or update it with:\n  npx ${base}@latest${short}`)
-} catch {
-  console.error('\nnpm did not accept that. Its reason is above. When it is fixed, run this again, and it goes on where it stopped.')
+} catch (error) {
+  console.error(`\n${error.message}`)
+  console.error('\nThis did not finish. The reason is above. When it is fixed, run this again, and it goes on where it stopped.')
   process.exitCode = 1
 } finally {
   rmSync(work, { recursive: true, force: true })

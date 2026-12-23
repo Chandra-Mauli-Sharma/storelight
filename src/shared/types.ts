@@ -1,6 +1,10 @@
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb'
-/** MongoDB has its own commands, and collections in place of tables. */
-export const isSql = (engine: Engine | undefined): boolean => engine !== 'mongodb'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis'
+/** MongoDB and Redis have commands of their own, and collections or groups of keys in place of tables. */
+export const isSql = (engine: Engine | undefined): boolean => engine !== 'mongodb' && engine !== 'redis'
+/** What one row is called. */
+export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' ? 'document' : engine === 'redis' ? 'key' : 'row')
+/** Whether these servers can be used without a user name or password. */
+export const canBeOpen = (profile: { engine: Engine; user: string }): boolean => profile.engine === 'sqlite' || profile.engine === 'redis' || (profile.engine === 'mongodb' && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
 export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql'
 export const mainSchema = (engine: Engine): string => (engine === 'mssql' ? 'dbo' : 'public')
@@ -176,7 +180,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly'
   encrypted: boolean
   database: string
   databases: string[]
@@ -205,6 +209,8 @@ export interface BrowsePage {
   result: ResultSet
   hasMore: boolean
   sql: string
+  /** What the page leaves out, when it does. */
+  note?: string
 }
 
 export type RowChange =

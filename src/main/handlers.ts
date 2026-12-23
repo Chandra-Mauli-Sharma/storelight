@@ -18,6 +18,8 @@ import { browseSql } from '../shared/rows'
 import { redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
 import { MAX_TEST_ROWS } from '../shared/testData'
+import { canBeOpen } from '../shared/types'
+import type { StreamSink } from '../core/driver'
 import type { ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -57,9 +59,7 @@ export class App {
       profiles: () => this.profiles.list(),
       secrets: async (id) => {
         const secrets = this.openSecrets.get(id) ?? (await this.profiles.secrets(id))
-        const { engine, user } = this.profiles.get(id)
-        const open = engine === 'sqlite' || (engine === 'mongodb' && !user)
-        return secrets.password === undefined && !open ? null : secrets
+        return secrets.password === undefined && !canBeOpen(this.profiles.get(id)) ? null : secrets
       },
       remember: (entries) => this.remember(entries),
     })
@@ -204,7 +204,7 @@ export class App {
           const last = o.results.at(-1)
           const entry: HistoryEntry = {
             id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database: request.database,
-            sql: redact(o.sql).slice(0, 20_000), durationMs: last?.durationMs ?? 0, ok: !o.error,
+            sql: redact(o.sql, workspace.profile.engine).slice(0, 20_000), durationMs: last?.durationMs ?? 0, ok: !o.error,
             rows: last ? (last.affected ?? last.rows.length) : null,
           }
           if (o.error) entry.error = o.error.message
@@ -229,7 +229,8 @@ export class App {
       const workspace = this.workspace(id)
       const { engine } = workspace.profile
       const table = 'browse' in request.source ? { schema: request.source.browse.schema, name: request.source.browse.table } : null
-      const sql =
+      const keys = engine === 'redis' && 'browse' in request.source ? { browse: request.source.browse, detail: await this.describe(id, database, table!.schema, table!.name) } : null
+      const sql = keys ? '' :
         'browse' in request.source
           ? browseSql(request.source.browse, await this.describe(id, database, table!.schema, table!.name), engine, false)
           : request.source.sql
@@ -256,21 +257,19 @@ export class App {
       let rows = 0
       let reported = 0
       try {
-        await workspace.export(
-          database, sql,
-          {
-            columns: (columns) => write(output.open(columns)),
-            rows: async (batch) => {
-              await write(output.rows(batch))
-              rows += batch.length
-              if (Date.now() - reported > 200) {
-                reported = Date.now()
-                this.progress({ jobId: request.jobId, rows })
-              }
-            },
+        const sink: StreamSink = {
+          columns: (columns) => write(output.open(columns)),
+          rows: async (batch) => {
+            await write(output.rows(batch))
+            rows += batch.length
+            if (Date.now() - reported > 200) {
+              reported = Date.now()
+              this.progress({ jobId: request.jobId, rows })
+            }
           },
-          job.signal,
-        )
+        }
+        if (keys) await workspace.exportKeys(database, keys.browse, keys.detail, sink, job.signal)
+        else await workspace.export(database, sql, sink, job.signal)
         await write(output.close())
         await new Promise<void>((resolve, reject) => file.end((error?: Error | null) => (error ? reject(error) : resolve())))
         await rename(partial, path)

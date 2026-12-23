@@ -120,7 +120,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     ...Object.entries(objects).flatMap(([key, found]) => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return found.filter((o) => isRelation(o.kind)).map((o): PaletteItem => ({
-        key: `${key}/${o.name}`, name: o.name, note: `${schema}, ${profileOf(id)?.name ?? ''}`, icon: o.kind === 'table' ? 'table' : 'view', run: () => openTable(id, database, schema, o.name),
+        key: `${key}/${o.name}`, name: profileOf(id)?.engine === 'redis' && o.name === '*' ? 'All keys' : o.name, note: `${schema}, ${profileOf(id)?.name ?? ''}`, icon: o.kind === 'table' ? 'table' : 'view', run: () => openTable(id, database, schema, o.name),
       }))
     }),
     ...Object.keys(objects).filter((key) => isSql(profileOf((JSON.parse(key) as [string])[0])?.engine)).map((key): PaletteItem => {

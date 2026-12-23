@@ -6,7 +6,7 @@
 
 **A fast, careful desktop client for your databases.**
 
-MySQL · MariaDB · PostgreSQL · SQL Server · SQLite · MongoDB<br>
+MySQL · MariaDB · PostgreSQL · SQL Server · SQLite · MongoDB · Redis<br>
 macOS · Windows · Linux
 
 [Install](#install) · [Features](#features) · [AI access](#ai-access) · [Guide](docs/GUIDE.md) · [Development](docs/DEVELOPMENT.md)
