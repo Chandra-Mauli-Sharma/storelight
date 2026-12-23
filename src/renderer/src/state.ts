@@ -56,7 +56,15 @@ export interface UsersTab {
   connectionId: string
   database: ''
 }
-export type Tab = UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
+export interface FindTab {
+  type: 'find'
+  id: string
+  title: string
+  connectionId: string
+  database: string
+  schema: string
+}
+export type Tab = FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
 
 export interface Toast {
   id: number
@@ -192,6 +200,12 @@ export function openUsers(connectionId: string): void {
   const existing = state.tabs.find((t) => t.type === 'users' && t.connectionId === connectionId)
   if (existing) return setState({ activeTab: existing.id })
   const tab: UsersTab = { type: 'users', id: crypto.randomUUID(), title: `${profileOf(connectionId)?.name ?? ''} users`, connectionId, database: '' }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openFind(connectionId: string, database: string, schema: string): void {
+  const profile = profileOf(connectionId)
+  const tab: FindTab = { type: 'find', id: crypto.randomUUID(), title: `Find in ${profile?.engine === 'sqlite' ? profile.name : schema}`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

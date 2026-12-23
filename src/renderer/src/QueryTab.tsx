@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { format } from 'sql-formatter'
+import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { formatter } from '../../shared/export'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
 import { judge, splitStatements, statementAt } from '../../shared/sql'
 import type { DbErrorInfo, Engine, ExportFormat, ResultSet, RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
+import { ChartView } from './ChartView'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
 import { Editor, type EditorHandle } from './Editor'
@@ -41,6 +43,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const pane = useRef<HTMLDivElement>(null)
   const busy = useRef(false)
   const running = startedAt !== null
+  /** The chart stays when a query runs again and returns the same columns. */
+  const [chart, setChart] = useState<ChartMemory | null>(null)
 
   const database = tab.database || info?.database || ''
   // A new or changed table in the sidebar is worth completing too.
@@ -270,7 +274,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite'].includes(planStyle(info.flavor, info.version)))} />
-            : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} />}
+            : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} chart={chart} setChart={setChart} />}
         </div>
       </div>
     </div>
@@ -299,7 +303,11 @@ export function ErrorPanel({ error, sql }: { error: DbErrorInfo; sql?: string })
   )
 }
 
-function ResultView({ set, sql, tab, engine }: { set: ResultSet; sql: string; tab: Tab; engine: Engine }): ReactElement {
+interface ChartMemory { columns: string; config: ChartConfig }
+const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c) => c.name))
+
+function ResultView({ set, sql, tab, engine, chart, setChart }: { set: ResultSet; sql: string; tab: Tab; engine: Engine; chart: ChartMemory | null; setChart: (chart: ChartMemory | null) => void }): ReactElement {
+  const drawn = chart?.columns === columnsOf(set) && set.rows.length > 0 ? chart.config : null
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
   const [sort, setSort] = useState<{ index: number; descending: boolean } | null>(null)
@@ -345,7 +353,7 @@ function ResultView({ set, sql, tab, engine }: { set: ResultSet; sql: string; ta
   }
   return (
     <>
-      <div className="with-inspector">
+      {drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
         <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
           sort={sort ? { column: set.columns[sort.index]!.name, descending: sort.descending } : null}
           onSort={(name) => {
@@ -354,7 +362,7 @@ function ResultView({ set, sql, tab, engine }: { set: ResultSet; sql: string; ta
             setSort((s) => (s?.index !== index ? { index, descending: false } : s.descending ? null : { index, descending: true }))
           }} />
         {inspect && column && focus && <Inspector column={column} cell={rows[focus.row]?.[focus.col]} onClose={() => setInspect(false)} />}
-      </div>
+      </div>}
       <div className="statusbar">
         <span>{formatCount(set.rows.length)} {set.rows.length === 1 ? 'row' : 'rows'}</span>
         <span className="muted">{formatDuration(set.durationMs)}</span>
@@ -364,7 +372,8 @@ function ResultView({ set, sql, tab, engine }: { set: ResultSet; sql: string; ta
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <ExportMenu onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />
-        <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>
+        <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => setChart(drawn ? null : { columns: columnsOf(set), config: suggestChart(set.columns, set.rows) })}><Icon name="chart" />Chart</button>
+        {!drawn && <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>}
       </div>
     </>
   )

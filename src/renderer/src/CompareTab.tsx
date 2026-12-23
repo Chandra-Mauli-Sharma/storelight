@@ -87,10 +87,12 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   )
 }
 
-function SidePicker({ label, side, engine, busy, onChange }: { label: string; side: Side; engine: string | undefined; busy: boolean; onChange: (side: Side) => void }): ReactElement {
+/** Without `engine`, every connection can be chosen. */
+export function SidePicker({ label, side, engine: only, busy, onChange }: { label: string; side: Side; engine?: string | undefined; busy: boolean; onChange: (side: Side) => void }): ReactElement {
   const profiles = useApp((s) => s.profiles)
   const info = useApp((s) => s.connected[side.connectionId])
   const [schemas, setSchemas] = useState<string[]>([])
+  const engine = profiles.find((p) => p.id === side.connectionId)?.engine
   const postgres = engine === 'postgres'
   useEffect(() => {
     setSchemas([])
@@ -108,7 +110,7 @@ function SidePicker({ label, side, engine, busy, onChange }: { label: string; si
   return (
     <div className="side">
       <span className="muted">{label}</span>
-      {select('connection', side.connectionId, profiles.filter((p) => p.engine === engine).map((p) => [p.id, p.name]), (id) => void connect(id).then((ok) => { if (ok) onChange({ connectionId: id, database: '', schema: '' }) }))}
+      {select('connection', side.connectionId, profiles.filter((p) => !only || p.engine === only).map((p) => [p.id, p.name]), (id) => void connect(id).then((ok) => { if (ok) onChange({ connectionId: id, database: '', schema: '' }) }))}
       {select('database', side.database, (info?.databases ?? []).map((d) => [d, d]), (d) => onChange({ ...side, database: d, schema: postgres ? '' : d }))}
       {postgres && select('schema', side.schema, schemas.map((x) => [x, x]), (x) => onChange({ ...side, schema: x }))}
     </div>

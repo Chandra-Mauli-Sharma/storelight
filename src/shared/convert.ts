@@ -1,0 +1,181 @@
+/** Carries tables and their values from one kind of database to another. */
+import { newColumn, type TableDraft } from './ddl'
+import type { Engine, TableColumn, TableDetail } from './types'
+
+/** What a type can hold, apart from how each server names it. */
+type Portable =
+  | { is: 'integer'; bits: 16 | 32 | 64 } | { is: 'decimal'; digits: number | null; scale: number } | { is: 'float'; single: boolean }
+  | { is: 'text'; length: number | null; fixed: boolean } | { is: 'binary' } | { is: 'boolean' } | { is: 'json' } | { is: 'date' }
+  | { is: 'time' } | { is: 'moment'; fraction: number } | { is: 'uuid' }
+
+const LONG: Portable = { is: 'text', length: null, fixed: false }
+
+function readType(type: string, from: Engine): Portable {
+  const t = type.toLowerCase().trim()
+  const sizes = (/\(([\d\s,]+)\)/.exec(t)?.[1] ?? '').split(',').filter((s) => s.trim()).map(Number)
+  const [size, scale] = sizes
+  if (from === 'mysql') {
+    const unsigned = t.includes('unsigned')
+    if (/^(?:bool|tinyint|smallint)/.test(t)) return { is: 'integer', bits: t.startsWith('smallint') && unsigned ? 32 : 16 }
+    if (/^mediumint/.test(t)) return { is: 'integer', bits: 32 }
+    if (/^int/.test(t)) return { is: 'integer', bits: unsigned ? 64 : 32 }
+    if (/^bigint/.test(t)) return unsigned ? { is: 'decimal', digits: 20, scale: 0 } : { is: 'integer', bits: 64 }
+    if (/^(?:decimal|numeric)/.test(t)) return { is: 'decimal', digits: size ?? 10, scale: scale ?? 0 }
+    if (/^(?:float|double|real)/.test(t)) return { is: 'float', single: t.startsWith('float') }
+    if (/^bit/.test(t)) return (size ?? 1) === 1 ? { is: 'boolean' } : { is: 'decimal', digits: 20, scale: 0 }
+    if (/^year/.test(t)) return { is: 'integer', bits: 16 }
+    if (/^date$/.test(t)) return { is: 'date' }
+    if (/^(?:datetime|timestamp)/.test(t)) return { is: 'moment', fraction: size ?? 0 }
+    if (/^time/.test(t)) return { is: 'time' }
+    if (/^(?:var)?char/.test(t)) return { is: 'text', length: size ?? 1, fixed: t.startsWith('char') }
+    if (t === 'json') return { is: 'json' }
+    if (t === 'uuid') return { is: 'uuid' }
+    if (/blob|binary|^(?:geometry|point|linestring|polygon|multi|geomcollection|vector)/.test(t)) return { is: 'binary' }
+    return LONG
+  }
+  if (from === 'postgres') {
+    if (t.endsWith('[]')) return LONG
+    if (t === 'smallint') return { is: 'integer', bits: 16 }
+    if (t === 'integer') return { is: 'integer', bits: 32 }
+    if (t === 'bigint' || t === 'oid') return { is: 'integer', bits: 64 }
+    if (/^numeric/.test(t)) return { is: 'decimal', digits: size ?? null, scale: scale ?? 0 }
+    if (t === 'real' || t === 'double precision') return { is: 'float', single: t === 'real' }
+    if (t === 'boolean') return { is: 'boolean' }
+    if (/^character varying/.test(t)) return { is: 'text', length: size ?? null, fixed: false }
+    if (/^character/.test(t)) return { is: 'text', length: size ?? 1, fixed: true }
+    if (t === 'bytea') return { is: 'binary' }
+    if (/^jsonb?$/.test(t)) return { is: 'json' }
+    if (t === 'date') return { is: 'date' }
+    if (/^timestamp/.test(t)) return { is: 'moment', fraction: size ?? 6 }
+    if (/^time/.test(t)) return { is: 'time' }
+    if (t === 'uuid') return { is: 'uuid' }
+    return LONG
+  }
+  // SQLite does not hold a value to its type, so lengths and small sizes are not promises.
+  if (t.includes('int')) return { is: 'integer', bits: 64 }
+  if (/char|clob|text|uuid|json/.test(t)) return LONG
+  if (/blob|binary/.test(t)) return { is: 'binary' }
+  if (/real|floa|doub/.test(t)) return { is: 'float', single: false }
+  if (/bool/.test(t)) return { is: 'integer', bits: 64 }
+  if (/num|dec|money/.test(t)) return { is: 'decimal', digits: null, scale: 0 }
+  if (/^date$/.test(t)) return { is: 'date' }
+  if (/date|timestamp/.test(t)) return { is: 'moment', fraction: 6 }
+  return LONG
+}
+
+/** `keyed` columns are part of a key or an index, for which MySQL needs a limited length. */
+function writeType(p: Portable, to: Engine, keyed: boolean): string {
+  if (to === 'postgres') {
+    switch (p.is) {
+      case 'integer': return { 16: 'smallint', 32: 'integer', 64: 'bigint' }[p.bits]
+      case 'decimal': return p.digits === null ? 'numeric' : `numeric(${p.digits},${p.scale})`
+      case 'float': return p.single ? 'real' : 'double precision'
+      case 'text': return p.length === null ? 'text' : `${p.fixed ? 'char' : 'varchar'}(${p.length})`
+      case 'binary': return 'bytea'
+      case 'boolean': return 'boolean'
+      case 'json': return 'jsonb'
+      case 'date': return 'date'
+      case 'time': return 'time'
+      case 'moment': return `timestamp(${p.fraction})`
+      case 'uuid': return 'uuid'
+    }
+  }
+  if (to === 'mysql') {
+    switch (p.is) {
+      case 'integer': return { 16: 'smallint', 32: 'int', 64: 'bigint' }[p.bits]
+      case 'decimal': return p.digits === null || p.digits > 65 || p.scale > 30 || p.scale < 0 ? 'decimal(65,30)' : `decimal(${p.digits},${p.scale})`
+      case 'float': return 'double'
+      case 'text': return p.length !== null && p.length <= (p.fixed ? 255 : 4000) ? `${p.fixed ? 'char' : 'varchar'}(${p.length})` : keyed ? 'varchar(255)' : 'longtext'
+      case 'binary': return keyed ? 'varbinary(255)' : 'longblob'
+      case 'boolean': return 'tinyint(1)'
+      case 'json': return 'json'
+      case 'date': return 'date'
+      case 'time': return 'time(6)'
+      case 'moment': return `datetime(${p.fraction})`
+      case 'uuid': return 'char(36)'
+    }
+  }
+  switch (p.is) {
+    case 'integer': return 'integer'
+    // SQLite counts in binary, so a long decimal stays exact only as text.
+    case 'decimal': return p.digits !== null && p.digits <= 15 ? `decimal(${p.digits},${p.scale})` : 'text'
+    case 'float': return 'real'
+    case 'text': return p.length === null ? 'text' : `varchar(${p.length})`
+    case 'binary': return 'blob'
+    case 'boolean': return 'boolean'
+    case 'json': return 'json'
+    case 'date': return 'date'
+    case 'time': return 'time'
+    case 'moment': return 'datetime'
+    case 'uuid': return 'text'
+  }
+}
+
+/** A default that means the same everywhere, or null. */
+function writeDefault(value: string, p: Portable, type: string, to: Engine): string | null {
+  const v = value.trim().replace(/::[\w\s"[\]().]+$/, '').trim()
+  if (/^(?:current_timestamp(?:\(\d*\))?|now\(\)|localtimestamp)$/i.test(v)) {
+    if (p.is !== 'moment') return null
+    return to === 'mysql' ? `CURRENT_TIMESTAMP${p.fraction ? `(${p.fraction})` : ''}` : 'CURRENT_TIMESTAMP'
+  }
+  if (to === 'mysql' && /^(?:longtext|longblob|json)/.test(type)) return null
+  if (p.is === 'boolean') {
+    const on = /^(?:true|'t(?:rue)?'|'?1'?|b'1')$/i.test(v) ? true : /^(?:false|'f(?:alse)?'|'?0'?|b'0')$/i.test(v) ? false : null
+    return on === null ? null : to === 'postgres' ? String(on) : on ? '1' : '0'
+  }
+  const plain = /^'((?:[^'\\]|'')*)'$/.exec(v)
+  if (['integer', 'decimal', 'float'].includes(p.is)) return /^[+-]?\d+(?:\.\d+)?$/.test(plain ? plain[1]! : v) ? (plain ? plain[1]! : v) : null
+  return p.is === 'text' && plain ? v : null
+}
+
+/** The same table for another kind of database, with what had to be left out. */
+export function convertTable(detail: TableDetail, draft: TableDraft, from: Engine, to: Engine, special: string[] = []): { draft: TableDraft; notes: string[] } {
+  const notes: string[] = []
+  const alike = from === to
+  const primary = detail.columns.filter((c) => c.primaryKey)
+  // An index on an expression has no plain list of columns. `special` ones are known to be unlike others.
+  const names = new Set(detail.columns.map((c) => c.name))
+  const plain = draft.indexes.filter((i) => !special.includes(i.name) && i.columns.length > 0 && i.columns.every((c) => names.has(c)))
+  const odd = draft.indexes.filter((i) => !plain.includes(i)).map((i) => i.name)
+  const keyed = new Set([...primary.map((c) => c.name), ...plain.flatMap((i) => i.columns)])
+  const lost: string[] = []
+  const columns = detail.columns.map((c, n) => {
+    const old = draft.columns[n]!
+    const portable = readType(old.type || c.type, from)
+    // MySQL and MariaDB share all types but these, and a copy inside SQLite needs no other ones.
+    const type = alike && old.type && !/^(?:uuid|inet\d)/i.test(old.type) ? old.type : writeType(portable, to, keyed.has(c.name))
+    const autoIncrement = c.autoIncrement && c.primaryKey && primary.length === 1
+    let value = ''
+    const before = old.default.trim()
+    if (before && !c.autoIncrement && !/^null$/i.test(before)) {
+      const next = alike ? before : writeDefault(before, portable, type, to)
+      if (next === null) lost.push(c.name)
+      else value = next
+    }
+    return { ...newColumn(to), name: c.name, type: autoIncrement && to !== 'sqlite' && portable.is === 'decimal' ? 'bigint' : type, nullable: c.nullable, primaryKey: c.primaryKey, autoIncrement, default: value, comment: old.comment }
+  })
+  const computed = detail.columns.filter((c) => c.generated && !c.autoIncrement).map((c) => c.name)
+  if (computed.length) notes.push(`${computed.join(', ')}: computed columns become plain ones`)
+  if (lost.length) notes.push(`${lost.join(', ')}: the default is left out`)
+  if (odd.length) notes.push(`${odd.join(', ')}: this kind of index is left out`)
+  if (draft.keys.length) notes.push('Foreign keys are left out')
+  // Index names are shared by a whole schema everywhere but in MySQL.
+  const indexes = plain.map((i) => ({ ...i, from: null, name: to === 'mysql' ? i.name.slice(0, 64) : `${detail.name}_${i.name}`.slice(0, 63) }))
+  return { draft: { name: detail.name, columns, indexes, keys: [] }, notes }
+}
+
+/** Rewrites one value of a column. Throws when the other database cannot hold it. */
+export function convertValue(value: string | null, source: TableColumn, target: TableColumn, from: Engine, to: Engine): string | null {
+  if (value === null || from === to) return value
+  if (source.kind === 'binary' || (from === 'mysql' && source.kind === 'other')) {
+    const hex = /^(?:0x|\\x)([0-9a-f]*)$/i.exec(value)?.[1]
+    if (hex !== undefined) return to === 'postgres' ? `\\x${hex}` : `0x${hex}`
+    // Text that SQLite holds in a blob column.
+    if (from !== 'sqlite' || target.kind !== 'binary') return value
+    const bytes = Array.from(new TextEncoder().encode(value), (b) => b.toString(16).padStart(2, '0')).join('')
+    return to === 'postgres' ? `\\x${bytes}` : `0x${bytes}`
+  }
+  if (source.kind === 'boolean') return target.kind === 'boolean' ? value : value === 'true' ? '1' : value === 'false' ? '0' : value
+  if (from === 'postgres' && source.kind === 'temporal') return value.replace(/^(.*\d)[+-]\d\d(?::\d\d){0,2}$/, (all, rest: string) => (/with time zone|tz/.test(source.type) ? rest : all))
+  return value
+}

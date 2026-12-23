@@ -1,0 +1,192 @@
+import { compareSchemas, parseMysqlTable, type SchemaShape, type TableDiff } from '../shared/compare'
+import { convertTable, convertValue } from '../shared/convert'
+import { createTableSql, draftFrom } from '../shared/ddl'
+import { chunkRows, insertSql, rowValues } from '../shared/rows'
+import { literal, qualified, quoteIdent } from '../shared/sql'
+import type { CopyRequest, CopyResult, TableDetail } from '../shared/types'
+import type { DbSession } from './driver'
+import { DbError, toErrorInfo } from './errors'
+import { readShape } from './shape'
+import type { Workspace } from './workspace'
+
+export interface Place {
+  workspace: Workspace
+  database: string
+  schema: string
+}
+
+/** The same place reached through the same settings, whatever the connection is called. */
+function same(a: Place, b: Place): boolean {
+  const [p, q] = [a.workspace.profile, b.workspace.profile]
+  if (p.engine !== q.engine) return false
+  if (p.engine === 'sqlite') return p.file === q.file
+  return p.host === q.host && p.port === q.port && (!p.ssh.enabled ? !q.ssh.enabled : q.ssh.enabled && p.ssh.host === q.ssh.host && p.ssh.port === q.ssh.port)
+    && (p.engine !== 'postgres' || (a.database || p.database) === (b.database || q.database)) && a.schema === b.schema
+}
+
+/**
+ * Copies tables one after the other. All rows are read as they were at one moment, unless a table
+ * fails, which can start a new moment. Such a table leaves nothing behind, and the others stay.
+ */
+export async function copyTables(from: Place, to: Place, request: CopyRequest, signal: AbortSignal, progress: (table: string, rows: number) => void): Promise<CopyResult[]> {
+  if (to.workspace.profile.readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
+  if (same(from, to)) throw new DbError('Choose another place to copy to.')
+  const [a, b] = [from.workspace.profile.engine, to.workspace.profile.engine]
+  const pgSchema = b === 'postgres' ? `SET search_path TO ${quoteIdent(to.schema, 'postgres')}` : null
+
+  /** The table that was just made and is not filled yet. */
+  let unfinished = ''
+  return to.workspace.apart(to.database, signal, async (target) => {
+    const run = async (sql: string): Promise<void> => void (await target.execute(sql, { maxRows: 0 }))
+    const there = new Set((await target.listObjects(to.schema)).filter((o) => o.kind !== 'procedure' && o.kind !== 'function').map((o) => o.name))
+    const wanted = request.tables.filter((t) => !there.has(t))
+
+    // The same server on both sides can make an exact copy. Otherwise the types are translated.
+    let exact: Map<string, TableDiff> | null = null
+    const prepare = async (source: DbSession): Promise<void> => {
+      if (a === 'sqlite' || !wanted.length || (await source.serverInfo()).flavor !== (await target.serverInfo()).flavor) return
+      const shape = await readShape(source, a, from.schema)
+      const goal = await readShape(target, b, to.schema)
+      const chosen: SchemaShape = {
+        ...shape,
+        tables: shape.tables.filter((t) => wanted.includes(t.name)).map((t) => (a === 'postgres' ? { ...t, partition: '' } : t)),
+      }
+      const diffs = compareSchemas(chosen, goal).filter((d) => d.status === 'missing')
+      exact = new Map(diffs.filter((d) => d.kind === 'table').map((d) => [d.name, d]))
+      if (pgSchema) await run(pgSchema)
+      const types = diffs.filter((d) => d.kind === 'type' && chosen.tables.some((t) => t.columns.some((c) => c.pg!.type.includes(d.name))))
+      for (const type of types) for (const sql of type.first) await run(sql)
+    }
+    if (pgSchema) await run(pgSchema)
+
+    const begin = async (source: DbSession): Promise<void> => {
+      if (a === 'postgres') await source.execute("SET TIME ZONE 'UTC'", { maxRows: 0 })
+      if (!exact) await prepare(source)
+      await source.execute(a === 'sqlite' ? 'BEGIN' : a === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', { maxRows: 0 })
+    }
+    const out: CopyResult[] = []
+    const keys: { result: CopyResult; sql: string }[] = []
+    const copyOne = async (source: DbSession, table: string): Promise<void> => {
+      signal.throwIfAborted()
+      const result: CopyResult = { table, status: 'copied', rows: 0, created: false, notes: [] }
+      out.push(result)
+      if (there.has(table) && request.existing === 'skip') {
+        result.status = 'skipped'
+        result.notes.push('It is already there')
+        return
+      }
+      try {
+        const detail = await source.describeTable(from.schema, table)
+        if (!there.has(table)) {
+          const diff = exact?.get(table)
+          let statements = diff?.main
+          if (diff) keys.push(...diff.last.map((sql) => ({ result, sql })))
+          if (!statements) {
+            const sql = a === 'mysql' ? await source.definition(from.schema, { name: table, kind: 'table' }) : ''
+            // An index on the start of a value, or on its words, cannot be made elsewhere.
+            const special = sql ? parseMysqlTable(table, sql).parts.filter((p) => p.kind === 'index' && (/^(?:FULLTEXT|SPATIAL)/.test(p.sql) || /`\(\d+\)/.test(p.sql))).map((p) => p.name) : []
+            const made = convertTable(detail, draftFrom(detail, a, sql), a, b, special)
+            result.notes.push(...made.notes)
+            statements = createTableSql(to.schema, made.draft, b)
+          }
+          const [create, ...rest] = statements
+          await run(create!)
+          result.created = true
+          unfinished = table
+          for (const sql of rest) await run(sql)
+        }
+        if (!request.structureOnly) result.rows = await copyRows(source, target, detail, await target.describeTable(to.schema, table), from, to, signal, (rows) => progress(table, rows))
+        unfinished = ''
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!target.alive) throw error
+        const info = toErrorInfo(error)
+        result.status = 'failed'
+        result.rows = 0
+        result.error = [info.message, info.detail].filter(Boolean).join(' ')
+        if (result.created) await run(`DROP TABLE ${qualified(to.schema, table, b)}`).then(() => { result.created = false; unfinished = '' }, () => { unfinished = ''; result.notes.push('An empty table is left behind') })
+      }
+    }
+    const waiting = [...request.tables]
+    while (waiting.length) {
+      await from.workspace.apart(from.database, signal, async (source) => {
+        await begin(source)
+        // A connection that was reading when a table failed cannot be used again.
+        while (waiting.length && source.alive) await copyOne(source, waiting.shift()!)
+      })
+    }
+    // Keys come last, so that the order of the tables does not matter.
+    for (const { result, sql } of keys) {
+      if (result.status !== 'copied') continue
+      signal.throwIfAborted()
+      await run(sql).catch((error: unknown) => {
+        if (!target.alive) throw error
+        const name = /CONSTRAINT [`"]?(.+?)[`"]? FOREIGN/.exec(sql)?.[1] ?? ''
+        result.notes.push(`Foreign key ${name} is left out. ${toErrorInfo(error).message}`)
+      })
+    }
+    return out
+  }).catch(async (error: unknown) => {
+    const dropped = !unfinished || (await to.workspace.applySchema(to.database, [`DROP TABLE ${qualified(to.schema, unfinished, b)}`]).then(() => true, () => false))
+    const left = dropped ? '' : ` ${unfinished} is left behind empty.`
+    if (signal.aborted) throw new DbError(`Stopped. Tables that were finished stay.${left}`, { code: 'STOPPED' })
+    const info = toErrorInfo(error)
+    throw new DbError(`${info.message}${left}`, info)
+  })
+}
+
+/** PostgreSQL calls a number that it always gives out itself generated too, but it can be copied. */
+const computed = (c: TableDetail['columns'][number]): boolean => c.generated && !c.autoIncrement
+
+/** Copies every row in one transaction. */
+async function copyRows(
+  source: DbSession, target: DbSession, detail: TableDetail, goal: TableDetail, from: Place, to: Place, signal: AbortSignal, progress: (rows: number) => void,
+): Promise<number> {
+  const [a, b] = [from.workspace.profile.engine, to.workspace.profile.engine]
+  const pairs = detail.columns.flatMap((c) => {
+    const match = goal.columns.find((g) => g.name === c.name) ?? goal.columns.find((g) => g.name.toLowerCase() === c.name.toLowerCase())
+    if (!match) {
+      if (computed(c)) return []
+      throw new DbError(`The table there has no column ${c.name}.`)
+    }
+    return computed(match) ? [] : [{ from: c, to: match }]
+  })
+  const names = pairs.map((p) => p.to.name)
+  let done = 0
+  await target.execute('BEGIN', { maxRows: 0 })
+  try {
+    await source.stream(`SELECT ${pairs.map((p) => quoteIdent(p.from.name, a)).join(', ')} FROM ${qualified(detail.schema, detail.name, a)}`, {
+      columns: () => {},
+      rows: async (rows) => {
+        const plain = (rows as (string | null)[][]).map((row) => row.map((v, i) => convertValue(v, pairs[i]!.from, pairs[i]!.to, a, b)))
+        for (const part of chunkRows(plain)) {
+          signal.throwIfAborted()
+          try {
+            const [set] = await target.execute(insertSql(names, part.map((r) => rowValues(r, names, goal, b)), goal, b, true), { maxRows: 0 })
+            if (set!.affected !== part.length) throw new DbError('The server did not accept every row.')
+          } catch (error) {
+            signal.throwIfAborted()
+            const { position: _position, message, ...info } = toErrorInfo(error)
+            throw new DbError(message, { ...info, detail: `The problem is between rows ${done + 1} and ${done + part.length}.` })
+          }
+          done += part.length
+          progress(done)
+        }
+      },
+    }, signal)
+    const numbered = goal.columns.find((c) => c.autoIncrement)
+    if (b === 'postgres' && numbered && done) {
+      const name = quoteIdent(numbered.name, b)
+      const table = qualified(goal.schema, goal.name, b)
+      // New rows must go on after the highest number that was copied.
+      await target.execute(
+        `SELECT pg_catalog.setval(s, greatest((SELECT max(${name}) FROM ${table}), 1)) FROM pg_catalog.pg_get_serial_sequence(${literal(table, 'text', b)}, ${literal(numbered.name, 'text', b)}) AS s WHERE s IS NOT NULL`, { maxRows: 1 },
+      )
+    }
+    await target.execute('COMMIT', { maxRows: 0 })
+    return done
+  } catch (error) {
+    if (target.alive) await target.execute('ROLLBACK', { maxRows: 0 }).catch(() => target.close())
+    throw error
+  }
+}

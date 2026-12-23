@@ -2,8 +2,9 @@ import { createWriteStream } from 'node:fs'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { basename, extname } from 'node:path'
-import { clipboard, dialog, nativeTheme, type BrowserWindow, type FileFilter } from 'electron'
+import { clipboard, ClipboardItem, dialog, nativeTheme, type BrowserWindow, type FileFilter } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
+import { copyTables } from '../core/copy'
 import { readRights, readUsers } from '../core/users'
 import { Workspace } from '../core/workspace'
 import type { Requests } from '../shared/api'
@@ -469,6 +470,33 @@ export class App {
       return canceled ? null : (filePaths[0] ?? null)
     },
     copy: (text) => clipboard.writeText(text),
+    copyImage: async (url) => {
+      const [, data] = /^data:image\/png;base64,([\w+/=]+)$/.exec(url) ?? []
+      if (!data) throw new DbError('The picture could not be made.')
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(data, 'base64')], { type: 'image/png' }) })])
+    },
+    find: async (id, tab, database, schema, table, request) => this.workspace(id).find(tab, database, await this.describe(id, database, schema, table), request),
+    copyTables: async (id, database, schema, request) => {
+      const [source, target] = [this.workspace(id), this.workspace(request.target.connectionId)]
+      const job = new AbortController()
+      this.exports.set(request.jobId, job)
+      const at = Date.now()
+      let reported = 0
+      try {
+        const results = await copyTables({ workspace: source, database, schema }, { workspace: target, database: request.target.database, schema: request.target.schema }, request, job.signal, (table, rows) => {
+          if (Date.now() - reported < 200) return
+          reported = Date.now()
+          this.progress({ jobId: request.jobId, rows, note: table })
+        })
+        await this.remember(results.filter((r) => r.status !== 'skipped').map((r): HistoryEntry => ({
+          id: crypto.randomUUID(), at, connectionId: request.target.connectionId, connectionName: target.profile.name, database: request.target.database,
+          sql: `-- Copied ${schema}.${r.table} from ${source.profile.name} into ${request.target.schema}`, durationMs: Date.now() - at, ok: r.status === 'copied', rows: r.rows, ...(r.error ? { error: r.error } : {}),
+        })))
+        return results
+      } finally {
+        this.exports.delete(request.jobId)
+      }
+    },
 
     savedQueries: () => this.queriesFile.get(),
     saveQuery: async (query) => {

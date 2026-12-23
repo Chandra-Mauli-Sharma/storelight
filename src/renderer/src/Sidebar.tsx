@@ -4,11 +4,12 @@ import type { DbObject, ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
+import { CopyDialog, type CopySource } from './CopyDialog'
 import { Designer, type DesignTarget } from './Designer'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openCompare, openDiagram, openTable, openUsers, setState, useApp } from './state'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openCompare, openDiagram, openFind, openTable, openUsers, setState, useApp } from './state'
 
 interface Row {
   key: string
@@ -47,6 +48,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
   const [context, setContext] = useState<Context | null>(null)
   const [creating, setCreating] = useState<DesignTarget | null>(null)
   const [backup, setBackup] = useState<BackupTarget | null>(null)
+  const [copying, setCopying] = useState<CopySource | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
 
   const toggle = (key: string, force?: boolean): void => setOpen((o) => {
@@ -179,6 +181,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         { label: 'Open', run: row.action },
         { label: 'Copy name', run: () => void api.copy(object.name) },
         { label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) },
+        ...(object.kind === 'table' ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(routine || owner.readOnly ? [] : [
           'line' as const,
           { label: 'Rename…', run: change('rename') },
@@ -210,7 +213,9 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       return [
         { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
+        { label: 'Find a value…', run: () => openFind(id, database, schema) },
         { label: 'Show diagram', run: () => openDiagram(id, database, schema) },
+        ...(SYSTEM.has(schema) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
         ...(owner.engine === 'sqlite' || SYSTEM.has(schema) ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
@@ -252,6 +257,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         </div>
       </div>
       {backup && <BackupDialog target={backup} onClose={() => setBackup(null)} />}
+      {copying && <CopyDialog source={copying} onClose={() => setCopying(null)} />}
       {creating && (
         <Designer target={creating} onClose={() => setCreating(null)} onDone={(name) => {
           const { profile, database, schema } = creating

@@ -148,7 +148,7 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .exporting { color: var(--accent); }
 .segments { display: inline-flex; padding: 2px; background: var(--ground); border-radius: 9px; }
 .segments button { height: 24px; background: none; border: 0; color: var(--ink-soft); }
-.segments [aria-selected='true'], .segments [aria-checked='true'] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 2px rgb(0 0 0 / 0.14); }
+.segments [aria-selected='true'], .segments [aria-pressed='true'], .segments [aria-checked='true'] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 2px rgb(0 0 0 / 0.14); }
 
 /* Query */
 .split { display: flex; flex: 1; flex-direction: column; min-height: 0; }
@@ -430,3 +430,46 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .zoom { width: 40px; text-align: center; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .params { display: grid; grid-template-columns: auto 1fr 110px; align-items: center; gap: 8px 12px; }
 .params label { font: 12.5px var(--mono); }
+
+/* Charts. The order of the colours keeps neighbours apart for colour-blind readers, so it must not change. */
+:root {
+  --series-1: light-dark(#257de0, #338ced); --series-2: light-dark(#f47230, #e76624); --series-3: light-dark(#00b894, #00a888); --series-4: light-dark(#f2a600, #d28e05);
+  --series-5: light-dark(#ee7fac, #e24d8b); --series-6: light-dark(#008a17, #0aac23); --series-7: light-dark(#6a4ce2, #9887ef); --series-8: light-dark(#ec4647, #eb6263);
+}
+.chart { display: flex; flex: 1; flex-direction: column; min-height: 0; background: var(--panel); border-top: 1px solid var(--line-soft); }
+.chart .subbar { flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px 6px; }
+.chart-pick { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.chart-pick select { max-width: 150px; }
+.chart-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; padding: 4px 16px 6px; }
+.chart-head .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0 10px; padding: 0; list-style: none; color: var(--ink-soft); }
+.legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; }
+.legend i[data-type='line'] { height: 3px; vertical-align: 3px; }
+.chart-box { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.chart-scroll { position: absolute; inset: 0; overflow: hidden auto; }
+.chart svg { display: block; }
+.chart text { fill: var(--ink-soft); font-size: 12px; }
+.chart text.tick { font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart text.name, .chart text.value { fill: var(--ink); }
+.chart .rule { stroke: var(--line-soft); }
+.chart .base, .chart .cross { stroke: var(--line); }
+.chart .hit { fill: transparent; }
+.chart .hit[data-on] { fill: var(--hover); }
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .mark { stroke: var(--panel); stroke-width: 2; }
+.chart-tip { position: absolute; z-index: 2; display: grid; gap: 2px; padding: 7px 10px; pointer-events: none; white-space: nowrap; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--lift); }
+.chart-tip i { display: inline-block; width: 10px; height: 3px; margin-right: 7px; vertical-align: 3px; border-radius: 2px; }
+
+/* Finding a value, and copying tables */
+.find-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.find-form input:not([type='checkbox']) { width: 300px; }
+.found { flex: 1; min-height: 0; overflow: auto; }
+.found button { display: grid; grid-template-columns: minmax(180px, 0.5fr) 90px 1fr; gap: 16px; justify-content: start; width: 100%; height: auto; padding: 9px 14px; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; }
+.found button > * { overflow: hidden; text-overflow: ellipsis; }
+.found .samples { font: 12px/1.5 var(--mono); color: var(--ink-soft); }
+.found mark { color: inherit; background: var(--dirty); border-radius: 2px; }
+.copy-tables { max-height: 260px; margin: 10px 0; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.copy-tables > * { display: flex; align-items: center; gap: 9px; padding: 6px 11px; border-bottom: 1px solid var(--line-soft); }
+.copy-tables > *:last-child { border-bottom: 0; }
+.copy-tables .result { flex-wrap: wrap; user-select: text; }
+.copy-tables .result .small { flex-basis: 100%; }
+.copy-to { display: grid; gap: 12px; }

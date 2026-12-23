@@ -1,6 +1,6 @@
 /** Builds the SQL for browsing and editing table rows. Used for both the preview and the real run. */
 import { literal, qualified, quoteIdent } from './sql'
-import { isClipped, type BrowseRequest, type Cell, type ColumnFilter, type Engine, type RowChange, type TableColumn, type TableDetail } from './types'
+import { FIND_LIMIT, isClipped, type BrowseRequest, type Cell, type ColumnFilter, type Engine, type FindRequest, type RowChange, type TableColumn, type TableDetail } from './types'
 
 function column(detail: TableDetail, name: string): TableColumn {
   const found = detail.columns.find((c) => c.name === name)
@@ -58,6 +58,27 @@ export function countSql(request: BrowseRequest, detail: TableDetail, engine: En
   return `SELECT COUNT(*) FROM ${qualified(detail.schema, detail.name, engine)}${whereSql(request, detail, engine)}`
 }
 
+/**
+ * Reads the rows that hold a value in any column. For each searched column there is a pair in the
+ * result: whether it matches, and its value. Null when no column can hold the value.
+ */
+export function findSql(detail: TableDetail, { text, exact }: FindRequest, engine: Engine): { sql: string; columns: string[] } | null {
+  const number = /^[+-]?\d+(?:\.\d+)?$/.test(text.trim())
+  const searched = detail.columns.filter((c) => c.kind !== 'binary' && !(exact && c.kind === 'json') && !(engine === 'mysql' && c.kind === 'other') && (c.kind !== 'number' || /^[+-]?[\d.]+$/.test(text.trim())))
+  if (!searched.length) return null
+  const tests = searched.map((c): string => {
+    if (!exact) return filterSql({ column: c.name, op: 'contains', value: text }, detail, engine)
+    // Compared as it is stored where that is possible, because then an index can be used.
+    if (c.kind === 'number' && number) return `${quoteIdent(c.name, engine)} = ${literal(text.trim(), 'number', engine)}`
+    const name = quoteIdent(c.name, engine)
+    const value = literal(text, 'text', engine)
+    if (c.kind === 'text' && engine !== 'postgres') return `${name} = ${value}`
+    return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : `CAST(${name} AS ${engine === 'mysql' ? 'CHAR' : 'TEXT'})`} = ${value}`
+  })
+  const pairs = searched.map((c, i) => `(${tests[i]}) AS ${quoteIdent(`m${i}`, engine)}, ${quoteIdent(c.name, engine)} AS ${quoteIdent(`v${i}`, engine)}`)
+  return { sql: `SELECT ${pairs.join(', ')} FROM ${qualified(detail.schema, detail.name, engine)} WHERE ${tests.map((t) => `(${t})`).join(' OR ')} LIMIT ${FIND_LIMIT + 1}`, columns: searched.map((c) => c.name) }
+}
+
 /** Can the value the user saw be compared reliably with what is stored now? */
 function comparable(col: TableColumn, value: Cell): value is string | null {
   if (isClipped(value)) return false
@@ -109,8 +130,9 @@ export function rowValues(row: (string | null)[], columns: string[], detail: Tab
   }).join(', ')})`
 }
 
-export function insertSql(columns: string[], values: string[], detail: TableDetail, engine: Engine): string {
-  return `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')}) VALUES\n${values.join(',\n')}`
+/** With `given`, PostgreSQL takes the numbers of an identity column as they are. */
+export function insertSql(columns: string[], values: string[], detail: TableDetail, engine: Engine, given = false): string {
+  return `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})${given && engine === 'postgres' ? ' OVERRIDING SYSTEM VALUE' : ''} VALUES\n${values.join(',\n')}`
 }
 
 /** Splits rows so that no statement gets too large for the server. */

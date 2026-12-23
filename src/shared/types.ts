@@ -317,3 +317,37 @@ export interface ServerProcess {
   sql: string
   blockedBy: string[]
 }
+
+export interface FindRequest {
+  text: string
+  /** The whole value has to be the same, which lets the server use an index. */
+  exact: boolean
+}
+/** One column of a table in which a value was found. */
+export interface Found {
+  column: string
+  /** Rows seen, up to FIND_LIMIT for the whole table. */
+  rows: number
+  more: boolean
+  samples: string[]
+}
+export const FIND_LIMIT = 200
+
+export interface CopyRequest {
+  jobId: string
+  tables: string[]
+  target: { connectionId: string; database: string; schema: string }
+  /** What to do with a table that is already there. */
+  existing: 'skip' | 'add'
+  /** Leaves the new tables empty. */
+  structureOnly: boolean
+}
+export interface CopyResult {
+  table: string
+  status: 'copied' | 'skipped' | 'failed'
+  rows: number
+  created: boolean
+  /** What could not be carried over. */
+  notes: string[]
+  error?: string
+}

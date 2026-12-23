@@ -1,12 +1,13 @@
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
-import { browseSql, changeSql, chunkRows, countSql, insertSql, rowValues } from '../shared/rows'
+import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValues } from '../shared/rows'
 import type { SchemaShape } from '../shared/compare'
 import { restoreObjection, ScriptReader } from '../shared/script'
 import { literal, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
-  BrowsePage, BrowseRequest, ConnectionProfile, ResultSet, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableDetail,
+  BrowsePage, BrowseRequest, ConnectionProfile, FindRequest, Found, ResultSet, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableDetail,
 } from '../shared/types'
+import { FIND_LIMIT, isClipped } from '../shared/types'
 import { backupMysql, type BackupSink } from './backup'
 import type { DbSession, OpenOptions, StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
@@ -33,6 +34,14 @@ export interface RunOptions {
   manualCommit: boolean
   /** Called before each statement. */
   onStatement?: (index: number, total: number) => void
+}
+
+/** The part of a long value that surrounds what was searched for. */
+function around(value: string, text: string): string {
+  const at = value.toLowerCase().indexOf(text.toLowerCase())
+  if (value.length <= 120) return value
+  const from = Math.max(0, at - 40)
+  return `${from ? '…' : ''}${value.slice(from, from + 120)}${from + 120 < value.length ? '…' : ''}`
 }
 
 /**
@@ -235,6 +244,24 @@ export class Workspace {
     })
   }
 
+  /** Finds the columns of a table that hold a value. */
+  find(key: string, database: string, detail: TableDetail, request: FindRequest): Promise<Found[]> {
+    const search = request.text === '' ? null : findSql(detail, request, this.profile.engine)
+    if (!search) return Promise.resolve([])
+    return this.use(key, database, async (session) => {
+      const [result] = await session.execute(search.sql, { maxRows: FIND_LIMIT + 1 })
+      if (result!.cancelled) throw new DbError('Stopped.', { code: 'CANCELLED' })
+      const more = result!.rows.length > FIND_LIMIT || result!.truncated
+      const rows = result!.rows.slice(0, FIND_LIMIT)
+      return search.columns.flatMap((column, i): Found[] => {
+        const hits = rows.filter((r) => ['1', 'true'].includes(r[i * 2] as string)).map((r) => r[i * 2 + 1])
+        if (!hits.length) return []
+        const samples = [...new Set(hits.map((h) => (isClipped(h) ? h.preview : (h ?? ''))))].slice(0, 3).map((value) => around(value, request.text))
+        return [{ column, rows: hits.length, more, samples }]
+      })
+    })
+  }
+
   /** Applies every change or none of them. */
   applyChanges(key: string, database: string, changes: RowChange[], detail: TableDetail): Promise<number> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
@@ -363,7 +390,7 @@ export class Workspace {
   }
 
   /** Runs a long job on connections of its own, with no time limit, and stops it when `signal` says so. */
-  private async apart<T>(database: string, signal: AbortSignal, work: (session: DbSession) => Promise<T>): Promise<T> {
+  async apart<T>(database: string, signal: AbortSignal, work: (session: DbSession) => Promise<T>): Promise<T> {
     const own = new Workspace({ ...this.profile, statementTimeoutMs: 0 }, this.secrets)
     const stop = (): void => void own.close()
     signal.addEventListener('abort', stop, { once: true })

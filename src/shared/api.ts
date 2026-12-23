@@ -1,7 +1,7 @@
 import type { SchemaShape } from './compare'
 import type { Diagram } from './diagram'
 import type {
-  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CsvImport, CsvPreview, DbObject, ExportProgress, ExportRequest, HistoryEntry, Outcome, ProfileSummary,
+  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CopyRequest, CopyResult, CsvImport, CsvPreview, DbObject, ExportProgress, ExportRequest, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
   RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
@@ -62,6 +62,10 @@ export interface Requests {
   stopProcess(id: string, tab: string, process: ServerProcess, what: 'query' | 'connection'): void
   /** Changes the structure of the database. */
   applySchema(id: string, database: string, statements: string[]): void
+  /** Looks for a value in every column of one table. */
+  find(id: string, tab: string, database: string, schema: string, table: string, request: FindRequest): Found[]
+  /** Copies tables with their rows to another place, one after the other. */
+  copyTables(id: string, database: string, schema: string, request: CopyRequest): CopyResult[]
   /** Adds every row or none, and returns how many. */
   importCsv(id: string, database: string, schema: string, table: string, request: CsvImport): number
   saveText(suggestedName: string, content: string): string | null
@@ -69,6 +73,8 @@ export interface Requests {
   saveSql(path: string | null, suggestedName: string, content: string): string | null
   pickFile(kind: FileKind): string | null
   copy(text: string): void
+  /** Puts a PNG, given as a data URL, on the clipboard. */
+  copyImage(dataUrl: string): void
 
   savedQueries(): SavedQuery[]
   saveQuery(query: SavedQuery): void

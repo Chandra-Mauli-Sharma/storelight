@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
 import {
+  ChartBarIcon,
   UsersIcon,
   GitDiffIcon,
   PulseIcon,
@@ -21,6 +22,8 @@ const icons = {
   users: [UsersIcon, 'duotone', '--kind-routine'],
   compare: [GitDiffIcon, 'duotone', '--kind-view'],
   activity: [PulseIcon, 'bold', '--kind-query'],
+  find: [MagnifyingGlassIcon, 'bold', '--kind-query'],
+  chart: [ChartBarIcon, 'regular'],
   key: [KeyIcon, 'fill', '--staging'],
   chevron: [CaretRightIcon, 'bold'],
   ascending: [ArrowUpIcon, 'bold'],
