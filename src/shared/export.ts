@@ -1,5 +1,5 @@
 import { insertMongo, mongoKey, mongoLiteral } from './mongo'
-import { literal, qualified, quoteIdent } from './sql'
+import { qualified, quoteIdent, typedLiteral } from './sql'
 import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn } from './types'
 
 export interface RowFormatter {
@@ -102,7 +102,7 @@ export function formatter(format: ExportFormat, engine: Engine, table: { schema:
     rows: (rows) => {
       let out = ''
       for (let i = 0; i < rows.length; i += 100) {
-        const values = rows.slice(i, i + 100).map((r) => `  (${r.map((v, n) => literal(text(v), columns[n]!.kind, engine)).join(', ')})`)
+        const values = rows.slice(i, i + 100).map((r) => `  (${r.map((v, n) => typedLiteral(text(v), columns[n]!, engine)).join(', ')})`)
         out += `INSERT INTO ${target} (${names.join(', ')}) VALUES\n${values.join(',\n')};\n`
       }
       return out

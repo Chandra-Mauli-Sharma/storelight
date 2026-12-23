@@ -10,7 +10,7 @@ import {
   FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
-import { siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
+import { siClickhouse, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
 
 // Things in a database are two-tone and coloured by kind. Actions are plain lines in the text colour.
 const icons = {
@@ -66,6 +66,7 @@ const logos = {
   mysql: { path: dolphin, box: '13.6 3.2 11 11', outline: 0.35 },
   mariadb: { path: siMariadb.path, box: '0 0 24 24', outline: 0 },
   mongodb: { path: siMongodb.path, box: '0 0 24 24', outline: 0 },
+  clickhouse: { path: siClickhouse.path, box: '0 0 24 24', outline: 0 },
   redis: { path: siRedis.path, box: '0 0 24 24', outline: 0 },
   sqlite: { path: siSqlite.path, box: '0 0 24 24', outline: 0 },
   // Not a logo, because Microsoft does not allow its own to be used: a database with a server's rows.

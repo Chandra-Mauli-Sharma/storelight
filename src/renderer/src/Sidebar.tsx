@@ -2,7 +2,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
 import { ALL_KEYS, groupOf } from '../../shared/redis'
-import { hasSchemas, isSql, mainSchema, rowNoun, type DbObject, type FilePreview, type ProfileSummary } from '../../shared/types'
+import { hasSchemas, isRelational, isSql, mainSchema, rowNoun, type DbObject, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
@@ -219,7 +219,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
         ...(p.engine === 'sqlite' ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
-        ...(p.engine === 'sqlite' || !isSql(p.engine) ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
+        ...(p.engine === 'sqlite' || !isRelational(p.engine) ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         { label: 'Edit', run: () => onEdit(p) },
         { label: 'Move to a folder…', run: () => void askFolder([p.id], p.folder ?? '') },
         { label: 'Remove', danger: true, run: () => void removeProfile(p) },
@@ -237,11 +237,11 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         ...(object.kind === 'table' || owner.readOnly || !isSql(owner.engine) ? [] : [{ label: 'Edit…', run: () => void openScript(id, database, schema, object) }]),
         { label: 'Copy name', run: () => void api.copy(object.name) },
         ...(owner.engine === 'redis' ? [] : [{ label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) }]),
-        ...(object.kind === 'table' && isSql(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
+        ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
         ...(owner.readOnly || owner.engine === 'redis' ? [] : [
           'line' as const,
           ...(relation ? [{ label: 'Rename…', run: change('rename') }] : []),
-          ...(object.kind === 'table' && isSql(owner.engine) ? [{ label: 'Fill with test data…', run: () => setFilling({ profile: owner, database, schema, table: object.name }) }] : []),
+          ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Fill with test data…', run: () => setFilling({ profile: owner, database, schema, table: object.name }) }] : []),
           ...(object.kind === 'table' ? [{ label: 'Empty…', danger: true, run: change('empty') }] : []),
           { label: 'Drop…', danger: true, run: change('drop') },
         ]),
@@ -267,21 +267,22 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
     if (row.schema) {
       const { id, database, schema } = row.schema
       const owner = profiles.find((x) => x.id === id)!
+      const system = SYSTEM.has(schema) || (owner.engine === 'clickhouse' && schema === 'system')
       return [
-        ...(owner.engine === 'redis' ? [{ label: 'New keys from a file…', disabled: owner.readOnly, run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }] : [owner.engine === 'mongodb' ? { label: 'New collection…', disabled: owner.readOnly || MONGO_SYSTEM.has(schema), run: () => void newCollection(id, schema) } : { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
-        { label: owner.engine === 'mongodb' ? 'New collection from a file…' : 'New table from a file…', disabled: owner.readOnly || SYSTEM.has(schema) || (owner.engine === 'mongodb' && MONGO_SYSTEM.has(schema)), run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }]),
-        ...(owner.readOnly || SYSTEM.has(schema) ? [] : ({ sqlite: ['view', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mssql: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'], mongodb: [], redis: [] } as const)[owner.engine].map((kind) => ({
+        ...(owner.engine === 'redis' ? [{ label: 'New keys from a file…', disabled: owner.readOnly, run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }] : [owner.engine === 'mongodb' ? { label: 'New collection…', disabled: owner.readOnly || MONGO_SYSTEM.has(schema), run: () => void newCollection(id, schema) } : { label: 'New table…', disabled: owner.readOnly || system, run: () => setCreating({ profile: owner, database, schema }) },
+        { label: owner.engine === 'mongodb' ? 'New collection from a file…' : 'New table from a file…', disabled: owner.readOnly || system || (owner.engine === 'mongodb' && MONGO_SYSTEM.has(schema)), run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }]),
+        ...(owner.readOnly || system ? [] : ({ sqlite: ['view', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mssql: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'], mongodb: [], redis: [], clickhouse: ['view'] } as const)[owner.engine].map((kind) => ({
           label: `New ${kind}…`, run: () => newQuery({ title: `New ${kind}`, connectionId: id, database, whole: true, sql: newScript(owner.engine, schema, kind) }),
         }))),
         ...(owner.engine === 'redis' ? [] : ['line' as const]),
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
         ...(owner.engine === 'redis' ? [] : [{ label: 'Find a value…', run: () => openFind(id, database, schema) }]),
-        ...(isSql(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }] : []),
-        ...(SYSTEM.has(schema) || !isSql(owner.engine) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
-        ...(owner.engine === 'sqlite' || !isSql(owner.engine) || SYSTEM.has(schema) ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
+        ...(isRelational(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }] : []),
+        ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
+        ...(owner.engine === 'sqlite' || !isRelational(owner.engine) || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
-        ...(hasSchemas(owner.engine) || !isSql(owner.engine) || SYSTEM.has(schema) ? [] : backups(id, database)),
+        ...(hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),
       ]
     }
     return []
@@ -304,7 +305,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
             const busy = loading.has(row.key) || (p && connecting[p.id])
             return (
               <button key={v.key} role="treeitem" aria-expanded={row.expandable ? isOpen : undefined} aria-level={row.depth + 1} title={row.title}
-                className={p ? 'node connection' : 'node'} data-current={current ? '' : undefined} data-system={SYSTEM.has(row.label) || (row.schema && MONGO_SYSTEM.has(row.label) && !isSql(profiles.find((x) => x.id === row.schema!.id)?.engine)) ? '' : undefined} data-off={p && !connected[p.id] ? '' : undefined}
+                className={p ? 'node connection' : 'node'} data-current={current ? '' : undefined} data-system={SYSTEM.has(row.label) || (row.label === 'system' && profiles.find((x) => x.id === row.schema?.id)?.engine === 'clickhouse') || (row.schema && MONGO_SYSTEM.has(row.label) && !isSql(profiles.find((x) => x.id === row.schema!.id)?.engine)) ? '' : undefined} data-off={p && !connected[p.id] ? '' : undefined}
                 style={{ height: v.size, transform: `translateY(${v.start}px)`, paddingLeft: 8 + row.depth * 14 }}
                 onClick={row.action}
                 onContextMenu={(e) => { e.preventDefault(); const items = menuFor(row); if (items.length) setContext({ x: e.clientX, y: e.clientY, items }) }}>

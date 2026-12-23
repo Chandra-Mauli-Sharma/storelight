@@ -15,8 +15,8 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a SQLite file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse' }
 
 export function ConnectionDialog({ existing, onClose }: { existing: ProfileSummary | null; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -43,6 +43,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   const sqlite = p.engine === 'sqlite'
   const mongo = p.engine === 'mongodb'
   const redis = p.engine === 'redis'
+  const click = p.engine === 'clickhouse'
   const folders = [...new Set(getState().profiles.flatMap((x) => x.folder ?? []))]
   const setEngine = (engine: Engine): void => set({
     engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: p.host || '127.0.0.1',
@@ -67,7 +68,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -131,7 +132,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   )
 
   return (
-    <Modal title={existing ? 'Edit connection' : 'New connection'} width={620} onClose={onClose} footer={
+    <Modal title={existing ? 'Edit connection' : 'New connection'} width={670} onClose={onClose} footer={
       <>
         <button onClick={() => void test()} disabled={busy !== null || urlNote?.good === false}>{busy === 'test' ? 'Testing' : 'Test'}</button>
         <span className="grow" />
@@ -155,10 +156,11 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
           {urlNote && <span className={urlNote.good ? 'small good' : 'small bad'} role="status">{urlNote.text}</span>}
         </label>
         <div className="row">
-          <div className="segments" role="radiogroup" aria-label="Database type">
+          <div className="segments engines" role="radiogroup" aria-label="Database type">
             <button type="button" role="radio" aria-checked={p.engine === 'mysql'} onClick={() => setEngine('mysql')}>MySQL or MariaDB</button>
             <button type="button" role="radio" aria-checked={p.engine === 'postgres'} onClick={() => setEngine('postgres')}>PostgreSQL</button>
             <button type="button" role="radio" aria-checked={p.engine === 'mssql'} onClick={() => setEngine('mssql')}>SQL Server</button>
+            <button type="button" role="radio" aria-checked={click} onClick={() => setEngine('clickhouse')}>ClickHouse</button>
             <button type="button" role="radio" aria-checked={mongo} onClick={() => setEngine('mongodb')}>MongoDB</button>
             <button type="button" role="radio" aria-checked={redis} onClick={() => setEngine('redis')}>Redis</button>
             <button type="button" role="radio" aria-checked={sqlite} onClick={() => setEngine('sqlite')}>SQLite file</button>
@@ -191,7 +193,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
         </div>
         <div className="row">
           <label className="field"><span>User</span><input value={p.user} placeholder={redis ? 'Usually empty' : ''} onChange={(e) => set({ user: e.target.value })} /></label>
-          <label className="field"><span>Password</span><input type="password" value={secrets.password ?? ''} placeholder={saved('password') || (redis ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} /></label>
+          <label className="field"><span>Password</span><input type="password" value={secrets.password ?? ''} placeholder={saved('password') || (redis || click ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} /></label>
         </div>
         <div className="row">
           <label className="field"><span>Database</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>

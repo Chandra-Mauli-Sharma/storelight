@@ -6,6 +6,8 @@ import type {
 
 export interface ExecuteOptions {
   maxRows: number
+  /** Asks the server to refuse every change. Only for ClickHouse, where a transaction cannot do that. */
+  readOnly?: boolean
 }
 
 export interface StreamSink {

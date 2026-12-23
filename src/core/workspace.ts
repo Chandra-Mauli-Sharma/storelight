@@ -9,12 +9,13 @@ import { judge, literal, readOnlyObjection, splitStatements } from '../shared/sq
 import type {
   BrowsePage, BrowseRequest, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
-import { FIND_LIMIT, hasSchemas, isClipped, isSql } from '../shared/types'
+import { FIND_LIMIT, hasSchemas, isClipped, isRelational, rowNoun } from '../shared/types'
 import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
 import { emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
 import { DbError, toErrorInfo } from './errors'
+import { ClickhouseSession } from './clickhouse'
 import { MongoSession, mongoColumn } from './mongo'
 import { RedisSession } from './redis'
 import { cellOf, gatherFields, mainType, namesOf, rowOf } from './mongoValues'
@@ -56,6 +57,17 @@ function around(value: string, text: string): string {
  * the catalog, and a separate session for each tab, so that a transaction or a slow
  * query in one tab never affects another.
  */
+/** ClickHouse stores each insert as a file of its own, so a few large ones are far better than many small ones. */
+async function* together(batches: AsyncIterable<(string | null)[][]>): AsyncGenerator<(string | null)[][]> {
+  let held: (string | null)[][] = []
+  let size = 0
+  for await (const rows of batches) {
+    for (const row of rows) { held.push(row); for (const v of row) size += v?.length ?? 4 }
+    if (held.length >= 50_000 || size >= 20_000_000) { yield held; held = []; size = 0 }
+  }
+  if (held.length) yield held
+}
+
 /** Whether a statement is one that a transaction should be opened for. */
 function needsTransaction(sql: string, engine: Engine): boolean {
   if (engine !== 'mssql') return !/^\s*(?:begin|start|commit|rollback|end|abort|set|use|pragma|vacuum|attach|detach)\b/i.test(sql)
@@ -84,7 +96,7 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession }[this.profile.engine]
     return session.open(options)
   }
 
@@ -212,12 +224,12 @@ export class Workspace {
         outcomes.push(outcome)
         const wasOpen = session.inTransaction
         try {
-          if (options.manualCommit && !wasOpen && needsTransaction(s.sql, engine)) {
+          if (options.manualCommit && isRelational(engine) && !wasOpen && needsTransaction(s.sql, engine)) {
             await session.execute('BEGIN', { maxRows: 0 })
           }
           outcome.results = await session.execute(s.sql, { maxRows: options.maxRows })
           // Dropping the current database leaves the session in none, so it is chosen again next time.
-          if (engine === 'mysql' && /^\s*drop\s+(?:database|schema)\b/i.test(s.sql)) slot.database = ''
+          if ((engine === 'mysql' || engine === 'clickhouse') && /^\s*drop\s+(?:database|schema)\b/i.test(s.sql)) slot.database = ''
           if (outcome.results.some((r) => r.cancelled)) break
         } catch (error) {
           outcome.error = toErrorInfo(error)
@@ -246,10 +258,10 @@ export class Workspace {
       signal.throwIfAborted()
       const abort = (): void => void session.cancel()
       signal.addEventListener('abort', abort, { once: true })
-      // Commands that change something were refused before this. MongoDB and Redis have no transaction that is only for reading.
-      if (!isSql(this.profile.engine)) {
+      // Commands that change something were refused before this. MongoDB and Redis have no transaction that is only for reading, and ClickHouse is told with the query.
+      if (!isRelational(this.profile.engine)) {
         try {
-          const [result] = await session.execute(sql, { maxRows })
+          const [result] = await session.execute(sql, { maxRows, readOnly: true })
           signal.throwIfAborted()
           return result!
         } finally {
@@ -356,6 +368,7 @@ export class Workspace {
     const { engine } = this.profile
     if (engine === 'mongodb') return { why: 'Open the collection itself to edit its documents' }
     if (engine === 'redis') return { why: 'Open the group of keys to edit them' }
+    if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
     const origins = columns.map((c) => c.origin ?? null)
@@ -445,7 +458,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = this.profile.engine !== 'mysql' && this.profile.engine !== 'mongodb'
+    const together = !['mysql', 'mongodb', 'clickhouse'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })
@@ -474,7 +487,7 @@ export class Workspace {
     const key = `import:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       let done = 0
-      const kept = (what: string): string => (session.atomic === false && done ? `The first ${done.toLocaleString('en')} documents were ${what}.` : `Nothing was ${what}.`)
+      const kept = (what: string): string => (session.atomic === false && done ? `The first ${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
       const stop = (): void => void session.cancel()
       signal.addEventListener('abort', stop, { once: true })
       const fail = (error: unknown, from: number, to: number): never => {
@@ -485,9 +498,10 @@ export class Workspace {
         })
       }
       try {
-        await session.execute('BEGIN', { maxRows: 0 })
-        for await (const rows of batches) {
-          for (const part of chunkRows(rows)) {
+        const click = engine === 'clickhouse'
+        if (!click) await session.execute('BEGIN', { maxRows: 0 })
+        for await (const rows of click ? together(batches) : batches) {
+          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows)) {
             if (signal.aborted) fail(null, 0, 0)
             const values: string[] = []
             for (const [i, row] of part.entries()) {
@@ -500,7 +514,8 @@ export class Workspace {
             try {
               const [result] = await session.execute(insertSql(columns, values, detail, engine), { maxRows: 0 })
               if (result!.cancelled) fail(null, 0, 0)
-              if (result!.affected !== part.length) throw new DbError('The server did not accept every row.')
+              // ClickHouse also counts the rows that its views make of them.
+              if (!click && result!.affected !== part.length) throw new DbError('The server did not accept every row.')
             } catch (error) {
               fail(error, done + 1, done + part.length)
             }
@@ -509,10 +524,10 @@ export class Workspace {
           }
         }
         if (signal.aborted) fail(null, 0, 0)
-        await session.execute('COMMIT', { maxRows: 0 })
+        if (!click) await session.execute('COMMIT', { maxRows: 0 })
         return done
       } catch (error) {
-        if (session.alive) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+        if (session.alive && engine !== 'clickhouse') await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
         if (signal.aborted) throw new DbError(`Import stopped. ${kept('added')}`, { code: 'CANCELLED' })
         throw error
       } finally {

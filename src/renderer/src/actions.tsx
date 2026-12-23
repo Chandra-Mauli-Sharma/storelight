@@ -48,8 +48,9 @@ export async function connect(id: string): Promise<boolean> {
         return true
       } catch (error) {
         const info = errorInfo(error)
-        // Many Redis servers have no password, so it is asked for once the server wants one.
-        if (info.code === 'NOAUTH' && secrets.password === undefined) {
+        // Some servers have no password, so it is asked for once the server wants one.
+        const wanted = info.code === 'NOAUTH' || (profile.engine === 'clickhouse' && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
+        if (wanted && secrets.password === undefined) {
           if (!(await askPassword())) return false
           continue
         }
@@ -178,7 +179,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
     const answer = await ask({ title: `Rename ${object.name}`, confirm: 'Rename', input: { label: 'New name', value: object.name }, body: <p className="muted">Queries and apps that use the old name will stop working.</p> })
     next = answer?.text.trim() ?? ''
     if (!next || next === object.name) return
-    sql = mongo ? `${mongoCollection(object.name)}.renameCollection(${JSON.stringify(next)})` : engine === 'mysql' ? `RENAME TABLE ${name} TO ${qualified(schema, next, engine)}` : engine === 'mssql' ? renameSql(name, next) : `ALTER ${kind} ${name} RENAME TO ${quoteIdent(next, engine)}`
+    sql = mongo ? `${mongoCollection(object.name)}.renameCollection(${JSON.stringify(next)})` : engine === 'mysql' || engine === 'clickhouse' ? `RENAME TABLE ${name} TO ${qualified(schema, next, engine)}` : engine === 'mssql' ? renameSql(name, next) : `ALTER ${kind} ${name} RENAME TO ${quoteIdent(next, engine)}`
   } else {
     const drop = action === 'drop'
     const production = profile.environment === 'production'

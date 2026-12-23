@@ -74,7 +74,7 @@ export class Profiles {
   }
 }
 
-async function canEncrypt(): Promise<boolean> {
+export async function canEncrypt(): Promise<boolean> {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) return false
   // On Linux without a keyring Electron falls back to a fixed key, which protects nothing.
   return process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'

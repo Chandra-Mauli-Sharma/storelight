@@ -1,0 +1,223 @@
+import { Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactElement, type Ref } from 'react'
+import { readAnswer, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../../shared/assistant'
+import type { DbErrorInfo } from '../../shared/types'
+import { Icon } from './icons'
+import { api, errorInfo, SAVED_IN } from './request'
+import { toast } from './state'
+
+export interface AskHandle {
+  ask(text: string, about?: { sql: string; error?: string }): void
+}
+interface Exchange {
+  id: string
+  question: string
+  /** The query that it was about. */
+  sql: string
+  error: string
+  answer: string
+  state: 'writing' | 'done' | 'failed'
+  problem?: DbErrorInfo
+}
+interface Props {
+  ref: Ref<AskHandle>
+  /** Null when there is no connection to ask about. */
+  connection: string | null
+  database: string
+  /** The statement at the cursor, or the selection. */
+  current: () => string
+  connect: () => Promise<boolean>
+  /** Puts a query in the editor, in place of `old` when that is still there. */
+  onUse: (code: string, old: string) => void
+  onClose: () => void
+}
+
+export function AskPanel({ ref, connection, database, current, connect, onUse, onClose }: Props): ReactElement {
+  const [status, setStatus] = useState<AssistantStatus | null>(null)
+  const [setup, setSetup] = useState(false)
+  const [log, setLog] = useState<Exchange[]>([])
+  const [text, setText] = useState('')
+  const waiting = useRef<Parameters<AskHandle['ask']> | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const writing = log.at(-1)?.state === 'writing' ? log.at(-1)! : null
+  const change = (id: string, next: (e: Exchange) => Exchange): void => setLog((all) => all.map((e) => (e.id === id ? next(e) : e)))
+
+  useEffect(() => { void api.assistant().then((s) => { setStatus(s); setSetup(!s.ready) }, (error) => toast(errorInfo(error).message, 'bad')) }, [])
+  useEffect(() => window.bridge.onAssistantText(({ id, text: piece }) => change(id, (e) => (e.state === 'writing' ? { ...e, answer: e.answer + piece } : e))), [])
+  const latest = useRef(writing)
+  latest.current = writing
+  useEffect(() => () => { if (latest.current) void api.stopAssistant(latest.current.id).catch(() => {}) }, [])
+  // The answers of one database do not fit the next.
+  useEffect(() => { if (latest.current) void api.stopAssistant(latest.current.id).catch(() => {}); setLog([]) }, [connection, database])
+  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [log])
+  useEffect(() => { if (status && !setup) input.current?.focus() }, [setup, status === null])
+
+  const send = async (question: string, about?: { sql: string; error?: string }): Promise<void> => {
+    if (!question.trim() || latest.current) return
+    if (!connection) return toast('Choose a connection first.', 'bad')
+    if (!status?.ready) { waiting.current = [question, about]; return setSetup(true) }
+    const exchange: Exchange = { id: crypto.randomUUID(), question: question.trim(), sql: about?.sql ?? current(), error: about?.error ?? '', answer: '', state: 'writing' }
+    latest.current = exchange
+    const turns: AssistantTurn[] = log.filter((e) => e.state === 'done' && e.answer).slice(-8).flatMap((e) => [{ role: 'user', text: e.question }, { role: 'assistant', text: e.answer }])
+    setLog((all) => [...all, exchange])
+    setText('')
+    try {
+      if (!(await connect())) throw new Error('Connect to the database first.')
+      const answer = await api.askAssistant(connection, { id: exchange.id, database, turns: [...turns, { role: 'user', text: exchange.question }], sql: exchange.sql, error: exchange.error })
+      change(exchange.id, (e) => ({ ...e, answer, state: 'done' }))
+    } catch (error) {
+      change(exchange.id, (e) => ({ ...e, state: 'failed', problem: errorInfo(error) }))
+    }
+  }
+  useImperativeHandle(ref, () => ({ ask: (question, about) => { if (status) void send(question, about); else waiting.current = [question, about] } }))
+  // A question that came before everything was ready.
+  useEffect(() => {
+    if (!status?.ready || setup || !waiting.current) return
+    const [question, about] = waiting.current
+    waiting.current = null
+    void send(question, about)
+  }, [status, setup])
+
+  const quick = (label: string, question: string): ReactElement => (
+    <button disabled={Boolean(writing)} onClick={() => { const sql = current(); if (sql) void send(question, { sql }); else toast('Write a query first.') }}>{label}</button>
+  )
+  return (
+    <aside className="ask" aria-label="Ask AI">
+      <header>
+        <Icon name="spark" />
+        <h3>Ask AI</h3>
+        {status?.ready && !setup && <span className="muted small model" title={status.model}>{status.model}</span>}
+        <span className="grow" />
+        {log.length > 0 && !setup && <button className="quiet" onClick={() => { if (writing) void api.stopAssistant(writing.id); setLog([]) }}>Clear</button>}
+        <button className="icon-button" aria-label="Set up the assistant" title="Set up" aria-pressed={setup} onClick={() => setSetup(!setup)}><Icon name="settings" /></button>
+        <button className="icon-button" aria-label="Close the assistant" title="Close" onClick={onClose}><Icon name="close" size={13} /></button>
+      </header>
+      {!status ? null : setup ? <SetUp status={status} onSaved={(s) => { setStatus(s); setSetup(!s.ready) }} /> : (
+        <>
+          <div className="ask-log" ref={list}>
+            {!log.length && (
+              <div className="ask-start">
+                <p>Say what you want to know, and you get a query for this database. You decide if it runs.</p>
+                <p className="muted small">With each question, {status.service === 'ollama' ? 'Ollama' : SERVICES[status.service].name.replace(/^Another.*/, 'your service')} gets the names, types and comments of tables and columns, and the query at the cursor. “Fix with AI” adds the error from the server. Rows are never read for this.</p>
+              </div>
+            )}
+            {log.map((e) => <Answer key={e.id} exchange={e} onUse={(code) => onUse(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
+          </div>
+          <div className="ask-quick">
+            {quick('Explain query', 'Explain what this query does.')}
+            {quick('Make it faster', 'How can this query be made faster? Think of the way it is written and of the indexes there are.')}
+          </div>
+          <form className="ask-form" onSubmit={(e) => { e.preventDefault(); void send(text) }}>
+            <textarea ref={input} aria-label="Your question" rows={3} value={text} placeholder="Customers who ordered twice this month" onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text) } }} />
+            {writing ? <button type="button" className="stop" onClick={() => void api.stopAssistant(writing.id)}><Icon name="stop" />Stop</button> : <button className="primary" disabled={!text.trim()}>Ask</button>}
+          </form>
+        </>
+      )}
+    </aside>
+  )
+}
+
+function Answer({ exchange: e, onUse, onRetry, onSetUp }: { exchange: Exchange; onUse: (code: string) => void; onRetry: () => void; onSetUp: () => void }): ReactElement {
+  const parts = readAnswer(e.answer)
+  return (
+    <article>
+      <p className="ask-question">{e.question}</p>
+      <div className="ask-answer" aria-live="polite" aria-busy={e.state === 'writing'}>
+        {parts.map((part, i) => (part.type === 'text' ? <p key={i}>{inline(part.text)}</p> : (
+          <div key={i} className="ask-code">
+            <code className="block tall">{part.text}</code>
+            {(e.state !== 'writing' || i < parts.length - 1) && (
+              <div>
+                <button onClick={() => onUse(part.text)}>Put in editor</button>
+                <button className="icon-button" aria-label="Copy query" title="Copy" onClick={() => { void api.copy(part.text); toast('Copied') }}><Icon name="copy" /></button>
+              </div>
+            )}
+          </div>
+        )))}
+        {e.state === 'writing' && !e.answer && <p className="muted ask-wait" role="status"><span className="spinner" />Thinking</p>}
+        {e.state === 'done' && !e.answer && <p className="muted">Stopped.</p>}
+        {e.problem && (
+          <div className="ask-problem" role="alert">
+            <p className="bad">{e.problem.message}</p>
+            {e.problem.detail && <p className="muted small">{e.problem.detail}</p>}
+            <button onClick={e.problem.code === 'AI_KEY' || e.problem.code === 'KEYCHAIN' ? onSetUp : onRetry}>{e.problem.code === 'AI_KEY' || e.problem.code === 'KEYCHAIN' ? 'Enter another key' : 'Try again'}</button>
+          </div>
+        )}
+      </div>
+    </article>
+  )
+}
+
+/** The little markup that answers use inside a paragraph. */
+function inline(text: string): ReactElement[] {
+  return text.replace(/^#{1,4} +/gm, '').split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((piece, i) => (
+    <Fragment key={i}>{i % 2 === 0 ? piece : piece.startsWith('`') ? <code>{piece.slice(1, -1)}</code> : <strong>{piece.slice(2, -2)}</strong>}</Fragment>
+  ))
+}
+
+function SetUp({ status, onSaved }: { status: AssistantStatus; onSaved: (status: AssistantStatus) => void }): ReactElement {
+  const [service, setService] = useState<AssistantService>(status.service)
+  const [url, setUrl] = useState(status.url)
+  const [model, setModel] = useState(status.model || SERVICES[status.service].model)
+  const [key, setKey] = useState('')
+  const [models, setModels] = useState<string[]>([])
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const about = SERVICES[service]
+  const saved = status.hasKey && service === status.service && url === status.url
+  const pick = (next: AssistantService): void => {
+    setService(next)
+    setUrl(next === status.service ? status.url : '')
+    setModel((next === status.service && status.model) || SERVICES[next].model)
+    setKey('')
+    setModels([])
+    setProblem(null)
+  }
+  const save = async (): Promise<void> => {
+    if (about.key === 'needed' && !key.trim() && !saved) return setProblem('Enter your API key first.')
+    setBusy(true)
+    setProblem(null)
+    try {
+      const settings: AssistantSettings = { service, url, model: model.trim() }
+      // This also shows whether the key and the address work. Not every service can list its models.
+      const found = await api.assistantModels(settings, key).catch((error: unknown) => { if (service === 'other' && settings.model) return []; throw error })
+      setModels(found)
+      if (!settings.model && found.length === 1) settings.model = found[0]!
+      if (!settings.model) return setProblem(found.length ? 'Choose a model from the list.' : service === 'ollama' ? 'Ollama has no models yet. Get one first, for example with: ollama pull qwen3-coder' : 'Enter the name of a model.')
+      onSaved(await api.saveAssistant(settings, key))
+    } catch (error) {
+      setProblem(errorInfo(error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="ask-setup" onSubmit={(e) => { e.preventDefault(); void save() }}>
+      <p>Get help with queries from an AI service that you choose. You use your own account there, and nothing is sent before you ask something.</p>
+      <label className="field"><span>Service</span>
+        <select value={service} onChange={(e) => pick(e.target.value as AssistantService)}>{Object.entries(SERVICES).map(([id, s]) => <option key={id} value={id}>{s.name}</option>)}</select>
+      </label>
+      {(service === 'ollama' || service === 'other') && <label className="field"><span>Address</span><input value={url} placeholder={about.url || 'https://example.com/v1'} spellCheck={false} onChange={(e) => setUrl(e.target.value)} /></label>}
+      {about.key !== 'none' && (
+        <label className="field"><span>API key{about.key === 'maybe' ? ', if it needs one' : ''}</span>
+          <input type="password" autoComplete="off" value={key} placeholder={saved ? 'Saved. Type to replace it' : ''} onChange={(e) => setKey(e.target.value)} />
+        </label>
+      )}
+      {service === 'claude' && <p className="muted small">Make a key at platform.claude.com, under API keys.</p>}
+      {service === 'openai' && <p className="muted small">Make a key at platform.openai.com, under API keys.</p>}
+      <label className="field"><span>Model</span>
+        {models.length ? <select value={model} onChange={(e) => setModel(e.target.value)}>{!models.includes(model) && <option value={model}>{model || 'Choose a model'}</option>}{models.map((m) => <option key={m}>{m}</option>)}</select>
+          : <input value={model} placeholder="Leave empty to choose from a list" spellCheck={false} onChange={(e) => setModel(e.target.value)} />}
+      </label>
+      {problem && <p className="outcome" role="alert">{problem}</p>}
+      <div className="ask-actions">
+        <button className="primary" disabled={busy}>{busy ? 'Checking' : 'Save'}</button>
+        {status.ready && <button type="button" onClick={() => onSaved(status)}>Cancel</button>}
+        <span className="grow" />
+        {(status.ready || status.hasKey) && <button type="button" className="quiet" onClick={() => void api.forgetAssistant().then((s) => { onSaved(s); setKey(''); pick('claude') }, (error) => setProblem(errorInfo(error).message))}>Forget all this</button>}
+      </div>
+      {about.key !== 'none' && <p className="muted small">The key is kept {SAVED_IN}, or only until you quit if there is no place to encrypt it.</p>}
+    </form>
+  )
+}

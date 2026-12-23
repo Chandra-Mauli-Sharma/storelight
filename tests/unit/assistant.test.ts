@@ -1,0 +1,44 @@
+import { expect, it } from 'vitest'
+import { describeSchema, likelyTables, question, readAnswer, sameService, urlProblem } from '../../src/shared/assistant'
+import type { TableDetail } from '../../src/shared/types'
+
+it('reads an answer while it is still being written', () => {
+  expect(readAnswer('```sql\nSELECT 1;\n```\n\nOne row.')).toEqual([{ type: 'code', text: 'SELECT 1;' }, { type: 'text', text: 'One row.' }])
+  expect(readAnswer('Here:\n```sql\nSELECT')).toEqual([{ type: 'text', text: 'Here:' }, { type: 'code', text: 'SELECT' }])
+  expect(readAnswer('')).toEqual([])
+})
+it('keeps a key off networks where others can read it', () => {
+  expect(urlProblem('https://ai.example.com/v1', true)).toBeNull()
+  expect(urlProblem('http://127.0.0.1:11434/v1', true)).toBeNull()
+  expect(urlProblem('http://ai.example.com/v1', true)).toContain('https')
+  expect(urlProblem('http://127.0.0.1.example.com/v1', true)).toContain('https')
+  expect(urlProblem('http://192.168.1.4:8000/v1', false)).toBeNull()
+  expect(urlProblem('file:///etc/passwd', false)).toContain('https')
+  expect(urlProblem('', false)).toContain('address')
+  const other = { service: 'other', url: 'https://a.example/v1', model: 'x' } as const
+  expect(sameService(other, { ...other, url: 'https://a.example/v1/', model: 'y' })).toBe(true)
+  expect(sameService(other, { ...other, url: 'https://b.example/v1' })).toBe(false)
+})
+it('finds the tables that a question is about', () => {
+  const all: Record<string, string[]> = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`misc${i}`, ['id']]))
+  Object.assign(all, { customers: ['id', 'city'], orderItems: ['order_id', 'sku'], audit: ['id', 'customer_id'] })
+  expect(likelyTables('Which customer ordered most items?', '', all)[0]).toBe('customers')
+  expect(likelyTables('faster', 'select * from audit', all)).toEqual(['audit'])
+  expect(likelyTables('order items', '', all)[0]).toBe('orderItems')
+})
+it('describes tables without any rows, and says what is left out', () => {
+  const column = { type: 'int', kind: 'number', nullable: false, primaryKey: true, generated: false, comment: 'Made\nby the shop' }
+  const detail = { schema: 'shop', name: 'orders', kind: 'table', columns: [{ ...column, name: 'id' }], indexes: [], foreignKeys: [{ name: 'fk', columns: ['customer'], refSchema: 'shop', refTable: 'customers', refColumns: ['id'] }], rowKey: ['id'] } as unknown as TableDetail
+  const text = describeSchema({ orders: ['id'], customers: ['id', 'name'] }, [detail], 'mysql')
+  expect(text).toContain('id int, key, never empty (Made by the shop)')
+  expect(text).toContain('customer points at shop.customers (id)')
+  expect(text).toContain('customers (id, name)')
+  expect(text.match(/^orders/gm)).toBeNull()
+  const many = Object.fromEntries(Array.from({ length: 9000 }, (_, i) => [`table_number_${i}`, ['id', 'name', 'created_at']]))
+  expect(describeSchema(many, [], 'mysql')).toMatch(/\d+ more tables do not fit/)
+})
+it('leaves passwords out of the query it sends', () => {
+  const text = question('Explain', "CREATE USER a IDENTIFIED BY 'hunter2'", 'Access denied', 'mysql')
+  expect(text).not.toContain('hunter2')
+  expect(text).toContain('Access denied')
+})

@@ -1,6 +1,6 @@
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -142,7 +142,29 @@ function redisUrl(url: string): ParsedUrl | null {
 }
 
 /**
- * Reads a Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite file, the way people copy them: from a .env line, with quotes,
+ * The URL of a ClickHouse server. Its own program uses other ports than HTTP does, which is what is used here.
+ * A plain web address is only taken when its port or its name shows what it is.
+ */
+function clickhouseUrl(url: string): ParsedUrl | null {
+  const [, scheme, rest] = /^(?:jdbc:)?(?:(?:clickhouse|ch):)?([a-z+]+):\/\/(.+)$/i.exec(url) ?? []
+  const parts = rest ? (STANDARD.exec(rest) ?? UNESCAPED.exec(rest)) : null
+  if (!parts) return null
+  const [, account, secret, host, given, path, query] = parts
+  const options = new URLSearchParams(query ?? '')
+  const flag = options.get('secure') ?? options.get('ssl') ?? options.get('protocol')
+  const safe = /^(?:https|clickhouses|.*\+https)$/i.test(scheme!) || /^(?:true|1|https)$/i.test(flag ?? '') || given === '8443' || given === '9440' || /\.clickhouse\.cloud$/i.test(host!)
+  const own = given === '9000' ? 8123 : given === '9440' ? 8443 : Number(given ?? (safe ? 8443 : 8123))
+  if (own < 1 || own > 65535) return null
+  const user = account ? decode(account) : options.get('user')
+  const password = secret ? decode(secret) : options.get('password')
+  return {
+    engine: 'clickhouse', host: host!.replace(/^\[|\]$/g, ''), port: own, database: decode(path ?? '').replace(/\/$/, '') || (options.get('database') ?? ''), user: user || 'default', ...(password ? { password } : {}),
+    tls: { mode: !safe ? 'prefer' : options.get('sslmode') === 'none' || /^(?:true|1)$/i.test(options.get('skip_verify') ?? '') ? 'require' : 'verify' },
+  }
+}
+
+/**
+ * Reads a ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite file, the way people copy them: from a .env line, with quotes,
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
@@ -150,6 +172,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (settings) return settings
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
+  if (/^(?:jdbc:)?(?:clickhouses?|ch|clickhouse\+\w+)(?::https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:8123|8443)(?:[/?]|$)|\.clickhouse\.cloud(?:[:/?]|$))/i.test(bare)) return clickhouseUrl(bare)
   if (/^(?:redis|valkey)s?:\/\//i.test(bare)) return redisUrl(bare)
   const file = /^(?:jdbc:)?sqlite3?:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:sqlite3?|db3?)$/i.exec(bare)?.[0]
   // SQLAlchemy writes an absolute path with four slashes.

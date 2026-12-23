@@ -22,7 +22,9 @@ class Column {
   private scale = 0
   private longest = 0
   private fraction = false
-  private missing = false
+  missing = false
+  /** ClickHouse turns dates outside of these years into other ones. */
+  private far = false
   /** Every value so far, while they are all different. */
   private seen: Set<string> | null = new Set()
 
@@ -43,6 +45,7 @@ class Column {
     }
     if (FLOAT.test(value)) return 'float'
     if (/^(?:true|false)$/i.test(value)) return 'bool'
+    if (DAY.test(value.slice(0, 10)) && (value < '1900' || value >= '2299')) this.far = true
     if (isDay(value)) return 'day'
     const moment = MOMENT.exec(value)
     if (moment && isDay(moment[1]!)) {
@@ -84,6 +87,18 @@ class Column {
         default: return 'string'
       }
     }
+    if (engine === 'clickhouse') {
+      switch (this.kind) {
+        case 'whole': return 'Int64'
+        case 'decimal': return `Decimal(${Math.min(76, this.digits + this.scale + 4)}, ${this.scale})`
+        case 'float': return 'Float64'
+        case 'bool': return 'Bool'
+        case 'day': return this.far ? 'String' : 'Date32'
+        case 'moment': return this.far ? 'String' : `DateTime64(${this.fraction ? 6 : 0})`
+        case 'zoned': return this.far ? 'String' : `DateTime64(${this.fraction ? 6 : 0}, 'UTC')`
+        default: return 'String'
+      }
+    }
     if (engine === 'mssql') {
       switch (this.kind) {
         case 'whole': return 'bigint'
@@ -121,15 +136,16 @@ export class TableGuess {
   }
   /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && this.engine !== 'postgres' && this.engine !== 'mongodb')
+    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse'].includes(this.engine))
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {
     const own = this.names.findIndex((n, i) => /^(?:id|_id|uid|key)$/i.test(n) && this.columns[i]!.key)
     const columns = this.columns.map((c, i): ColumnDraft => ({
-      ...newColumn(this.engine), name: this.names[i]!, type: c.type(this.engine, this.columns.length > 40), nullable: i !== own, primaryKey: i === own,
+      ...newColumn(this.engine), name: this.names[i]!, type: c.type(this.engine, this.columns.length > 40), nullable: i !== own && (this.engine !== 'clickhouse' || c.missing), primaryKey: i === own,
     }))
-    if (own < 0) {
+    // The key of a ClickHouse table does not tell its rows apart, so one that is made up would be of no use.
+    if (own < 0 && this.engine !== 'clickhouse') {
       const taken = new Set(this.names.map((n) => n.toLowerCase()))
       let key = 'id'
       while (taken.has(key)) key = `row_${key}`

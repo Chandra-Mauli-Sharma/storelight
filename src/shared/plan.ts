@@ -13,11 +13,12 @@ export interface PlanNode {
   children: PlanNode[]
 }
 /** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
-export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql'
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse'
 
 export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'PostgreSQL') return 'postgres'
   if (flavor === 'SQLite') return 'sqlite'
+  if (flavor === 'ClickHouse') return 'clickhouse'
   if (flavor === 'SQL Server') return 'mssql'
   if (flavor === 'MariaDB') return 'mariadb'
   const [major = 0, minor = 0, patch = 0] = version.split(/[^\d]+/).map(Number)
@@ -26,6 +27,7 @@ export function planStyle(flavor: string, version: string): PlanStyle {
 
 export function explainSql(sql: string, style: PlanStyle, analyze: boolean): string {
   if (style === 'postgres') return `EXPLAIN (FORMAT JSON${analyze ? ', ANALYZE, BUFFERS' : ''}) ${sql}`
+  if (style === 'clickhouse') return `EXPLAIN PLAN json = 1, indexes = 1 ${sql}`
   // Not real T-SQL. The connection turns it into the settings that show a plan.
   if (style === 'mssql') return `EXPLAIN ${analyze ? 'ANALYZE ' : ''}${sql}`
   if (style === 'sqlite') return `EXPLAIN QUERY PLAN ${sql}`
@@ -50,6 +52,22 @@ function fromPostgres(p: PostgresPlan, processes = 1): PlanNode {
     estimatedRows: number(p['Plan Rows']), actualRows: actual === null ? null : actual * loops, ms: ms === null ? null : (ms * loops) / Math.min(processes, Math.max(loops, 1)), cost: number(p['Total Cost']),
     fullScan: p['Node Type'] === 'Seq Scan',
     children: (p.Plans ?? []).map((child) => fromPostgres(child, below)),
+  }
+}
+
+interface ClickhousePlan { 'Node Type': string; Description?: string; Plans?: ClickhousePlan[]; Indexes?: Record<string, unknown>[] }
+function fromClickhouse(p: ClickhousePlan): PlanNode {
+  const reads = p['Node Type'].startsWith('ReadFrom')
+  // Each index leaves less to read than the one before it. A granule is usually 8192 rows.
+  const indexes = p.Indexes ?? []
+  const all = number(indexes[0]?.['Initial Granules'])
+  const left = number(indexes.at(-1)?.['Selected Granules'])
+  const used = indexes.filter((i) => i['Condition'] !== undefined && i['Condition'] !== 'true').map((i) => `${String(i['Name'] ?? i['Type'])}: ${String(i['Condition'])}`)
+  return {
+    title: reads && p.Description ? `${p['Node Type']} on ${p.Description}` : p['Node Type'],
+    detail: [reads ? '' : (p.Description ?? ''), ...used, all !== null && left !== null ? `Reads ${left} of ${all} granules` : ''].filter(Boolean).join('. '),
+    estimatedRows: null, actualRows: null, ms: null, cost: null, fullScan: p['Node Type'] === 'ReadFromMergeTree' && (all === null || (left === all && all > 1)),
+    children: (p.Plans ?? []).map(fromClickhouse),
   }
 }
 
@@ -123,6 +141,7 @@ const ACCESS: Record<string, string> = { ALL: 'Table scan', index: 'Index scan',
 
 export function readPlan(columns: string[], rows: (string | null)[][], style: PlanStyle): PlanNode[] {
   if (style === 'postgres') return (JSON.parse(rows.map((r) => r[0]).join('')) as { Plan: PostgresPlan }[]).map((p) => fromPostgres(p.Plan))
+  if (style === 'clickhouse') return (JSON.parse(rows.map((r) => r[0]).join('\n')) as { Plan: ClickhousePlan }[]).map((p) => fromClickhouse(p.Plan))
   if (style === 'mysql') return fromTree(rows.map((r) => r[0]).join('\n'))
   if (style === 'sqlite') return fromSqlite(rows)
   if (style === 'mssql') return fromMssql(columns, rows)

@@ -6,10 +6,10 @@
 
 **A fast, careful desktop client for your databases.**
 
-MySQL · MariaDB · PostgreSQL · SQL Server · SQLite · MongoDB · Redis<br>
+MySQL · MariaDB · PostgreSQL · SQL Server · SQLite · ClickHouse · MongoDB · Redis<br>
 macOS · Windows · Linux
 
-[Install](#install) · [Features](#features) · [AI access](#ai-access) · [Guide](docs/GUIDE.md) · [Development](docs/DEVELOPMENT.md)
+[Install](#install) · [Features](#features) · [AI](#ai) · [Guide](docs/GUIDE.md) · [Development](docs/DEVELOPMENT.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/table-dark.png">
@@ -90,11 +90,15 @@ The [guide](docs/GUIDE.md) describes each one, with its limits.
 - **Production is marked.** Those connections ask before every write, and ask for their name before anything destructive.
 - **Passwords are encrypted** with a key in your system keychain.
 
-## AI access
+## AI
 
-Storelight has a built-in [MCP](https://modelcontextprotocol.io) server, so Claude, Cursor and other AI tools can use the connections you choose. It is off until you turn it on. AI tools never get your passwords, and they can only change data after you approve the exact SQL in the app.
+**Ask for a query in plain words.** Beside the editor you can have a query written, explained, fixed or made faster by Claude, OpenAI, a model on your own computer with Ollama, or another service. You use your own account there. The service gets the names and types of your tables and columns and the query you ask about, and never any rows. Nothing runs until you press Run.
 
-[Set it up](docs/GUIDE.md#ai-access-mcp)
+<img src="docs/images/ask.png" alt="A question in plain words, with the query that answers it">
+
+**Let your AI tools in.** Storelight has a built-in [MCP](https://modelcontextprotocol.io) server, so Claude, Cursor and other AI tools can use the connections you choose. It is off until you turn it on. AI tools never get your passwords, and they can only change data after you approve the exact SQL in the app.
+
+The guide shows how to set up [Ask AI](docs/GUIDE.md#ask-ai) and [MCP](docs/GUIDE.md#ai-access-mcp).
 
 ## Development
 

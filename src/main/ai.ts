@@ -19,7 +19,7 @@ export interface AiHost {
   /** Secrets from the keychain, or from a connection that is open now. */
   secrets(id: string): Promise<Secrets | null>
   remember(entries: HistoryEntry[]): Promise<void>
-  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed', value: unknown): void
+  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text', value: unknown): void
   /** Brings the app to the front so that an approval is seen. */
   attention(): void
 }
@@ -193,7 +193,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
     }))
   }

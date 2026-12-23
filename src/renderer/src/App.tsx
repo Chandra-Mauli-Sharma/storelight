@@ -83,9 +83,16 @@ export function App(): ReactElement {
 
   useEffect(() => { document.documentElement.dataset['theme'] = settings.theme }, [settings.theme])
 
+  const current = tabs.find((t) => t.id === activeTab)
   useCommands({
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
     settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': () => setDialog({ type: 'ai-access' }),
+    'ask-ai': () => {
+      // A query tab opens the panel on its own.
+      if (dialog || current?.type === 'query') return
+      newQuery(current ? { connectionId: current.connectionId, database: current.database } : undefined)
+      setTimeout(() => sendCommand('ask-ai'), 50)
+    },
     'close-tab': () => { if (activeTab && !dialog) void closeTabs([activeTab]) },
   })
 
@@ -99,7 +106,6 @@ export function App(): ReactElement {
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
   }
-  const current = tabs.find((t) => t.id === activeTab)
   const profile = profiles.find((p) => p.id === current?.connectionId)
   const info = profile && connected[profile.id]
 
@@ -188,7 +194,7 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
     <div className="welcome">
       <header>
         <h1>{profiles.length ? 'Connections' : 'Connect to a database'}</h1>
-        <p className="muted">{profiles.length ? 'Open one to browse its tables or write a query.' : 'MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, MongoDB and Redis.'}</p>
+        <p className="muted">{profiles.length ? 'Open one to browse its tables or write a query.' : 'MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB and Redis.'}</p>
       </header>
       <div className="cards">
         {profiles.map((p) => (

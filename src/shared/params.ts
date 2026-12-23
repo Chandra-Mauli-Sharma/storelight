@@ -21,7 +21,8 @@ function places(sql: string, engine: Engine): Place[] {
     const word = tokens[i + 1]
     const before = sql[t.start - 1] ?? ' '
     // Not ::casts, := assignments or a[1:n] slices.
-    if (t.text !== ':' || word?.kind !== 'word' || word.start !== t.end || /[\p{L}\p{N}_:[\])]/u.test(before) || !/^[\p{L}_]/u.test(word.text)) return []
+    // ClickHouse writes the type of a part of JSON as a.:Int64.
+    if ((engine === 'clickhouse' && before === '.') || t.text !== ':' || word?.kind !== 'word' || word.start !== t.end || /[\p{L}\p{N}_:[\])]/u.test(before) || !/^[\p{L}_]/u.test(word.text)) return []
     return [{ name: word.text, start: t.start, end: word.end, counts: /^(?:limit|offset)$/i.test(tokens[i - 1]?.text ?? '') }]
   })
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { compareSchemas, migrationScript, type TableDiff } from '../../shared/compare'
-import { hasSchemas, isSql, type DbErrorInfo, type ServerInfo } from '../../shared/types'
+import { hasSchemas, isRelational, type DbErrorInfo, type ServerInfo } from '../../shared/types'
 import { connect, formatCount } from './actions'
 import { useCommands } from './commands'
 import { ErrorPanel } from './QueryTab'
@@ -110,7 +110,7 @@ export function SidePicker({ label, side, engine: only, busy, onChange }: { labe
   return (
     <div className="side">
       <span className="muted">{label}</span>
-      {select('connection', side.connectionId, profiles.filter((p) => (only ? p.engine === only : isSql(p.engine))).map((p) => [p.id, p.name]), (id) => void connect(id).then((ok) => { if (ok) onChange({ connectionId: id, database: '', schema: '' }) }))}
+      {select('connection', side.connectionId, profiles.filter((p) => (only ? p.engine === only : isRelational(p.engine))).map((p) => [p.id, p.name]), (id) => void connect(id).then((ok) => { if (ok) onChange({ connectionId: id, database: '', schema: '' }) }))}
       {select('database', side.database, (info?.databases ?? []).map((d) => [d, d]), (d) => onChange({ ...side, database: d, schema: schemed ? '' : d }))}
       {schemed && select('schema', side.schema, schemas.map((x) => [x, x]), (x) => onChange({ ...side, schema: x }))}
     </div>

@@ -1,7 +1,7 @@
 /** Builds the SQL for browsing and editing table rows. Used for both the preview and the real run. */
 import { browseMongo, changeMongo, countMongo, documentText, findMongo, insertMongo } from './mongo'
 import { changeRedis } from './redis'
-import { literal, qualified, quoteIdent } from './sql'
+import { literal, qualified, quoteIdent, typedLiteral } from './sql'
 import { FIND_LIMIT, isClipped, type BrowseRequest, type Cell, type ColumnFilter, type Engine, type FindRequest, type RowChange, type TableColumn, type TableDetail } from './types'
 
 function column(detail: TableDetail, name: string): TableColumn {
@@ -19,8 +19,14 @@ type SqlEngine = Exclude<Engine, 'mongodb' | 'redis'>
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
   const name = quoteIdent(col.name, engine)
-  const asText = { mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))` }[engine]
+  const asText = { mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})` }[engine]
   const like = engine === 'postgres' ? 'ILIKE' : 'LIKE'
+  if (engine === 'clickhouse') {
+    const value = literal(filter.value, 'text', engine)
+    if (filter.op === 'contains') return `positionCaseInsensitiveUTF8(${asText}, ${value}) > 0`
+    if (filter.op === 'starts with') return `startsWith(lowerUTF8(${asText}), lowerUTF8(${value}))`
+    if (col.kind === 'json' && filter.op !== 'in' && !filter.op.startsWith('is')) return `${asText} ${filter.op === '!=' ? '<>' : filter.op} ${value}`
+  }
   switch (filter.op) {
     case 'is null':
       return `${name} IS NULL`
@@ -55,7 +61,7 @@ export function browseSql(request: BrowseRequest, detail: TableDetail, engine: E
     order.push(`${quoteIdent(column(detail, request.sort.column).name, engine)}${request.sort.descending ? ' DESC' : ''}`)
   }
   // Without a unique tail, rows could repeat or go missing between pages.
-  for (const key of detail.rowKey) if (key !== request.sort?.column) order.push(quoteIdent(key, engine))
+  for (const key of detail.pageOrder ?? detail.rowKey) if (key !== request.sort?.column) order.push(quoteIdent(key, engine))
   let sql = `SELECT * FROM ${qualified(detail.schema, detail.name, engine)}${whereSql(request, detail, engine)}`
   if (order.length) sql += ` ORDER BY ${order.join(', ')}`
   if (paged && engine === 'mssql') return `${sql}${order.length ? '' : ' ORDER BY (SELECT NULL)'} OFFSET ${Math.trunc(request.offset)} ROWS FETCH NEXT ${Math.trunc(request.limit)} ROWS ONLY`
@@ -86,7 +92,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
     const name = quoteIdent(c.name, engine)
     const value = literal(text, 'text', engine)
     if (c.kind === 'text' && engine !== 'postgres' && !/^n?text$/.test(engine === 'mssql' ? c.type : '')) return `${name} = ${value}`
-    return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
+    return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : engine === 'clickhouse' ? `toString(${name})` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
   })
   const test = (sql: string): string => (engine === 'mssql' ? `CASE WHEN ${sql} THEN 1 ELSE 0 END` : `(${sql})`)
   const pairs = searched.map((c, i) => `${test(tests[i]!)} AS ${quoteIdent(`m${i}`, engine)}, ${quoteIdent(c.name, engine)} AS ${quoteIdent(`v${i}`, engine)}`)
@@ -152,8 +158,7 @@ function numbered(names: string[], detail: TableDetail, engine: Engine, sql: str
 export function rowValues(row: (string | null)[], columns: string[], detail: TableDetail, engine: Engine): string {
   if (engine === 'mongodb') return documentText(row, columns, detail)
   return `(${columns.map((name, i) => {
-    const { kind } = column(detail, name)
-    return literal(row[i] ?? null, kind, engine)
+    return typedLiteral(row[i] ?? null, column(detail, name), engine)
   }).join(', ')})`
 }
 

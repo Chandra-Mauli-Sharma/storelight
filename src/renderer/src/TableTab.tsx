@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
 import { isHashTable } from '../../shared/redis'
-import { hasSchemas, isClipped, isSql, rowNoun, type Engine } from '../../shared/types'
+import { hasSchemas, isClipped, isRelational, isSql, rowNoun, type Engine } from '../../shared/types'
 import { formatCount, formatDuration, keepEditsFirst } from './actions'
 import { useCommands } from './commands'
 import { Designer } from './Designer'
@@ -88,7 +88,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
   const noun = rowNoun(profile?.engine)
   const redis = profile?.engine === 'redis'
   const editable = detail.kind === 'table' && detail.rowKey.length > 0 && !profile?.readOnly
-  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? 'Views cannot be edited here' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : 'No primary key, so rows cannot be edited safely'
+  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? 'Views cannot be edited here' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : profile?.engine === 'clickhouse' ? 'ClickHouse has no unique keys, so change rows with a query' : 'No primary key, so rows cannot be edited safely'
 
   useEffect(() => setStatus(tab.id, { edits: pending }), [pending, tab.id])
 
@@ -391,6 +391,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
   const [changing, setChanging] = useState(false)
   const sql = isSql(profile?.engine)
+  const keys = isRelational(profile?.engine)
   return (
     <div className="structure">
       {profile?.engine === 'redis' && <p className="muted">{isHashTable(detail) ? 'Every key looked at here is a hash, so each field has a column.' : 'These keys hold different kinds of values, or are not hashes, so each shows its whole value.'}</p>}
@@ -424,8 +425,8 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
           <tbody>{detail.indexes.map((i) => <tr key={i.name}><td>{i.name}</td><td className="mono">{i.columns.join(', ')}</td><td>{i.unique ? 'Yes' : 'No'}</td><td>{i.method}</td></tr>)}</tbody>
         </table>
       ) : <p className="muted">No indexes.</p>}
-      {sql && <h3>Foreign keys</h3>}
-      {!sql ? null : detail.foreignKeys.length ? (
+      {keys && <h3>Foreign keys</h3>}
+      {!keys ? null : detail.foreignKeys.length ? (
         <table>
           <thead><tr><th>Name</th><th>Columns</th><th>References</th><th>On update</th><th>On delete</th></tr></thead>
           <tbody>

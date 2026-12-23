@@ -4,9 +4,10 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 
 ## Features
 
-- **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Group them in folders. Paste a `redis://`, `mongodb://`, `mysql://`, `mariadb://`, `postgres://`, `sqlserver://` or JDBC URL, a `Server=…;Database=…` connection string, or a whole `DATABASE_URL=` line, to fill in the form.
+- **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Group them in folders. Paste a `clickhouse://`, `redis://`, `mongodb://`, `mysql://`, `mariadb://`, `postgres://`, `sqlserver://` or JDBC URL, a `Server=…;Database=…` connection string, or a whole `DATABASE_URL=` line, to fill in the form.
 - **SQLite:** open a database file, or create one. Nothing has to be installed.
 - **MongoDB:** servers, replica sets and Atlas (`mongodb+srv://`). Documents show as rows, with a column for every field. Filter by field or with a MongoDB filter, edit values and lists, and review the commands before they are saved. A query tab takes the commands of MongoDB's shell, such as `find`, `aggregate` and `updateMany`, and its results can be charted and exported. A value that has another type than the rest of its column is shown like `NumberInt(5)`. Import and export CSV, Excel and JSON.
+- **ClickHouse:** browse, filter, export and query tables, import files, create tables and change their columns, read query plans, and see or stop what the server is running. It is reached over HTTP, on port 8123 or 8443. Rows are changed with a query, because ClickHouse tables have no unique keys.
 - **Redis and Valkey:** keys are grouped by the pattern of their names, such as `user:*` and `user:*:cart`. A group of hashes shows as a table with a column for every field, and other keys show their type and value. Filter by name, type, time to live or value, edit values, fields and times to live, and rename keys. The commands are shown before they run, and nothing is saved when someone else changed a key in the meantime. A query tab takes one command on each line, as in `redis-cli`.
 - **SQL Server:** T-SQL scripts with `GO` and variables, tables, views, routines, triggers, plans and server activity. It signs in with a SQL Server user name and password. Users, roles, rights, comparing and backups work too.
 - **Back up and restore:** right-click a database. MySQL and MariaDB are saved as one SQL file with tables, rows, views, triggers, routines and events. SQL Server 2017 or later is saved as one SQL file too, and Storelight restores it in full or not at all. It leaves out filegroups, compression and other storage settings, and refuses databases with something it cannot save, such as memory-optimized or temporal tables, rather than leave it out. For those, use the server's own `BACKUP DATABASE`. SQLite is saved as a copy that is safe to take while the file is in use. PostgreSQL uses its own `pg_dump` and `psql`, which must be installed and at least as new as the server. Restoring also accepts files from `mysqldump`, and `.gz` files.
@@ -24,8 +25,9 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **Compare rows:** right-click a table and choose *Compare rows with…* to see which rows are missing, different or extra in another table of the same kind of database. Rows are matched by primary key, and you choose which columns count. Storelight writes the SQL in one transaction, and rows are only deleted when you ask for it. It handles up to 5 million rows, and lists up to 20,000 that differ.
 - **Test data:** right-click a table and choose *Fill with test data…*. Storelight suggests something for each column from its name, type and links, such as names, prices, dates, or rows of another table, and shows examples before you add up to a million rows. Unique values stay unique, and either all rows are added or none. It does not read check constraints, so set the limits yourself where a table has them.
 - **Server activity:** right-click a connection to see what the server is running, who waits for whom, and to stop a query or close a connection. MongoDB shows running operations and transactions that were left open, and Redis shows its clients.
-- **Imports:** CSV, Excel (.xlsx) and JSON files into a table, or into a new table whose column types are chosen from the values. Every row is added, or none. In Redis each row becomes a hash, and a file that was exported from Storelight goes back in with the same keys and types. Keys that exist already are never replaced.
+- **Imports:** CSV, Excel (.xlsx) and JSON files into a table, or into a new table whose column types are chosen from the values. Every row is added, or none, except on ClickHouse, which cannot undo. In Redis each row becomes a hash, and a file that was exported from Storelight goes back in with the same keys and types. Keys that exist already are never replaced.
 - **New versions:** an Update button appears when a newer version is on npm. To find out, the app asks npm once a day and sends nothing about you or your databases. You can turn this off in Settings.
+- **Ask AI:** get a query from plain words, and have one explained, fixed or made faster, next to the editor.
 - **AI access:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose.
 - **Exports:** CSV, JSON or SQL inserts. Whole tables and query results stream to disk, so size is not limited by memory.
 
@@ -38,6 +40,23 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - A connection marked *Production* asks before every write, and asks you to type its name before anything destructive.
 - A *Read-only* connection blocks writes in the app and also sets the server session to read-only, which SQL Server does not offer. This prevents accidents. For a hard guarantee, use a database account without write permission.
 - The history stays on this computer, and passwords in `CREATE USER` and similar statements are hidden.
+
+## Ask AI
+
+Press *Ask AI* above a query, or ⌘I, and choose a service the first time:
+
+| Service | What you need |
+|---|---|
+| Claude | An API key from platform.claude.com. Claude Opus 5.6, the model that is filled in, needs an organization that keeps data for 30 days. With zero data retention, choose another model. |
+| OpenAI | An API key from platform.openai.com |
+| Ollama | Ollama running on this computer, with a model. Nothing leaves the computer. |
+| Another service | An address that works like the API of OpenAI, such as OpenRouter, LM Studio or a server of your company |
+
+- Nothing is sent before you ask something. The service that you chose bills your own account.
+- With a question go the names, types and comments of tables and columns, the query at the cursor, and what was said before in the same panel. After an error, *Fix with AI* also sends what the server said, and that can quote a value. Rows are never read for this.
+- Passwords in `CREATE USER` and similar statements are hidden before a query is sent. Other values that you typed in the query are not.
+- An answer is only text until you put it in the editor and run it, and the usual questions for production come then too.
+- The API key is encrypted with a key in the system keychain, and forgotten when you change the service or its address.
 
 ## AI access (MCP)
 
@@ -74,6 +93,7 @@ Storelight must be open while the tool uses it.
 | ⌘R | Refresh |
 | ⇧⌘F | Format SQL |
 | ⌘E | Explain the statement at the cursor |
+| ⌘I | Ask AI |
 | ⌘D / ⇧⌘D | Save the query / open saved queries |
 
 On Windows and Linux, use Ctrl instead of ⌘.
@@ -84,4 +104,4 @@ Settings, connections, history and logs are in `~/Library/Application Support/DB
 
 ## Limits
 
-SQL Server is reached with a user name and password of its own. Windows and Microsoft Entra sign-in, and instances that are only known by name, are not supported, so give the port. SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. SQLite cannot change the type or default of a column that exists, so the designer does not offer it. Encrypted SQLite files cannot be opened. A backup leaves out user accounts, their rights and server settings, and restoring one never replaces tables that exist. For MongoDB there is no diagram, comparison, copy between connections, test data, user management, server activity or backup yet, and commands are read by Storelight, so JavaScript such as variables and functions does not work. Redis has none of these either, and no import or search in every value. It connects to one server at a time, so in a cluster you see the keys of that server only, and commands that listen, such as `SUBSCRIBE` and `MONITOR`, are not supported. Sorting or filtering by what keys hold looks at the first 10,000 of a group. Collections of more than 1,000 parts and streams can be looked at, but only be changed with a command. On a MongoDB server without a replica set, several changes are saved one after the other, and the app says so before you save. There is no automatic update.
+SQL Server is reached with a user name and password of its own. Windows and Microsoft Entra sign-in, and instances that are only known by name, are not supported, so give the port. SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. SQLite cannot change the type or default of a column that exists, so the designer does not offer it. Encrypted SQLite files cannot be opened. A backup leaves out user accounts, their rights and server settings, and restoring one never replaces tables that exist. For MongoDB there is no diagram, comparison, copy between connections, test data, user management, server activity or backup yet, and commands are read by Storelight, so JavaScript such as variables and functions does not work. Redis has none of these either, and no import or search in every value. It connects to one server at a time, so in a cluster you see the keys of that server only, and commands that listen, such as `SUBSCRIBE` and `MONITOR`, are not supported. Sorting or filtering by what keys hold looks at the first 10,000 of a group. Collections of more than 1,000 parts and streams can be looked at, but only be changed with a command. ClickHouse has no users, comparison, diagram, copy between connections, test data or backup here yet, and an import that fails part of the way keeps the rows before it. On a MongoDB server without a replica set, several changes are saved one after the other, and the app says so before you save. There is no automatic update.

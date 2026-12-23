@@ -31,7 +31,7 @@ const missing = Object.values(SYSTEMS).filter((folder) => !existsSync(join(relea
 if (missing.length && !(builtHere && missing.length < Object.keys(SYSTEMS).length)) throw new Error(`These have not been built: ${missing.join(', ')}`)
 
 begin(join(out, 'storelight'), {
-  name, description: 'Installs and updates Storelight, a desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, MongoDB and Redis',
+  name, description: 'Installs and updates Storelight, a desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB and Redis',
   bin: { storelight: 'storelight.mjs' }, files: ['storelight.mjs'], optionalDependencies: Object.fromEntries(Object.keys(SYSTEMS).map((s) => [`${name}-${s}`, version])),
 })
 writeFileSync(join(out, 'storelight', 'README.md'), readFileSync(join(import.meta.dirname, 'README.md'), 'utf8').replaceAll('npx storelight@', `npx ${name}@`))

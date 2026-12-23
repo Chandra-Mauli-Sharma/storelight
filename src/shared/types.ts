@@ -1,10 +1,12 @@
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse'
 /** MongoDB and Redis have commands of their own, and collections or groups of keys in place of tables. */
 export const isSql = (engine: Engine | undefined): boolean => engine !== 'mongodb' && engine !== 'redis'
+/** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse has none of those. */
+export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse'
 /** What one row is called. */
 export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' ? 'document' : engine === 'redis' ? 'key' : 'row')
 /** Whether these servers can be used without a user name or password. */
-export const canBeOpen = (profile: { engine: Engine; user: string }): boolean => profile.engine === 'sqlite' || profile.engine === 'redis' || (profile.engine === 'mongodb' && !profile.user)
+export const canBeOpen = (profile: { engine: Engine; user: string }): boolean => profile.engine === 'sqlite' || profile.engine === 'redis' || profile.engine === 'clickhouse' || (profile.engine === 'mongodb' && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
 export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql'
 export const mainSchema = (engine: Engine): string => (engine === 'mssql' ? 'dbo' : 'public')
@@ -176,11 +178,13 @@ export interface TableDetail {
   referencedBy: IncomingKey[]
   /** Columns that identify one row, or empty when the table has no usable key. */
   rowKey: string[]
+  /** The order that the rows are stored in. Only for ClickHouse, whose tables have no unique key to sort pages by. */
+  pageOrder?: string[]
 }
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse'
   encrypted: boolean
   database: string
   databases: string[]

@@ -115,6 +115,7 @@ function buildMenu(): void {
         { label: 'Run Current Statement', accelerator: 'CmdOrCtrl+Enter', click: send('run') },
         { label: 'Run All', accelerator: 'CmdOrCtrl+Shift+Enter', click: send('run-all') },
         { label: 'Explain', accelerator: 'CmdOrCtrl+E', click: send('explain') },
+        { label: 'Ask AI', accelerator: 'CmdOrCtrl+I', click: send('ask-ai') },
         { label: 'Stop', accelerator: 'CmdOrCtrl+.', click: send('cancel') },
         { type: 'separator' },
         { label: 'Format SQL', accelerator: 'CmdOrCtrl+Shift+F', click: send('format') },

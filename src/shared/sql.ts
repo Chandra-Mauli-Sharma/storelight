@@ -28,6 +28,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const postgres = engine === 'postgres'
   const sqlite = engine === 'sqlite'
   const mssql = engine === 'mssql'
+  const click = engine === 'clickhouse'
   let i = from
   let depth = 0
   const n = sql.length
@@ -56,7 +57,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (
-      (c === '#' && mysql) ||
+      (c === '#' && (mysql || (click && (next === ' ' || next === '!')))) ||
       (c === '-' && next === '-' && (!mysql || sql[i + 2] === undefined || /[\s\x00-\x1f]/.test(sql[i + 2]!)))
     ) {
       const eol = sql.indexOf('\n', i)
@@ -81,15 +82,15 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (c === "'") {
-      push('string', i, quoted(i, "'", mysql))
+      push('string', i, quoted(i, "'", mysql || click))
       continue
     }
     if (c === '"') {
-      push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql))
+      push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql || click))
       continue
     }
     if (c === '`' && !postgres && !mssql) {
-      push('ident', i, quoted(i, '`', false))
+      push('ident', i, quoted(i, '`', click))
       continue
     }
     if (c === '[' && sqlite) {
@@ -105,7 +106,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push('string', i, quoted(i + 1, "'", true))
       continue
     }
-    if (postgres && c === '$') {
+    if ((postgres || click) && c === '$') {
       const tag = /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.exec(sql.slice(i, i + 80))?.[0]
       if (tag) {
         const close = sql.indexOf(tag, i + tag.length)
@@ -426,6 +427,14 @@ export function judge(sql: string, engine: Engine): Judgement {
     return judge(sql.slice(tokens.filter((t) => t.kind === 'word')[1]!.start), engine)
   }
 
+  if (engine === 'clickhouse') {
+    // A query can start with the table. EXISTS and CHECK TABLE only look.
+    if (verb === 'FROM' || verb === 'EXISTS' || verb === 'CHECK') return { verb, effect: 'read', dangers }
+    if (verb === 'EXCHANGE' || verb === 'UNDROP') return { verb, effect: 'schema', dangers }
+    if (verb === 'DETACH') dangers.push('The server forgets this until it is attached again.')
+    if (verb === 'ALTER' && top.some((w, i) => w.text === 'DELETE' && top[i - 1]?.text !== 'TTL')) dangers.push('It deletes rows, which cannot be undone.')
+  }
+
   if (verb === 'WITH') {
     const main = top.slice(1).find((w) => ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'TABLE', 'VALUES'].includes(w.text))
     verb = main?.text ?? 'WITH'
@@ -463,7 +472,7 @@ export function readOnlyObjection(sql: string, engine: Engine): string | null {
   if (!isSql(engine) && (effect === 'session' || effect === 'transaction')) return null
   if (effect === 'transaction' || effect === 'session') {
     // These could switch the server's own read-only guard off.
-    const loosens = /read\s+write|read_only|session_authorization|\brole\b|\b(?:global|persist)\b|^\s*(?:discard|reset)\s+all/i.test(sql)
+    const loosens = /read\s+write|read_?only|session_authorization|\brole\b|\b(?:global|persist)\b|^\s*(?:discard|reset)\s+all/i.test(sql)
     if (!loosens && verb !== 'PREPARE') return null
   }
   return `This connection is read-only, so ${verb || 'this statement'} was not sent to the server.`
@@ -472,6 +481,9 @@ export function readOnlyObjection(sql: string, engine: Engine): string | null {
 /** Functions that a SELECT can call to reach files, other servers or other sessions. */
 const REACHES_OUT =
   /^(?:pg_(?:terminate|cancel)_backend|pg_(?:read|stat|write)_\w*file\w*|pg_ls_\w+|pg_file_\w+|pg_reload_conf|pg_rotate_logfile|pg_promote|pg_switch_wal|pg_logical_\w+|pg_(?:create|drop)_\w+|lo_\w+|dblink\w*|query_to_xml\w*|database_to_xml\w*|set_config|load_file|sys_exec|sys_eval|get_lock|release_\w*lock\w*|pg_(?:try_)?advisory_\w+|pg_sleep\w*|sleep|benchmark|fn_(?:get_audit_file|trace_gettable|xe_file\w*|dump_dblog)|dm_os_(?:file|enumerate)\w*)$/i
+
+/** What makes ClickHouse read files, other servers or programs, or wait. */
+const CLICKHOUSE_OUT = /^(?:file\w*|url\w*|s3\w*|gcs\w*|hdfs\w*|remote|remoteSecure|mysql|postgresql|mongodb|redis|sqlite|jdbc|odbc|executable\w*|azureBlobStorage\w*|iceberg\w*|deltaLake\w*|hudi\w*|paimon\w*|ytsaurus|arrowFlight|input|catboostEvaluate|ai\w+|sleep\w*)$/i
 
 /** Why an AI tool may not run a statement as a plain read, or null when it may. */
 export function aiReadObjection(sql: string, engine: Engine): string | null {
@@ -482,7 +494,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (engine === 'redis') return redisAiObjection(sql)
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const calls = tokens.filter((t, i) => (t.kind === 'word' || t.kind === 'ident') && tokens[i + 1]?.text === '(')
-  const outside = calls.map((t) => t.text.replace(/^["`[]|["`\]]$/g, '')).find((n) => REACHES_OUT.test(n))
+  const outside = calls.map((t) => t.text.replace(/^["`[]|["`\]]$/g, '')).find((n) => REACHES_OUT.test(n) || (engine === 'clickhouse' && CLICKHOUSE_OUT.test(n)))
   if (outside) return `${outside} can affect more than this query.`
   // U&"..." can spell any name in escapes, which would hide it from the check above.
   if (engine === 'postgres' && /\bu&"/i.test(sql)) return 'Names written as U&"..." are not accepted.'
@@ -490,6 +502,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
 }
 
 export function quoteIdent(name: string, engine: Engine): string {
+  if (engine === 'clickhouse') return `\`${name.replaceAll('\\', '\\\\').replaceAll('`', '\\`')}\``
   const q = engine === 'mysql' ? '`' : '"'
   if (engine === 'mssql') return `[${name.replaceAll(']', ']]')}]`
   if (name.includes('\0')) throw new Error('A name cannot contain a NUL character.')
@@ -510,6 +523,14 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'redis') return redisWord(value ?? '')
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
+  if (engine === 'clickhouse') {
+    if (kind === 'number') {
+      if (!NUMBER.test(value.trim()) && !/^[+-]?(?:nan|inf)$/i.test(value.trim())) throw new Error(`"${value}" is not a number.`)
+      return value.trim()
+    }
+    if (kind === 'boolean' && /^(?:true|false|0|1)$/i.test(value.trim())) return /^(?:true|1)$/i.test(value.trim()) ? 'true' : 'false'
+    return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\0', '\\0')}'`
+  }
   if (engine === 'mysql') {
     if (kind === 'number') {
       const v = value.trim()
@@ -555,6 +576,14 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (value.includes('\0')) throw new Error('PostgreSQL text cannot contain a NUL character.')
   const doubled = value.replaceAll("'", "''")
   return value.includes('\\') ? `E'${doubled.replaceAll('\\', '\\\\')}'` : `'${doubled}'`
+}
+
+/** A value of ClickHouse with parts, such as an array. It is shown as JSON, but is not written like that. */
+export function typedLiteral(value: string | null, column: { kind: ColumnKind; type: string }, engine: Engine): string {
+  const plain = literal(value, column.kind, engine)
+  if (engine !== 'clickhouse' || column.kind !== 'json' || value === null || /^JSON|^Object/.test(column.type)) return plain
+  try { JSON.parse(value) } catch { return plain }
+  return `JSONExtract(${plain}, ${literal(column.type, 'text', engine)})`
 }
 
 /** Removes passwords before a statement is written to the history file. */

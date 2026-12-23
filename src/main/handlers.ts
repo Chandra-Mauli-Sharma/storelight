@@ -19,7 +19,9 @@ import { changeRedis, rowToKey } from '../shared/redis'
 import { redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
 import { MAX_TEST_ROWS } from '../shared/testData'
-import { canBeOpen } from '../shared/types'
+import { Assistant } from './assistant'
+import { describeSchema, instructions, likelyTables, question, type AssistantTurn } from '../shared/assistant'
+import { canBeOpen, hasSchemas } from '../shared/types'
 import type { StreamSink } from '../core/driver'
 import type { ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { AiAccessServer, type AiHost } from './ai'
@@ -48,14 +50,16 @@ export class App {
   /** Passwords typed for connections that are open now, for the ones not in the keychain. */
   private readonly openSecrets = new Map<string, Secrets>()
   readonly ai: AiAccessServer
+  private readonly assistant: Assistant
 
   constructor(
     folder: string,
     private readonly profiles: Profiles,
     private readonly window: () => BrowserWindow,
     private readonly progress: (p: ExportProgress) => void,
-    ui: Pick<AiHost, 'notify' | 'attention'>,
+    private readonly ui: Pick<AiHost, 'notify' | 'attention'>,
   ) {
+    this.assistant = new Assistant(folder)
     this.ai = new AiAccessServer(folder, {
       ...ui,
       profiles: () => this.profiles.list(),
@@ -90,10 +94,11 @@ export class App {
 
   async shutdown(): Promise<void> {
     for (const job of this.exports.values()) job.abort()
+    this.assistant.stopAll()
     await this.ai.stop().catch(() => {})
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.ai.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -126,7 +131,47 @@ export class App {
     return canceled || !filePath ? null : filePath
   }
 
+  /** The tables of a database as the assistant gets to see them: names, types and comments, and no rows. */
+  private async schemaFor(id: string, database: string, about: string, sql: string): Promise<{ version: string; database: string; schema: string }> {
+    const workspace = this.workspace(id)
+    const { engine } = workspace.profile
+    const info = await workspace.info(hasSchemas(engine) ? database : '')
+    const name = database || info.database
+    const system = /^(?:pg_catalog|pg_toast|information_schema|sys|INFORMATION_SCHEMA)$/
+    const schemas = hasSchemas(engine) ? info.schemas.filter((s) => !system.test(s)).slice(0, 8) : name || engine === 'sqlite' ? [engine === 'sqlite' ? 'main' : name] : []
+    const all: Record<string, string[]> = {}
+    const places = new Map<string, { schema: string; table: string }>()
+    for (const schema of schemas) {
+      for (const [table, columns] of Object.entries(await workspace.catalog(database, (s) => s.columnNames(schema)))) {
+        const key = schemas.length > 1 ? `${schema}.${table}` : table
+        all[key] = columns
+        places.set(key, { schema, table })
+      }
+    }
+    const details: TableDetail[] = []
+    for (const key of likelyTables(about, sql, all)) {
+      const { schema, table } = places.get(key)!
+      // Without the right to see one table, the others still help.
+      const detail = await this.describe(id, database, schema, table).catch(() => null)
+      if (detail) details.push(detail)
+    }
+    return { version: `${info.flavor} ${info.version}`, database: name, schema: describeSchema(all, details, engine) }
+  }
+
   readonly handlers: Handlers = {
+    assistant: () => this.assistant.status(),
+    saveAssistant: (settings, key) => this.assistant.save(settings, String(key).trim()),
+    forgetAssistant: () => this.assistant.forget(),
+    assistantModels: (settings, key) => this.assistant.models(settings, String(key).trim()),
+    stopAssistant: (id) => this.assistant.stop(id),
+    askAssistant: async (id, request) => {
+      const { engine } = this.workspace(id).profile
+      const last = request.turns.at(-1)
+      if (!last?.text.trim()) throw new DbError('Write a question first.')
+      const place = await this.schemaFor(id, request.database, request.turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n'), request.sql)
+      const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, engine) }]
+      return this.assistant.ask(request.id, instructions(engine, place.version, place.database, place.schema), turns, (text) => this.ui.notify('assistant-text', { id: request.id, text }))
+    },
     listProfiles: () => this.profiles.list(),
     saveProfile: async (raw, secrets, forget) => {
       const profile = parseProfile(raw)

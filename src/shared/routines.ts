@@ -13,6 +13,7 @@ export function dropSql(engine: Engine, schema: string, object: Named): string {
   if (engine === 'mongodb') return `${mongoCollection(object.name)}.drop()`
   const name = object.kind === 'trigger' && engine === 'postgres' ? quoteIdent(object.name, engine) : qualified(schema, object.name, engine)
   const routine = object.kind === 'function' || object.kind === 'procedure'
+  if (engine === 'clickhouse') return `DROP ${object.kind === 'table' ? 'TABLE' : 'VIEW'} ${name}`
   const rest = engine !== 'postgres' ? '' : object.kind === 'trigger' ? ` ON ${qualified(schema, object.table ?? '', engine)}` : routine ? `(${object.signature ?? ''})` : ''
   return `DROP ${object.kind.toUpperCase()} ${name}${rest}`
 }
@@ -28,6 +29,10 @@ export function editScript(engine: Engine, schema: string, object: Named, defini
   if (engine === 'mysql') {
     if (object.kind === 'view') return `${sql.replace(/^CREATE\b/i, 'CREATE OR REPLACE')};\n`
     return `-- MySQL cannot replace a ${object.kind} in one step. If the new version has a mistake,\n-- the old one is already gone, so correct it here and run everything again.\nUSE ${quoteIdent(schema, engine)};\n${dropSql(engine, schema, object).replace(/^(DROP \w+)/, '$1 IF EXISTS')};\n\n${delimited(sql)}`
+  }
+  if (engine === 'clickhouse') {
+    if (object.kind === 'view') return `${sql.replace(/^CREATE\b/i, 'CREATE OR REPLACE')};\n`
+    return `-- ClickHouse cannot undo the first of these when the second fails.\n-- Rows that arrive in between are missed, and a view that keeps its own rows loses them.\n${dropSql(engine, schema, object)};\n\n${sql};\n`
   }
   if (engine === 'mssql') return `${tsqlEdit(schema, object, sql)};\n`
   if (engine === 'postgres' && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`

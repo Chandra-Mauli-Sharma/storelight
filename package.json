@@ -1,8 +1,8 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.25.0",
-  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, MongoDB and Redis",
+  "version": "1.26.0",
+  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB and Redis",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
@@ -58,6 +58,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@codemirror/lang-javascript": "^6.2.5",
     "@modelcontextprotocol/server": "^2.6.0",
     "@redis/client": "^6.4.0",

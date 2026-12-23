@@ -1,0 +1,210 @@
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
+import { mainWindow } from './window'
+
+const SHOTS = process.env['SHOTS']
+let app: ElectronApplication
+let page: Page
+let folder: string
+let service: Server
+let address: string
+const problems: string[] = []
+const shot = async (name: string): Promise<void> => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `clickhouse-${name}.png`) }) }
+const panel = () => page.locator('.tab-panel:not([hidden])')
+const dialog = (name: string | RegExp) => page.getByRole('dialog', { name })
+const ask = () => page.getByRole('complementary', { name: 'Ask AI' })
+const server = async (sql: string): Promise<void> => {
+  const answer = await fetch('http://127.0.0.1:18123/', { method: 'POST', body: sql, headers: { 'X-ClickHouse-User': 'root', 'X-ClickHouse-Key': 'testpw' } })
+  if (!answer.ok) throw new Error(await answer.text())
+}
+
+/** Stands in for both kinds of AI service. */
+interface Asked { path: string; key: string | undefined; body: { model: string; system?: { text: string }[]; messages: { role: string; content: string }[] } }
+const asked: Asked[] = []
+let next: string | { status: number; message: string } = ''
+let hold = false
+function startService(): Promise<Server> {
+  const http = createServer((req, res) => {
+    let text = ''
+    req.on('data', (d) => { text += d }).on('end', () => {
+      const path = req.url!.split('?')[0]!
+      const key = (req.headers['x-api-key'] as string | undefined) ?? req.headers.authorization
+      const json = (status: number, value: unknown): void => void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+      if (key?.includes('wrong')) return json(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })
+      if (path.endsWith('/models')) return json(200, { data: [{ id: 'claude-opus-5-6', type: 'model' }, { id: 'claude-haiku-5-5', type: 'model' }], has_more: false, first_id: null, last_id: null })
+      asked.push({ path, key, body: JSON.parse(text) })
+      if (typeof next !== 'string') return json(next.status, { type: 'error', error: { type: 'x', message: next.message } })
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      const pieces = next.match(/[\s\S]{1,7}/g)!
+      if (path.endsWith('/messages')) {
+        const event = (type: string, value: object): void => void res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`)
+        event('message_start', { message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } })
+        event('content_block_start', { index: 0, content_block: { type: 'text', text: '' } })
+        for (const p of pieces) event('content_block_delta', { index: 0, delta: { type: 'text_delta', text: p } })
+        if (hold) return
+        event('content_block_stop', { index: 0 })
+        event('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 9 } })
+        event('message_stop', {})
+      } else {
+        for (const p of pieces) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: p }, finish_reason: null }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`)
+      }
+      res.end()
+    })
+  })
+  return new Promise((done) => http.listen(0, '127.0.0.1', () => done(http)))
+}
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'db-client-clickhouse-'))
+  service = await startService()
+  address = `http://127.0.0.1:${(service.address() as AddressInfo).port}`
+  await server('DROP DATABASE IF EXISTS web')
+  await server('CREATE DATABASE web')
+  await server("CREATE TABLE web.visits (at DateTime, page LowCardinality(String) COMMENT 'Path without the host', country FixedString(2), ms UInt32, tags Array(String)) ENGINE = MergeTree ORDER BY (page, at)")
+  await server("INSERT INTO web.visits SELECT toDateTime('2026-01-01 00:00:00') + number * 60, ['/', '/pricing', '/docs', '/blog'][number % 4 + 1], ['IN', 'NG', 'TW'][number % 3 + 1], 20 + number % 400, ['a', 'b'] FROM numbers(50000)")
+  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder, DB_CLIENT_CHECK_UPDATES: '1', DB_CLIENT_CLAUDE_URL: address } })
+  page = await mainWindow(app)
+  page.setDefaultTimeout(8000)
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
+  page.on('pageerror', (e) => problems.push(e.message))
+})
+afterAll(async () => {
+  await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
+  await app?.close().catch(() => {})
+  service?.closeAllConnections()
+  service?.close()
+  await server('DROP DATABASE IF EXISTS web')
+  await rm(folder, { recursive: true, force: true })
+})
+afterEach(async ({ task }) => { if (task.result?.state === 'fail') await shot(`failed-${task.name.slice(0, 20)}`) })
+
+const write = async (sql: string): Promise<void> => {
+  const editor = panel().locator('.cm-content')
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Delete')
+  await editor.fill(sql)
+}
+const editorText = (): Promise<string> => panel().locator('.cm-content').evaluate((e) => [...e.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n'))
+const question = async (text: string): Promise<void> => {
+  await ask().getByLabel('Your question').fill(text)
+  await ask().getByLabel('Your question').press('Enter')
+}
+
+it('connects to ClickHouse and shows a table', async () => {
+  await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
+  const d = dialog('New connection')
+  await d.getByLabel('Paste a connection URL').fill('clickhouse://root:testpw@127.0.0.1:18123/web')
+  await d.getByLabel('Paste a connection URL').press('Enter')
+  await d.getByText('Filled in ClickHouse at 127.0.0.1').waitFor()
+  await d.getByLabel('Name').fill('Events')
+  await d.getByRole('button', { name: 'Test', exact: true }).click()
+  await d.getByText(/Connected to ClickHouse/).waitFor()
+  await shot('connect')
+  if (await d.getByLabel(/Save password/).isEnabled()) await d.getByLabel(/Save password/).uncheck()
+  await d.getByRole('button', { name: 'Save and connect' }).click()
+  const password = dialog(/^Connect to/)
+  await password.getByLabel('Password for root@127.0.0.1').fill('testpw')
+  await password.getByLabel('Save in the keychain').uncheck()
+  await password.getByRole('button', { name: 'Connect' }).click()
+  await page.getByRole('treeitem', { name: /^visits/ }).click()
+  await panel().getByRole('gridcell', { name: '2026-01-01 00:04:00' }).waitFor()
+  await shot('table')
+})
+
+it('runs a query and shows its plan', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await write('SELECT page, count() AS n FROM visits GROUP BY page ORDER BY page')
+  await panel().getByRole('button', { name: 'Run', exact: true }).click()
+  await panel().getByRole('gridcell', { name: '12500' }).first().waitFor()
+  await shot('query')
+  await panel().getByRole('button', { name: 'Explain', exact: true }).click()
+  await panel().getByText(/ReadFromMergeTree/).first().waitFor()
+  await shot('plan')
+})
+
+it('sets up the assistant, and says when a key does not work', async () => {
+  await panel().locator('.cm-content').press('ControlOrMeta+i')
+  await ask().getByLabel('API key').fill('wrong-key')
+  await shot('ask-setup')
+  await ask().getByRole('button', { name: 'Save' }).click()
+  await ask().getByText('The service did not accept this API key.').waitFor()
+  await ask().getByLabel('API key').fill('test-key-1')
+  await ask().getByRole('button', { name: 'Save' }).click()
+  await ask().getByText('Rows are never read for this').waitFor()
+  await shot('ask-empty')
+  expect(await readFile(join(folder, 'assistant.json'), 'utf8').catch(() => '')).not.toContain('test-key-1')
+})
+
+it('writes a query from plain words, and leaves running it to the person', async () => {
+  next = '```sql\nSELECT country, count() AS visits\nFROM visits\nGROUP BY country\nORDER BY visits DESC;\n```\n\nThis counts the **visits** of each `country`, the busiest first.'
+  await question('Which countries visit most?')
+  await ask().getByText('the busiest first').waitFor()
+  const sent = asked.at(-1)!
+  expect(sent).toMatchObject({ path: '/v1/messages', key: 'Bearer test-key-1', body: { model: 'claude-opus-5-6' } })
+  expect(sent.body.system![0]!.text).toContain('ClickHouse SQL')
+  expect(sent.body.system![0]!.text).toMatch(/page LowCardinality\(String\).*Path without the host/)
+  // Names of columns go out, and what is in them does not.
+  expect(JSON.stringify(sent.body)).not.toMatch(/\/pricing|12500|testpw/)
+  expect(sent.body.messages.at(-1)!.content).toContain('GROUP BY page')
+  await shot('ask-answer')
+  await ask().getByRole('button', { name: 'Put in editor' }).click()
+  expect(await editorText()).toBe('SELECT country, count() AS visits\nFROM visits\nGROUP BY country\nORDER BY visits DESC;')
+  await panel().getByRole('button', { name: 'Run', exact: true }).click()
+  await panel().getByRole('gridcell', { name: '16667' }).first().waitFor()
+})
+
+it('fixes a query that failed', async () => {
+  await write('SELECT 1;\nSELECT contry FROM visits LIMIT 5')
+  await page.keyboard.press('ControlOrMeta+End')
+  await panel().getByRole('button', { name: 'Run', exact: true }).click()
+  next = '```sql\nSELECT country FROM visits LIMIT 5\n```\nThe column is called `country`.'
+  await panel().getByRole('button', { name: 'Fix with AI' }).click()
+  await ask().getByText('The column is called').waitFor()
+  const messages = asked.at(-1)!.body.messages
+  expect(messages).toHaveLength(3)
+  expect(messages.at(-1)!.content).toMatch(/SELECT contry[\s\S]*The server answered:[\s\S]*contry/)
+  await shot('ask-fix')
+  await ask().getByRole('button', { name: 'Put in editor' }).last().click()
+  expect(await editorText()).toBe('SELECT 1;\nSELECT country FROM visits LIMIT 5')
+})
+
+it('can be stopped, and says what went wrong', async () => {
+  hold = true
+  next = 'This goes on and on'
+  await question('Tell me a lot')
+  await ask().getByText('This goes on and on').waitFor()
+  await ask().getByRole('button', { name: 'Stop' }).click()
+  await ask().getByRole('button', { name: 'Ask', exact: true }).waitFor()
+  hold = false
+  next = { status: 400, message: 'Your credit balance is too low' }
+  await question('And now?')
+  await ask().getByText('There is no credit left on this API key.').waitFor()
+  next = 'It works again.'
+  await ask().getByRole('button', { name: 'Try again' }).click()
+  await ask().getByText('It works again.').waitFor()
+})
+
+it('works with other services, and does not take the key along', async () => {
+  await ask().getByRole('button', { name: 'Set up the assistant' }).click()
+  await ask().getByLabel('Service').selectOption('other')
+  await ask().getByLabel('Address').fill(`${address}/v1`)
+  await ask().getByRole('button', { name: 'Save' }).click()
+  await ask().getByText('Choose a model from the list.').waitFor()
+  await ask().getByLabel('Model').selectOption('claude-haiku-5-5')
+  await ask().getByRole('button', { name: 'Save' }).click()
+  next = 'Hello from the other one.'
+  await question('Hello')
+  await ask().getByText('Hello from the other one.').waitFor()
+  expect(asked.at(-1)).toMatchObject({ path: '/v1/chat/completions', body: { model: 'claude-haiku-5-5' } })
+  expect(asked.at(-1)!.key).toBeUndefined()
+  await ask().getByRole('button', { name: 'Close the assistant' }).click()
+  await ask().waitFor({ state: 'hidden' })
+  expect(problems).toEqual([])
+})

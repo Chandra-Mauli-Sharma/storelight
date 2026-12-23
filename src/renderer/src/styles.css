@@ -149,6 +149,7 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .exporting { color: var(--accent); }
 .segments { display: inline-flex; padding: 2px; background: var(--ground); border-radius: 9px; }
 .segments button { height: 24px; background: none; border: 0; color: var(--ink-soft); }
+.segments.engines button { padding: 0 9px; }
 .segments [aria-selected='true'], .segments [aria-pressed='true'], .segments [aria-checked='true'] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 2px rgb(0 0 0 / 0.14); }
 
 /* Query */
@@ -495,3 +496,31 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .copy-tables .result { flex-wrap: wrap; user-select: text; }
 .copy-tables .result .small { flex-basis: 100%; }
 .copy-to { display: grid; gap: 12px; }
+
+/* The assistant beside a query. */
+.with-ask { display: flex; flex: 1; min-height: 0; }
+.with-ask > .split { min-width: 0; }
+.ask { display: flex; flex: 0 0 clamp(280px, 34%, 420px); flex-direction: column; min-width: 0; border-top: 1px solid var(--line-soft); border-left: 1px solid var(--line); }
+.ask > header { display: flex; flex: none; align-items: center; gap: 7px; height: 40px; padding: 0 8px 0 14px; }
+.ask > header > svg { flex: none; color: var(--accent); }
+.ask > header h3 { flex: none; font-size: 13px; }
+.ask .model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-log { flex: 1; min-height: 0; overflow: auto; padding: 4px 14px 14px; user-select: text; }
+.ask-start { display: grid; gap: 10px; }
+.ask-log article + article { margin-top: 18px; }
+.ask-question { width: fit-content; max-width: 92%; margin-left: auto; padding: 7px 11px; background: var(--accent-wash); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-answer { display: grid; gap: 10px; margin-top: 12px; min-width: 0; }
+.ask-answer p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-answer p code { padding: 1px 4px; font: 12px var(--mono); background: var(--well); border-radius: 4px; }
+.ask-code { min-width: 0; }
+.ask-code code.block { margin: 0 0 6px; }
+.ask-code > div { display: flex; align-items: center; gap: 6px; }
+.ask-wait { display: flex; align-items: center; gap: 8px; }
+.ask-problem { display: grid; gap: 6px; justify-items: start; }
+.ask-quick { display: flex; flex: none; flex-wrap: wrap; gap: 6px; padding: 8px 14px 0; border-top: 1px solid var(--line-soft); }
+.ask-quick button { height: 26px; padding: 0 9px; font-size: 12px; }
+.ask-form { display: flex; flex: none; align-items: flex-end; gap: 8px; padding: 8px 14px 14px; }
+.ask-form textarea { flex: 1; height: auto; padding: 7px 9px; resize: none; line-height: 1.45; }
+.ask-setup { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 4px 14px 16px; }
+.ask-setup .field { flex: none; }
+.ask-actions { display: flex; align-items: center; gap: 8px; }

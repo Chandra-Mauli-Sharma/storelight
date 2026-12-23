@@ -72,3 +72,12 @@ services:
       test: ["CMD", "valkey-cli", "-a", "testpw", "ping"]
       interval: 2s
       retries: 60
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    environment: { CLICKHOUSE_USER: root, CLICKHOUSE_PASSWORD: testpw, CLICKHOUSE_DB: shop, CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1" }
+    ports: ["127.0.0.1:18123:8123"]
+    tmpfs: [/var/lib/clickhouse]
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "-u", "root", "--password", "testpw", "-q", "SELECT 1"]
+      interval: 2s
+      retries: 60

@@ -1,3 +1,4 @@
+import type { AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { SchemaShape } from './compare'
 import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
@@ -104,13 +105,22 @@ export interface Requests {
   aiStatus(): AiStatus
   saveAi(settings: AiSettings): AiStatus
   answerApproval(id: string, allow: boolean): void
+
+  assistant(): AssistantStatus
+  /** With an empty key, the saved one stays. */
+  saveAssistant(settings: AssistantSettings, key: string): AssistantStatus
+  forgetAssistant(): AssistantStatus
+  assistantModels(settings: AssistantSettings, key: string): string[]
+  /** Gives the whole answer. Its pieces come through onAssistantText before that. */
+  askAssistant(connection: string, request: AssistantRequest): string
+  stopAssistant(id: string): void
 }
 export type RequestName = keyof Requests
 
 export type MenuCommand =
   | 'new-query' | 'close-tab' | 'open-file' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'ai-access' | 'saved-queries' | 'save-query'
-  | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
+  | 'ask-ai' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 
 export interface Bridge {
   /** The interface has something to show, so the splash screen can go. */
@@ -122,6 +132,7 @@ export interface Bridge {
   onApprovalEnded(listener: (id: string) => void): () => void
   onOpenQuery(listener: (query: { connectionId: string; database: string; sql: string; title: string }) => void): () => void
   onAiChanged(listener: (status: AiStatus) => void): () => void
+  onAssistantText(listener: (piece: { id: string; text: string }) => void): () => void
   onMenu(listener: (command: MenuCommand) => void): () => void
   readonly platform: string
 }

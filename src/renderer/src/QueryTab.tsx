@@ -4,8 +4,9 @@ import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { formatter } from '../../shared/export'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
 import { judge, splitStatements, statementAt, asScript } from '../../shared/sql'
-import { hasSchemas, isClipped, isSql, mainSchema, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
+import { hasSchemas, isClipped, isRelational, isSql, mainSchema, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
+import { AskPanel, type AskHandle } from './AskPanel'
 import { ChartView } from './ChartView'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
@@ -42,6 +43,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [split, setSplit] = useState(45)
   const pane = useRef<HTMLDivElement>(null)
+  const [asking, setAsking] = useState(false)
+  const asker = useRef<AskHandle>(null)
   const busy = useRef(false)
   const running = startedAt !== null
   /** Row changes that are not saved yet, by the result they belong to. */
@@ -101,7 +104,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       setStartedAt(Date.now())
       setStatus(tab.id, { running: true })
       const report: RunReport = await api.run(profile.id, {
-        tab: tab.id, database: tab.database, script, maxRows: getState().settings.maxRows, manualCommit: manual && isSql(engine),
+        tab: tab.id, database: tab.database, script, maxRows: getState().settings.maxRows, manualCommit: manual && isRelational(engine),
       })
       const next = report.outcomes.flatMap((o): Result[] => [
         ...o.results.map((set) => ({ sql: o.sql, set })),
@@ -151,7 +154,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       const style = planStyle(server.flavor, server.version)
       setStartedAt(Date.now())
       setStatus(tab.id, { running: true })
-      const report = await api.run(profile.id, { tab: tab.id, database: tab.database, script: explainSql(sql, style, measuredSql !== undefined), maxRows: 10_000, manualCommit: manual })
+      const report = await api.run(profile.id, { tab: tab.id, database: tab.database, script: explainSql(sql, style, measuredSql !== undefined), maxRows: 10_000, manualCommit: manual && isRelational(engine) })
       const outcome = report.outcomes[0]
       const set = outcome?.results.find((r) => r.columns.length)
       setSkipped(0)
@@ -193,7 +196,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (engine === 'mongodb' || engine === 'redis') return
     const text = editor.current?.text() ?? ''
     try {
-      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
+      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
     } catch {
       toast('This SQL could not be formatted. Check it for a syntax error.', 'bad')
     }
@@ -220,7 +223,32 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       toast('Saved', 'good')
     }
   }
-  useCommands({ 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, 'save-file': () => void save() }, active)
+  const currentSql = (): string => {
+    const at = editor.current
+    return at ? (at.selection()?.text ?? statementAt(at.text(), engine, at.cursor())?.sql ?? '').trim() : ''
+  }
+  const fix = async (error: DbErrorInfo, sql: string): Promise<void> => {
+    setAsking(true)
+    // The panel is there after the next frame, when it was closed.
+    await new Promise(requestAnimationFrame)
+    asker.current?.ask('This query failed. Fix it.', { sql, error: [error.message, error.detail, error.hint].filter(Boolean).join('\n') })
+  }
+  /** Puts an answer where the query was that it is about, or after everything else. */
+  const useAnswer = (code: string, old: string): void => {
+    const at = editor.current
+    if (!at) return
+    const text = at.text()
+    const from = old ? text.indexOf(old) : -1
+    if (from >= 0) return at.put(/^\s*;/.test(text.slice(from + old.length)) ? code.replace(/\s*;\s*$/, '') : code, from, from + old.length)
+    const last = splitStatements(text, engine).length > 0 ? text.trimEnd() : ''
+    if (!last && !text.trim()) return at.put(code, 0, text.length)
+    const end = !last || !isSql(engine) || last.endsWith(';') ? '' : /(?:--|#).*$/.test(last) ? '\n;' : ';'
+    const start = text.trimEnd().length
+    const lead = `${end}\n\n`
+    at.put(lead, start, text.length)
+    at.put(code, start + lead.length, start + lead.length)
+  }
+  useCommands({ 'ask-ai': () => setAsking((open) => !open), 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, 'save-file': () => void save() }, active)
 
   /** Runs the query of one result again, to show what the server made of the changes. */
   const reload = async (index: number, sql: string): Promise<void> => {
@@ -267,6 +295,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         {!tab.whole && <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>}
         {isSql(engine) && <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>}
         {isSql(engine) && <button className="quiet" onClick={tidy}>Format</button>}
+        <button className="quiet" aria-pressed={asking} title={`Get help with a query (${window.bridge.platform === 'darwin' ? '⌘I' : 'Ctrl I'})`} onClick={() => setAsking(!asking)}><Icon name="spark" />Ask AI</button>
         <button className="quiet" onClick={() => void saveForLater()}><Icon name="saved" />Save query</button>
         <span className="grow" />
         {status?.transaction && (
@@ -276,7 +305,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             <button className="primary" disabled={running} onClick={() => void end('commit')}>Commit</button>
           </span>
         )}
-        {isSql(engine) && <label className="check" title="Hold changes in a transaction until you commit them">
+        {isRelational(engine) && <label className="check" title="Hold changes in a transaction until you commit them">
           <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />Commit manually
         </label>}
         <select aria-label="Connection" value={tab.connectionId ?? ''} disabled={running || status?.transaction} onChange={(e) => void switchConnection(e.target.value)}>
@@ -290,6 +319,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           </select>
         )}
       </div>
+      <div className="with-ask">
       <div className="split" ref={pane}>
         <div style={{ height: `${split}%` }} className="split-top">
           <Editor ref={editor} initial={tab.sql} engine={engine} schema={schema} fontSize={settings.fontSize} onChange={(sql) => updateQuery(tab.id, { sql })} />
@@ -307,13 +337,15 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             </div>
           )}
           {running ? <Running since={startedAt} /> : !result ? <p className="empty">Results appear here.</p>
-            : result.error ? <ErrorPanel error={result.error} sql={result.sql} />
+            : result.error ? <ErrorPanel error={result.error} sql={result.sql} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)}
-                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite'].includes(planStyle(info.flavor, info.version)))} />
+                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} chart={chart} setChart={setChart}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={() => reload(shown, result.sql)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
+      </div>
+      {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={tab.database} current={currentSql} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))} onUse={useAnswer} onClose={() => setAsking(false)} />}
       </div>
     </div>
   )
@@ -329,7 +361,7 @@ function Running({ since }: { since: number }): ReactElement {
   return <p className="empty" role="status">{ms > 300 ? `Running, ${(ms / 1000).toFixed(1)} s` : ''}</p>
 }
 
-export function ErrorPanel({ error, sql }: { error: DbErrorInfo; sql?: string }): ReactElement {
+export function ErrorPanel({ error, sql, onFix }: { error: DbErrorInfo; sql?: string; onFix?: () => void }): ReactElement {
   return (
     <div className="error-panel" role="alert">
       <h3>{error.message}</h3>
@@ -337,6 +369,7 @@ export function ErrorPanel({ error, sql }: { error: DbErrorInfo; sql?: string })
       {error.hint && <p>{error.hint}</p>}
       {error.code && <p className="muted">Code {error.code}</p>}
       {sql && <code className="block">{sql.slice(0, 2000)}</code>}
+      {onFix && <p><button onClick={onFix}><Icon name="spark" />Fix with AI</button></p>}
     </div>
   )
 }
