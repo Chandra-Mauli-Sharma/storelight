@@ -113,7 +113,9 @@ Sign the two Mac apps before the second step. `npx rowlight@latest` then install
 
 `check.yml` runs every test on each push to `main`. `release.yml` builds the packages on macOS, Windows and Linux, installs one on each and opens it. Start it by hand under Actions to try that without publishing.
 
-To publish from GitHub, the packages must be on npm already, so the first version is published from a computer as above. Then, for each of the seven packages, run `npm trust github <package> --repo <owner>/rowlight --file release.yml --allow-publish`, and set the repository variable `NPM_TARGET` to `public` or `@my-team`. From then on a tag such as `v1.22.0` that matches the version in `package.json` publishes it. No npm token is stored.
+To publish, set the repository variable `NPM_TARGET` to `public` or `@my-team`, and push a tag such as `v1.22.0` that matches the version in `package.json`.
+
+npm accepts a workflow without a token only for packages that exist. The first version therefore needs an npm token as the repository secret `NPM_TOKEN`, with a short life, permission to publish, and two-factor bypass. Afterwards run `npm trust github <package> --repo <owner>/rowlight --file release.yml --allow-publish` for each of the seven packages, and delete the secret and the token.
 
 The Windows app has not been run on Windows, and the Intel Mac and ARM apps have not been run on such a computer.
 

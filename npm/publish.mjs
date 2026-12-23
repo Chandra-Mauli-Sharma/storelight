@@ -29,8 +29,9 @@ const apps = files.filter((f) => f.match[1])
 if (!launcher || !apps.length) stop(`This needs rowlight-${version}.tgz and at least one app, such as rowlight-darwin-arm64-${version}.tgz.`)
 
 // GitHub Actions has no user. npm recognizes the workflow itself while it publishes.
-const user = process.env.ACTIONS_ID_TOKEN_REQUEST_URL ? 'this GitHub workflow' : quiet(['whoami'])
-if (!user) stop('You are not signed in to npm. Run this first:\n  npm login')
+const trusted = process.env.ACTIONS_ID_TOKEN_REQUEST_URL && !process.env.NPM_TOKEN
+const user = trusted ? 'this GitHub workflow' : quiet(['whoami'])
+if (!user) stop(process.env.NPM_TOKEN ? 'npm does not accept the token in NPM_TOKEN. Make a new one and replace the secret.' : 'You are not signed in to npm. Run this first:\n  npm login')
 console.log(`Publishing ${base} ${version} as ${user}, for ${open ? 'everyone' : `members of ${where}`}: ${apps.map((a) => a.match[1]).join(', ')}\n`)
 
 const work = mkdtempSync(join(tmpdir(), 'rowlight-publish-'))

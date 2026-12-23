@@ -50,7 +50,8 @@ jobs:
     if: github.ref_type == 'tag' && vars.NPM_TARGET != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # npm trusts this workflow by its name (a "trusted publisher"), so no token is stored anywhere.
+    # npm trusts this workflow by its name (a "trusted publisher"), so it needs no token. Only the first version of a
+    # package cannot be published that way. For that, add a short-lived npm token as the secret NPM_TOKEN and delete it after.
     permissions: { contents: read, id-token: write }
     steps:
       - uses: actions/checkout@v7
@@ -59,5 +60,9 @@ jobs:
         with: { node-version: 24 }
       - uses: actions/download-artifact@v8
         with: { pattern: 'packages-*', path: npm, merge-multiple: true }
-      - run: node npm/publish.mjs "$NPM_TARGET"
-        env: { NPM_TARGET: '${{ vars.NPM_TARGET }}' }
+      - name: Publish
+        env: { NPM_TARGET: '${{ vars.NPM_TARGET }}', NPM_TOKEN: '${{ secrets.NPM_TOKEN }}' }
+        run: |
+          # npm itself reads the token from the environment, so it is never written down.
+          if [ -n "$NPM_TOKEN" ]; then echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > ~/.npmrc; fi
+          node npm/publish.mjs "$NPM_TARGET"
