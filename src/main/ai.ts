@@ -21,7 +21,7 @@ export interface AiHost {
   /** Secrets from the keychain, or from a connection that is open now. */
   secrets(id: string): Promise<Secrets | null>
   remember(entries: HistoryEntry[]): Promise<void>
-  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text', value: unknown): void
+  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard', value: unknown): void
   /** Brings the app to the front so that an approval is seen. */
   attention(): void
 }

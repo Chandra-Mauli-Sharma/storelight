@@ -16,6 +16,7 @@ const bridge: Bridge = {
   onApproval: (listener) => listen<ApprovalRequest>('approval', listener),
   onApprovalEnded: (listener) => listen<string>('approval-ended', listener),
   onOpenQuery: (listener) => listen<Parameters<typeof listener>[0]>('open-query', listener),
+  onOpenDashboard: (listener) => listen<string>('open-dashboard', listener),
   onAiChanged: (listener) => listen<AiStatus>('ai-changed', listener),
   onAssistantText: (listener) => listen<AssistantPiece>('assistant-text', listener),
   onMenu: (listener) => listen<MenuCommand>('menu', listener),

@@ -1,9 +1,11 @@
-import { useEffect, useState, type ReactElement } from 'react'
-import { MAX_CARDS, suggestShow, widthFor, type CardShow, type Dashboard } from '../../shared/dashboard'
+import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { filterFrom, MAX_CARDS, suggestShow, widthFor, type CardShow, type Dashboard } from '../../shared/dashboard'
 import type { ChartConfig } from '../../shared/chart'
-import type { ResultSet } from '../../shared/types'
+import type { ParamValue } from '../../shared/params'
+import type { Engine, ResultSet } from '../../shared/types'
 import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
+import { lastValues } from './params'
 import { api } from './request'
 import { attempt, openDashboard, renameDashboardTabs, toast } from './state'
 
@@ -47,19 +49,22 @@ export function DashboardsDialog({ onClose }: { onClose: () => void }): ReactEle
 }
 
 /** Puts the query of a result on a dashboard. */
-export function PinDialog({ set, sql, connectionId, database, title: first, chart, onClose }: { set: ResultSet; sql: string; connectionId: string; database: string; title: string; chart: ChartConfig | null; onClose: () => void }): ReactElement {
+export function PinDialog({ set, sql, written, engine, connectionId, database, title: first, chart, onClose }: { set: ResultSet; sql: string; written: string | undefined; engine: Engine; connectionId: string; database: string; title: string; chart: ChartConfig | null; onClose: () => void }): ReactElement {
   const [all, setAll] = useState<Dashboard[] | null>(null)
   const [to, setTo] = useState('')
   const [name, setName] = useState('My dashboard')
   const [title, setTitle] = useState(first)
   const [show, setShow] = useState<CardShow>(chart ? 'chart' : suggestShow(set.columns, set.rows))
   useEffect(() => void attempt(() => api.dashboards()).then((d) => { if (!d) return; setAll(d); const last = localStorage.getItem('dashboard'); setTo((d.find((x) => x.id === last) ?? d[0])?.id ?? '') }), [])
+  const values = useMemo(() => (written ? lastValues(written, engine) : new Map<string, ParamValue>()), [written, engine])
+  // A piece of SQL cannot become a filter, so then the values stay in the query.
+  const names = [...values].some(([, v]) => v.kind === 'sql') ? [] : [...values.keys()]
   const pin = async (): Promise<void> => {
     const board: Dashboard = all?.find((d) => d.id === to) ?? { id: crypto.randomUUID(), name: name.trim() || 'My dashboard', cards: [], every: null }
     if (board.cards.length >= MAX_CARDS) return toast(`A dashboard holds up to ${MAX_CARDS} cards.`, 'bad')
     const next: Dashboard = { ...board, cards: [...board.cards, {
-      id: crypto.randomUUID(), title: title.trim() || 'Query', connectionId, database, sql, show, width: widthFor(show), ...(chart ? { chart: { config: chart, columns: set.columns.map((c) => c.name) } } : {}),
-    }] }
+      id: crypto.randomUUID(), title: title.trim() || 'Query', connectionId, database, sql: names.length ? written! : sql, show, width: widthFor(show), ...(chart ? { chart: { config: chart, columns: set.columns.map((c) => c.name) } } : {}),
+    }], ...(names.length ? { filters: { ...Object.fromEntries([...values].map(([n, v]) => [n, filterFrom(n, v)])), ...board.filters } } : {}) }
     if (!(await attempt(async () => { await api.saveDashboard(next); return true }))) return
     localStorage.setItem('dashboard', next.id)
     onClose()
@@ -76,6 +81,7 @@ export function PinDialog({ set, sql, connectionId, database, title: first, char
         </div>
         {all && all.length > 0 && <label className="field"><span>Dashboard</span><select value={to} onChange={(e) => setTo(e.target.value)}>{all.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}<option value="">New dashboard</option></select></label>}
         {all && to === '' && <label className="field"><span>Name of the new dashboard</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>}
+        {names.length > 0 && <p className="muted small">{names.map((n) => `:${n}`).join(' and ')} {names.length === 1 ? 'becomes a filter' : 'become filters'} on the dashboard. Cards that use the same name share its value.</p>}
         <button type="submit" hidden />
       </form>
     </Modal>

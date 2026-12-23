@@ -33,7 +33,7 @@ import { saveRows } from './saveRows'
 import { attempt, catalogDatabase, getState, objectsKey, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
 type Result =
-  | { sql: string; set: ResultSet; error?: undefined; plan?: undefined }
+  | { sql: string; /** With its :names, when values were filled in. */ written?: string; set: ResultSet; error?: undefined; plan?: undefined }
   | { sql: string; set?: undefined; error: DbErrorInfo; plan?: undefined }
   | { sql: string; set?: undefined; error?: undefined; plan: { nodes: PlanNode[]; measured: boolean } }
 
@@ -136,8 +136,11 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       const report: RunReport = await api.run(profile.id, {
         tab: tab.id, database: tab.database, script, maxRows: getState().settings.maxRows, manualCommit: manual && isRelational(engine),
       })
-      const next = report.outcomes.flatMap((o): Result[] => [
-        ...o.results.map((set) => ({ sql: o.sql, set })),
+      // The statements as they were written, with their names, when values were filled in.
+      const written = script === target.text ? [] : splitStatements(target.text, engine).map((s) => s.sql)
+      const asWritten = written.length === report.outcomes.length + report.skipped
+      const next = report.outcomes.flatMap((o, i): Result[] => [
+        ...o.results.map((set) => ({ sql: o.sql, set, ...(asWritten ? { written: written[i]! } : {}) })),
         ...(o.error ? [{ sql: o.sql, error: o.error }] : []),
       ])
       setResults(next)
@@ -326,7 +329,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       const report = await api.run(profile.id, { tab: tab.id, database: tab.database, script: sql, maxRows: getState().settings.maxRows, manualCommit: false, ...(repeated ? { repeated } : {}) })
       const outcome = report.outcomes[0]
       const set = outcome?.results[0]
-      setResults((all) => all.map((r, i) => (i !== index ? r : outcome?.error ? { sql, error: outcome.error } : set ? { sql, set } : r)))
+      setResults((all) => all.map((r, i) => (i !== index ? r : outcome?.error ? { sql, error: outcome.error } : set ? { ...r, sql, set, error: undefined, plan: undefined } : r)))
     } catch (error) {
       toast(errorInfo(error).message, 'bad')
     } finally {
@@ -408,7 +411,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse'].includes(planStyle(info.flavor, info.version)))} />
-            : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} chart={chart} setChart={setChart}
+            : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} tab={tab} engine={engine} chart={chart} setChart={setChart}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} active={active} reload={(repeated) => reload(shown, result.sql, repeated)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
@@ -451,6 +454,8 @@ const countDrafts = (d: RowDrafts): number => d.added.length + d.deleted.size + 
 interface ResultProps {
   set: ResultSet
   sql: string
+  /** The same with its :names, when values were filled in. */
+  written: string | undefined
   tab: Tab
   engine: Engine
   profile: ProfileSummary | undefined
@@ -466,7 +471,7 @@ interface ResultProps {
 interface ChartMemory { columns: string; config: ChartConfig }
 const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c) => c.name))
 
-function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, drafts, setDrafts, reload, active }: ResultProps): ReactElement {
+function ResultView({ set, sql, written, tab, engine, profile, locked, chart, setChart, drafts, setDrafts, reload, active }: ResultProps): ReactElement {
   const drawn = chart?.columns === columnsOf(set) && set.rows.length > 0 ? chart.config : null
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
@@ -653,7 +658,7 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
         {inspect && !(column && focus) && <NothingPicked onClose={() => setInspect(false)} />}
         {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)} />}
       </div>}
-      {pinning && profile && <PinDialog set={set} sql={sql} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}
+      {pinning && profile && <PinDialog set={set} sql={sql} written={written} engine={engine} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}
       {pending > 0 && (
         <div className="savebar" role="status">
           <span>{pending} unsaved</span>

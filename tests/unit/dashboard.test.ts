@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { chartOf, grouped, ideasFrom, mainValue, moveCard, suggestShow, type DashboardCard } from '../../src/shared/dashboard'
+import { chartOf, crossed, filled, filtersOf, grouped, ideasFrom, mainValue, moveCard, numberOf, suggestShow, type Dashboard, type DashboardCard } from '../../src/shared/dashboard'
 import { judge, splitStatements } from '../../src/shared/sql'
 import type { ResultColumn } from '../../src/shared/types'
 
@@ -60,4 +60,22 @@ it('reads the cards in an answer, and leaves out what is not one', () => {
   expect(ideasFrom(JSON.stringify({ cards: list }))).toEqual(cards)
   expect(ideasFrom(JSON.stringify(Array.from({ length: 20 }, () => list[0])))).toHaveLength(8)
   for (const answer of ['', 'There are no sales here.', '```json\n[{"title": "Or', '[1, 2]']) expect(ideasFrom(answer)).toEqual([])
+})
+
+it('fills the filters of a page into its cards', () => {
+  const sql = (text: string): DashboardCard => ({ ...card(text), sql: text })
+  const board: Dashboard = { id: 'b', name: 'b', every: null, cards: [sql('SELECT * FROM o WHERE city = :city AND at >= :from_date'), sql('SELECT * FROM o WHERE city = :city LIMIT :n')], filters: { city: { kind: 'text', text: "O'Hara" } } }
+  expect([...filtersOf(board, () => 'mysql')]).toEqual([['city', { kind: 'text', text: "O'Hara" }], ['from_date', { kind: 'date', text: '' }], ['n', { kind: 'number', text: '' }]])
+  expect(filled(board.cards[0]!, 'mysql', board.filters!)).toEqual({ problem: 'Enter from_date above.' })
+  expect(filled(board.cards[0]!, 'mysql', { ...board.filters, from_date: { kind: 'date', text: '2026-01-01' } })).toEqual({ sql: "SELECT * FROM o WHERE city = 'O''Hara' AND at >= '2026-01-01'" })
+  expect(filled(board.cards[0]!, 'mysql', { city: { kind: 'text', text: '', empty: true }, from_date: { kind: 'text', text: 'x' } })).toEqual({ sql: "SELECT * FROM o WHERE city = NULL AND at >= 'x'" })
+  // What stands in the file cannot bring in more SQL.
+  expect(filled(board.cards[1]!, 'mysql', { ...board.filters, n: { kind: 'text', text: '1; DROP TABLE o' } })).toEqual({ problem: '"1; DROP TABLE o" is not a number.' })
+  expect(filled(sql('db.o.find({ a: 1 })'), 'mongodb', {})).toEqual({ sql: 'db.o.find({ a: 1 })' })
+})
+
+it('knows when a number has crossed its limit', () => {
+  const at = (value: string | null): number | null => numberOf([text, number], [['x', value]])
+  expect([at('12.5'), at(null), numberOf([number], []), numberOf([text], [['x']])]).toEqual([12.5, null, null, null])
+  expect([crossed({ when: 'above', limit: '10' }, 12.5), crossed({ when: 'above', limit: '12.5' }, 12.5), crossed({ when: 'below', limit: '10' }, 0), crossed({ when: 'below', limit: '10' }, null), crossed(undefined, 1)]).toEqual([true, false, true, false, false])
 })

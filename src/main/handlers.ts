@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { basename, extname } from 'node:path'
-import { app, clipboard, ClipboardItem, dialog, nativeTheme, type BrowserWindow, type FileFilter } from 'electron'
+import { app, clipboard, ClipboardItem, dialog, nativeTheme, Notification, type BrowserWindow, type FileFilter } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
 import { compareRows } from '../core/compareRows'
 import { copyTables } from '../core/copy'
@@ -60,6 +60,7 @@ export class App {
   /** Passwords typed for connections that are open now, for the ones not in the keychain. */
   private readonly openSecrets = new Map<string, Secrets>()
   readonly ai: AiAccessServer
+  private readonly notes = new Set<Notification>()
   private readonly assistant: Assistant
 
   constructor(
@@ -752,10 +753,26 @@ export class App {
 
     dashboards: () => this.dashboardsFile.get(),
     saveDashboard: async (dashboard) => {
-      const { id, name, cards, every } = dashboard
+      const { id, name, cards, every, filters } = dashboard
       if (!name.trim()) throw new DbError('Enter a name.')
       if (cards.length > MAX_CARDS) throw new DbError(`A dashboard holds up to ${MAX_CARDS} cards.`)
-      await this.dashboardsFile.set([...this.dashboardsFile.get().filter((d) => d.id !== id), { id, name: name.trim().slice(0, 200), cards, every }].sort((a, b) => a.name.localeCompare(b.name)))
+      await this.dashboardsFile.set([...this.dashboardsFile.get().filter((d) => d.id !== id), { id, name: name.trim().slice(0, 200), cards, every, ...(filters ? { filters } : {}) }].sort((a, b) => a.name.localeCompare(b.name)))
+    },
+    savePdf: async (name, width, height) => {
+      const inches = (pixels: number): number => Math.min(190, Math.max(2, Number(pixels) / 96))
+      const path = await this.askWhereToSave(`${name}.pdf`, [{ name: 'PDF', extensions: ['pdf'] }])
+      if (!path) return null
+      await writeFile(path, await this.window().webContents.printToPDF({ printBackground: true, pageSize: { width: inches(width), height: inches(height) }, margins: { top: 0, bottom: 0, left: 0, right: 0 } }), { mode: 0o600 })
+      return path
+    },
+    notify: (title, body, dashboard) => {
+      if (!Notification.isSupported()) return
+      const note = new Notification({ title: String(title).slice(0, 200), body: String(body).slice(0, 400) })
+      note.on('click', () => { this.notes.delete(note); this.ui.attention(); this.ui.notify('open-dashboard', dashboard) })
+      note.on('close', () => this.notes.delete(note))
+      // One that nothing refers to could be cleaned up before it is clicked.
+      this.notes.add(note)
+      note.show()
     },
     tryCard: async (id, database, sql) => {
       try {

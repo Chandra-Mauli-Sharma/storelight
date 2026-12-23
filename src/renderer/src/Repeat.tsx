@@ -4,7 +4,7 @@ import { Icon } from './icons'
 import { ContextMenu } from './menu'
 
 /** Runs something again and again while `on`, and waits for each run to end before the next. */
-export function useRepeat(every: number | null, on: boolean, run: () => Promise<unknown>): void {
+export function useRepeat(every: number | null, on: boolean, run: () => Promise<unknown>, /** Also while the window is hidden. */ unseen = false): void {
   const latest = useRef(run)
   latest.current = run
   useEffect(() => {
@@ -14,13 +14,13 @@ export function useRepeat(every: number | null, on: boolean, run: () => Promise<
     const next = (): void => {
       timer = setTimeout(() => {
         // Nobody sees it when the window is hidden, so the server is left alone.
-        if (document.hidden) return next()
+        if (document.hidden && !unseen) return next()
         void latest.current().finally(() => { if (!ended) next() })
       }, every * 1000)
     }
     next()
     return () => { ended = true; clearTimeout(timer) }
-  }, [every, on])
+  }, [every, on, unseen])
 }
 
 export function RepeatButton({ every, setEvery, waits, disabled, title, below }: { below?: boolean; every: number | null; setEvery: (every: number | null) => void; waits?: string | null; disabled?: boolean; title: string }): ReactElement {

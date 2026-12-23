@@ -23,6 +23,9 @@ export async function withParams(sql: string, engine: Engine): Promise<string | 
   }
 }
 
+/** The values given last for the names in a query. */
+export const lastValues = (sql: string, engine: Engine): Map<string, ParamValue> => new Map(findParams(sql, engine).flatMap((p) => { const v = last.get(p.name); return v ? [[p.name, v] as const] : [] }))
+
 const KINDS: Record<ParamKind, string> = { text: 'Value', number: 'Number', sql: 'SQL', null: 'NULL' }
 
 function Fields({ params, values }: { params: Param[]; values: Record<string, ParamValue> }): ReactElement {

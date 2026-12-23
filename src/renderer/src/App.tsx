@@ -19,7 +19,7 @@ import { QueryTab } from './QueryTab'
 import { api } from './request'
 import { Keys, ShortcutsDialog } from './shortcuts'
 import { EngineTile, Sidebar } from './Sidebar'
-import { attempt, dismissToast, getState, newQuery, objectsKey, setState, toast, useApp, type Tab } from './state'
+import { attempt, dismissToast, getState, newQuery, objectsKey, openDashboard, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
 import { UsersTab } from './UsersTab'
 
@@ -62,6 +62,7 @@ export function App(): ReactElement {
     const stop = [
       window.bridge.onAiChanged(setAi),
       window.bridge.onApproval(askApproval),
+      window.bridge.onOpenDashboard((id) => void attempt(() => api.dashboards()).then((all) => { const found = all?.find((d) => d.id === id); if (found) openDashboard(found) })),
       window.bridge.onOpenQuery((q) => { newQuery(q); toast('An AI tool opened a query for you to check') }),
     ]
     return () => stop.forEach((s) => s())

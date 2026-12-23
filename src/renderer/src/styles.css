@@ -701,3 +701,25 @@ code.plain { font: inherit; }
 .proposals summary { color: var(--ink-soft); font-size: 12px; }
 .pin-form textarea { height: auto; min-height: 70px; padding: 8px 10px; line-height: 1.45; }
 .dashboard-empty .muted { max-width: 460px; text-wrap: balance; }
+.board-filters { flex-wrap: wrap; gap: 8px 18px; padding-top: 0; }
+.board-filter { display: inline-flex; align-items: center; gap: 6px; }
+.board-filter label { color: var(--ink-soft); font-size: 12.5px; }
+.board-filter input { width: calc(var(--chars) * 1ch + 24px); }
+.board-filter input[type='date'] { width: 140px; }
+.pin-form textarea.card-query { min-height: 190px; font: 12.5px/1.55 var(--mono); }
+.card-alert { display: inline-flex; color: var(--ink-soft); }
+.board-card[data-alarm] { border-color: var(--production); box-shadow: inset 0 0 0 1px var(--production); }
+.board-card[data-alarm] .card-alert, .board-card[data-alarm] .big-number span { color: var(--production); }
+
+/* A dashboard as PDF is one page, as large as its cards. */
+@media print {
+  :root, :root[data-theme='dark'] { color-scheme: light; }
+  body { overflow: visible; background: var(--ground); }
+  .app { display: block; height: auto; }
+  .app > :not(main), main > .tabs, .tab-panel[hidden], .dashboard .toolbar > :not(h2), .toasts, dialog, .menu, .board-card header .icon-button, .board-filter .icon-button, .board-card .spinner { display: none !important; }
+  main { display: block; margin: 0; overflow: visible; border: 0; border-radius: 0; box-shadow: none; }
+  .tab-panel, .tab-body.dashboard { display: block; }
+  .dashboard .toolbar { height: 46px; }
+  .cards-grid { grid-template-columns: var(--columns); overflow: visible; border-top: 0; }
+  .board-card { break-inside: avoid; }
+}

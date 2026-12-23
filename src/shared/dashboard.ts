@@ -1,6 +1,7 @@
 /** Pages that show the results of several queries at once, from any of the connections. */
 import { suggestChart, type ChartConfig } from './chart'
-import { isClipped, type Cell, type ResultColumn } from './types'
+import { fillParams, findParams, type ParamValue } from './params'
+import { isClipped, type Cell, type Engine, type ResultColumn } from './types'
 
 export type CardShow = 'number' | 'chart' | 'table'
 export type CardWidth = 'narrow' | 'half' | 'full'
@@ -15,6 +16,16 @@ export interface DashboardCard {
   width: CardWidth
   /** With the names of the columns it was made for, because it knows them only by position. */
   chart?: { config: ChartConfig; columns: string[] }
+  /** When the number of the card should be noticed. */
+  alert?: Alert
+}
+export interface Alert { when: 'above' | 'below'; limit: string }
+/** The value of a :name that the queries of the cards share. */
+export interface Filter {
+  kind: 'text' | 'number' | 'date'
+  text: string
+  /** Without a value, the queries get NULL instead of waiting for one. */
+  empty?: true
 }
 export interface Dashboard {
   id: string
@@ -22,6 +33,8 @@ export interface Dashboard {
   cards: DashboardCard[]
   /** Seconds between two runs, or null to run only when asked. */
   every: number | null
+  /** By the name that the queries use. */
+  filters?: Record<string, Filter>
 }
 
 /** The most rows that one card reads. */
@@ -58,6 +71,39 @@ export function grouped(value: string): string {
   const fraction = m[3]?.replace(/0+$/, '').slice(0, 4) ?? ''
   return `${m[1]}${m[2]!.replace(/\B(?=(?:\d{3})+$)/g, ',')}${fraction && `.${m[3]!.length <= 2 ? m[3] : fraction}`}`
 }
+
+/** A value that a person typed after running a query, as a filter. */
+export const filterFrom = (name: string, value: ParamValue): Filter => (value.kind === 'null' ? { ...newFilter(name), empty: true } : { ...newFilter(name, value.kind === 'number'), text: value.text })
+export function newFilter(name: string, number = false): Filter {
+  return { kind: number ? 'number' : /(?:^|_)(?:date|day|from|since|until|till|start|end|after|before)(?:$|_)/i.test(name) ? 'date' : 'text', text: '' }
+}
+/** The filters that the cards ask for, in the order that they come up. */
+export function filtersOf(board: Dashboard, engineOf: (connection: string) => Engine | undefined): Map<string, Filter> {
+  const out = new Map<string, Filter>()
+  for (const card of board.cards) {
+    const engine = engineOf(card.connectionId)
+    if (engine) for (const p of findParams(card.sql, engine)) if (!out.has(p.name) || p.kind === 'number') out.set(p.name, board.filters?.[p.name] ?? newFilter(p.name, p.kind === 'number'))
+  }
+  return out
+}
+/** The query of a card with its filters filled in, or the names that still need a value. */
+export function filled(card: DashboardCard, engine: Engine, filters: Record<string, Filter>): { sql: string } | { problem: string } {
+  const names = findParams(card.sql, engine).map((p) => ({ ...p, filter: filters[p.name] ?? newFilter(p.name, p.kind === 'number') }))
+  const missing = names.filter((n) => !n.filter.text.trim() && !n.filter.empty).map((n) => n.name)
+  if (missing.length) return { problem: `Enter ${missing.join(' and ')} above.` }
+  const values = Object.fromEntries(names.map(({ name, kind, filter }): [string, ParamValue] => [name, !filter.text.trim() ? { kind: 'null', text: '' } : { kind: kind === 'number' || filter.kind === 'number' ? 'number' : 'text', text: filter.text.trim() }]))
+  try { return { sql: fillParams(card.sql, engine, values) } } catch (error) { return { problem: (error as Error).message } }
+}
+
+/** The number that a card shows, for comparing it, or null when there is none. */
+export function numberOf(columns: ResultColumn[], rows: Cell[][]): number | null {
+  const at = Math.max(0, columns.findIndex((c) => c.kind === 'number'))
+  const cell = rows[0]?.[at]
+  const value = typeof cell === 'string' && cell.trim() ? Number(cell) : NaN
+  return Number.isFinite(value) ? value : null
+}
+export const crossed = (alert: Alert | undefined, value: number | null): boolean => alert !== undefined && value !== null && (alert.when === 'above' ? value > Number(alert.limit) : value < Number(alert.limit))
+export const alertText = (alert: Alert): string => `${alert.when} ${grouped(alert.limit)}`
 
 /** Moves a card to the place of another. */
 export function moveCard(cards: DashboardCard[], from: string, to: string): DashboardCard[] {

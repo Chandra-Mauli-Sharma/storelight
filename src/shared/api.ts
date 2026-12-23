@@ -107,6 +107,10 @@ export interface Requests {
   dashboards(): Dashboard[]
   saveDashboard(dashboard: Dashboard): void
   removeDashboard(id: string): void
+  /** Saves what is on the page as a PDF, with one page of this size in pixels. Returns the file, or null. */
+  savePdf(name: string, width: number, height: number): string | null
+  /** Shows a notification of the system. A click on it opens the dashboard. */
+  notify(title: string, body: string, dashboard: string): void
   /** Runs a query that the assistant wrote for a card, only if it is a plain read. The rows stay in the app. */
   tryCard(connection: string, database: string, sql: string): ResultSet
   savedQueries(): SavedQuery[]
@@ -154,6 +158,7 @@ export interface Bridge {
   /** The request was cancelled or timed out, so its dialog should close. */
   onApprovalEnded(listener: (id: string) => void): () => void
   onOpenQuery(listener: (query: { connectionId: string; database: string; sql: string; title: string }) => void): () => void
+  onOpenDashboard(listener: (id: string) => void): () => void
   onAiChanged(listener: (status: AiStatus) => void): () => void
   onAssistantText(listener: (piece: AssistantPiece) => void): () => void
   onMenu(listener: (command: MenuCommand) => void): () => void

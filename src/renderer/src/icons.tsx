@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import {
   ChartBarIcon,
+  BellIcon,
   DotsThreeIcon,
   SquaresFourIcon,
   PushPinIcon,
@@ -37,6 +38,7 @@ const icons = {
   chart: [ChartBarIcon, 'regular'],
   dashboard: [SquaresFourIcon, 'duotone', '--kind-query'],
   dashboards: [SquaresFourIcon, 'regular'],
+  bell: [BellIcon, 'fill'],
   more: [DotsThreeIcon, 'bold'],
   key: [KeyIcon, 'fill', '--staging'],
   chevron: [CaretRightIcon, 'bold'],
