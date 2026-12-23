@@ -1,10 +1,12 @@
 # Builds the npm packages on the system each one is for, installs one there and opens it.
-# Started by hand, it stops after that. A tag such as v1.22.0 also publishes to npm, once the repository
-# variable NPM_TARGET says who may install it: "public", or an npm organization such as "@my-team".
+# Started by hand, it stops after that, unless "Publish to npm" is ticked. A tag such as v1.22.0 publishes too.
+# The repository variable NPM_TARGET says who may install it: "public", or an npm organization such as "@my-team".
 name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      publish: { description: Publish to npm, type: boolean, default: false }
   push: { tags: ['v*'] }
 
 permissions: { contents: read }
@@ -47,7 +49,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref_type == 'tag' && vars.NPM_TARGET != ''
+    if: (github.ref_type == 'tag' || inputs.publish) && vars.NPM_TARGET != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # npm trusts this workflow by its name (a "trusted publisher"), so it needs no token. Only the first version of a
