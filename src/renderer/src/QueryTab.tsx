@@ -371,7 +371,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
       </div>
-      {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={tab.database} current={currentSql} result={result?.set?.columns.length ? { sql: result.sql, set: result.set } : null} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))} onUse={useAnswer} onClose={() => setAsking(false)} />}
+      {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={tab.database} current={currentSql} result={result?.set?.columns.length ? { sql: result.sql, set: result.set } : null} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))} onUse={useAnswer} tables={names.catalog.tables} keys={names.keys} onRun={(code, old) => { useAnswer(code, old); void run(false) }} onClose={() => setAsking(false)} />}
       </div>
     </div>
   )

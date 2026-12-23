@@ -171,7 +171,7 @@ it('writes a query from plain words, and leaves running it to the person', async
   await shot('ask-answer')
   await ask().getByRole('button', { name: 'Put in editor' }).click()
   expect(await editorText()).toBe('SELECT country, count() AS visits\nFROM visits\nGROUP BY country\nORDER BY visits DESC;')
-  await panel().getByRole('button', { name: 'Run', exact: true }).click()
+  await ask().getByRole('button', { name: 'Run it' }).click()
   await panel().getByRole('gridcell', { name: '16667' }).first().waitFor()
   // Everything under the result stays beside the assistant, and not below it.
   const button = (await panel().getByRole('button', { name: 'Value' }).boundingBox())!

@@ -190,6 +190,7 @@ export function App(): ReactElement {
               )
             })}
           </div>
+          {tabs.length > 5 && <button className="icon-button" aria-label="List all tabs" title="List all tabs" onClick={(e) => { const { left, bottom } = e.currentTarget.getBoundingClientRect(); setTabMenu({ x: left, y: bottom + 4, items: tabs.map((t) => ({ label: [t.title, profiles.find((x) => x.id === t.connectionId)?.name].filter(Boolean).join(', '), checked: t.id === activeTab, run: () => setState({ activeTab: t.id }) })) }) }}><Icon name="chevron" size={13} className="down" /></button>}
           <button className="icon-button" aria-label="New query" title="New query" onClick={() => newQuery()}><Icon name="plus" /></button>
           <span className="grow" />
           <button className="palette-button" aria-label="Search" title="Search tables, connections and actions" onClick={() => setDialog({ type: 'go-to' })}><Icon name="search" size={14} /><span>Search</span><kbd>{window.bridge.platform === 'darwin' ? '⌘K' : 'Ctrl K'}</kbd></button>

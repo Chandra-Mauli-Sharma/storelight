@@ -27,7 +27,7 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **Copy tables:** copy one table or many, with their rows, to another connection. Between two databases of the same kind the copy is exact. On SQL Server that needs the types and functions a table uses to exist there too. Otherwise the types are translated, and you are told what was left out, such as foreign keys. Each table is copied in full or not at all.
 - **Tables:** browse, sort, filter and page. Edit, add and delete rows, then review the SQL before it is saved. Follow foreign keys in both directions, filter from the right-click menu, copy as CSV, JSON, SQL or Markdown, and paste a block from a spreadsheet.
 - **Structure:** create and change tables, with their columns, indexes and foreign keys. The SQL is shown before it runs. Rename, empty or drop from the sidebar.
-- **Diagram:** right-click a database or schema to see its tables and how they are linked. Drag to arrange, or copy it as Mermaid.
+- **Diagram:** right-click a database or schema to see its tables and how they are linked. Drag the tables where you want them, and they are there again the next time. Copy it as an image or as Mermaid.
 - **Users and rights:** right-click a connection to create users and roles, change passwords, lock or remove accounts, and choose what each may do on a server, database, schema or table. The SQL is shown before it runs. Rights on single columns, routines and single PostgreSQL tables are left to SQL.
 - **Compare:** right-click a database and choose *Compare with…* to see how its tables, views, routines and triggers differ from another one, such as staging and production. Storelight writes the SQL that makes them alike, and nothing changes until you run it. Partitions, events, rights, and the user that something belongs to are not compared. On PostgreSQL, a view that is in the way of a change is dropped and made again, and if any part fails, none of it happens. On SQL Server, neither are XML, spatial and full-text indexes, storage settings, and the default collation of the database, and changes to temporal, partitioned and memory-optimized tables are left for you.
 - **Compare rows:** right-click a table and choose *Compare rows with…* to see which rows are missing, different or extra in another table of the same kind of database. Rows are matched by primary key, and you choose which columns count. Storelight writes the SQL in one transaction, and rows are only deleted when you ask for it. It handles up to 5 million rows, and lists up to 20,000 that differ.
@@ -51,7 +51,7 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 
 ## Ask AI
 
-Press *Ask AI* above a query, or ⌘I, and choose a service the first time:
+Press *Ask AI* above a query, or ⌘I. It suggests a few questions that fit your tables, and *Run it* puts an answer in the editor and runs it. Drag its edge to make it wider. Choose a service the first time:
 
 | Service | What you need |
 |---|---|

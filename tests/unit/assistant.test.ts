@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { describeRows, describeSchema, filterFrom, likelyTables, question, readAnswer, sameService, urlProblem } from '../../src/shared/assistant'
+import { describeRows, describeSchema, filterFrom, firstQuestions, likelyTables, question, readAnswer, sameService, urlProblem } from '../../src/shared/assistant'
 import type { ResultSet, TableDetail } from '../../src/shared/types'
 
 it('reads an answer while it is still being written', () => {
@@ -53,4 +53,14 @@ it('sends the first rows only, and says that there are more', () => {
   expect(text).toContain('["99"]')
   expect(text).not.toContain('["100"]')
   expect(describeRows({ ...set, rows: [['1'], [null]], truncated: false })).toMatch(/^All 2 rows of its result:/)
+})
+
+it('makes up first questions from the tables there are', () => {
+  const tables = [
+    { name: 'log', columns: [{ name: 'line' }] },
+    { name: 'orders', columns: [{ name: 'id' }, { name: 'status', type: 'text' }, { name: 'total', type: 'numeric' }, { name: 'placed_at', type: 'timestamp' }] },
+    { name: 'shop_customers', columns: [{ name: 'id' }, { name: 'city' }] },
+  ]
+  expect(firstQuestions(tables, [{ table: 'orders', refTable: 'shop_customers' }])).toEqual(['How many orders were there each month?', 'Which 10 orders have the highest total?', 'Which shop customers have no orders?'])
+  expect(firstQuestions(tables.slice(0, 1), [])).toEqual([])
 })

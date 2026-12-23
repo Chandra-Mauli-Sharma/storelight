@@ -1,5 +1,7 @@
-import { Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactElement, type Ref } from 'react'
-import { describeRows, readAnswer, SENT_ROWS, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantStep, type AssistantTurn } from '../../shared/assistant'
+import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type ReactElement, type Ref } from 'react'
+import { describeRows, firstQuestions, readAnswer, SENT_ROWS, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantStep, type AssistantTurn } from '../../shared/assistant'
+import type { DiagramKey } from '../../shared/diagram'
+import type { KnownTable } from '../../shared/entities'
 import type { Engine, DbErrorInfo, ResultSet } from '../../shared/types'
 import { ask } from './dialogs'
 import { Icon } from './icons'
@@ -36,10 +38,15 @@ interface Props {
   connect: () => Promise<boolean>
   /** Puts a query in the editor, in place of `old` when that is still there. */
   onUse: (code: string, old: string) => void
+  /** The same, and runs it. */
+  onRun: (code: string, old: string) => void
+  /** What the first questions are made up from. */
+  tables: KnownTable[]
+  keys: DiagramKey[]
   onClose: () => void
 }
 
-export function AskPanel({ ref, connection, database, current, result, connect, onUse, onClose }: Props): ReactElement {
+export function AskPanel({ ref, connection, database, current, result, connect, onUse, onRun, tables, keys, onClose }: Props): ReactElement {
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [setup, setSetup] = useState(false)
   const [log, setLog] = useState<Exchange[]>([])
@@ -91,6 +98,16 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
     void send(question, about)
   }, [status, setup])
 
+  const ideas = useMemo(() => (engine && engine !== 'redis' ? firstQuestions(tables.filter((t) => !t.view), keys) : []), [tables, keys, engine])
+  const side = useRef<HTMLElement>(null)
+  const [width, setWidth] = useState(() => Number(localStorage.getItem('ask-width')) || 0)
+  const resize = (): void => {
+    const { right } = side.current!.getBoundingClientRect()
+    const move = (e: PointerEvent): void => { const next = Math.round(Math.max(280, Math.min(900, right - e.clientX))); setWidth(next); localStorage.setItem('ask-width', String(next)) }
+    const up = (): void => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
   const explores = connection !== null && (status?.explores.includes(connection) ?? false)
   const service = !status || status.service === 'other' ? 'your service' : status.service === 'ollama' ? 'Ollama' : SERVICES[status.service].name
   const allow = async (yes: boolean): Promise<void> => {
@@ -105,7 +122,8 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
     <button disabled={Boolean(writing)} onClick={() => { const sql = current(); if (sql) void send(question, { sql }); else toast('Write a query first.') }}>{label}</button>
   )
   return (
-    <aside className="ask" aria-label="Ask AI">
+    <aside className="ask" aria-label="Ask AI" ref={side} style={width ? { '--ask': `${width}px` } as CSSProperties : undefined}>
+      <div className="ask-grip" onPointerDown={resize} onDoubleClick={() => { setWidth(0); localStorage.removeItem('ask-width') }} />
       <header>
         <Icon name="spark" />
         <h3>Ask AI</h3>
@@ -122,9 +140,10 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
               <div className="ask-start">
                 <p>Say what you want to know, and you get a query for this database. You decide if it runs.</p>
                 <p className="muted small">With each question, {service} gets the names, types and comments of tables and columns, and the query at the cursor. “Fix with AI” adds the error from the server. {explores ? 'It may also run queries here, and gets the rows they return.' : 'Rows stay here unless you add them to a question.'}</p>
+                {ideas.length > 0 && <div className="ask-ideas">{ideas.map((q) => <button key={q} onClick={() => void send(q)}>{q}</button>)}</div>}
               </div>
             )}
-            {log.map((e) => <Answer key={e.id} engine={engine} exchange={e} onUse={(code) => onUse(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
+            {log.map((e) => <Answer key={e.id} engine={engine} exchange={e} onUse={(code) => onUse(code, e.sql)} onRun={(code) => onRun(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
           </div>
           <div className="ask-quick">
             {quick('Explain query', 'Explain what this query does.')}
@@ -147,7 +166,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   )
 }
 
-function Answer({ exchange: e, engine, onUse, onRetry, onSetUp }: { exchange: Exchange; engine: Engine | undefined; onUse: (code: string) => void; onRetry: () => void; onSetUp: () => void }): ReactElement {
+function Answer({ exchange: e, engine, onUse, onRun, onRetry, onSetUp }: { exchange: Exchange; engine: Engine | undefined; onUse: (code: string) => void; onRun: (code: string) => void; onRetry: () => void; onSetUp: () => void }): ReactElement {
   const parts = readAnswer(e.answer)
   const ran = e.steps.filter((s) => !s.error).length
   return (
@@ -165,6 +184,7 @@ function Answer({ exchange: e, engine, onUse, onRetry, onSetUp }: { exchange: Ex
             <Sql className="block tall" engine={engine} text={part.text} />
             {(e.state !== 'writing' || i < parts.length - 1) && (
               <div>
+                <button onClick={() => onRun(part.text)}><Icon name="play" size={12} />Run it</button>
                 <button onClick={() => onUse(part.text)}>Put in editor</button>
                 <button className="icon-button" aria-label="Copy query" title="Copy" onClick={() => { void api.copy(part.text); toast('Copied') }}><Icon name="copy" /></button>
               </div>

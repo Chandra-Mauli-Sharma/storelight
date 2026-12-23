@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 
-export type MenuItem = { label: string; danger?: boolean; disabled?: boolean; run: () => void } | 'line'
+export type MenuItem = { label: string; danger?: boolean; disabled?: boolean; checked?: boolean; run: () => void } | 'line'
 
 export function ContextMenu({ x, y, items, close }: { x: number; y: number; items: MenuItem[]; close: () => void }): ReactElement {
   const ref = useRef<HTMLDivElement>(null)
@@ -35,7 +35,7 @@ export function ContextMenu({ x, y, items, close }: { x: number; y: number; item
       }}>
       {items.map((i, n) => (i === 'line'
         ? <hr key={n} />
-        : <button key={i.label} role="menuitem" disabled={i.disabled} data-danger={i.danger ? '' : undefined} onClick={() => { close(); i.run() }}>{i.label}</button>))}
+        : <button key={n} role={i.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={i.checked} disabled={i.disabled} data-danger={i.danger ? '' : undefined} onClick={() => { close(); i.run() }}>{i.label}</button>))}
     </div>
   )
 }

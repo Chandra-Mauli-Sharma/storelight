@@ -126,7 +126,7 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .tabs { display: flex; align-items: center; gap: 6px; height: 46px; flex: none; padding: 0 12px 0 8px; border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
 .tabs button, .tab { -webkit-app-region: no-drag; }
 .tab-list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.tab { display: flex; align-items: center; gap: 7px; height: 30px; min-width: 124px; max-width: 210px; padding: 0 5px 0 11px; color: var(--ink-soft); border-radius: var(--radius); }
+.tab { display: flex; align-items: center; gap: 7px; height: 30px; flex: none; min-width: 84px; max-width: 230px; padding: 0 5px 0 11px; color: var(--ink-soft); border-radius: var(--radius); }
 .tab svg { flex: none; }
 .tab[data-env='production'] { --kind-table: var(--production); --kind-view: var(--production); --kind-query: var(--production); }
 .tab[data-env='staging'] { --kind-table: var(--staging); --kind-view: var(--staging); --kind-query: var(--staging); }
@@ -141,7 +141,7 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .palette-button { height: 28px; padding: 0 9px; color: var(--ink-soft); background: var(--well); }
 .palette-button kbd { margin-left: 14px; }
 /* With many tabs, they get the room. */
-.tabs[data-crowded] .tab { min-width: 96px; }
+.tabs[data-crowded] .tab { max-width: 170px; }
 .tabs[data-crowded] .palette-button { width: 30px; padding: 0; }
 .tabs[data-crowded] .palette-button > :not(svg), .tabs[data-crowded] .where .muted { display: none; }
 .tabs[data-crowded] .where { flex: none; max-width: 180px; }
@@ -303,6 +303,9 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .saved-list > div > button:first-child:hover { background: var(--hover); }
 .saved-list code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font: 12px var(--mono); color: var(--ink-soft); }
 .menu { position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 20; display: grid; min-width: 150px; padding: 4px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); }
+.menu.context { max-width: min(440px, 90vw); max-height: 70vh; overflow-y: auto; }
+.menu button[aria-checked='true'] { color: var(--accent); font-weight: 600; }
+.icon.down, svg.down { rotate: 90deg; }
 .menu button { justify-content: flex-start; background: none; border: 0; }
 .menu button[data-danger] { color: var(--production); }
 .menu.context { position: fixed; right: auto; bottom: auto; min-width: 180px; }
@@ -543,7 +546,7 @@ input[role='switch']:checked::after { translate: 16px 0; }
 /* The assistant beside a query. */
 .with-ask { display: flex; flex: 1; min-height: 0; }
 .with-ask > .split { min-width: 0; }
-.ask { display: flex; flex: 0 0 clamp(280px, 34%, 420px); flex-direction: column; min-width: 0; border-top: 1px solid var(--line-soft); border-left: 1px solid var(--line); }
+.ask { position: relative; display: flex; flex: 0 0 var(--ask, clamp(280px, 34%, 420px)); max-width: 75%; flex-direction: column; min-width: 0; border-top: 1px solid var(--line-soft); border-left: 1px solid var(--line); }
 .ask > header { display: flex; flex: none; align-items: center; gap: 7px; height: 40px; padding: 0 8px 0 14px; }
 .ask > header > svg { flex: none; color: var(--accent); }
 .ask > header h3 { flex: none; font-size: 13px; }
@@ -622,3 +625,7 @@ code.plain { font: inherit; }
 .cm-tooltip-autocomplete .cm-completionMatchedText { color: var(--accent); font-weight: 600; text-decoration: none; }
 .cm-tooltip-autocomplete .cm-completionDetail { margin-left: auto; padding-left: 18px; overflow: hidden; color: var(--ink-soft); font-size: 11px; font-style: normal; text-overflow: ellipsis; }
 .cm-tooltip-autocomplete .cm-completionIcon-keyword, .cm-tooltip-autocomplete .cm-completionIcon-type { background: none; }
+
+.ask-grip { position: absolute; top: 0; bottom: 0; left: -4px; z-index: 5; width: 8px; cursor: col-resize; }
+.ask-ideas { display: grid; justify-items: start; gap: 6px; margin-top: 4px; }
+.ask-ideas button { height: auto; min-height: 30px; padding: 6px 11px; text-align: left; white-space: normal; }

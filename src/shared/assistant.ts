@@ -90,6 +90,25 @@ ${schema}
 </database>`
 }
 
+/** Up to three questions that this database can answer, to begin with. */
+export function firstQuestions(tables: { name: string; columns: { name: string; type?: string }[] }[], keys: { table: string; refTable: string }[]): string[] {
+  const say = (name: string): string => name.replace(/_+/g, ' ').trim().toLowerCase()
+  const links = (name: string): number => keys.filter((k) => k.table === name || k.refTable === name).length
+  // Tables that are linked most are what the database is about.
+  const main = tables.filter((t) => t.columns.length).toSorted((a, b) => links(b.name) - links(a.name) || b.columns.length - a.columns.length).slice(0, 20)
+  const first = (make: (t: (typeof main)[number], column: string) => string, fits: (c: { name: string; type?: string }) => boolean): string | null => {
+    for (const t of main) { const c = t.columns.find(fits); if (c) return make(t, say(c.name)) }
+    return null
+  }
+  const pair = keys.find((k) => k.table !== k.refTable && main.some((t) => t.name === k.table) && main.some((t) => t.name === k.refTable))
+  return [
+    first((t) => `How many ${say(t.name)} were there each month?`, (c) => /^(?:date|time|timestamp)/i.test(c.type ?? '') || /(?:_at|_on|date)$/i.test(c.name)),
+    first((t, c) => `Which 10 ${say(t.name)} have the highest ${c}?`, (c) => /(?:^|_)(?:total|amount|price|revenue|sales|salary|cost|score|balance)$/i.test(c.name)),
+    pair ? `Which ${say(pair.refTable)} have no ${say(pair.table)}?` : null,
+    first((t, c) => `How many ${say(t.name)} are there for each ${c}?`, (c) => /^enum\(/i.test(c.type ?? '') || /(?:^|_)(?:status|state|type|category|country|city|role|kind)$/i.test(c.name)),
+  ].filter((q) => q !== null).slice(0, 3)
+}
+
 const MAX_CHARS = 120_000
 
 /** Every table with its columns, and the ones that matter for this question in full. */
