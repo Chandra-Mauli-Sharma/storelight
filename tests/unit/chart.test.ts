@@ -12,6 +12,7 @@ describe('charts', () => {
   it('starts with a chart that fits the columns', () => {
     expect(suggestChart(sales, rows)).toEqual({ type: 'line', x: 0, values: [3], split: 2, combine: 'sum' })
     expect(suggestChart([col('city', 'text'), col('n', 'number')], [['a', '1'], ['b', '2']])).toEqual({ type: 'bar', x: 0, values: [1], split: null, combine: 'sum' })
+    expect(suggestChart([col('month', 'text'), col('kind', 'text'), col('n', 'number')], [['2026-01', 'a', '1'], ['2026-01', 'b', '2'], ['2026-02', 'a', '3']])).toEqual({ type: 'line', x: 0, values: [2], split: 1, combine: 'sum' })
     expect(suggestChart([col('city', 'text')], [['a'], ['a']])).toMatchObject({ values: [], combine: 'count' })
     expect(suggestChart([col('id', 'number')], [])).toMatchObject({ x: 0 })
   })

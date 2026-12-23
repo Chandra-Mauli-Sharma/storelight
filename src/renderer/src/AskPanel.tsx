@@ -53,7 +53,8 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   const change = (id: string, next: (e: Exchange) => Exchange): void => setLog((all) => all.map((e) => (e.id === id ? next(e) : e)))
 
   useEffect(() => { void api.assistant().then((s) => { setStatus(s); setSetup(!s.ready) }, (error) => toast(errorInfo(error).message, 'bad')) }, [])
-  useEffect(() => window.bridge.onAssistantText(({ id, text: piece, step }) => change(id, (e) => (e.state === 'writing' ? { ...e, answer: e.answer + (piece ?? ''), steps: step ? [...e.steps, step] : e.steps } : e))), [])
+  // The whole answer can overtake its last pieces. Text that comes late is in it already, but a step is not.
+  useEffect(() => window.bridge.onAssistantText(({ id, text: piece, step }) => change(id, (e) => ({ ...e, answer: e.state === 'writing' ? e.answer + (piece ?? '') : e.answer, steps: step ? [...e.steps, step] : e.steps }))), [])
   const latest = useRef(writing)
   latest.current = writing
   useEffect(() => () => { if (latest.current) void api.stopAssistant(latest.current.id).catch(() => {}) }, [])

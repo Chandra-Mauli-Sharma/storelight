@@ -6,6 +6,7 @@ import { sendCommand } from './commands'
 import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { api } from './request'
+import { Keys, type Shortcut, shortcutOf } from './shortcuts'
 import { attempt, newQuery, openActivity, openDiagram, openTable, openUsers, profileOf, setState, useApp } from './state'
 
 export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElement {
@@ -95,6 +96,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
       {number('Most rows a query shows', 'maxRows', 1, 100_000)}
       {number('Rows on each table page', 'pageSize', 10, 5000)}
       {number('Text size in the editor and grid', 'fontSize', 10, 24)}
+      <label className="check"><input type="checkbox" checked={draft.wrapLines} onChange={(e) => setDraft({ ...draft, wrapLines: e.target.checked })} />Wrap long lines in the editor</label>
       <label className="check"><input type="checkbox" checked={draft.checkUpdates} onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })} />Tell me when a new version is out</label>
     </Modal>
   )
@@ -105,6 +107,7 @@ interface PaletteItem {
   name: string
   note: string
   icon: IconName
+  keys?: Shortcut | undefined
   run: () => void
 }
 
@@ -132,8 +135,8 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     ...profiles.filter((p) => p.engine !== 'sqlite' && isRelational(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/users`, name: `${p.name} users`, note: 'Users and rights', icon: 'users', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) })),
     ...saved.map((q): PaletteItem => ({ key: q.id, name: q.name, note: 'Saved query', icon: 'saved', run: () => openSaved(q) })),
     ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),
-    ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['saved-queries', 'Saved queries', 'saved'], ['history', 'History', 'history'], ['ai-access', 'AI access', 'spark'], ['settings', 'Settings', 'settings']] as const)
-      .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, run: () => sendCommand(command) })),
+    ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['query-files', 'Query data files', 'table'], ['saved-queries', 'Saved queries', 'saved'], ['history', 'History', 'history'], ['ai-access', 'AI access', 'spark'], ['sidebar', 'Show or hide the sidebar', 'panel'], ['reopen-tab', 'Reopen closed tab', 'history'], ['shortcuts', 'Keyboard shortcuts', 'key'], ['settings', 'Settings', 'settings']] as const)
+      .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, keys: shortcutOf(command), run: () => sendCommand(command) })),
   ], [objects, profiles, saved])
   const matches = useMemo(() => {
     const needle = search.trim().toLowerCase()
@@ -166,7 +169,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
       <div className="palette-list" ref={list}>
         {matches.map((m, i) => (
           <button key={m.key} data-current={i === index ? '' : undefined} onPointerMove={() => setIndex(i)} onClick={() => open(i)}>
-            <Icon name={m.icon} size={15} /><span>{m.name}</span><span className="muted">{m.note}</span>
+            <Icon name={m.icon} size={15} /><span>{m.name}</span>{m.keys ? <Keys keys={m.keys} /> : <span className="muted">{m.note}</span>}
           </button>
         ))}
         {!matches.length && <p className="empty">Nothing matches. Tables appear here once you have opened their database.</p>}

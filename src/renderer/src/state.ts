@@ -98,7 +98,7 @@ export interface AppState {
 
 let state: AppState = {
   profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, status: {},
-  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, checkUpdates: true }, toasts: [],
+  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, checkUpdates: true }, toasts: [],
 }
 const listeners = new Set<() => void>()
 
@@ -121,8 +121,9 @@ export function useApp<T>(select: (s: AppState) => T): T {
 let toastId = 0
 export function toast(text: string, tone: Toast['tone'] = 'info'): void {
   const id = ++toastId
-  setState((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, tone }] }))
-  setTimeout(() => dismissToast(id), tone === 'bad' ? 9000 : 4000)
+  // The same words again take the place of the first, and only the newest few stay, so that they never pile up over the work.
+  setState((s) => ({ toasts: [...s.toasts.filter((t) => t.text !== text).slice(-2), { id, text, tone }] }))
+  setTimeout(() => dismissToast(id), tone === 'bad' ? 9000 : 3200)
 }
 export const dismissToast = (id: number): void => setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
 

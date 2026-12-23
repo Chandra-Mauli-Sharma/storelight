@@ -50,11 +50,13 @@ export function suggestChart(columns: ResultColumn[], rows: Cell[][]): ChartConf
   const time = all.find((c) => c.kind === 'temporal' && rows.some((r) => timeOf(text(r[c.i]) ?? '') !== null))
   const words = all.filter((c) => c.kind === 'text' || c.kind === 'boolean')
   const numbers = all.filter((c) => c.kind === 'number')
-  const x = time ?? words[0] ?? numbers.find((c) => looksLikeId(c.name) || /year|month|week|day|hour/i.test(c.name)) ?? all[0]!
+  // A month or a week that a query wrote as text, such as 2026-03.
+  const period = time ? undefined : words.find((c) => rows.length > 0 && rows.slice(0, 5000).every((r) => /^\d{4}-(?:\d\d(?:-\d\d)?|W\d\d|Q\d)$/.test(text(r[c.i]) ?? '')))
+  const x = time ?? period ?? words[0] ?? numbers.find((c) => looksLikeId(c.name) || /year|month|week|day|hour/i.test(c.name)) ?? all[0]!
   const value = numbers.find((c) => c.i !== x.i && !looksLikeId(c.name))
   const repeats = distinct(x.i) < Math.min(rows.length, 5000)
-  const split = time && repeats ? words.find((c) => { const n = distinct(c.i); return n > 1 && n <= MAX_SERIES }) : undefined
-  return { type: time ? 'line' : 'bar', x: x.i, values: value ? [value.i] : [], split: split?.i ?? null, combine: value ? 'sum' : 'count' }
+  const split = (time || period) && repeats ? words.find((c) => { if (c.i === x.i) return false; const n = distinct(c.i); return n > 1 && n <= MAX_SERIES }) : undefined
+  return { type: time || period ? 'line' : 'bar', x: x.i, values: value ? [value.i] : [], split: split?.i ?? null, combine: value ? 'sum' : 'count' }
 }
 
 const WORDS: Record<Combine, string> = { sum: 'Sum of', average: 'Average', min: 'Lowest', max: 'Highest', count: 'Rows' }

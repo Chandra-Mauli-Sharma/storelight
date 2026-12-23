@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { excelDate, isDateFormat, readWorkbook } from '../../src/core/xlsx'
 import { fileRows, previewFile } from '../../src/main/importFile'
 import { createTableSql } from '../../src/shared/ddl'
-import { columnNames, TableGuess } from '../../src/shared/guess'
+import { columnNames, TableGuess, hasHeader } from '../../src/shared/guess'
 import { jsonRows } from '../../src/shared/jsonRows'
 import type { Engine } from '../../src/shared/types'
 
@@ -97,4 +97,16 @@ describe('a new table for a file', () => {
   it('gives every column a usable name', () => {
     expect(columnNames(['A', 'a', null, ' x\n y ', ''])).toEqual(['A', 'a_2', 'column_3', 'x y', 'column_5'])
   })
+})
+
+describe('the first row of a file', () => {
+  it.each([
+    [[['name', 'price'], ['a', '1']], true],
+    [[['region', '2024', '2025'], ['north', '4', '5']], true],
+    [[['a', '1'], ['b', '2']], false],
+    [[['2026-01-01', 'x'], ['2026-01-02', 'y']], false],
+    [[['x', 'x'], ['1', '2']], false],
+    [[['name', null, 'city'], ['a', 'b', 'c']], true],
+    [[['email'], ['a@example.com'], ['bob@example.com']], true],
+  ])('%j has names: %s', (rows, names) => { expect(hasHeader(rows)).toBe(names) })
 })

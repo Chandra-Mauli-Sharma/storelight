@@ -26,7 +26,7 @@ With [Node.js](https://nodejs.org) 20.6 or later:
 npx storelight@latest
 ```
 
-This installs Storelight without an administrator and opens it. Run it again to update. Your connections stay.
+This installs Storelight without an administrator and opens it. Run it again to update. Your connections stay. To look around first, choose *Try sample data* when it opens.
 
 ## Features
 
@@ -36,7 +36,7 @@ This installs Storelight without an administrator and opens it. Run it again to 
 
 **Query and chart**
 
-Completion from your own schema, several results per run, saved queries and history. Turn any result into a chart.
+Completion from your own schema, SQL on CSV, Excel and JSON files, several results per run, saved queries and history. Turn any result into a chart.
 
 <img src="docs/images/chart.png" alt="A query with its result drawn as a line chart">
 

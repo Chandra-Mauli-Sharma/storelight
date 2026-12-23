@@ -324,6 +324,8 @@ export interface Settings {
   maxRows: number
   pageSize: number
   fontSize: number
+  /** Shows long lines of a query on several rows. */
+  wrapLines: boolean
   /** Asks npm once a day whether there is a newer version. */
   checkUpdates: boolean
 }
@@ -401,3 +403,11 @@ export type ResultSource =
   /** For each column of the result, the table column that it shows. */
   | { detail: TableDetail; columns: (string | null)[] }
   | { why: string }
+
+/** What became of the files that were opened to be queried. */
+export interface OpenedFiles {
+  /** The connection to the database that was made for them. */
+  profile: ProfileSummary
+  tables: { name: string; rows: number }[]
+  problems: { file: string; message: string }[]
+}

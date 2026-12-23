@@ -1,0 +1,133 @@
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
+import { mainWindow } from './window'
+
+const SHOTS = process.env['SHOTS']
+let app: ElectronApplication
+let page: Page
+let folder: string
+const problems: string[] = []
+const shot = async (name: string): Promise<void> => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `files-${name}.png`) }) }
+const panel = () => page.locator('.tab-panel:not([hidden])')
+const choose = (names: string[]) => app.evaluate(({ dialog: d }, files) => { d.showOpenDialog = (() => Promise.resolve({ canceled: files.length === 0, filePaths: files })) as never }, names.map((n) => join(folder, n)))
+const open = () => page.getByRole('main').getByRole('button', { name: 'Query a file' })
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'db-client-files-'))
+  await writeFile(join(folder, 'Orders 2026.csv'), `id,customer,total,day\n${Array.from({ length: 5000 }, (_, i) => `${i + 1},${['Asha', 'Ben', 'Mei'][i % 3]},${(i % 90) + 0.5},2026-01-${String((i % 28) + 1).padStart(2, '0')}`).join('\n')}\n`)
+  await writeFile(join(folder, 'people.json'), JSON.stringify([{ name: 'Asha', city: 'Pune' }, { name: 'Ben', city: 'Lagos' }, { name: 'Mei', city: 'Taipei' }]))
+  await writeFile(join(folder, 'broken.json'), '{"a": ')
+  await copyFile(join(import.meta.dirname, '../fixtures/prices.xlsx'), join(folder, 'prices.xlsx'))
+  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: join(folder, 'data'), DB_CLIENT_CHECK_UPDATES: '1' } })
+  page = await mainWindow(app)
+  page.setDefaultTimeout(8000)
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
+  page.on('pageerror', (e) => problems.push(e.message))
+})
+afterAll(async () => {
+  await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
+  await app?.close().catch(() => {})
+  await rm(folder, { recursive: true, force: true })
+})
+afterEach(async ({ task }) => { if (task.result?.state === 'fail') await shot(`failed-${task.name.slice(0, 20)}`) })
+
+it('leaves nothing behind when no file can be read', async () => {
+  await shot('welcome')
+  await choose([])
+  await open().click()
+  await choose(['broken.json'])
+  await open().click()
+  await page.locator('.toasts button').first().waitFor()
+  expect(await readdir(join(folder, 'data/opened-files'))).toEqual([])
+  await page.getByRole('heading', { name: 'Connect to a database' }).waitFor()
+})
+
+it('opens several files as tables of one database', async () => {
+  await choose(['Orders 2026.csv', 'people.json', 'prices.xlsx', 'broken.json'])
+  await open().click()
+  await panel().getByRole('gridcell', { name: 'Asha' }).first().waitFor()
+  await page.getByText(/^broken\.json:/).waitFor()
+  await page.getByRole('treeitem', { name: /^people/ }).waitFor()
+  await page.getByRole('treeitem', { name: /^prices_/ }).first().waitFor()
+  await shot('open')
+})
+
+it('joins the files with SQL', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await panel().locator('.cm-content').fill('SELECT p.city, COUNT(*) AS orders, SUM(o.total) AS total FROM orders_2026 o JOIN people p ON p.name = o.customer GROUP BY p.city ORDER BY p.city')
+  await panel().getByRole('button', { name: 'Run', exact: true }).click()
+  await panel().getByRole('gridcell', { name: 'Lagos' }).waitFor()
+  expect(await panel().getByRole('gridcell', { name: '1667' }).count()).toBe(2)
+  await shot('join')
+})
+
+it('adds up the selected numbers', async () => {
+  await panel().getByRole('gridcell', { name: '1667' }).first().click()
+  await panel().getByRole('gridcell', { name: '1666' }).click({ modifiers: ['Shift'] })
+  await panel().getByText('3 values, sum 5,000, average 1,666.6667, 1,666 to 1,667').waitFor()
+})
+
+it('moves, closes and brings back tabs', async () => {
+  const names = () => page.getByRole('tab').filter({ has: page.locator('.label') }).evaluateAll((all) => all.map((t) => t.querySelector('.label')!.textContent))
+  await page.getByRole('tab', { name: /^Query 1/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Duplicate' }).click()
+  expect(await names()).toEqual(['orders_2026', 'Query 1', 'Query 1 copy'])
+  await page.getByRole('tab', { name: /^Query 1 copy/ }).dragTo(page.getByRole('tab', { name: /^orders_2026/ }))
+  expect(await names()).toEqual(['Query 1 copy', 'orders_2026', 'Query 1'])
+  await page.getByRole('tab', { name: /^Query 1 copy/ }).click({ button: 'right' })
+  await shot('tab-menu')
+  await page.getByRole('menuitem', { name: 'Close others' }).click()
+  expect(await names()).toEqual(['Query 1 copy'])
+  const send = (command: string) => app.evaluate(({ BrowserWindow }, c) => BrowserWindow.getAllWindows()[0]!.webContents.send('menu', c), command)
+  await send('reopen-tab')
+  await page.getByRole('tab', { name: /^Query 1 / }).nth(1).waitFor()
+  expect(await names()).toEqual(['Query 1 copy', 'Query 1'])
+  await send('reopen-tab')
+  await panel().getByRole('gridcell', { name: 'Asha' }).first().waitFor()
+  await send('next-tab')
+  expect(await page.getByRole('tab', { selected: true }).first().textContent()).toBe('Query 1 copy')
+  await send('shortcuts')
+  await page.getByRole('dialog', { name: 'Keyboard shortcuts' }).getByText('Reopen closed tab').waitFor()
+  await shot('shortcuts')
+  await page.keyboard.press('Escape')
+})
+
+it('hides the sidebar and shows it again', async () => {
+  await page.getByRole('button', { name: 'Hide the sidebar' }).click()
+  await page.getByRole('navigation', { name: 'Databases' }).waitFor({ state: 'hidden' })
+  await shot('no-sidebar')
+  await page.getByRole('button', { name: 'Show the sidebar' }).click()
+  await page.getByRole('navigation', { name: 'Databases' }).waitFor()
+})
+
+it('makes a sample database with a first query', async () => {
+  while (await page.getByRole('button', { name: /^Close / }).count()) await page.getByRole('button', { name: /^Close / }).first().click()
+  await page.getByRole('heading', { name: 'Recent queries' }).waitFor()
+  await shot('start')
+  await page.getByRole('main').getByRole('button', { name: 'Try sample data' }).click()
+  await page.getByRole('tab', { name: /^Sales by month/ }).waitFor()
+  await panel().getByRole('button', { name: 'Run', exact: true }).click()
+  await panel().getByRole('gridcell', { name: 'Kitchen' }).first().waitFor()
+  await panel().getByRole('button', { name: 'Chart' }).click()
+  await panel().getByRole('radio', { name: 'Line' }).or(panel().getByRole('button', { name: 'Line' })).first().waitFor()
+  await shot('sample')
+  await page.getByRole('treeitem', { name: /^order_totals/ }).waitFor()
+})
+
+it('deletes its copy with the connection, and never the files', async () => {
+  const before = await readFile(join(folder, 'people.json'), 'utf8')
+  expect((await readdir(join(folder, 'data/opened-files'))).length).toBeGreaterThan(0)
+  await page.getByRole('treeitem', { name: /^Orders 2026\.csv and 3 more/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Remove' }).click()
+  const d = page.getByRole('dialog', { name: /^Remove/ })
+  await d.getByText('The files themselves stay as they are').waitFor()
+  await d.getByRole('button', { name: 'Remove connection' }).click()
+  await page.getByRole('treeitem', { name: /^Orders 2026/ }).waitFor({ state: 'detached' })
+  // The sample keeps its own.
+  await expect.poll(async () => (await readdir(join(folder, 'data/opened-files'))).filter((f) => f.endsWith('.sqlite')).length).toBe(1)
+  expect(await readFile(join(folder, 'people.json'), 'utf8')).toBe(before)
+  expect(problems).toEqual([])
+})

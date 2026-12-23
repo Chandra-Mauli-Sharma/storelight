@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import type { AiStatus, DbObject, ProfileSummary, SavedTab } from '../../shared/types'
+import type { AiStatus, DbObject, HistoryEntry, ProfileSummary, SavedTab } from '../../shared/types'
 import { ActivityTab } from './ActivityTab'
 import { AiAccessDialog, askApproval } from './AiAccess'
-import { closeTabs, connect, openFile } from './actions'
+import { closeTabs, connect, openFile, openSample, queryFiles, reopenTab } from './actions'
 import { sendCommand, useCommands } from './commands'
 import { CompareRowsTab } from './CompareRowsTab'
 import { CompareTab } from './CompareTab'
@@ -12,14 +12,16 @@ import { DiagramTab } from './DiagramTab'
 import { ask, Questions } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { HistoryDialog, Palette, SavedQueriesDialog, SettingsDialog } from './panels'
+import { ContextMenu, type MenuItem } from './menu'
 import { QueryTab } from './QueryTab'
 import { api } from './request'
+import { Keys, ShortcutsDialog } from './shortcuts'
 import { EngineTile, Sidebar } from './Sidebar'
-import { attempt, dismissToast, newQuery, objectsKey, setState, toast, useApp, type Tab } from './state'
+import { attempt, dismissToast, getState, newQuery, objectsKey, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
 import { UsersTab } from './UsersTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'ai-access' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'ai-access' | 'shortcuts' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -32,7 +34,11 @@ export function App(): ReactElement {
   const status = useApp((s) => s.status)
   const toasts = useApp((s) => s.toasts)
   const [dialog, setDialog] = useState<Dialog>(null)
-  const [sidebar, setSidebar] = useState(268)
+  const [sidebar, setSidebar] = useState(() => Number(localStorage.getItem('sidebar')) || 268)
+  const [hidden, setHidden] = useState(() => localStorage.getItem('sidebar-hidden') === 'yes')
+  useEffect(() => { localStorage.setItem('sidebar', String(sidebar)); localStorage.setItem('sidebar-hidden', hidden ? 'yes' : 'no') }, [sidebar, hidden])
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const [dragged, setDragged] = useState<string | null>(null)
 
   useEffect(() => {
     void attempt(async () => {
@@ -84,8 +90,46 @@ export function App(): ReactElement {
   useEffect(() => { document.documentElement.dataset['theme'] = settings.theme }, [settings.theme])
 
   const current = tabs.find((t) => t.id === activeTab)
+  const step = (by: number): void => {
+    if (dialog || !tabs.length) return
+    setState({ activeTab: tabs[(tabs.findIndex((t) => t.id === activeTab) + by + tabs.length) % tabs.length]!.id })
+  }
+  useEffect(() => {
+    const pick = (e: KeyboardEvent): void => {
+      if (!(window.bridge.platform === 'darwin' ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || !/^[1-9]$/.test(e.key) || document.querySelector('dialog[open]')) return
+      const all = getState().tabs
+      // As in a browser, 9 is the last tab.
+      const tab = e.key === '9' ? all.at(-1) : all[Number(e.key) - 1]
+      if (!tab) return
+      e.preventDefault()
+      setState({ activeTab: tab.id })
+    }
+    window.addEventListener('keydown', pick)
+    return () => window.removeEventListener('keydown', pick)
+  }, [])
+  /** Puts the tab that is being dragged in the place of another. */
+  const moveTab = (to: string): void => {
+    if (!dragged || dragged === to) return
+    const next = tabs.filter((t) => t.id !== dragged)
+    const from = tabs.findIndex((t) => t.id === dragged)
+    const at = tabs.findIndex((t) => t.id === to)
+    next.splice(next.findIndex((t) => t.id === to) + (from < at ? 1 : 0), 0, tabs[from]!)
+    setState({ tabs: next })
+  }
+  const menuOf = (t: Tab): MenuItem[] => {
+    const others = tabs.filter((x) => x.id !== t.id).map((x) => x.id)
+    const right = tabs.slice(tabs.indexOf(t) + 1).map((x) => x.id)
+    return [
+      ...(t.type === 'query' ? [{ label: 'Duplicate', run: () => newQuery({ title: `${t.title} copy`, sql: t.sql, connectionId: t.connectionId, database: t.database }) }, 'line' as const] : []),
+      { label: 'Close', run: () => void closeTabs([t.id]) },
+      { label: 'Close others', disabled: !others.length, run: () => void closeTabs(others) },
+      { label: 'Close tabs to the right', disabled: !right.length, run: () => void closeTabs(right) },
+      { label: 'Close all', run: () => void closeTabs(tabs.map((x) => x.id)) },
+    ]
+  }
   useCommands({
-    'new-query': () => newQuery(), 'open-file': () => void openFile(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
+    sidebar: () => setHidden(!hidden), 'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
+    'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
     settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': () => setDialog({ type: 'ai-access' }),
     'ask-ai': () => {
       // A query tab opens the panel on its own.
@@ -111,8 +155,8 @@ export function App(): ReactElement {
 
   if (!ready) return <div className="app" />
   return (
-    <div className="app" data-platform={window.bridge.platform} style={{ gridTemplateColumns: `${sidebar}px 1fr` }}>
-      <div className="titlebar">
+    <div className="app" data-platform={window.bridge.platform} data-hidden={hidden ? '' : undefined} style={{ gridTemplateColumns: hidden ? '8px minmax(0, 1fr)' : `${sidebar}px minmax(0, 1fr)` }}>
+      <div className="titlebar" hidden={hidden}>
         <span className="grow" />
         {newer && <button className="newer" title={`Storelight ${newer} is out`} onClick={() => void explainUpdate(newer)}>Update</button>}
         <button className="icon-button" aria-label="AI access" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'AI access is on') : 'AI access'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={() => setDialog({ type: 'ai-access' })}><Icon name="spark" /></button>
@@ -120,16 +164,20 @@ export function App(): ReactElement {
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
         <button className="icon-button" aria-label="Settings" title="Settings" onClick={() => setDialog({ type: 'settings' })}><Icon name="settings" /></button>
       </div>
-      <Sidebar onNew={() => setDialog({ type: 'connection', profile: null })} onEdit={(p) => setDialog({ type: 'connection', profile: p })} />
-      <div className="sidebar-grip" style={{ left: sidebar - 6 }} onPointerDown={drag} />
+      <Sidebar hidden={hidden} onNew={() => setDialog({ type: 'connection', profile: null })} onEdit={(p) => setDialog({ type: 'connection', profile: p })} />
+      <div className="sidebar-grip" hidden={hidden} style={{ left: sidebar - 6 }} onPointerDown={drag} />
       <main data-env={profile?.environment}>
-        <div className="tabs">
+        <div className="tabs" data-crowded={tabs.length > 5 ? '' : undefined}>
+          <button className="icon-button" aria-label={hidden ? 'Show the sidebar' : 'Hide the sidebar'} title={hidden ? 'Show the sidebar' : 'Hide the sidebar'} onClick={() => setHidden(!hidden)}><Icon name="sidebar" /></button>
           <div className="tab-list" role="tablist" ref={strip}>
             {tabs.map((t) => {
               const s = status[t.id]
               const p = profiles.find((x) => x.id === t.connectionId)
               return (
                 <div key={t.id} className="tab" data-env={p?.environment} role="tab" tabIndex={0} aria-selected={t.id === activeTab} title={p ? `${t.title} on ${p.name}` : t.title}
+                  draggable data-dragged={dragged === t.id ? '' : undefined} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.title); setDragged(t.id) }} onDragEnd={() => setDragged(null)}
+                  onDragOver={(e) => { if (dragged) { e.preventDefault(); moveTab(t.id) } }} onDrop={(e) => e.preventDefault()}
+                  onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, items: menuOf(t) }) }}
                   onClick={() => setState({ activeTab: t.id })} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) setState({ activeTab: t.id }) }}
                   onAuxClick={(e) => e.button === 1 && void closeTabs([t.id])}>
                   <Icon name={tabIcon(t, objects)} size={15} />
@@ -142,9 +190,9 @@ export function App(): ReactElement {
           </div>
           <button className="icon-button" aria-label="New query" title="New query" onClick={() => newQuery()}><Icon name="plus" /></button>
           <span className="grow" />
-          <button className="palette-button" onClick={() => setDialog({ type: 'go-to' })}><Icon name="search" size={14} />Search<kbd>{window.bridge.platform === 'darwin' ? '⌘K' : 'Ctrl K'}</kbd></button>
+          <button className="palette-button" aria-label="Search" title="Search tables, connections and actions" onClick={() => setDialog({ type: 'go-to' })}><Icon name="search" size={14} /><span>Search</span><kbd>{window.bridge.platform === 'darwin' ? '⌘K' : 'Ctrl K'}</kbd></button>
           {profile && (
-            <span className="where" data-env={profile.environment}>
+            <span className="where" data-env={profile.environment} title={`${profile.name}${info ? `, ${info.flavor} ${info.version}` : ''}`}>
               {profile.environment === 'production' ? 'Production' : profile.environment === 'staging' ? 'Staging' : ''} <strong>{profile.name}</strong>
               {profile.readOnly && ' read-only'}
               {info && <span className="muted"> {info.flavor} {info.version.split(/[-\s]/)[0]}{info.encrypted || info.flavor === 'SQLite' ? '' : ', not encrypted'}</span>}
@@ -163,10 +211,12 @@ export function App(): ReactElement {
       {dialog?.type === 'history' && <HistoryDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'saved-queries' && <SavedQueriesDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'go-to' && <Palette onClose={() => setDialog(null)} />}
+      {dialog?.type === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
+      {tabMenu && <ContextMenu {...tabMenu} close={() => setTabMenu(null)} />}
       {dialog?.type === 'ai-access' && <AiAccessDialog status={ai} onChange={setAi} onClose={() => setDialog(null)} />}
       <Questions />
       <div className="toasts" aria-live="polite">
-        {toasts.map((t) => <button key={t.id} data-tone={t.tone} onClick={() => dismissToast(t.id)}>{t.text}</button>)}
+        {toasts.map((t) => <button key={t.id} data-tone={t.tone} title="Dismiss" onClick={() => dismissToast(t.id)}>{t.tone !== 'info' && <Icon name={t.tone === 'good' ? 'check' : 'warning'} />}<span>{t.text}</span></button>)}
       </div>
     </div>
   )
@@ -190,25 +240,52 @@ function tabIcon(tab: Tab, objects: Record<string, DbObject[]>): IconName {
 function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () => void }): ReactElement {
   const connected = useApp((s) => s.connected)
   const connecting = useApp((s) => s.connecting)
+  const [recent, setRecent] = useState<HistoryEntry[]>([])
+  useEffect(() => {
+    void api.history('').then((all) => {
+      const seen = new Set<string>()
+      // What a person wrote and would open again: not notes about imports, and not what an AI tool ran.
+      setRecent(all.filter((e) => e.ok && !e.source && !/^(?:--|#)/.test(e.sql) && profiles.some((p) => p.id === e.connectionId) && !seen.has(e.sql) && seen.add(e.sql)).slice(0, 5))
+    }, () => {})
+  }, [profiles])
+  const [making, setMaking] = useState(false)
+  const first = !profiles.length
   return (
     <div className="welcome">
       <header>
-        <h1>{profiles.length ? 'Connections' : 'Connect to a database'}</h1>
-        <p className="muted">{profiles.length ? 'Open one to browse its tables or write a query.' : 'MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB and Redis.'}</p>
+        <h1>{first ? 'Connect to a database' : 'Connections'}</h1>
+        <p className="muted">{first ? 'Or open a file, or look around with sample data first.' : 'Open one to browse its tables or write a query.'}</p>
       </header>
-      <div className="cards">
-        {profiles.map((p) => (
-          <button key={p.id} className="card" onClick={() => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) })}>
-            <EngineTile profile={p} size={34} />
-            <span className="card-text">
-              <strong>{p.name}</strong>
-              <span className="muted">{p.engine === 'sqlite' ? p.file : <>{p.user && `${p.user}@`}{p.host}{p.database ? `/${p.database}` : ''}</>}</span>
-            </span>
-            {connecting[p.id] ? <span className="spinner" /> : <span className="card-state" data-env={p.environment}>{connected[p.id] ? 'Connected' : p.environment === 'development' ? '' : p.environment}</span>}
-          </button>
-        ))}
-        <button className={profiles.length ? 'card add' : 'card add first'} onClick={onNew}><Icon name="plus" />New connection</button>
+      {!first && (
+        <div className="cards">
+          {profiles.map((p) => (
+            <button key={p.id} className="card" onClick={() => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) })}>
+              <EngineTile profile={p} size={34} />
+              <span className="card-text">
+                <strong>{p.name}</strong>
+                <span className="muted">{p.engine === 'sqlite' ? (/[\\/]opened-files[\\/]/.test(p.file ?? '') ? 'Kept in Storelight' : p.file) : <>{p.user && `${p.user}@`}{p.host}{p.database ? `/${p.database}` : ''}</>}</span>
+              </span>
+              {connecting[p.id] ? <span className="spinner" /> : <span className="card-state" data-env={p.environment}>{connected[p.id] ? 'Connected' : p.environment === 'development' ? '' : p.environment}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="starts">
+        <button data-main={first ? '' : undefined} onClick={onNew}><Icon name="plus" size={18} /><strong>New connection</strong><span>MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB or Redis</span></button>
+        <button onClick={() => void queryFiles()}><Icon name="table" size={18} /><strong>Query a file</strong><span>Use SQL on CSV, Excel and JSON files. The files are only read</span></button>
+        <button disabled={making} onClick={() => { setMaking(true); void openSample().finally(() => setMaking(false)) }}>{making ? <span className="spinner" /> : <Icon name="spark" size={18} />}<strong>Try sample data</strong><span>A small made-up shop with 1,500 orders, kept on this computer</span></button>
       </div>
+      {recent.length > 0 && (
+        <section className="recent">
+          <h2>Recent queries</h2>
+          {recent.map((e) => (
+            <button key={e.id} onClick={() => newQuery({ sql: e.sql, database: e.database, connectionId: e.connectionId })}>
+              <code>{e.sql.replace(/\s+/g, ' ').slice(0, 200)}</code><span className="muted">{e.connectionName}</span>
+            </button>
+          ))}
+        </section>
+      )}
+      <p className="muted tips"><Keys keys="Mod K" /> finds any table or action <span className="divider" /> <Keys keys="Mod /" /> lists every shortcut</p>
     </div>
   )
 }

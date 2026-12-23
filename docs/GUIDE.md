@@ -6,6 +6,10 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 
 - **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Group them in folders. Paste a `clickhouse://`, `redis://`, `mongodb://`, `mysql://`, `mariadb://`, `postgres://`, `sqlserver://` or JDBC URL, a `Server=…;Database=…` connection string, or a whole `DATABASE_URL=` line, to fill in the form.
 - **SQLite:** open a database file, or create one. Nothing has to be installed.
+- **Data files:** choose *Query a file* on the start page, or *Query Data Files…* in the File menu, to use SQL on CSV, Excel (.xlsx) and JSON files. Pick several to join them. Each file, and each sheet of a workbook, becomes a table in a SQLite database that Storelight keeps for them, with column types chosen from the values. The files are only read, so later changes to them do not show, and changes you make to the tables never reach the files. Removing the connection deletes that database.
+- **Sample data:** *Try sample data* on the start page makes a small shop with made-up customers and orders, to look around in.
+- **Tabs:** drag them into the order you like, right-click one to close the others or to duplicate a query, and bring back a closed one with ⇧⌘T. A tab that was closed with unsaved changes comes back without them.
+- **Selected cells:** select numbers in any table or result to see their sum, average and range below it. The sum is left out when it would be too large to be exact.
 - **MongoDB:** servers, replica sets and Atlas (`mongodb+srv://`). Documents show as rows, with a column for every field. Filter by field or with a MongoDB filter, edit values and lists, and review the commands before they are saved. A query tab takes the commands of MongoDB's shell, such as `find`, `aggregate` and `updateMany`, and its results can be charted and exported. A value that has another type than the rest of its column is shown like `NumberInt(5)`. Import and export CSV, Excel and JSON.
 - **ClickHouse:** browse, filter, export and query tables, import files, create tables and change their columns, read query plans, and see or stop what the server is running. It is reached over HTTP, on port 8123 or 8443. Rows are changed with a query, because ClickHouse tables have no unique keys.
 - **Redis and Valkey:** keys are grouped by the pattern of their names, such as `user:*` and `user:*:cart`. A group of hashes shows as a table with a column for every field, and other keys show their type and value. Filter by name, type, time to live or value, edit values, fields and times to live, and rename keys. The commands are shown before they run, and nothing is saved when someone else changed a key in the meantime. A query tab takes one command on each line, as in `redis-cli`.
@@ -91,7 +95,12 @@ Storelight must be open while the tool uses it.
 |---|---|
 | ⌘↩ / ⇧⌘↩ | Run the statement at the cursor or the selection / run all |
 | ⌘. | Stop |
-| ⌘T, ⌘W, ⌘S, ⌘O | New query, close, save, open a file |
+| ⌘T, ⌘W, ⌘S, ⌘O | New query, close, save, open a SQL file |
+| ⇧⌘O | Query data files |
+| ⇧⌘T | Reopen the tab that was closed last |
+| ⌃Tab, ⌘1 to ⌘9 | Next tab, a tab by its place |
+| ⌘B | Show or hide the sidebar |
+| ⌘/ | List every shortcut |
 | ⌘K | Search tables, connections and actions |
 | ⌘Y | History |
 | ⌘R | Refresh |

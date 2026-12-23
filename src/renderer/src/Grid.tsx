@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type Keyboar
 import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn } from '../../shared/types'
 import { formatter } from '../../shared/export'
 import { readCsv } from '../../shared/csv'
+import { summarise } from '../../shared/summary'
 import { cellText } from './actions'
 import { Icon } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
@@ -40,18 +41,36 @@ interface Props {
   onSelect: (selection: { anchor: CellRef; focus: CellRef } | null) => void
 }
 
+type Selection = { anchor: CellRef; focus: CellRef } | null
+export const isBlock = (s: Selection): boolean => s !== null && (s.anchor.row !== s.focus.row || s.anchor.col !== s.focus.col)
+
+/** Counts what is selected, and adds up its numbers, as a spreadsheet does. */
+export function SelectionSummary({ columns, rows, selection }: { columns: ResultColumn[]; rows: Cell[][]; selection: Selection }): ReactElement | null {
+  const text = useMemo(() => {
+    if (!selection || !isBlock(selection)) return null
+    const [top, bottom] = [selection.anchor.row, selection.focus.row].toSorted((a, b) => a - b) as [number, number]
+    const [left, right] = [selection.anchor.col, selection.focus.col].toSorted((a, b) => a - b) as [number, number]
+    return summarise(columns.slice(left, right + 1), rows.slice(top, bottom + 1).map((r) => r.slice(left, right + 1)))
+  }, [columns, rows, selection])
+  return text ? <span className="summary" title={text}>{text}</span> : null
+}
+
 const GUTTER = 52
 const clamp = (n: number, low: number, high: number): number => Math.max(low, Math.min(high, n))
 
-function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontSize: number): number {
+function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontSize: number, key = false): number {
   let longest = column.name.length + 4
   for (let i = 0; i < Math.min(rows.length, 60); i++) longest = Math.max(longest, Math.min(cellText(rows[i]![index]).length, 60))
-  return clamp(Math.round(longest * fontSize * 0.61) + 22, 72, 380)
+  // The type is in smaller letters below the name. A long one, such as an enum, is cut off.
+  const head = Math.min(column.type?.length ?? 0, 16) * 6.4 + (key ? 40 : 24)
+  return clamp(Math.round(Math.max(longest * fontSize * 0.61 + 22, head)), 72, 380)
 }
 
 export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, editing, engine, table, menu, follow, selection, onSelect }: Props): ReactElement {
   const fontSize = useApp((s) => s.settings.fontSize)
   const rowHeight = fontSize + 14
+  const typed = columns.some((c) => c.type)
+  const headHeight = typed ? fontSize + 29 : rowHeight + 4
   const scroller = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const [editor, setEditor] = useState<(CellRef & { value: string }) | null>(null)
@@ -60,10 +79,10 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
 
   const signature = columns.map((c) => c.name).join('\0')
   // Widths come from the first page of a result and then stay put.
-  const base = useMemo(() => columns.map((c, i) => initialWidth(c, i, rows, fontSize)), [signature, fontSize, rows.length === 0])
+  const base = useMemo(() => columns.map((c, i) => initialWidth(c, i, rows, fontSize, keyColumns.includes(c.name))), [signature, fontSize, rows.length === 0])
   const widths = base.map((w, i) => resized[`${i}:${columns[i]?.name}`] ?? w)
 
-  const rowsV = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => rowHeight, overscan: 12, scrollPaddingStart: rowHeight + 4 })
+  const rowsV = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => rowHeight, overscan: 12, scrollPaddingStart: headHeight })
   const colsV = useVirtualizer({ horizontal: true, count: columns.length, getScrollElement: () => scroller.current, estimateSize: (i) => widths[i] ?? 100, overscan: 3, paddingStart: GUTTER, scrollPaddingStart: GUTTER })
   useEffect(() => { rowsV.measure(); colsV.measure() }, [fontSize, signature, resized, base])
 
@@ -196,18 +215,18 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   const cols = colsV.getVirtualItems()
   return (
     <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} style={{ fontSize }}>
-      <div className="grid-head" style={{ width: colsV.getTotalSize(), height: rowHeight + 4 }}>
+      <div className="grid-head" style={{ width: colsV.getTotalSize(), height: headHeight }}>
         <div className="grid-corner" style={{ width: GUTTER }} />
         {cols.map((v) => {
           const column = columns[v.index]!
           const sorted = sort?.column === column.name
           return (
-            <div key={v.key} className="grid-th" role="columnheader" aria-sort={sorted ? (sort.descending ? 'descending' : 'ascending') : undefined}
+            <div key={v.key} className="grid-th" role="columnheader" aria-label={column.name} data-kind={column.kind} aria-sort={sorted ? (sort.descending ? 'descending' : 'ascending') : undefined}
               style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}`} onClick={() => onSort?.(column.name)} data-sortable={onSort ? '' : undefined}>
               {keyColumns.includes(column.name) && <Icon name="key" size={12} />}
-              <span className="name">{column.name}</span>
+              <span className="name">{column.name}{column.type && <small>{column.type}</small>}</span>
               {sorted && <Icon name={sort.descending ? 'descending' : 'ascending'} size={12} className="sort" />}
-              <span className="grip" onPointerDown={(e) => resize(e, v.index)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); setResized((r) => ({ ...r, [`${v.index}:${column.name}`]: initialWidth(column, v.index, rows, fontSize) })) }} />
+              <span className="grip" onPointerDown={(e) => resize(e, v.index)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); setResized((r) => ({ ...r, [`${v.index}:${column.name}`]: initialWidth(column, v.index, rows, fontSize, keyColumns.includes(column.name)) })) }} />
             </div>
           )
         })}

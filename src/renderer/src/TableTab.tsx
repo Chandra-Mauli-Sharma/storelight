@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
 import { filterFrom, filterQuestion } from '../../shared/assistant'
 import { isHashTable } from '../../shared/redis'
@@ -8,7 +9,7 @@ import { useCommands } from './commands'
 import { Designer } from './Designer'
 import { ask } from './dialogs'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
-import { Grid, Inspector, type CellRef } from './Grid'
+import { Grid, Inspector, type CellRef, SelectionSummary } from './Grid'
 import { Icon } from './icons'
 import { ImportDialog } from './ImportDialog'
 import type { MenuItem } from './menu'
@@ -37,21 +38,22 @@ export function TableTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   }, [tab.connectionId, database, tab.schema, tab.table])
   useEffect(() => void loadDetail(), [loadDetail])
 
+  const [bar, setBar] = useState<HTMLElement | null>(null)
+
   return (
     <div className="tab-body">
-      <div className="toolbar">
+      <div className="toolbar table-bar">
         <div className="segments" role="tablist">
           {(['data', 'structure', 'definition'] as const).filter((v) => v !== 'definition' || !redis).map((v) => (
             <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{v[0]!.toUpperCase() + v.slice(1)}</button>
           ))}
         </div>
-        <span className="muted path">{redis ? tab.schema : `${tab.schema}.${tab.table}`}</span>
-        <span className="grow" />
-        {detail?.kind !== 'table' && detail && <span className="muted">{detail.kind}</span>}
+        <div className="table-actions" ref={setBar} hidden={view !== 'data'} />
+        {view !== 'data' && <><span className="grow" /><span className="muted path">{redis ? tab.schema : `${tab.schema}.${tab.table}`}{detail && detail.kind !== 'table' ? `, ${detail.kind}` : ''}</span></>}
       </div>
       {error ? <ErrorPanel error={error} /> : !detail ? <p className="empty">Loading</p> : (
         <>
-          <div className="fill" hidden={view !== 'data'}><DataView tab={tab} database={database} detail={detail} active={active && view === 'data'} reloadDetail={loadDetail} /></div>
+          <div className="fill" hidden={view !== 'data'}><DataView tab={tab} database={database} detail={detail} bar={bar} active={active && view === 'data'} reloadDetail={loadDetail} /></div>
           {view === 'structure' && <Structure tab={tab} detail={detail} />}
           {view === 'definition' && <Definition tab={tab} database={database} detail={detail} />}
         </>
@@ -60,10 +62,12 @@ export function TableTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   )
 }
 
-function DataView({ tab, database, detail, active, reloadDetail }: {
+function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   tab: Tab
   database: string
   detail: TableDetail
+  /** Where the buttons go, beside the choice of view. */
+  bar: HTMLElement | null
   active: boolean
   reloadDetail: () => Promise<void>
 }): ReactElement {
@@ -296,7 +300,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
 
   return (
     <>
-      <div className="subbar">
+      {bar && createPortal(<>
         <button className="quiet" aria-pressed={filterOpen || filters > 0} onClick={() => setFilterOpen(!filterOpen)}><Icon name="filter" />Filter{filters > 0 ? ` (${filters})` : ''}</button>
         <button className="quiet" onClick={() => void go({})} disabled={loading}><Icon name="refresh" />Refresh</button>
         <span className="divider" />
@@ -313,7 +317,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
         {detail.kind === 'table' && !profile?.readOnly && (
           <button className="quiet" onClick={() => void attempt(() => api.openImport()).then((file) => file && setImporting(file))}><Icon name="upload" />Import</button>
         )}
-      </div>
+      </>, bar)}
       {filterOpen && <FilterBar tab={tab} engine={profile?.engine ?? 'mysql'} key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
       {error ? <ErrorPanel error={error} /> : (
         <div className="with-inspector" aria-busy={loading}>
@@ -348,6 +352,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
         <button className="icon-button" aria-label="Next page" disabled={!page?.hasMore || loading} onClick={() => void go({ offset: request.offset + request.limit })}><Icon name="chevron" /></button>
         {total === null && <button className="link" onClick={() => void count()}>Count exactly</button>}
         {page && <span className="muted">{formatDuration(page.result.durationMs)}</span>}
+        <SelectionSummary columns={columns} rows={rows} selection={selection} />
         {page?.note && <span className="muted">{page.note}</span>}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />

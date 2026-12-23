@@ -6,7 +6,7 @@ import { renameSql } from '../../shared/ddl'
 import { canBeOpen, isClipped } from '../../shared/types'
 import { ask } from './dialogs'
 import { api, errorInfo, SAVED_IN } from './request'
-import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, profileOf, setState, tableChanged, toast } from './state'
+import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
 
 /** Connects, asking for a password or for trust in an SSH host when needed. */
 export async function connect(id: string): Promise<boolean> {
@@ -88,6 +88,26 @@ export function forgetConnection(id: string): void {
   }))
 }
 
+const closed: Tab[] = []
+
+/** Brings back the tab that was closed last, if its connection is still there. */
+export async function reopenTab(): Promise<void> {
+  const tab = closed.pop()
+  if (!tab) return toast('No tab was closed.')
+  const known = profileOf(tab.connectionId)
+  if (tab.type !== 'query' && (!known || !(await connect(known.id)))) return
+  const id = crypto.randomUUID()
+  setState((s) => ({ tabs: [...s.tabs, { ...tab, id, ...(tab.type === 'query' && !known ? { connectionId: null } : {}) } as Tab], activeTab: id }))
+}
+
+/** Makes a small database with made-up data, for a first look around. */
+export async function openSample(): Promise<void> {
+  const made = await attempt(() => api.openSample())
+  if (!made) return
+  setState({ profiles: await api.listProfiles() })
+  if (await connect(made.profile.id)) newQuery({ connectionId: made.profile.id, title: 'Sales by month', sql: made.sql })
+}
+
 /** Asks before closing tabs that hold unsaved work. Returns false when the person keeps them. */
 export async function closeTabs(ids: string[]): Promise<boolean> {
   const { status, tabs } = getState()
@@ -102,6 +122,8 @@ export async function closeTabs(ids: string[]): Promise<boolean> {
     const tab = tabs.find((t) => t.id === id)
     if (tab?.connectionId) void api.closeTab(tab.connectionId, id).catch(() => {})
   }
+  closed.push(...tabs.filter((t) => ids.includes(t.id) && (t.type !== 'query' || t.sql.trim())))
+  closed.splice(0, closed.length - 20)
   dropTabs(ids)
   return true
 }
@@ -118,7 +140,8 @@ export async function disconnect(id: string): Promise<boolean> {
 export async function removeProfile(profile: ProfileSummary): Promise<void> {
   const yes = await ask({
     title: `Remove ${profile.name}?`, confirm: 'Remove connection', danger: true,
-    body: <p>This removes the saved connection and its password from this computer. The database itself is not touched.</p>,
+    body: /[\\/]opened-files[\\/]/.test(profile.file ?? '') ? <p>This deletes the tables that were made from your files, with any changes you made to them here. The files themselves stay as they are.</p>
+      : <p>This removes the saved connection and its password from this computer. The database itself is not touched.</p>,
   })
   if (!yes || !(await disconnect(profile.id))) return
   await attempt(() => api.removeProfile(profile.id))
@@ -202,6 +225,35 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
 export async function openFile(): Promise<void> {
   const file = await attempt(() => api.openSql())
   if (file) newQuery({ title: file.path.split(/[\\/]/).at(-1)!, sql: file.content, filePath: file.path })
+}
+
+/** Opens data files as tables that can be queried. */
+export async function queryFiles(): Promise<void> {
+  const jobId = crypto.randomUUID()
+  const reading = new AbortController()
+  let shown = false
+  const stop = window.bridge.onExportProgress((p) => {
+    if (p.jobId !== jobId || shown) return
+    shown = true
+    void ask({ title: 'Reading the files', confirm: 'Stop', signal: reading.signal, body: <p>Large files take a while. Your files are only read, and stay as they are.</p> })
+      .then(() => { if (!reading.signal.aborted) void api.cancelExport(jobId) })
+  })
+  try {
+    const opened = await api.queryFiles(jobId)
+    if (!opened) return
+    const profiles = await api.listProfiles()
+    setState({ profiles })
+    if (!(await connect(opened.profile.id))) return
+    const [first] = opened.tables
+    openTable(opened.profile.id, '', 'main', first!.name)
+    toast(opened.tables.length === 1 ? `Opened ${formatCount(first!.rows)} ${first!.rows === 1 ? 'row' : 'rows'}` : `Opened ${opened.tables.length} tables`, 'good')
+    for (const p of opened.problems) toast(`${p.file}: ${p.message}`, 'bad')
+  } catch (error) {
+    toast(errorInfo(error).message, 'bad')
+  } finally {
+    stop()
+    reading.abort()
+  }
 }
 
 export const cellText = (cell: Cell | undefined): string => (cell === null || cell === undefined ? '' : isClipped(cell) ? cell.preview : cell)

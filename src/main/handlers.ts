@@ -29,6 +29,8 @@ import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
 import { backupText, openBackup } from './backupFile'
 import { fileRows, previewFile } from './importFile'
+import { newDatabase, ownDatabase, readFiles, removeOwn } from './openFiles'
+import { FIRST_QUERY, SAMPLE } from './sample'
 import { inFolder, JsonFile } from './store'
 import { newerVersion } from './updates'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
@@ -36,6 +38,7 @@ import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './v
 type Handlers = { [K in keyof Requests]: (...args: Parameters<Requests[K]>) => ReturnType<Requests[K]> | Promise<ReturnType<Requests[K]>> }
 
 const HISTORY_LIMIT = 2000
+const DATA_FILES: FileFilter[] = [{ name: 'CSV, Excel or JSON', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson'] }, { name: 'All files', extensions: ['*'] }]
 
 export class App {
   private readonly workspaces = new Map<string, Workspace>()
@@ -54,7 +57,7 @@ export class App {
   private readonly assistant: Assistant
 
   constructor(
-    folder: string,
+    private readonly folder: string,
     private readonly profiles: Profiles,
     private readonly window: () => BrowserWindow,
     private readonly progress: (p: ExportProgress) => void,
@@ -201,7 +204,9 @@ export class App {
       await this.handlers.disconnect(id)
       await this.ai.forget(id, true)
       await this.assistant.setExploring(id, false)
+      const own = ownDatabase(this.folder, this.profiles.get(id))
       await this.profiles.remove(id)
+      if (own) await removeOwn(own)
     },
     setFolder: async (ids, folder) => {
       for (const id of ids) await this.profiles.save(parseProfile({ ...this.profiles.get(id), folder }), {}, [])
@@ -458,13 +463,66 @@ export class App {
     },
     openImport: async () => {
       const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
-        properties: ['openFile'], filters: [{ name: 'CSV, Excel or JSON', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson'] }, { name: 'All files', extensions: ['*'] }],
+        properties: ['openFile'], filters: DATA_FILES,
       })
       const path = filePaths[0]
       if (canceled || !path) return null
       const preview = await previewFile(path)
       this.pickedImports.add(path)
       return preview
+    },
+    openSample: async () => {
+      const profile = await newDatabase(this.folder, 'Sample shop')
+      const saved = await this.profiles.save(profile, {}, [])
+      try {
+        await this.handlers.connect(profile.id, {}, false)
+        const { outcomes } = await this.workspace(profile.id).run('sample', SAMPLE, { database: '', maxRows: 1, manualCommit: false })
+        const failed = outcomes.find((o) => o.error)?.error
+        if (failed) throw new DbError(failed.message)
+        await this.handlers.closeTab(profile.id, 'sample')
+        return { profile: saved, sql: FIRST_QUERY }
+      } catch (error) {
+        await this.handlers.removeProfile(profile.id)
+        throw error
+      }
+    },
+    queryFiles: async (jobId) => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openFile', 'multiSelections'], filters: DATA_FILES })
+      if (canceled || !filePaths.length) return null
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      this.progress({ jobId, rows: 0 })
+      const profile = await newDatabase(this.folder, filePaths.length === 1 ? basename(filePaths[0]!) : `${basename(filePaths[0]!)} and ${filePaths.length - 1} more`)
+      const saved = await this.profiles.save(profile, {}, [])
+      let part = 0
+      let before = 0
+      try {
+        await this.handlers.connect(profile.id, {}, false)
+        const { tables, problems } = await readFiles(filePaths, {
+          signal: job.signal,
+          read: async (table, request) => {
+            this.pickedImports.add(request.path)
+            const child = `${jobId}/${part++}`
+            const stop = (): void => this.exports.get(child)?.abort()
+            job.signal.addEventListener('abort', stop, { once: true })
+            try {
+              const rows = await this.handlers.importFile(profile.id, '', 'main', table, { ...request, jobId: child }, true)
+              before += rows
+              this.progress({ jobId, rows: before })
+              return rows
+            } finally {
+              job.signal.removeEventListener('abort', stop)
+            }
+          },
+        })
+        if (!tables.length) throw new DbError(problems[0]?.message ?? 'There is nothing in these files.', problems[0] ? { detail: problems.map((p) => p.file).join(', ') } : {})
+        return { profile: saved, tables, problems }
+      } catch (error) {
+        await this.handlers.removeProfile(profile.id)
+        throw job.signal.aborted ? new DbError('Stopped. Nothing was opened.', { code: 'CANCELLED' }) : error
+      } finally {
+        this.exports.delete(jobId)
+      }
     },
     previewImport: (path, choice) => previewFile(this.importPath(path), {
       ...(choice.separator === undefined ? {} : { separator: String(choice.separator).slice(0, 1) }), ...(choice.sheet === undefined ? {} : { sheet: Number(choice.sheet) }),

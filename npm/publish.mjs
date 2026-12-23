@@ -75,9 +75,9 @@ try {
     if (process.env.GITHUB_REPOSITORY) details.repository = { type: 'git', url: `git+https://github.com/${process.env.GITHUB_REPOSITORY}.git` }
     if (!system) {
       details.optionalDependencies = Object.fromEntries(apps.map((a) => [appName(a.match[1]), version]))
-      const readme = join(from, 'README.md')
-      if (existsSync(readme)) writeFileSync(readme, readFileSync(readme, 'utf8').replaceAll('npx storelight@', `npx ${base}@`))
-    }
+    } else if (details.description) details.description = details.description.replace('npx storelight@', `npx ${base}@`)
+    const readme = join(from, 'README.md')
+    if (existsSync(readme)) writeFileSync(readme, readFileSync(readme, 'utf8').replaceAll('npx storelight@', `npx ${base}@`))
     writeFileSync(join(from, 'package.json'), `${JSON.stringify(details, null, 2)}\n`)
     console.log(`\n${name}`)
     npm(['publish', '--access', open ? 'public' : 'restricted', '--loglevel', 'warn'], { cwd: from, stdio: 'inherit' })

@@ -166,3 +166,16 @@ export function columnNames(raw: (string | null)[]): string[] {
     return name
   })
 }
+
+/** Whether the first row names the columns: every name is there once, and none looks like a value. */
+export function hasHeader(rows: (string | null)[][]): boolean {
+  const [first, ...rest] = rows
+  if (!first) return false
+  const names = first.map((v) => (v ?? '').trim())
+  const value = (v: string): boolean => FLOAT.test(v) || DECIMAL.test(v) || WHOLE.test(v) || MOMENT.test(v) || isDay(v) || /^(?:true|false)$/i.test(v)
+  if (names.every((n) => !n)) return false
+  // Years are often used as names, as in a sheet with a column for each of them.
+  if (names.some((n) => value(n) && !/^(?:19|20)\d\d$/.test(n))) return false
+  if (names.length === 1 && rest.length > 0 && rest.every((r) => r[0] !== null && r[0] !== undefined && !value(r[0]) && r[0].length > 0) && new Set(rows.map((r) => r[0]!.length)).size === 1) return false
+  return new Set(names.filter(Boolean)).size === names.filter(Boolean).length
+}

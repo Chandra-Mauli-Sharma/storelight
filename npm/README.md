@@ -1,17 +1,93 @@
-# Storelight
+<div align="center">
 
-A desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB and Redis, for macOS, Windows and Linux.
+<img src="https://chandra-mauli-sharma.github.io/storelight/icon.svg" width="96" height="96" alt="Storelight icon">
+
+# Storelight, a universal database client
+
+**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB and Redis.**<br>
+SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, Windows and Linux.
+
+[Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions)
+
+<img src="https://chandra-mauli-sharma.github.io/storelight/img/table.webp" alt="Storelight, a database GUI, showing the orders table of a PostgreSQL database beside the list of tables">
+
+</div>
+
+## Install
 
 ```sh
 npx storelight@latest
 ```
 
-This installs Storelight for you, without an administrator, and opens it. Run the same command again to update. Your connections stay.
+This installs the Storelight desktop app, without an administrator, and opens it. Run the same command again to update. Your connections stay. It needs [Node.js](https://nodejs.org) 20.6 or later.
 
-| System | Where it goes |
+No database at hand? Choose **Try sample data** when it opens, or **Query a file** to use SQL on a CSV, Excel or JSON file.
+
+## Databases
+
+| Database | What you can do |
+|---|---|
+| **MySQL and MariaDB** | Query, edit, design tables, routines and triggers, manage users, back up |
+| **PostgreSQL** | Query, edit, design tables, routines and triggers, manage users, back up |
+| **SQL Server** | Query, edit, design tables, routines and triggers, manage users, back up |
+| **SQLite** | Query, edit, design tables, views and triggers, back up |
+| **ClickHouse** | Query, browse, chart, explain, import and export |
+| **MongoDB** | Browse and edit documents, and run commands such as `db.orders.find({ status: "paid" })` |
+| **Redis** | Browse and edit keys, and run commands |
+| **CSV, Excel and JSON files** | Open them as tables, join them and query them with SQL |
+
+## Features
+
+### SQL editor and charts
+
+Completion from your own schema, several results per run, saved queries and history. Turn any result into a line or bar chart.
+
+<img src="https://chandra-mauli-sharma.github.io/storelight/img/chart.webp" alt="A SQL query in the editor with its result drawn as a line chart by month">
+
+### Query plans you can read
+
+Explain draws the plan as a tree and marks the slowest step, so you can see why a query is slow.
+
+<img src="https://chandra-mauli-sharma.github.io/storelight/img/plan.webp" alt="A query plan as a tree, with the time and rows of each step">
+
+### Schema diagrams
+
+Draw a database with its foreign keys, and copy the diagram as Mermaid.
+
+<img src="https://chandra-mauli-sharma.github.io/storelight/img/diagram.webp" alt="An entity relationship diagram of six tables and the keys that link them">
+
+### And the rest of the job
+
+- Edit rows in tables and in query results, and see the SQL before it runs
+- Create and change tables, views, functions, procedures and triggers
+- Compare two databases, or the rows of two tables, and get the SQL that makes them alike
+- Copy tables between different kinds of database
+- Import CSV, Excel and JSON, and export CSV, JSON and SQL
+- Find a value in every table at once
+- Fill tables with realistic test data
+- Connect through an SSH tunnel or TLS
+- Mark a connection as production, so that it asks before every write, or as read-only
+
+## AI and MCP
+
+**Ask AI** writes, explains, fixes and speeds up queries beside the editor. Use Claude or OpenAI with your own key, or a model on your own computer, such as one in Ollama or LM Studio. It sees the names of your tables and columns, and rows only if you allow it.
+
+**The MCP server** lets Claude Code, Claude Desktop, Cursor and other tools that speak the Model Context Protocol work with your databases. It is off until you turn it on. You choose the connections, and nothing is changed until you approve the exact statement in the app.
+
+<img src="https://chandra-mauli-sharma.github.io/storelight/img/ask.webp" alt="Ask AI answering a question in plain words with a query, and its result below">
+
+## Questions
+
+**Where is it installed?**
+
+| System | Folder |
 |---|---|
 | macOS | The Applications folder it is already in, or the one in your home folder |
 | Windows 10 and later | `%LOCALAPPDATA%\Programs\Storelight`, with an entry in the Start menu |
 | Linux | `~/.local/share/storelight`, with an entry in the application menu |
 
-After an update macOS may ask for your Mac password, so that Storelight can read its saved passwords. Choose *Always Allow*. On Linux, passwords can only be saved when a keyring such as GNOME Keyring or KWallet is running.
+**Where do my passwords go?** They stay on your computer, encrypted with a key in the keychain of your system. On Linux, saving them needs a keyring such as GNOME Keyring or KWallet. After an update macOS may ask for your Mac password, so that Storelight can read them. Choose *Always Allow*.
+
+**Does it send my data anywhere?** Storelight talks to your databases, and once a day asks npm for the newest version, which you can turn off. Ask AI sends what you ask, and only to the service you chose.
+
+**Is it a library?** No. It is a desktop app that npm installs. There is nothing to import in your code.

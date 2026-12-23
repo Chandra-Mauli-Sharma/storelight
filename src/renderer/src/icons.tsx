@@ -1,6 +1,8 @@
 import type { ReactElement } from 'react'
 import {
   ChartBarIcon,
+  CheckCircleIcon,
+  WarningIcon,
   LightningIcon,
   CalendarDotsIcon,
   UsersIcon,
@@ -52,6 +54,9 @@ const icons = {
   copy: [CopyIcon, 'regular'],
   code: [CodeIcon, 'regular'],
   panel: [SidebarSimpleIcon, 'regular'],
+  sidebar: [SidebarSimpleIcon, 'regular'],
+  check: [CheckCircleIcon, 'fill'],
+  warning: [WarningIcon, 'fill'],
 } satisfies Record<string, [Glyph, IconWeight, string?]>
 export type IconName = keyof typeof icons
 

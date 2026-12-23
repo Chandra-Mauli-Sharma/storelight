@@ -102,8 +102,10 @@ function buildMenu(): void {
         { label: 'New Connection…', accelerator: 'CmdOrCtrl+N', click: send('new-connection') },
         { type: 'separator' },
         { label: 'Open SQL File…', accelerator: 'CmdOrCtrl+O', click: send('open-file') },
+        { label: 'Query Data Files…', accelerator: 'CmdOrCtrl+Shift+O', click: send('query-files') },
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send('save-file') },
         { type: 'separator' },
+        { label: 'Reopen Closed Tab', accelerator: 'CmdOrCtrl+Shift+T', click: send('reopen-tab') },
         { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: send('close-tab') },
         ...(mac ? [] : ([{ label: 'Settings…', click: send('settings') }, { role: 'quit' }] satisfies MenuItemConstructorOptions[])),
       ],
@@ -130,6 +132,11 @@ function buildMenu(): void {
         { label: 'Search…', accelerator: 'CmdOrCtrl+K', click: send('go-to') },
         { label: 'History', accelerator: mac ? 'Cmd+Y' : 'Ctrl+H', click: send('history') },
         { label: 'AI Access…', click: send('ai-access') },
+        { label: 'Show or Hide Sidebar', accelerator: 'CmdOrCtrl+B', click: send('sidebar') },
+        { type: 'separator' },
+        { label: 'Next Tab', accelerator: 'Ctrl+Tab', click: send('next-tab') },
+        { label: 'Previous Tab', accelerator: 'Ctrl+Shift+Tab', click: send('previous-tab') },
+        { type: 'separator' },
         { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: send('refresh') },
         { type: 'separator' },
         { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { type: 'separator' }, { role: 'togglefullscreen' },
@@ -137,6 +144,7 @@ function buildMenu(): void {
       ],
     },
     { role: 'windowMenu' },
+    { role: 'help', submenu: [{ label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: send('shortcuts') }] },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

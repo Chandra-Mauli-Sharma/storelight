@@ -4,7 +4,7 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
+  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
@@ -56,6 +56,10 @@ export interface Requests {
   restore(id: string, database: string, path: string, jobId: string): number | null
   cancelExport(jobId: string): void
   openImport(): FilePreview | null
+  /** Makes a small database to try the app with, and a first query for it. */
+  openSample(): { profile: ProfileSummary; sql: string }
+  /** Asks for data files, and makes a database with a table for each. */
+  queryFiles(jobId: string): OpenedFiles | null
   previewImport(path: string, choice: Partial<ImportSource>): FilePreview
   /** Every table of a schema with its columns and links. */
   diagram(id: string, database: string, schema: string): Diagram
@@ -120,7 +124,8 @@ export interface Requests {
 export type RequestName = keyof Requests
 
 export type MenuCommand =
-  | 'new-query' | 'close-tab' | 'open-file' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
+  | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
+  | 'sidebar' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
   | 'ai-access' | 'saved-queries' | 'save-query'
   | 'ask-ai' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 

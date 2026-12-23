@@ -12,7 +12,8 @@ import { useCommands } from './commands'
 import { ask } from './dialogs'
 import { Editor, type EditorHandle } from './Editor'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
-import { Grid, Inspector, type CellRef } from './Grid'
+import { Grid, Inspector, type CellRef, isBlock, SelectionSummary } from './Grid'
+import { Keys } from './shortcuts'
 import { Icon } from './icons'
 import { PlanView } from './PlanView'
 import { withParams } from './params'
@@ -327,7 +328,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       <div className="with-ask">
       <div className="split" ref={pane}>
         <div style={{ height: `${split}%` }} className="split-top">
-          <Editor ref={editor} initial={tab.sql} engine={engine} schema={schema} fontSize={settings.fontSize} onChange={(sql) => updateQuery(tab.id, { sql })} />
+          <Editor ref={editor} initial={tab.sql} engine={engine} schema={schema} fontSize={settings.fontSize} wrap={settings.wrapLines} onChange={(sql) => updateQuery(tab.id, { sql })} />
         </div>
         <div className="splitter" role="separator" aria-orientation="horizontal" onPointerDown={drag} />
         <div className="split-bottom">
@@ -335,13 +336,13 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             <div className="result-tabs" role="tablist">
               {results.map((r, i) => (
                 <button key={i} role="tab" aria-selected={i === shown} data-bad={r.error ? '' : undefined} title={r.sql.slice(0, 300)} onClick={() => setShown(i)}>
-                  {i + 1}. {r.error ? 'Error' : r.plan ? 'Plan' : r.set.columns.length ? `${formatCount(r.set.rows.length)} rows` : `${formatCount(r.set.affected ?? 0)} changed`}
+                  {i + 1}. {r.error ? 'Error' : r.plan ? 'Plan' : r.set.columns.length ? `${formatCount(r.set.rows.length)} ${r.set.rows.length === 1 ? 'row' : 'rows'}` : `${formatCount(r.set.affected ?? 0)} changed`}
                 </button>
               ))}
               {skipped > 0 && <span className="muted">{skipped} not run</span>}
             </div>
           )}
-          {running ? <Running since={startedAt} /> : !result ? <p className="empty">Results appear here.</p>
+          {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><Keys keys="Mod Enter" /> runs {tab.whole ? 'everything' : 'the statement at the cursor'}</p><p><Keys keys="Mod I" /> asks AI to write it</p></div>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse'].includes(planStyle(info.flavor, info.version)))} />
@@ -521,7 +522,7 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
       if (!complete) toast('Only the rows shown are exported, because this statement cannot be run again safely.')
       const out = formatter(format, engine, null)
       const path = await attempt(() => api.saveText(`result.${format}`, out.open(set.columns) + out.rows(rows) + out.close()))
-      if (path) toast(`Saved ${formatCount(rows.length)} rows`, 'good')
+      if (path) toast(`Saved ${formatCount(rows.length)} ${rows.length === 1 ? 'row' : 'rows'}`, 'good')
       return
     }
     await exporter.start(tab.connectionId!, tab.database, { format, source: { sql }, suggestedName: 'result' })
@@ -572,7 +573,8 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
         {set.cancelled && <span className="warn">Stopped early</span>}
         {set.notices.length > 0 && <span className="notice" title={set.notices.join('\n')}>{set.notices[0]}</span>}
         {!drawn && from && !locked && <button className="quiet" disabled={saving} onClick={() => { setDrafts({ ...drafts, added: [...drafts.added, {}] }); const at = { row: rows.length, col: 0 }; setSelection({ anchor: at, focus: at }) }}><Icon name="plus" />Add row</button>}
-        {!drawn && !pending && (from && !locked ? <span className="hint">Double-click to edit {from.detail.name}</span> : why && <span className="hint" title={why}><Icon name="lock" size={12} /> {why}</span>)}
+        {!drawn && <SelectionSummary columns={set.columns} rows={rows} selection={selection} />}
+        {!drawn && !pending && !isBlock(selection) && (from && !locked ? <span className="hint">Double-click to edit {from.detail.name}</span> : why && <span className="hint" title={why}><Icon name="lock" size={12} /> {why}</span>)}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />

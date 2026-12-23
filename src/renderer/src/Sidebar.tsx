@@ -44,7 +44,7 @@ const MONGO_SYSTEM = new Set(['admin', 'config', 'local'])
 const MS_SYSTEM = new Set(['master', 'model', 'msdb', 'tempdb'])
 const SYSTEM = new Set(['information_schema', 'INFORMATION_SCHEMA', 'mysql', 'performance_schema', 'sys', 'pg_catalog'])
 
-export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void; onNew: () => void }): ReactElement {
+export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p: ProfileSummary) => void; onNew: () => void }): ReactElement {
   const profiles = useApp((s) => s.profiles)
   const connected = useApp((s) => s.connected)
   const connecting = useApp((s) => s.connecting)
@@ -289,13 +289,15 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
   }
 
   return (
-    <nav className="sidebar" aria-label="Databases">
+    <nav className="sidebar" hidden={hidden} aria-label="Databases">
       <div className="sidebar-top">
         <div className="search"><Icon name="search" size={14} /><input aria-label="Filter tables" placeholder="Filter tables" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
         <button className="icon-button" aria-label="Refresh" title="Refresh" onClick={() => void refresh()}><Icon name="refresh" /></button>
         <button className="icon-button" aria-label="New connection" title="New connection" onClick={onNew}><Icon name="plus" /></button>
       </div>
       <div className="tree" ref={scroller} role="tree">
+        {!profiles.length && <p className="tree-empty">Your connections and their tables are listed here.</p>}
+        {profiles.length > 0 && !rows.length && <p className="tree-empty">Nothing matches. Only databases that are open are looked through.</p>}
         <div style={{ height: list.getTotalSize(), position: 'relative' }}>
           {list.getVirtualItems().map((v) => {
             const row = rows[v.index]!

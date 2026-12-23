@@ -41,17 +41,19 @@ const ClickHouse = SQLDialect.define({
 const language = (engine: Engine, schema: Record<string, string[]>) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) :
   sql({ dialect: { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse }[engine], schema, upperCaseKeywords: true }))
 
-export function Editor({ initial, engine, schema, fontSize, onChange, ref }: {
+export function Editor({ initial, engine, schema, fontSize, wrap, onChange, ref }: {
   initial: string
   engine: Engine
   schema: Record<string, string[]>
   fontSize: number
+  wrap: boolean
   onChange: (text: string) => void
   ref: Ref<EditorHandle>
 }): ReactElement {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const lang = useRef(new Compartment())
+  const wrapping = useRef(new Compartment())
   const changed = useRef(onChange)
   changed.current = onChange
 
@@ -71,6 +73,7 @@ export function Editor({ initial, engine, schema, fontSize, onChange, ref }: {
             ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
           ]),
           lang.current.of(language(engine, schema)),
+          wrapping.current.of(wrap ? EditorView.lineWrapping : []),
           EditorView.updateListener.of((u) => { if (u.docChanged) changed.current(u.state.doc.toString()) }),
         ],
       }),
@@ -83,6 +86,7 @@ export function Editor({ initial, engine, schema, fontSize, onChange, ref }: {
   useEffect(() => {
     view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, schema)) })
   }, [engine, schema])
+  useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }) }, [wrap])
 
   useImperativeHandle(ref, () => ({
     text: () => view.current!.state.doc.toString(),
