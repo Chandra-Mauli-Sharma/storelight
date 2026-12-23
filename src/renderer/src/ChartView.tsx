@@ -13,7 +13,7 @@ const colour = (i: number): string => `var(--series-${i + 1})`
 const widthOf = (text: string): number => text.length * 6.6
 const cut = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars - 1)}…` : text)
 
-export function ChartView({ set, config, onChange }: { set: ResultSet; config: ChartConfig; onChange: (config: ChartConfig) => void }): ReactElement {
+export function ChartView({ set, config, onChange, plain = false }: { /** Leaves out the options. */ plain?: boolean; set: ResultSet; config: ChartConfig; onChange: (config: ChartConfig) => void }): ReactElement {
   const data = useMemo(() => buildChart(set.columns, set.rows, config), [set, config])
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -46,7 +46,7 @@ export function ChartView({ set, config, onChange }: { set: ResultSet; config: C
 
   return (
     <div className="chart">
-      <div className="subbar">
+      {!plain && <div className="subbar">
         <div className="segments" role="group" aria-label="Chart type">
           {(['bar', 'line'] as const).map((type) => <button key={type} aria-pressed={config.type === type} onClick={() => onChange({ ...config, type })}>{type === 'bar' ? 'Bars' : 'Line'}</button>)}
         </div>
@@ -63,7 +63,7 @@ export function ChartView({ set, config, onChange }: { set: ResultSet; config: C
         {pick('Split by', config.split, columns.filter(([i]) => i !== config.x), 'Nothing', (split) => onChange({ ...config, split }))}
         <span className="grow" />
         <button className="quiet" onClick={() => void copy()}><Icon name="copy" />Copy image</button>
-      </div>
+      </div>}
       <div className="chart-head">
         <strong>{data.title}</strong> <span className="muted">by {set.columns[config.x]!.name}</span>
         {data.series.length > 1 && (

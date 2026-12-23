@@ -19,6 +19,7 @@ import { browseSql } from '../shared/rows'
 import { changeRedis, rowToKey } from '../shared/redis'
 import { redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
+import { MAX_CARDS, type Dashboard } from '../shared/dashboard'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import { Assistant } from './assistant'
 import { describeSchema, instructions, likelyTables, question, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
@@ -51,6 +52,7 @@ export class App {
   private readonly settingsFile: JsonFile<Settings>
   private readonly tabsFile: JsonFile<{ tabs: SavedTab[]; paths: string[] }>
   private readonly queriesFile: JsonFile<SavedQuery[]>
+  private readonly dashboardsFile: JsonFile<Dashboard[]>
   /** CSV files picked in a dialog. The interface may read no others. */
   private readonly pickedImports = new Set<string>()
   private readonly pickedBackups = new Set<string>()
@@ -88,6 +90,7 @@ export class App {
       return { tabs: list<SavedTab>(r.tabs), paths: list<string>(r.paths) }
     })
     this.queriesFile = new JsonFile<SavedQuery[]>(inFolder(folder, 'queries.json'), [], list<SavedQuery>)
+    this.dashboardsFile = new JsonFile<Dashboard[]>(inFolder(folder, 'dashboards.json'), [], list<Dashboard>)
     nativeTheme.themeSource = this.settingsFile.get().theme
   }
 
@@ -106,7 +109,7 @@ export class App {
     await this.ai.stop().catch(() => {})
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.ai.settled(), this.assistant.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -747,6 +750,14 @@ export class App {
       }
     },
 
+    dashboards: () => this.dashboardsFile.get(),
+    saveDashboard: async (dashboard) => {
+      const { id, name, cards, every } = dashboard
+      if (!name.trim()) throw new DbError('Enter a name.')
+      if (cards.length > MAX_CARDS) throw new DbError(`A dashboard holds up to ${MAX_CARDS} cards.`)
+      await this.dashboardsFile.set([...this.dashboardsFile.get().filter((d) => d.id !== id), { id, name: name.trim().slice(0, 200), cards, every }].sort((a, b) => a.name.localeCompare(b.name)))
+    },
+    removeDashboard: (id) => this.dashboardsFile.set(this.dashboardsFile.get().filter((d) => d.id !== id)),
     savedQueries: () => this.queriesFile.get(),
     saveQuery: async (query) => {
       const { id, name, sql, connectionId, database } = query

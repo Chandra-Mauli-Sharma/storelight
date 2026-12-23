@@ -1,11 +1,13 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { mainWindow } from './window'
 import { readWorkbook } from '../../src/core/xlsx'
 import { Workspace } from '../../src/core/workspace'
+import { grouped, type Dashboard } from '../../src/shared/dashboard'
 import type { ConnectionProfile } from '../../src/shared/types'
 
 const SHOTS = process.env['SHOTS']
@@ -1127,6 +1129,118 @@ it('suggests tables, columns and values from the database', async () => {
   await offered("SELECT * FROM orders WHERE status = 'p", 'paid')
   await offered('SELECT * FROM shop.', /./) // Another database is read once its name is written.
   await shot('41-other')
+})
+
+it('keeps results from several databases on a dashboard', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  const pin = async (sql: string, title: string, show?: string): Promise<void> => {
+    await page.getByRole('tab', { name: /^Query/ }).last().click()
+    await type(sql)
+    await run()
+    await panel().getByRole('button', { name: 'Pin', exact: true }).click()
+    const d = dialog('Pin to a dashboard')
+    await d.getByLabel('Title').fill(title)
+    if (show) await d.getByRole('button', { name: show, exact: true }).click()
+    if (await d.getByLabel('Name of the new dashboard').count()) await d.getByLabel('Name of the new dashboard').fill('Shop today')
+    await shot('42-pin')
+    await d.getByRole('button', { name: 'Pin', exact: true }).click()
+    await card(title).waitFor()
+  }
+  const card = (name: string) => panel().getByRole('region', { name, exact: true })
+  const count = Number(await value('SELECT count(*) FROM orders'))
+  await pin('SELECT count(*) AS orders FROM e2e.orders', 'Orders')
+  await card('Orders').getByText(String(count), { exact: true }).waitFor()
+  await pin('SELECT sum(total) AS revenue FROM e2e.orders', 'Revenue')
+  await card('Revenue').getByText(grouped(String(await value('SELECT sum(total) FROM orders'))), { exact: true }).waitFor()
+  await pin('SELECT status, sum(total) AS total FROM e2e.orders GROUP BY status', 'Total by status')
+  await card('Total by status').locator('svg[role=img], .chart svg').first().waitFor()
+  await pin('SELECT id, name, city FROM e2e.customers', 'Customers', 'Table')
+  await card('Customers').getByRole('gridcell', { name: 'Asha Rao' }).waitFor()
+  expect(await page.getByRole('tab', { name: /^Shop today/ }).count()).toBe(1)
+  await shot('42-dashboard')
+  await card('Total by status').getByRole('button', { name: /^Options for/ }).click()
+  await shot('42-menu')
+  await page.getByRole('menuitem', { name: 'Change the chart' }).click()
+  await shot('42-chart-options')
+  await card('Total by status').getByRole('button', { name: /^Options for/ }).click()
+  await page.getByRole('menuitem', { name: 'Hide the chart options' }).click()
+  await card('Customers').getByRole('button', { name: /^Options for/ }).click()
+  await page.getByRole('menuitemradio', { name: 'The whole width' }).click()
+  await expect.poll(() => card('Customers').getAttribute('data-width')).toBe('full')
+  await card('Revenue').getByRole('button', { name: /^Options for/ }).click()
+  await page.getByRole('menuitem', { name: 'Move back' }).click()
+  const order = (): Promise<string[]> => panel().getByRole('region').evaluateAll((all) => all.map((e) => e.getAttribute('aria-label') ?? ''))
+  await expect.poll(order).toEqual(['Revenue', 'Orders', 'Total by status', 'Customers'])
+  await card('Orders').locator('header').dragTo(card('Revenue').locator('header'))
+  await expect.poll(order).toEqual(['Orders', 'Revenue', 'Total by status', 'Customers'])
+
+  await panel().getByRole('button', { name: 'Repeat' }).click()
+  await page.getByRole('menuitemradio', { name: 'Every 2 s' }).click()
+  await db.run('check', "INSERT INTO e2e.orders (customer_id, total, placed_at) VALUES (1, 1, '2026-01-01')", { database: 'e2e', maxRows: 1, manualCommit: false })
+  await card('Orders').getByText(String(count + 1), { exact: true }).waitFor()
+  await db.run('check', 'DELETE FROM e2e.orders WHERE total = 1', { database: 'e2e', maxRows: 1, manualCommit: false })
+  await card('Orders').getByText(String(count), { exact: true }).waitFor()
+  await panel().getByRole('button', { name: 'Every 2 s' }).click()
+  await page.getByRole('menuitemradio', { name: 'Off' }).click()
+  await panel().getByRole('button', { name: 'Repeat' }).waitFor()
+
+  // Another kind of database, and a card that someone changed in the file to delete rows.
+  await page.waitForTimeout(900)
+  await app.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 })
+  await app.close()
+  const file = join(folder, 'prices.db')
+  const lite = new DatabaseSync(file)
+  lite.exec("CREATE TABLE prices (item text, price real); INSERT INTO prices VALUES ('Tea', 120), ('Cup', 80)")
+  lite.close()
+  const json = async <T>(name: string, change: (value: T) => void): Promise<void> => {
+    const value = JSON.parse(await readFile(join(folder, name), 'utf8')) as T
+    change(value)
+    await writeFile(join(folder, name), JSON.stringify(value))
+  }
+  await json<{ profile: ConnectionProfile; secrets: object }[]>('connections.json', (all) => all.push({ profile: { ...profile, id: 'lite', name: 'Prices', engine: 'sqlite', host: '', database: '', file }, secrets: {} }))
+  const from = { connectionId: 'lite', database: 'main', width: 'half' as const }
+  await json<Dashboard[]>('dashboards.json', ([board]) => board!.cards.push(
+    { ...from, id: 'p', title: 'Prices', sql: 'SELECT item, price FROM prices', show: 'chart' },
+    { ...from, id: 'd', title: 'Deletes', sql: 'DELETE FROM prices', show: 'number' },
+    { ...from, id: 'b', title: 'Broken', sql: 'SELECT nothing FROM prices', show: 'table' },
+    { ...from, connectionId: 'gone', id: 'g', title: 'Gone', sql: 'SELECT 1', show: 'number' }))
+  await launch()
+  await page.getByRole('tab', { name: /^Shop today/, selected: true }).waitFor()
+  await card('Orders').getByText('Not connected').waitFor()
+  await card('Gone').getByText('Its connection was removed.').waitFor()
+  await shot('42-asleep')
+  await panel().getByRole('button', { name: 'Connect', exact: true }).first().click()
+  await password()
+  await card('Orders').getByText(String(count), { exact: true }).waitFor()
+  await card('Prices').locator('.chart svg').first().waitFor()
+  await card('Deletes').getByText('A card can only hold one query that reads.').waitFor()
+  await card('Broken').getByRole('alert').waitFor()
+  await shot('42-mixed')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await shot('42-dark')
+  await page.emulateMedia({ colorScheme: null })
+  const after = new DatabaseSync(file)
+  expect(after.prepare('SELECT count(*) AS n FROM prices').get()).toMatchObject({ n: 2 })
+  after.close()
+
+  await card('Customers').getByRole('button', { name: /^Options for/ }).click()
+  await page.getByRole('menuitem', { name: 'Open the query' }).click()
+  await panel().getByText('customers').first().waitFor()
+  await page.getByRole('button', { name: 'Dashboards' }).click()
+  await shot('42-list')
+  await dialog('Dashboards').getByRole('button', { name: 'Rename Shop today' }).click()
+  await dialog('Rename Shop today').getByLabel('Name').fill('Shop')
+  await page.keyboard.press('Enter')
+  await dialog('Dashboards').getByText('8 cards').waitFor()
+  await page.getByRole('tab', { name: /^Shop(?! today)/ }).waitFor()
+  await dialog('Dashboards').getByRole('button', { name: 'Remove Shop' }).click()
+  await dialog('Remove Shop?').getByRole('button', { name: 'Remove' }).click()
+  await dialog('Dashboards').getByText('Make a dashboard, or choose Pin').waitFor()
+  await dialog('Dashboards').getByRole('button', { name: 'New dashboard' }).click()
+  await dialog('New dashboard').getByLabel('Name').fill('Empty one')
+  await page.keyboard.press('Enter')
+  await panel().getByText('Nothing here yet').waitFor()
+  await shot('42-empty')
 })
 
 it('restores tables after a restart, and connects only when asked', async () => {

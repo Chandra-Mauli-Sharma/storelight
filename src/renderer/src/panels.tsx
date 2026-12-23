@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import type { Dashboard } from '../../shared/dashboard'
 import { isRelation } from '../../shared/routines'
 import { isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
@@ -8,7 +9,7 @@ import { Icon, type IconName } from './icons'
 import { api } from './request'
 import { Keys, type Shortcut, shortcutOf } from './shortcuts'
 import { Sql } from './Sql'
-import { attempt, newQuery, openActivity, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
+import { attempt, newQuery, openActivity, openDashboard, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
 
 const dayOf = (at: number): string => {
   const date = new Date(at).toDateString()
@@ -146,6 +147,8 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const list = useRef<HTMLDivElement>(null)
   const [saved, setSaved] = useState<SavedQuery[]>([])
   useEffect(() => void attempt(() => api.savedQueries()).then((q) => q && setSaved(q)), [])
+  const [boards, setBoards] = useState<Dashboard[]>([])
+  useEffect(() => void attempt(() => api.dashboards()).then((d) => d && setBoards(d)), [])
   const items = useMemo<PaletteItem[]>(() => [
     ...Object.entries(objects).flatMap(([key, found]) => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
@@ -159,11 +162,12 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     }),
     ...profiles.filter((p) => p.engine !== 'sqlite').map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
     ...profiles.filter((p) => p.engine !== 'sqlite' && isRelational(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/users`, name: `${p.name} users`, note: 'Users and rights', icon: 'users', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) })),
+    ...boards.map((d): PaletteItem => ({ key: d.id, name: d.name, note: 'Dashboard', icon: 'dashboard', run: () => openDashboard(d) })),
     ...saved.map((q): PaletteItem => ({ key: q.id, name: q.name, note: 'Saved query', icon: 'saved', run: () => openSaved(q) })),
     ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),
-    ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['query-files', 'Query data files', 'table'], ['saved-queries', 'Saved queries', 'saved'], ['history', 'History', 'history'], ['ai-access', 'AI access', 'spark'], ['sidebar', 'Show or hide the sidebar', 'panel'], ['reopen-tab', 'Reopen closed tab', 'history'], ['shortcuts', 'Keyboard shortcuts', 'key'], ['settings', 'Settings', 'settings']] as const)
+    ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['query-files', 'Query data files', 'table'], ['saved-queries', 'Saved queries', 'saved'], ['dashboards', 'Dashboards', 'dashboards'], ['history', 'History', 'history'], ['ai-access', 'AI access', 'spark'], ['sidebar', 'Show or hide the sidebar', 'panel'], ['reopen-tab', 'Reopen closed tab', 'history'], ['shortcuts', 'Keyboard shortcuts', 'key'], ['settings', 'Settings', 'settings']] as const)
       .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, keys: shortcutOf(command), run: () => sendCommand(command) })),
-  ], [objects, profiles, saved])
+  ], [objects, profiles, saved, boards])
   const matches = useMemo(() => {
     const needle = search.trim().toLowerCase()
     if (!needle) return [...items.filter((i) => i.note === 'Action'), ...items.filter((i) => i.note !== 'Action')].slice(0, 60)

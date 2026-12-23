@@ -345,6 +345,8 @@ export interface SavedTab {
   whole?: true
   /** Set for a tab that shows a table rather than a query. */
   table?: { schema: string; name: string; filters: ColumnFilter[] }
+  /** Set to its id for a tab that shows a dashboard. */
+  dashboard?: string
   active?: true
 }
 

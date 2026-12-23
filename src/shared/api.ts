@@ -1,5 +1,6 @@
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
+import type { Dashboard } from './dashboard'
 import type { SchemaShape } from './compare'
 import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
@@ -102,6 +103,9 @@ export interface Requests {
   /** Puts a PNG, given as a data URL, on the clipboard. */
   copyImage(dataUrl: string): void
 
+  dashboards(): Dashboard[]
+  saveDashboard(dashboard: Dashboard): void
+  removeDashboard(id: string): void
   savedQueries(): SavedQuery[]
   saveQuery(query: SavedQuery): void
   removeQuery(id: string): void
@@ -135,7 +139,7 @@ export type RequestName = keyof Requests
 export type MenuCommand =
   | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'sidebar' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
-  | 'ai-access' | 'saved-queries' | 'save-query'
+  | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards'
   | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 
 export interface Bridge {

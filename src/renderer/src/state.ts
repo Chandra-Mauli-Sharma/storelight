@@ -68,7 +68,18 @@ export interface FindTab {
   database: string
   schema: string
 }
-export type Tab = FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
+export interface DashboardTab {
+  type: 'dashboard'
+  id: string
+  title: string
+  /** Its cards have connections of their own. */
+  connectionId: null
+  database: ''
+  dashboardId: string
+  /** Opened by the person just now, so it may connect and ask for passwords. */
+  fresh?: true
+}
+export type Tab = DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
 
 export interface Toast {
   id: number
@@ -195,6 +206,14 @@ export function openDiagram(connectionId: string, database: string, schema: stri
   const tab: DiagramTab = { type: 'diagram', id: crypto.randomUUID(), title: `${profile?.engine === 'sqlite' ? profile.name : schema} diagram`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
+
+export function openDashboard(board: { id: string; name: string }): void {
+  const existing = state.tabs.find((t) => t.type === 'dashboard' && t.dashboardId === board.id)
+  if (existing) return setState({ activeTab: existing.id })
+  const tab: DashboardTab = { type: 'dashboard', id: crypto.randomUUID(), title: board.name, connectionId: null, database: '', dashboardId: board.id, fresh: true }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+export const renameDashboardTabs = (id: string, title: string): void => setState((s) => ({ tabs: s.tabs.map((t) => (t.type === 'dashboard' && t.dashboardId === id ? { ...t, title } : t)) }))
 
 export function openActivity(connectionId: string): void {
   const existing = state.tabs.find((t) => t.type === 'activity' && t.connectionId === connectionId)

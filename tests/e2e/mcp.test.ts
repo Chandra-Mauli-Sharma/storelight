@@ -183,7 +183,8 @@ it('reads SQL Server, and refuses a change hidden behind a read', async () => {
   await p.waitFor({ state: 'detached' })
   await share('read', 'Billing')
   expect((await call('list_connections')).text).toContain('Microsoft SQL Server')
-  expect((await call('list_schemas', { connection: 'Billing' })).text).toContain('dbo')
+  // The password is taken a moment before the connection is there.
+  await expect.poll(async () => (await call('list_schemas', { connection: 'Billing' })).text, { timeout: 8000 }).toContain('dbo')
   expect((await call('list_tables', { connection: 'Billing' })).text).toContain('spt_monitor')
   expect(JSON.parse((await call('run_query', { connection: 'Billing', sql: 'SELECT CAST(1.10 AS decimal(9,2)) AS n' })).text).rows).toEqual([['1.10']])
   expect((await call('explain_query', { connection: 'Billing', sql: 'SELECT * FROM dbo.spt_monitor' })).text).toMatch(/spt_monitor/)

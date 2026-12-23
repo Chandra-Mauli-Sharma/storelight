@@ -23,13 +23,13 @@ export function useRepeat(every: number | null, on: boolean, run: () => Promise<
   }, [every, on])
 }
 
-export function RepeatButton({ every, setEvery, waits, disabled, title }: { every: number | null; setEvery: (every: number | null) => void; waits?: string | null; disabled?: boolean; title: string }): ReactElement {
+export function RepeatButton({ every, setEvery, waits, disabled, title, below }: { below?: boolean; every: number | null; setEvery: (every: number | null) => void; waits?: string | null; disabled?: boolean; title: string }): ReactElement {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   return (
     <>
       <button ref={button} className="quiet repeat" aria-pressed={every !== null} aria-haspopup="menu" disabled={disabled} title={every !== null && waits ? waits : title}
-        onClick={() => { const box = button.current!.getBoundingClientRect(); setAt({ x: box.left, y: box.top - 230 }) }}>
+        onClick={() => { const box = button.current!.getBoundingClientRect(); setAt({ x: box.left, y: below ? box.bottom + 4 : box.top - 230 }) }}>
         <Icon name="refresh" className={every !== null && !waits ? 'turning' : ''} />{every === null ? 'Repeat' : waits ? 'Paused' : `Every ${intervalName(every)}`}
       </button>
       {at && <ContextMenu x={at.x} y={at.y} close={() => setAt(null)} items={[

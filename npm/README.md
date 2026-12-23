@@ -40,7 +40,7 @@ No database at hand? Choose **Try sample data** when it opens, or **Query a file
 
 ### SQL editor and charts
 
-Autocomplete suggests your own tables, columns, functions and enum values, and writes whole joins from your foreign keys. Get several results per run, saved queries and history. Turn any result into a line or bar chart.
+Autocomplete suggests your own tables, columns, functions and enum values, and writes whole joins from your foreign keys. Get several results per run, saved queries and history. Turn any result into a line or bar chart, and pin numbers, charts and tables from all your databases to a dashboard that refreshes by itself.
 
 <img src="https://chandra-mauli-sharma.github.io/storelight/img/chart.webp" alt="A SQL query in the editor with its result drawn as a line chart by month">
 

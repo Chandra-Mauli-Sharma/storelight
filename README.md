@@ -36,7 +36,7 @@ This installs Storelight without an administrator and opens it. Run it again to 
 
 **Query and chart**
 
-SQL on CSV, Excel and JSON files, several results per run, saved queries and history. Turn any result into a chart.
+SQL on CSV, Excel and JSON files, several results per run, saved queries and history. Turn any result into a chart, and pin numbers, charts and tables from all your databases to a dashboard that refreshes by itself.
 
 <img src="docs/images/chart.png" alt="A query with its result drawn as a line chart">
 

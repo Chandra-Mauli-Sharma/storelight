@@ -1,6 +1,8 @@
 import type { ReactElement } from 'react'
 import {
   ChartBarIcon,
+  DotsThreeIcon,
+  SquaresFourIcon,
   PushPinIcon,
   PencilSimpleIcon,
   CheckCircleIcon,
@@ -33,6 +35,9 @@ const icons = {
   activity: [PulseIcon, 'bold', '--kind-query'],
   find: [MagnifyingGlassIcon, 'bold', '--kind-query'],
   chart: [ChartBarIcon, 'regular'],
+  dashboard: [SquaresFourIcon, 'duotone', '--kind-query'],
+  dashboards: [SquaresFourIcon, 'regular'],
+  more: [DotsThreeIcon, 'bold'],
   key: [KeyIcon, 'fill', '--staging'],
   chevron: [CaretRightIcon, 'bold'],
   ascending: [ArrowUpIcon, 'bold'],

@@ -8,6 +8,8 @@ import { CompareRowsTab } from './CompareRowsTab'
 import { CompareTab } from './CompareTab'
 import { FindTab } from './FindTab'
 import { ConnectionDialog } from './ConnectionDialog'
+import { DashboardTab } from './DashboardTab'
+import { DashboardsDialog } from './Dashboards'
 import { DiagramTab } from './DiagramTab'
 import { ask, Questions } from './dialogs'
 import { Icon, type IconName } from './icons'
@@ -21,7 +23,7 @@ import { attempt, dismissToast, getState, newQuery, objectsKey, setState, toast,
 import { TableTab } from './TableTab'
 import { UsersTab } from './UsersTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'ai-access' | 'shortcuts' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'ai-access' | 'shortcuts' | 'dashboards' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -45,6 +47,7 @@ export function App(): ReactElement {
       const [list, saved, stored] = await Promise.all([api.listProfiles(), api.getSettings(), api.getTabs()])
       const restored = stored.filter((t) => !t.table || list.some((p) => p.id === t.connectionId)).map((t): Tab => {
         if (t.table) return { type: 'table', id: t.id, title: t.title, connectionId: t.connectionId!, database: t.database ?? '', schema: t.table.schema, table: t.table.name, filters: t.table.filters }
+        if (t.dashboard) return { type: 'dashboard', id: t.id, title: t.title, connectionId: null, database: '', dashboardId: t.dashboard }
         const known = list.some((p) => p.id === t.connectionId)
         return { type: 'query', id: t.id, title: t.title, sql: t.sql, connectionId: known ? t.connectionId : null, database: known ? (t.database ?? '') : '', filePath: t.filePath, ...(t.whole ? { whole: true } : {}) }
       })
@@ -80,7 +83,8 @@ export function App(): ReactElement {
     if (!ready) return
     const timer = setTimeout(() => {
       const list = tabs.flatMap((t): SavedTab[] => (t.type === 'query' ? [{ id: t.id, title: t.title, sql: t.sql, connectionId: t.connectionId, filePath: t.filePath, database: t.database, ...(t.whole ? { whole: true } : {}), ...(t.id === activeTab ? { active: true } : {}) }]
-        : t.type === 'table' ? [{ id: t.id, title: t.title, sql: '', connectionId: t.connectionId, filePath: null, database: t.database, table: { schema: t.schema, name: t.table, filters: t.filters ?? [] }, ...(t.id === activeTab ? { active: true } : {}) }] : []))
+        : t.type === 'table' ? [{ id: t.id, title: t.title, sql: '', connectionId: t.connectionId, filePath: null, database: t.database, table: { schema: t.schema, name: t.table, filters: t.filters ?? [] }, ...(t.id === activeTab ? { active: true } : {}) }]
+        : t.type === 'dashboard' ? [{ id: t.id, title: t.title, sql: '', connectionId: null, filePath: null, dashboard: t.dashboardId, ...(t.id === activeTab ? { active: true } : {}) }] : []))
       const text = JSON.stringify(list)
       if (text === lastSaved.current) return
       lastSaved.current = text
@@ -132,7 +136,7 @@ export function App(): ReactElement {
   useCommands({
     sidebar: () => setHidden(!hidden), 'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
-    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': () => setDialog({ type: 'ai-access' }),
+    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': () => setDialog({ type: 'ai-access' }),
     'ask-ai': () => {
       // A query tab opens the panel on its own.
       if (dialog || current?.type === 'query') return
@@ -170,6 +174,7 @@ export function App(): ReactElement {
         <span className="grow" />
         {newer && <button className="newer" title={`Storelight ${newer} is out`} onClick={() => void explainUpdate(newer)}>Update</button>}
         <button className="icon-button" aria-label="AI access" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'AI access is on') : 'AI access'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={() => setDialog({ type: 'ai-access' })}><Icon name="spark" /></button>
+        <button className="icon-button" aria-label="Dashboards" title="Dashboards" onClick={() => setDialog({ type: 'dashboards' })}><Icon name="dashboards" /></button>
         <button className="icon-button" aria-label="Saved queries" title="Saved queries" onClick={() => setDialog({ type: 'saved-queries' })}><Icon name="saved" /></button>
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
         <button className="icon-button" aria-label="Settings" title="Settings" onClick={() => setDialog({ type: 'settings' })}><Icon name="settings" /></button>
@@ -212,7 +217,7 @@ export function App(): ReactElement {
         </div>
         {tabs.map((t) => (
           <section key={t.id} className="tab-panel" hidden={t.id !== activeTab}>
-            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'users' ? <UsersTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'find' ? <FindTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
+            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'users' ? <UsersTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'find' ? <FindTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
           </section>
         ))}
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}
@@ -220,6 +225,7 @@ export function App(): ReactElement {
       {dialog?.type === 'connection' && <ConnectionDialog existing={dialog.profile} {...(dialog.copied ? { copied: dialog.copied } : {})} onClose={() => setDialog(null)} />}
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'history' && <HistoryDialog onClose={() => setDialog(null)} />}
+      {dialog?.type === 'dashboards' && <DashboardsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'saved-queries' && <SavedQueriesDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'go-to' && <Palette onClose={() => setDialog(null)} />}
       {dialog?.type === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
