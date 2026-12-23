@@ -34,7 +34,7 @@ npm run package            # builds the apps for macOS, Windows and Linux into r
 node npm/build.mjs         # writes the npm packages to release/npm
 ```
 
-Sign the two Mac apps before the second step. `npx rowlight@latest` then installs, updates and opens the app. A small package picks one of six others, so only the app for that computer is downloaded. macOS and Windows warn about files from a browser, and npm does not mark its files as such. The packages are marked private, so they cannot be published by accident. To publish, pack them (`npm pack`), put `npm/publish.mjs` in the same folder as the `.tgz` files, sign in with `npm login`, and run `node publish.mjs public`, or `node publish.mjs @my-team` for an organization on npm.
+Sign the two Mac apps before the second step. `npx @cmsdev/rowlight@latest` then installs, updates and opens the app. A small package picks one of six others, so only the app for that computer is downloaded. macOS and Windows warn about files from a browser, and npm does not mark its files as such. The packages are marked private, so they cannot be published by accident. To publish, pack them (`npm pack`), put `npm/publish.mjs` in the same folder as the `.tgz` files, sign in with `npm login`, and run `node publish.mjs public`, or `node publish.mjs @my-team` for an organization on npm.
 
 ## GitHub
 
@@ -42,7 +42,7 @@ Sign the two Mac apps before the second step. `npx rowlight@latest` then install
 
 To publish, set the repository variable `NPM_TARGET` to `public` or `@my-team`, and start `release.yml` by hand with **Publish to npm** ticked, or push a tag such as `v1.22.0` that matches the version in `package.json`.
 
-The small package is `rowlight`. The six apps are published under the npm user who has them, such as `@my-name/rowlight-linux-x64`. When no token is used, put that scope in the repository variable `APP_SCOPE`.
+All seven packages are published under the npm user who has them, such as `@my-name/rowlight` and `@my-name/rowlight-linux-x64`. npm refuses `rowlight` itself, as too similar to `lowlight`. When no token is used, put that scope in the repository variable `APP_SCOPE`.
 
 npm accepts a workflow without a token only for packages that exist. The first version therefore needs an npm token as the repository secret `NPM_TOKEN`, with a short life, permission to publish, and two-factor bypass. Afterwards run `npm trust github <package> --repo <owner>/rowlight --file release.yml --allow-publish` for each of the seven packages, and delete the secret and the token.
 

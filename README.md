@@ -23,7 +23,7 @@ macOS · Windows · Linux
 With [Node.js](https://nodejs.org) 20.6 or later:
 
 ```sh
-npx rowlight@latest
+npx @cmsdev/rowlight@latest
 ```
 
 This installs Rowlight without an administrator and opens it. Run it again to update. Your connections stay.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Publishes the Rowlight packages that are in the same folder as this file.
-//   node publish.mjs public         for everyone, as `npx rowlight@latest`. The apps go under the npm user who publishes,
-//                                   as @user/rowlight-linux-x64, because npm takes several new names without a scope for spam.
+//   node publish.mjs public         for everyone, as `npx @user/rowlight@latest`, under the npm user who publishes.
+//                                   npm refuses the name without a scope, as too similar to another package.
 //   node publish.mjs @my-team       only for members of that npm organization, as `npx @my-team/rowlight@latest`
 // It can be run again after a failure. What is already published is left alone.
 import { execFileSync } from 'node:child_process'
@@ -19,7 +19,6 @@ const stop = (message) => { console.error(message); process.exit(1) }
 const where = process.argv[2] ?? ''
 const open = where === 'public'
 if (!open && !/^@[a-z0-9][a-z0-9._-]*$/.test(where)) stop('Say who may install it:\n  node publish.mjs public       everyone\n  node publish.mjs @my-team     only members of the npm organization my-team')
-const base = open ? 'rowlight' : `${where}/rowlight`
 
 const files = readdirSync(here).map((file) => ({ file, match: /^rowlight(?:-((?:darwin|win32|linux)-(?:x64|arm64)))?-(\d+\.\d+\.\d+)\.tgz$/.exec(file) })).filter((f) => f.match)
 const versions = [...new Set(files.map((f) => f.match[2]))]
@@ -36,7 +35,8 @@ if (!user) stop(process.env.NPM_TOKEN ? 'npm does not accept the token in NPM_TO
 // A workflow that npm recognizes by itself has no user name, so there the scope comes from APP_SCOPE.
 const scope = open ? process.env.APP_SCOPE || (trusted ? '' : `@${user}`) : where
 if (!/^@[a-z0-9][a-z0-9._-]*$/.test(scope)) stop('Set APP_SCOPE to the npm user or organization that has the app packages, such as @my-name.')
-const appName = (system) => `${scope}/rowlight-${system}`
+const base = `${scope}/rowlight`
+const appName = (system) => `${base}-${system}`
 console.log(`Publishing ${base} ${version} as ${user}, for ${open ? 'everyone' : `members of ${where}`}: ${apps.map((a) => a.match[1]).join(', ')}\n`)
 
 const work = mkdtempSync(join(tmpdir(), 'rowlight-publish-'))
