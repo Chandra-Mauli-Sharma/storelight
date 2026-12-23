@@ -44,6 +44,23 @@ describe.each([['Redis', 63791, {}], ['Valkey', 63792, { password: 'testpw' }]] 
     expect(info.version).toMatch(/^8\./)
     expect(info.databases).toEqual(expect.arrayContaining(['db0', 'db3']))
   })
+  it('works for a user who may only read some keys', async () => {
+    await one('ACL SETUSER limited on >limitedpw resetkeys ~config:* resetchannels -@all +get +strlen +type +pttl +scan +select')
+    const limited = new Workspace(profileOf(port, { database: 'db3', user: 'limited' }), { password: 'limitedpw' })
+    try {
+      expect(await limited.connect()).toMatchObject({ database: 'db3' })
+      const ran = async (script: string) => (await limited.run('t', script, { database: 'db3', maxRows: 10, manualCommit: false })).outcomes[0]!
+      expect((await ran('GET config:theme')).results[0]!.rows).toEqual([['dark']])
+      expect((await ran('SET config:theme light')).error?.message).toMatch(/not allowed to do that/)
+      expect((await ran('GET counter')).error?.message).toMatch(/not allowed to do that/)
+      expect((await limited.catalog('db3', (s) => s.listObjects('db3'))).map((o) => `${o.name} ${o.rowEstimate}`)).toEqual(expect.arrayContaining(['* 12', 'config:* 2', 'user:* 3']))
+      const open = async (group: string) => (await limited.browse('b', 'db3', ask(group), await limited.describe('db3', 'db3', group))).result.rows
+      const hidden = { preview: '(This user is not allowed to see this key.)', bytes: 0 }
+      expect(await open('config:*')).toEqual([['config:lang', 'string', null, 'en'], ['config:theme', 'string', null, 'dark']])
+      expect(await open('user:*')).toContainEqual(['user:1', '', null, hidden])
+      expect(await open('*')).toEqual(expect.arrayContaining([['config:theme', 'string', null, 'dark'], ['counter', '', null, hidden]]))
+    } finally { await limited.close(); await one('ACL DELUSER limited') }
+  })
   it('shows keys in groups', async () => {
     const found = await db.catalog('db3', (s) => s.listObjects('db3'))
     expect(found.map((o) => `${o.name} ${o.rowEstimate}`)).toEqual(['* 12', 'board:* 1', 'config:* 2', 'event:* 1', 'queue:* 1', 'tag:* 1', 'user:* 3', 'user:*:token 1'])

@@ -59,6 +59,9 @@ function friendly(error: unknown): Error {
   return code && !(error as { code?: unknown }).code ? new DbError(error.message, { code }) : error
 }
 
+/** For what a user with few rights can do without: another answer when the server does not allow this one. */
+const ifAllowed = <T, U>(asked: Promise<T>, otherwise: U): Promise<T | U> => asked.catch((error: unknown) => { if (/^NOPERM/.test((error as Error).message)) return otherwise; throw error })
+
 /** Text as it is, and anything else in the escapes that redis-cli uses. */
 const textOf = (value: Reply | undefined): string => (Buffer.isBuffer(value) ? (isUtf8(value) ? value.toString() : [...value.subarray(0, 2000)].map((b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : `\\x${b.toString(16).padStart(2, '0')}`)).join('')) : value === null || value === undefined ? '' : String(value))
 const readable = (value: Reply): boolean => !Buffer.isBuffer(value) || isUtf8(value)
@@ -142,7 +145,7 @@ export class RedisSession implements DbSession {
       })
       const session = new RedisSession(own, profile, number, encrypted, door)
       // Without a password this is the first command that is refused. A user who may not even ask this is still signed in.
-      await session.send('PING').catch((error: unknown) => { if (!/^NOPERM/.test((error as Error).message)) throw error })
+      await ifAllowed(session.send('PING'), null)
       return session
     } catch (error) {
       try { (client as Client | null)?.destroy() } catch { /* It was closed already. */ }
@@ -305,8 +308,9 @@ export class RedisSession implements DbSession {
   listObjects(schema: string): Promise<DbObject[]> {
     return this.work(true, async (signal) => {
       await this.inDatabase(schema)
-      const total = Number(textOf(await this.send('DBSIZE')))
+      const size = await ifAllowed(this.send('DBSIZE'), null)
       const { keys, all } = await this.scan(ALL_KEYS, SAMPLE, SAMPLE * 2, signal)
+      const total = size === null ? keys.length : Number(textOf(size))
       const share = all || !keys.length ? 1 : Math.max(1, total / keys.length)
       const object = (name: string, count: number): DbObject => ({ name, kind: 'table', rowEstimate: count, sizeBytes: null })
       return [object(ALL_KEYS, total), ...[...groupKeys(keys, MOST_GROUPS)].map(([name, count]) => object(name, Math.round(count * share)))]
@@ -331,16 +335,18 @@ export class RedisSession implements DbSession {
     return this.work(true, async (signal) => {
       await this.inDatabase(schema)
       const { keys } = table === ALL_KEYS ? { keys: [] } : await this.scan(table, 200, SAMPLE * 2, signal, inPattern(table))
-      return { schema, name: table, kind: 'table', columns: redisColumns(await this.fieldsOf(keys)), foreignKeys: [], referencedBy: [], indexes: [], rowKey: ['key'] }
+      return { schema, name: table, kind: 'table', columns: redisColumns(await ifAllowed(this.fieldsOf(keys), null)), foreignKeys: [], referencedBy: [], indexes: [], rowKey: ['key'] }
     })
   }
 
   /** What each key holds. A key that is gone by now gives null. */
   private async readKeys(keys: string[], values: boolean, fields: string[] | null): Promise<(KeyRow | null)[]> {
-    const heads = await Promise.all(keys.map((k) => Promise.all([this.send('TYPE', k), this.send('PTTL', k)])))
+    const heads = await Promise.all(keys.map((k) => Promise.all([ifAllowed(this.send('TYPE', k), null), ifAllowed(this.send('PTTL', k), null)])))
     return Promise.all(keys.map(async (key, i): Promise<KeyRow | null> => {
+      // The server names every key, also those that this user may not look into.
+      if (heads[i]![0] === null) return { type: '', ttl: null, value: { preview: '(This user is not allowed to see this key.)', bytes: 0 }, fields: null }
       const type = textOf(heads[i]![0])
-      const left = Number(textOf(heads[i]![1]))
+      const left = heads[i]![1] === null ? -1 : Number(textOf(heads[i]![1]))
       if (type === 'none') return null
       const row: KeyRow = { type: TYPES[type] ?? type, ttl: left < 0 ? null : String(Math.max(1, Math.ceil(left / 1000))), value: null, fields: null }
       if (values) await this.readValue(key, row, fields).catch((error: unknown) => {
@@ -480,7 +486,10 @@ export class RedisSession implements DbSession {
   countKeys(request: BrowseRequest, detail: TableDetail): Promise<string> {
     return this.work(true, async (signal) => {
       await this.inDatabase(request.schema)
-      if (request.table === ALL_KEYS && !request.filters.length && !request.rawWhere.trim()) return textOf(await this.send('DBSIZE'))
+      if (request.table === ALL_KEYS && !request.filters.length && !request.rawWhere.trim()) {
+        const size = await ifAllowed(this.send('DBSIZE'), null)
+        if (size !== null) return textOf(size)
+      }
       return String((await this.select(request, detail, signal)).keys.length)
     })
   }
