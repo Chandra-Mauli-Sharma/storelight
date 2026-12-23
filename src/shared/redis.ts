@@ -332,5 +332,23 @@ export function changeRedis(change: RowChange, detail: TableDetail): string {
   return out.join('\n')
 }
 
+/** The key and values for a row of a file. An export of keys goes back in as it was, and any other row becomes a hash. */
+export function rowToKey(row: (string | null)[], mapping: (string | null)[], keyColumn: number, prefix: string): { change: RowChange; detail: TableDetail } {
+  const name = row[keyColumn]
+  if (!name) throw new Error('The column that names the keys is empty here.')
+  const values: Record<string, string | null> = Object.create(null) as Record<string, string | null>
+  mapping.forEach((column, i) => { if (column !== null && i !== keyColumn) values[column] = row[i] ?? null })
+  // The key column can also be a field of its own, such as an id.
+  const own = mapping[keyColumn]
+  if (own !== null && own !== undefined && own !== 'key') values[own] = name
+  values['key'] = prefix + name
+  const fields = holdsWholeKeys(mapping) ? null : Object.keys(values)
+  return { change: { type: 'insert', values }, detail: { schema: '', name: ALL_KEYS, kind: 'table', columns: redisColumns(fields), foreignKeys: [], referencedBy: [], indexes: [], rowKey: ['key'] } }
+}
+/** The group of the keys that start with this. */
+export const groupOf = (prefix: string): string => (prefix.endsWith(':') ? `${prefix}*` : ALL_KEYS)
+/** True for a file with what each key holds in one column, as in an export of several kinds of keys. */
+export const holdsWholeKeys = (columns: (string | null)[]): boolean => ['key', 'type', 'value'].every((c) => columns.includes(c))
+
 /** Every command the editor offers. */
 export const REDIS_COMMANDS = [...READS, ...WRITES, ...Object.entries(READ_PARTS).flatMap(([name, parts]) => [...parts].filter((p) => p !== 'HELP').map((p) => `${name} ${p}`)), 'SELECT', 'MULTI', 'EXEC', 'DISCARD', 'EVAL'].sort()

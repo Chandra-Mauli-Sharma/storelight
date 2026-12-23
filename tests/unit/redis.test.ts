@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changeRedis, groupKeys, inPattern, parseRedis, patternOf, readRedis, redisColumns, redisText, redisWord } from '../../src/shared/redis'
+import { changeRedis, groupKeys, inPattern, parseRedis, patternOf, readRedis, rowToKey, redisColumns, redisText, redisWord } from '../../src/shared/redis'
 import { aiReadObjection, judge, readOnlyObjection, redact, splitStatements } from '../../src/shared/sql'
 import { parseConnectionUrl } from '../../src/shared/url'
 import type { RowChange, TableDetail } from '../../src/shared/types'
@@ -7,6 +7,22 @@ import type { RowChange, TableDetail } from '../../src/shared/types'
 const detail = (fields: string[] | null): TableDetail => ({ schema: 'db0', name: 'user:*', kind: 'table', columns: redisColumns(fields), indexes: [], foreignKeys: [], referencedBy: [], rowKey: ['key'] })
 const update = (type: string, before: string, after: string): string =>
   changeRedis({ type: 'update', key: { key: 'k' }, set: { value: after }, before: { value: before, type } }, detail(null))
+
+describe('rows of a file', () => {
+  const text = (...args: Parameters<typeof rowToKey>): string => { const { change, detail: d } = rowToKey(...args); return changeRedis(change, d) }
+  it('become hashes', () => {
+    expect(text(['7', 'Asha Rao', null], ['id', 'name', 'city'], 0, 'user:')).toBe('HSET user:7 name "Asha Rao" id 7')
+    expect(text(['7', 'Asha', '60'], [null, 'name', 'ttl'], 0, 'user:')).toBe('HSET user:7 name Asha\nEXPIRE user:7 60')
+    expect(() => text([null, 'x'], ['id', 'name'], 0, '')).toThrow(/names the keys is empty/)
+    expect(() => text(['7', null], [null, 'name'], 0, '')).toThrow(/empty hash/)
+  })
+  it('go back in as they were exported', () => {
+    const columns = ['key', 'type', 'ttl', 'value']
+    expect(text(['q', 'list', null, '["a", "b c"]'], columns, 0, '')).toBe('RPUSH q a "b c"')
+    expect(text(['s', 'string', '9', 'x'], columns, 0, 'old:')).toBe('SET old:s x\nEXPIRE old:s 9')
+    expect(text(['u:1', null, 'yes', 'Asha'], ['key', 'ttl', '.key', 'name'], 0, '')).toBe('HSET u:1 key yes name Asha')
+  })
+})
 
 describe('reading commands', () => {
   it('reads words, quotes and escapes as redis-cli does', () => {

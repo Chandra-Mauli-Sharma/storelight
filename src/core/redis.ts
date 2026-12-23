@@ -3,7 +3,7 @@ import type { AddressInfo, Server } from 'node:net'
 import { createClient, RESP_TYPES } from '@redis/client'
 import type { Diagram } from '../shared/diagram'
 import { ALL_KEYS, fieldColumn, groupKeys, inPattern, isHashTable, parseRedis, redisColumns, redisObjection, redisText, redisWord, RedisSyntaxError, type RedisValue } from '../shared/redis'
-import { isClipped, type BrowseRequest, type Cell, type ColumnFilter, type ConnectionProfile, type DbObject, type ResultColumn, type ResultSet, type RowChange, type ServerInfo, type TableColumn, type TableDetail } from '../shared/types'
+import { isClipped, type BrowseRequest, type Cell, type ColumnFilter, type ConnectionProfile, type DbObject, type ResultColumn, type ResultSet, type RowChange, type ServerInfo, type ServerProcess, type TableColumn, type TableDetail } from '../shared/types'
 import { cellSize, clip, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
 import { answersPlain, openDoor } from './door'
 import { DbError } from './errors'
@@ -518,6 +518,14 @@ export class RedisSession implements DbSession {
     }
   }
 
+  whichExist(schema: string, keys: string[]): Promise<string[]> {
+    return this.work(true, async () => {
+      await this.inDatabase(schema)
+      const found = await Promise.all(keys.map((k) => this.send('EXISTS', k)))
+      return keys.filter((_, i) => textOf(found[i]) !== '0')
+    })
+  }
+
   /** Saves every change or none of them, and nothing when a key is not as it was shown. */
   saveKeys(changes: { change: RowChange; sql: string }[], detail: TableDetail): Promise<void> {
     return this.work(true, async (signal) => {
@@ -556,6 +564,35 @@ export class RedisSession implements DbSession {
       } finally {
         if (watching && !this.closed) await this.send('UNWATCH').catch(() => {})
       }
+    })
+  }
+
+  /** Redis runs one command at a time, so a client is only ever seen waiting for something. */
+  processes(): Promise<ServerProcess[]> {
+    return this.work(true, async () => {
+      const own = textOf(await ifAllowed(this.send('CLIENT', 'ID'), ''))
+      return textOf(await this.send('CLIENT', 'LIST')).split('\n').flatMap((l): ServerProcess[] => {
+        const facts = new Map(l.trim().split(' ').map((part) => { const at = part.indexOf('='); return [part.slice(0, at), part.slice(at + 1)] }))
+        const get = (name: string): string => facts.get(name) ?? ''
+        const flags = get('flags')
+        // M and S are the other servers of a replica set.
+        if (!get('id') || get('id') === own || /[MS]/.test(flags)) return []
+        const channels = Number(get('sub')) + Number(get('psub')) + Number(get('ssub') || 0)
+        const detail = flags.includes('b') ? 'Waiting for data' : flags.includes('O') ? 'Watching every command' : channels > 0 ? `Listening to ${channels} ${channels === 1 ? 'channel' : 'channels'}` : flags.includes('x') ? `${get('multi')} commands waiting for EXEC` : ''
+        return [{
+          id: get('id'), user: get('user') || 'default', from: get('addr').replace(/:\d+$/, '') || 'local', database: `db${get('db')}`, app: get('name') || get('lib-name'),
+          state: flags.includes('b') || flags.includes('O') || channels > 0 ? 'running' : flags.includes('x') ? 'transaction' : 'idle',
+          detail, seconds: Number(get('idle')) || 0, sql: get('cmd') === 'NULL' ? '' : get('cmd').replace('|', ' ').toUpperCase(), blockedBy: [],
+        }]
+      })
+    })
+  }
+
+  stopProcess({ id, detail }: ServerProcess, what: 'query' | 'connection'): Promise<void> {
+    return this.work(true, async () => {
+      if (what === 'query' && detail !== 'Waiting for data') throw new DbError('Redis can only stop a command that waits for data. Close the connection instead.')
+      const done = textOf(await (what === 'query' ? this.send('CLIENT', 'UNBLOCK', id, 'ERROR') : this.send('CLIENT', 'KILL', 'ID', id)))
+      if (done === '0') throw new DbError(what === 'query' ? 'That command has already finished.' : 'That connection has already ended.')
     })
   }
 

@@ -98,7 +98,7 @@ export interface AppState {
 
 let state: AppState = {
   profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, status: {},
-  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13 }, toasts: [],
+  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, checkUpdates: true }, toasts: [],
 }
 const listeners = new Set<() => void>()
 

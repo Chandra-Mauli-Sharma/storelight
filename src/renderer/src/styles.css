@@ -78,6 +78,7 @@ code.block.tall { max-height: 340px; }
 .app { position: relative; display: grid; grid-template-rows: 48px minmax(0, 1fr); height: 100vh; }
 .titlebar { display: flex; align-items: center; gap: 2px; padding: 4px 10px 0; -webkit-app-region: drag; }
 .titlebar button { -webkit-app-region: no-drag; }
+.newer { min-height: 24px; padding: 0 10px; margin-right: 4px; color: var(--accent); background: var(--accent-wash); border-color: transparent; }
 .icon-button[data-on] { color: var(--accent); }
 .icon-button[data-live] { background: var(--accent-wash); }
 .sidebar { grid-row: 2; display: flex; flex-direction: column; min-width: 0; }
@@ -260,9 +261,9 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .menu hr { width: 100%; margin: 3px 0; border: 0; border-top: 1px solid var(--line-soft); }
 .follow { float: right; width: 18px; height: 18px; margin-left: 4px; padding: 0; color: var(--accent); background: var(--raised); border: 0; border-radius: 5px; opacity: 0; }
 .grid-td:hover .follow, .grid-td[data-focused] .follow { opacity: 1; }
-.import-options { display: flex; align-items: end; gap: 18px; }
+.import-options { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 18px; }
 .import-options .field { flex: 0 0 200px; }
-.import-options .check { height: 30px; }
+.import-options .check { height: 30px; white-space: nowrap; }
 .mapping { max-height: 320px; overflow: auto; border: 1px solid var(--line-soft); border-radius: var(--radius); }
 .mapping table { width: 100%; border-collapse: collapse; }
 .mapping th { position: sticky; top: 0; padding: 6px 10px; text-align: left; font-weight: 550; background: var(--well); }

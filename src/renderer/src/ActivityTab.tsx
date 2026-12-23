@@ -24,7 +24,9 @@ export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): Rea
   const [list, setList] = useState<ServerProcess[] | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const [find, setFind] = useState('')
-  const [idle, setIdle] = useState(false)
+  const { engine } = profile ?? {}
+  // Redis is done with nearly every command before anyone could see it, so its clients are what there is to show.
+  const [idle, setIdle] = useState(engine === 'redis')
   const [live, setLive] = useState(true)
   const [picked, setPicked] = useState<string | null>(null)
   const loading = useRef(false)
@@ -56,23 +58,23 @@ export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): Rea
   const rank = (p: ServerProcess): number => (blocks.has(p.id) || p.blockedBy.length ? 0 : p.state === 'running' ? 1 : p.state === 'transaction' ? 2 : 3)
   const shown = (list ?? [])
     .filter((p) => (idle || p.state !== 'idle' || blocks.has(p.id)) && [p.id, p.user, p.from, p.database, p.app, p.sql].some((v) => v.toLowerCase().includes(needle)))
-    .sort((a, b) => rank(a) - rank(b) || b.seconds - a.seconds || Number(a.id) - Number(b.id))
+    .sort((a, b) => rank(a) - rank(b) || b.seconds - a.seconds || a.id.localeCompare(b.id, 'en', { numeric: true }))
   const hidden = (list ?? []).filter((p) => p.state === 'idle' && !blocks.has(p.id)).length
   const current = shown.find((p) => p.id === picked)
 
   const stop = async (p: ServerProcess, what: 'query' | 'connection'): Promise<void> => {
     const query = what === 'query'
     const yes = await ask({
-      title: query ? 'Stop this query?' : `Close connection ${p.id}?`, confirm: query ? 'Stop query' : 'Close connection', danger: true, width: 560,
+      title: query ? 'Stop this query?' : engine === 'mongodb' ? 'End this transaction?' : `Close connection ${p.id}?`, confirm: query ? 'Stop query' : engine === 'mongodb' ? 'End transaction' : 'Close connection', danger: true, width: 560,
       body: (
         <>
-          <p>It belongs to <strong>{p.user}</strong> from {p.from}{p.app && `, ${p.app}`}, on <strong>{profile?.name}</strong>{profile?.environment === 'production' && ', which is marked as production'}. {query ? 'The program that sent it gets an error.' : 'A transaction it has open is rolled back, and the program loses its connection.'}</p>
+          <p>It belongs to {p.user && <><strong>{p.user}</strong> from </>}{p.from}{p.app && `, ${p.app}`}, on <strong>{profile?.name}</strong>{profile?.environment === 'production' && ', which is marked as production'}. {query ? 'The program that sent it gets an error.' : engine === 'mongodb' ? 'Everything it changed is rolled back.' : engine === 'redis' ? 'The program loses its connection.' : 'A transaction it has open is rolled back, and the program loses its connection.'}</p>
           {p.sql && <code className="block">{p.sql.slice(0, 600)}</code>}
         </>
       ),
     })
     if (!yes) return
-    if (await attempt(async () => { await api.stopProcess(tab.connectionId, tab.id, p, what); return true })) toast(query ? 'Told the server to stop the query' : `Closed connection ${p.id}`, 'good')
+    if (await attempt(async () => { await api.stopProcess(tab.connectionId, tab.id, p, what); return true })) toast(query ? 'Told the server to stop the query' : engine === 'mongodb' ? 'Ended the transaction' : `Closed connection ${p.id}`, 'good')
     void load()
   }
 
@@ -111,10 +113,10 @@ export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): Rea
       {current && (
         <div className="process">
           <div className="toolbar">
-            <strong>Connection {current.id}</strong>
-            {profile?.engine !== 'mssql' && <button disabled={profile?.readOnly || current.state !== 'running'} onClick={() => void stop(current, 'query')}><Icon name="stop" size={13} />Stop query</button>}
-            <button disabled={profile?.readOnly} onClick={() => void stop(current, 'connection')}>Close connection</button>
-            {current.sql && <button className="quiet" onClick={() => newQuery({ connectionId: tab.connectionId, database: current.database, sql: current.sql })}>Open as a query</button>}
+            <strong>{engine === 'mongodb' && current.state === 'transaction' ? 'Session' : 'Connection'} {current.id}</strong>
+            {engine !== 'mssql' && <button disabled={profile?.readOnly || (engine === 'redis' ? current.detail !== 'Waiting for data' : current.state !== 'running')} onClick={() => void stop(current, 'query')}><Icon name="stop" size={13} />Stop query</button>}
+            <button disabled={profile?.readOnly || (engine === 'mongodb' && current.state !== 'transaction')} onClick={() => void stop(current, 'connection')}>{engine === 'mongodb' ? 'End transaction' : 'Close connection'}</button>
+            {current.sql && engine !== 'redis' && <button className="quiet" onClick={() => newQuery({ connectionId: tab.connectionId, database: current.database, sql: current.sql })}>Open as a query</button>}
             <span className="muted">{[current.app, current.detail].filter(Boolean).join(', ')}</span>
           </div>
           <code className="block">{current.sql || 'No query.'}</code>

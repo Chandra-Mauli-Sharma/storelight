@@ -95,6 +95,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
       {number('Most rows a query shows', 'maxRows', 1, 100_000)}
       {number('Rows on each table page', 'pageSize', 10, 5000)}
       {number('Text size in the editor and grid', 'fontSize', 10, 24)}
+      <label className="check"><input type="checkbox" checked={draft.checkUpdates} onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })} />Tell me when a new version is out</label>
     </Modal>
   )
 }
@@ -127,7 +128,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return { key: `${key}/diagram`, name: `${schema} diagram`, note: profileOf(id)?.name ?? '', icon: 'diagram', run: () => openDiagram(id, database, schema) }
     }),
-    ...profiles.filter((p) => p.engine !== 'sqlite' && isSql(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
+    ...profiles.filter((p) => p.engine !== 'sqlite').map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
     ...profiles.filter((p) => p.engine !== 'sqlite' && isSql(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/users`, name: `${p.name} users`, note: 'Users and rights', icon: 'users', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) })),
     ...saved.map((q): PaletteItem => ({ key: q.id, name: q.name, note: 'Saved query', icon: 'saved', run: () => openSaved(q) })),
     ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),

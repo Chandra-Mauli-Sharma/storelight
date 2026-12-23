@@ -260,6 +260,8 @@ export interface FileImport extends ImportSource {
   jobId: string
   /** The table column for each file column, or null to leave it out. */
   mapping: (string | null)[]
+  /** For Redis: the file column that names each key. */
+  keyColumn?: number
 }
 
 export interface SavedQuery {
@@ -318,6 +320,8 @@ export interface Settings {
   maxRows: number
   pageSize: number
   fontSize: number
+  /** Asks npm once a day whether there is a newer version. */
+  checkUpdates: boolean
 }
 
 export interface SavedTab {

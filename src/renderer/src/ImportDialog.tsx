@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { matchColumns } from '../../shared/csv'
+import { holdsWholeKeys } from '../../shared/redis'
 import { columnNames } from '../../shared/guess'
 import type { DbErrorInfo, FilePreview, ImportSource, ProfileSummary, TableDetail } from '../../shared/types'
 import { formatCount } from './actions'
@@ -12,7 +13,7 @@ const NAMES: Record<string, string> = { ',': 'Comma', ';': 'Semicolon', '\t': 'T
 
 export function ImportDialog({ schema, table: given, database, detail, profile, first, onDone, onClose }: {
   schema: string
-  /** Empty for a new table. */
+  /** Empty for a new table. For Redis, what the keys start with. */
   table: string
   database: string
   /** Null for a new table. */
@@ -22,25 +23,32 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
   onDone: (table: string) => void
   onClose: () => void
 }): ReactElement {
+  const redis = profile.engine === 'redis'
   const [preview, setPreview] = useState(first)
   const [header, setHeader] = useState(true)
-  const [name, setName] = useState(() => given || first.path.split(/[\\/]/).at(-1)!.replace(/\.\w+$/, '').replace(/[^\p{L}\p{N}_]+/gu, '_').slice(0, 60).toLowerCase())
-  const table = given || name.trim()
+  const [name, setName] = useState(() => {
+    // An export of keys has their whole names.
+    if (redis && first.rows[0]?.includes('key')) return ''
+    return given || `${first.path.split(/[\\/]/).at(-1)!.replace(/\.\w+$/, '').replace(/[^\p{L}\p{N}_]+/gu, '_').slice(0, 60).toLowerCase()}${redis ? ':' : ''}`
+  })
+  const table = redis ? name.trim() : given || name.trim()
   const targets = useMemo(() => (detail?.columns ?? []).filter((c) => !c.generated).map((c) => c.name), [detail])
   const width = Math.max(0, ...preview.rows.map((r) => r.length))
   const names = Array.from({ length: width }, (_, i) => (header ? preview.rows[0]?.[i] : null) || `Column ${i + 1}`)
-  const guess = (): (string | null)[] => (!detail ? columnNames(names) : header ? matchColumns(names, targets) : names.map((_, i) => targets[i] ?? null))
+  const guess = (): (string | null)[] => (redis ? names.map((n) => n.trim()) : !detail ? columnNames(names) : header ? matchColumns(names, targets) : names.map((_, i) => targets[i] ?? null))
   const [mapping, setMapping] = useState<(string | null)[]>(guess)
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const [rows, setRows] = useState<number | null>(null)
   const job = useRef('')
-  useEffect(() => setMapping(guess()), [preview, header])
+  const guessKey = (): number => Math.max(0, ['key', 'id', '_id'].map((n) => names.findIndex((x) => x.trim().toLowerCase() === n)).find((i) => i >= 0) ?? 0)
+  const [keyColumn, setKeyColumn] = useState(guessKey)
+  useEffect(() => { setMapping(guess()); setKeyColumn(guessKey()) }, [preview, header])
   useEffect(() => window.bridge.onExportProgress((p) => { if (p.jobId === job.current) setRows(p.rows) }), [])
 
   const used = mapping.filter((m) => m !== null)
-  const plain = used.map((m) => (detail ? m : m.trim().toLowerCase()))
+  const plain = used.map((m) => (detail || redis ? m : m.trim().toLowerCase()))
   const repeated = used.find((_, i) => plain.indexOf(plain[i]!) !== i)
-  const unnamed = !table || used.some((m) => !m.trim())
+  const unnamed = (!table && !redis) || used.some((m) => !m.trim())
   const missing = (detail?.columns ?? []).filter((c) => !c.nullable && c.default === null && !c.autoIncrement && !c.generated && !used.includes(c.name)).map((c) => c.name)
   const production = profile.environment === 'production'
   const file = preview.path.split(/[\\/]/).at(-1)!
@@ -54,8 +62,8 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
     setRows(0)
     setError(null)
     try {
-      const count = await api.importFile(profile.id, database, schema, table, { jobId: job.current, path: preview.path, separator: preview.separator, sheet: preview.sheet, header, mapping }, !detail)
-      toast(`Imported ${formatCount(count)} ${count === 1 ? 'row' : 'rows'}`, 'good')
+      const count = await api.importFile(profile.id, database, schema, table, { jobId: job.current, path: preview.path, separator: preview.separator, sheet: preview.sheet, header, mapping, ...(redis ? { keyColumn } : {}) }, !detail)
+      toast(`Imported ${formatCount(count)} ${redis ? 'key' : 'row'}${count === 1 ? '' : 's'}`, 'good')
       onClose()
       onDone(table)
     } catch (e) {
@@ -63,18 +71,27 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
       setRows(null)
     }
   }
+  const examples = preview.rows.slice(header ? 1 : 0, 3).flatMap((r) => (r[keyColumn] ? [table + r[keyColumn]] : []))
+  const keyNote = `${examples.length ? `This makes keys such as ${examples.join(' and ')}. ` : ''}${holdsWholeKeys(mapping) ? 'The type and value of each key are read from the file.' : 'Each row becomes a hash, with the names on the right as its fields. Empty values are left out.'}${mapping.includes('ttl') ? ' The ttl column says after how many seconds a key is deleted.' : ''} Keys that exist already are never replaced: if there is one, nothing is added.`
   const close = (): void => { if (rows === null) onClose() }
   return (
-    <Modal title={detail ? `Import ${file} into ${table}` : `Import ${file} into a new table`} width={720} onClose={close} footer={
+    <Modal title={detail ? `Import ${file} into ${table}` : redis ? `Import ${file} as keys` : `Import ${file} into a new table`} width={720} onClose={close} footer={
       <>
-        {rows !== null && <span className="exporting">Importing, {formatCount(rows)} rows</span>}
+        {rows !== null && <span className="exporting">Importing, {formatCount(rows)} {redis ? 'keys' : 'rows'}</span>}
         <span className="grow" />
         {rows === null ? <button onClick={onClose}>Cancel</button> : <button onClick={() => void api.cancelExport(job.current)}>Stop</button>}
         <button className={production ? 'danger' : 'primary'} disabled={rows !== null || !used.length || repeated !== undefined || unnamed} onClick={() => void start()}>{production ? 'Import to production' : 'Import'}</button>
       </>
     }>
       <div className="import-options">
-        {!detail && <label className="field"><span>Name of the new table</span><input value={name} disabled={rows !== null} onChange={(e) => setName(e.target.value)} /></label>}
+        {!detail && <label className="field"><span>{redis ? 'Keys start with' : 'Name of the new table'}</span><input value={name} disabled={rows !== null} onChange={(e) => setName(e.target.value)} /></label>}
+        {redis && (
+          <label className="field"><span>The rest of the key is in</span>
+            <select value={keyColumn} disabled={rows !== null} onChange={(e) => setKeyColumn(Number(e.target.value))}>
+              {names.map((label, i) => <option key={i} value={i}>{label}</option>)}
+            </select>
+          </label>
+        )}
         {preview.format === 'csv' && (
           <label className="field"><span>Values are separated by</span>
             <select value={preview.separator} disabled={rows !== null} onChange={(e) => show({ separator: e.target.value })}>
@@ -107,7 +124,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
                     </select>
                   ) : (
                     <span className="new-column">
-                      <input type="checkbox" aria-label={`Import ${name}`} checked={mapping[i] !== null && mapping[i] !== undefined} disabled={rows !== null} onChange={(e) => place(i, e.target.checked ? columnNames(names)[i]! : null)} />
+                      <input type="checkbox" aria-label={`Import ${name}`} checked={mapping[i] !== null && mapping[i] !== undefined} disabled={rows !== null} onChange={(e) => place(i, e.target.checked ? guess()[i]! : null)} />
                       <input aria-label={`Column for ${name}`} value={mapping[i] ?? ''} disabled={rows !== null || (mapping[i] ?? null) === null} onChange={(e) => place(i, e.target.value)} />
                     </span>
                   )}
@@ -119,7 +136,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
       </div>
       {repeated !== undefined && <p className="bad">Two file columns go into {repeated}.</p>}
       {missing.length > 0 && <p className="warn">{missing.join(', ')} {missing.length === 1 ? 'needs a value' : 'need values'} and nothing fills {missing.length === 1 ? 'it' : 'them'}.</p>}
-      <p className="muted">Rows are added to the table together. If one fails, none are added.{preview.format === 'csv' ? ' An empty value without quotes becomes NULL.' : ' An empty value becomes NULL.'}{!detail && ' The type of each column is chosen from all of its values. If no id column identifies every row, one is added.'}</p>
+      {redis ? <p className="muted">{keyNote}</p> : <p className="muted">Rows are added to the table together. If one fails, none are added.{preview.format === 'csv' ? ' An empty value without quotes becomes NULL.' : ' An empty value becomes NULL.'}{!detail && ' The type of each column is chosen from all of its values. If no id column identifies every row, one is added.'}</p>}
       {error && <ErrorPanel error={error} />}
     </Modal>
   )

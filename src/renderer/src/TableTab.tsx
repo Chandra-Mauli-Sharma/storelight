@@ -309,7 +309,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
           </>
         ) : <span className="muted"><Icon name="lock" size={13} /> {why}</span>}
         <span className="grow" />
-        {detail.kind === 'table' && !profile?.readOnly && !redis && (
+        {detail.kind === 'table' && !profile?.readOnly && (
           <button className="quiet" onClick={() => void attempt(() => api.openImport()).then((file) => file && setImporting(file))}><Icon name="upload" />Import</button>
         )}
       </div>
@@ -333,7 +333,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
           )}
         </div>
       )}
-      {importing && profile && <ImportDialog schema={tab.schema} table={tab.table} database={database} detail={detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
+      {importing && profile && <ImportDialog schema={tab.schema} table={redis ? (/^[^*]*:(?=\*$)/.exec(tab.table)?.[0] ?? '') : tab.table} database={database} detail={redis ? null : detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
       {pending > 0 && (
         <div className="savebar" role="status">
           <span>{pending} unsaved</span>

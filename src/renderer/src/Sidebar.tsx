@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
-import { ALL_KEYS } from '../../shared/redis'
+import { ALL_KEYS, groupOf } from '../../shared/redis'
 import { hasSchemas, isSql, mainSchema, rowNoun, type DbObject, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
@@ -218,7 +218,8 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       return [
         connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
-        ...(p.engine === 'sqlite' || !isSql(p.engine) ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }, { label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
+        ...(p.engine === 'sqlite' ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
+        ...(p.engine === 'sqlite' || !isSql(p.engine) ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         { label: 'Edit', run: () => onEdit(p) },
         { label: 'Move to a folder…', run: () => void askFolder([p.id], p.folder ?? '') },
         { label: 'Remove', danger: true, run: () => void removeProfile(p) },
@@ -267,7 +268,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       const { id, database, schema } = row.schema
       const owner = profiles.find((x) => x.id === id)!
       return [
-        ...(owner.engine === 'redis' ? [] : [owner.engine === 'mongodb' ? { label: 'New collection…', disabled: owner.readOnly || MONGO_SYSTEM.has(schema), run: () => void newCollection(id, schema) } : { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
+        ...(owner.engine === 'redis' ? [{ label: 'New keys from a file…', disabled: owner.readOnly, run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }] : [owner.engine === 'mongodb' ? { label: 'New collection…', disabled: owner.readOnly || MONGO_SYSTEM.has(schema), run: () => void newCollection(id, schema) } : { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
         { label: owner.engine === 'mongodb' ? 'New collection from a file…' : 'New table from a file…', disabled: owner.readOnly || SYSTEM.has(schema) || (owner.engine === 'mongodb' && MONGO_SYSTEM.has(schema)), run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }]),
         ...(owner.readOnly || SYSTEM.has(schema) ? [] : ({ sqlite: ['view', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mssql: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'], mongodb: [], redis: [] } as const)[owner.engine].map((kind) => ({
           label: `New ${kind}…`, run: () => newQuery({ title: `New ${kind}`, connectionId: id, database, whole: true, sql: newScript(owner.engine, schema, kind) }),
@@ -324,7 +325,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         <ImportDialog {...importing} table="" detail={null} onClose={() => setImporting(null)} onDone={(name) => {
           const { profile, database, schema } = importing
           void openSchema(profile.id, database, schema, true)
-          openTable(profile.id, database, schema, name)
+          openTable(profile.id, database, schema, profile.engine === 'redis' ? groupOf(name) : name)
         }} />
       )}
       {creating && (

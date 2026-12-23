@@ -95,6 +95,8 @@ export interface Requests {
   clearHistory(): void
   getSettings(): Settings
   saveSettings(settings: Settings): void
+  /** The version that is out, if it is newer than this one. */
+  newerVersion(): string | null
   getTabs(): SavedTab[]
   saveTabs(tabs: SavedTab[]): void
   setUnsavedEdits(count: number): void

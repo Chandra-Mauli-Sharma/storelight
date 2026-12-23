@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import type { AddressInfo, Server } from 'node:net'
 import {
-  MongoClient, MongoServerError, MongoServerSelectionError, type AbstractCursor, type AnyBulkWriteOperation, type ClientSession, type Db, type Document, type Filter, type MongoClientOptions, type Sort,
+  MongoClient, MongoServerError, MongoServerSelectionError, type AbstractCursor, type AnyBulkWriteOperation, type Binary, type ClientSession, type Db, type Document, type Filter, type MongoClientOptions, type Sort,
 } from 'mongodb'
 import type { Diagram } from '../shared/diagram'
 import { mongoCollection, mongoKey, mongoKind, parseMongo, type MongoCall, MongoSyntaxError } from '../shared/mongo'
-import type { Cell, ColumnKind, ConnectionProfile, DbObject, ResultColumn, ResultSet, ServerInfo, TableColumn, TableDetail } from '../shared/types'
+import type { Cell, ColumnKind, ConnectionProfile, DbObject, ResultColumn, ResultSet, ServerInfo, ServerProcess, TableColumn, TableDetail } from '../shared/types'
 import { cellSize, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
 import { openDoor, speaksTls } from './door'
 import { DbError } from './errors'
@@ -81,6 +82,8 @@ export class MongoSession implements DbSession {
     private readonly door: Server | null,
     /** A server on its own has no transactions. */
     readonly atomic: boolean,
+    /** The server in front of a sharded cluster. */
+    private readonly router: boolean,
   ) {}
 
   static async open({ profile, secrets, database, dial }: OpenOptions): Promise<MongoSession> {
@@ -107,7 +110,7 @@ export class MongoSession implements DbSession {
       })
       await client.connect()
       const hello = await client.db('admin').command({ hello: 1 })
-      return new MongoSession(client, profile, database || profile.database, encrypted, door, Boolean(hello['setName']) || hello['msg'] === 'isdbgrid')
+      return new MongoSession(client, profile, database || profile.database, encrypted, door, Boolean(hello['setName']) || hello['msg'] === 'isdbgrid', hello['msg'] === 'isdbgrid')
     } catch (error) {
       await client?.close().catch(() => {})
       door?.close()
@@ -491,6 +494,54 @@ export class MongoSession implements DbSession {
     })
   }
 
+  processes(): Promise<ServerProcess[]> { return this.work(async () => (await this.operations()).map((o) => o.shown)) }
+
+  /** What clients do now, and the transactions that they left open. */
+  private async operations(): Promise<{ shown: ServerProcess; op: unknown; session: Document | null }[]> {
+    const admin = this.client.db('admin')
+    const mark = randomUUID()
+    const ask = (allUsers: boolean): Promise<Document[]> => admin.aggregate([{ $currentOp: { allUsers, idleConnections: true, idleSessions: true, ...(this.router ? { localOps: true } : {}) } }], { ...READ_AS, comment: mark }).toArray()
+    // Without the right to see everyone, a user can still see their own.
+    const found = await ask(true).catch((error: { code?: number }) => { if (error.code === 13) return ask(false); throw error })
+    return found.flatMap((o) => {
+      const command = (o['command'] ?? {}) as Document
+      const client = String(o['client'] ?? o['client_s'] ?? '')
+      const open = o['transaction'] !== undefined && o['active'] !== true
+      // Drivers keep one connection open to hear about changes in the set, and that is not work.
+      if (!client || command['comment'] === mark || command['hello'] !== undefined || command['isMaster'] !== undefined || command['ismaster'] !== undefined) return []
+      if (o['type'] === 'idleSession' && !open) return []
+      const started = Date.parse(String((o['transaction'] as Document | undefined)?.['startWallClockTime'] ?? ''))
+      const lsid = (o['lsid'] ?? null) as Document | null
+      const users = (o['effectiveUsers'] ?? []) as { user: string }[]
+      // The connection that it came from may do other work by now, and is listed for itself.
+      const id = open ? (lsid?.['id'] as Binary | undefined)?.toString('hex').slice(0, 8) : o['connectionId']
+      return [{
+        op: o['opid'], session: open ? lsid : null,
+        shown: {
+          id: String(id ?? ''), user: users[0]?.user ?? '', from: client.replace(/:\d+$/, ''), database: String(command['$db'] ?? String(o['ns'] ?? '').split('.')[0]), app: String(o['appName'] ?? ''),
+          state: o['active'] === true ? 'running' as const : open ? 'transaction' as const : 'idle' as const,
+          detail: o['waitingForLock'] === true ? 'Waiting for a lock' : typeof o['msg'] === 'string' ? o['msg'] : typeof o['planSummary'] === 'string' ? o['planSummary'] : '',
+          seconds: Math.max(0, Math.floor(open && !Number.isNaN(started) ? (Date.now() - started) / 1000 : Number(o['secs_running'] ?? 0))),
+          sql: commandText(((o['cursor'] as Document | undefined)?.['originatingCommand'] ?? command) as Document, String(o['ns'] ?? '')), blockedBy: [],
+        },
+      }]
+    })
+  }
+
+  stopProcess(now: ServerProcess, what: 'query' | 'connection'): Promise<void> {
+    return this.work(async () => {
+      const found = (await this.operations()).find((o) => o.shown.id === now.id)
+      const admin = this.client.db('admin')
+      if (what === 'connection') {
+        if (!found?.session) throw new DbError('MongoDB can stop what a connection does, but cannot close it.')
+        await admin.command({ killAllSessionsByPattern: [{ lsid: found.session }] })
+      } else {
+        if (!found || found.op === undefined || found.shown.state !== 'running') throw new DbError('That query has already finished.')
+        await admin.command({ killOp: 1, op: found.op })
+      }
+    })
+  }
+
   diagram(): Promise<Diagram> { return Promise.resolve({ tables: [], keys: [] }) }
 
   columnNames(schema: string): Promise<Record<string, string[]>> {
@@ -527,6 +578,25 @@ export const mongoColumn = (name: string, type: string, comment: string): TableC
   // A command cannot say which of the two is meant: the field a.b, or the field b inside a.
   generated: name.includes('.') || name.startsWith('$') || name === '',
 })
+
+/** What drivers add to a command, which says nothing about it. */
+const ADDED = new Set(['$db', 'lsid', '$clusterTime', 'txnNumber', 'autocommit', 'startTransaction', '$readPreference', 'readConcern', 'writeConcern', 'cursor', 'singleBatch', 'batchSize', '$truncated', 'maxTimeMS', 'ordered', 'apiVersion', 'apiStrict'])
+
+/** A command that the server is running, written so that it can be run again. */
+function commandText(command: Document, ns: string): string {
+  if (typeof command['$truncated'] === 'string') return command['$truncated']
+  const [first] = Object.keys(command)
+  if (!first) return ''
+  const rest = Object.fromEntries(Object.entries(command).filter(([k]) => !ADDED.has(k)))
+  const on = mongoCollection(String(command[first]))
+  if (first === 'find' && Object.keys(rest).every((k) => ['find', 'filter', 'projection', 'sort', 'limit', 'skip'].includes(k))) {
+    return `${on}.find(${pretty(rest['filter'] ?? {})}${rest['projection'] ? `, ${pretty(rest['projection'])}` : ''})${['sort', 'skip', 'limit'].flatMap((k) => (rest[k] === undefined ? [] : [`.${k}(${pretty(rest[k])})`])).join('')}`
+  }
+  if (first === 'aggregate' && typeof command[first] === 'string' && Object.keys(rest).length === 2) return `${on}.aggregate(${pretty(rest['pipeline'])})`
+  // One change of many is reported on its own, without the collection.
+  if (first === 'q' && ns.includes('.')) return `${mongoCollection(ns.slice(ns.indexOf('.') + 1))}.${command['u'] === undefined ? 'delete' : 'update'}${command['multi'] === true || Number(command['limit'] ?? 1) === 0 ? 'Many' : 'One'}(${pretty(command['q'])}${command['u'] === undefined ? '' : `, ${pretty(command['u'])}`})`
+  return `db.runCommand(${pretty(rest)})`
+}
 
 const idText = (id: unknown): string => (typeof id === 'string' ? id : jsonText(id).replace(/^\{"\$oid": "(.*)"\}$/, '$1'))
 const pretty = (value: unknown): string => {

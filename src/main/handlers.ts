@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { basename, extname } from 'node:path'
-import { clipboard, ClipboardItem, dialog, nativeTheme, type BrowserWindow, type FileFilter } from 'electron'
+import { app, clipboard, ClipboardItem, dialog, nativeTheme, type BrowserWindow, type FileFilter } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
 import { compareRows } from '../core/compareRows'
 import { copyTables } from '../core/copy'
@@ -15,6 +15,7 @@ import { createTableSql, draftProblem } from '../shared/ddl'
 import { TableGuess } from '../shared/guess'
 import { formatter } from '../shared/export'
 import { browseSql } from '../shared/rows'
+import { changeRedis, rowToKey } from '../shared/redis'
 import { redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
 import { MAX_TEST_ROWS } from '../shared/testData'
@@ -26,6 +27,7 @@ import type { Profiles } from './profiles'
 import { backupText, openBackup } from './backupFile'
 import { fileRows, previewFile } from './importFile'
 import { inFolder, JsonFile } from './store'
+import { newerVersion } from './updates'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
 
 type Handlers = { [K in keyof Requests]: (...args: Parameters<Requests[K]>) => ReturnType<Requests[K]> | Promise<ReturnType<Requests[K]>> }
@@ -434,6 +436,40 @@ export class App {
       }
       const at = Date.now()
       let reported = 0
+      const count = (n: number): void => {
+        if (Date.now() - reported < 200) return
+        reported = Date.now()
+        this.progress({ jobId: request.jobId, rows: n })
+      }
+      const remember = (rows: number, into: string): Promise<void> => this.remember([{
+        id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
+        sql: `${engine === 'redis' ? '#' : '--'} Imported ${basename(path)} into ${into}`, durationMs: Date.now() - at, ok: true, rows,
+      }])
+      if (engine === 'redis') {
+        const keyColumn = Number(request.keyColumn)
+        if (!(keyColumn >= 0 && keyColumn < request.mapping.length)) throw new DbError('Choose the column that names the keys.')
+        const keys = async function* () {
+          let line = 0
+          for await (const rows of read()) {
+            yield rows.map((row) => {
+              line++
+              // Everything is looked at before the first key is added.
+              try {
+                const made = rowToKey(row, request.mapping, keyColumn, table)
+                changeRedis(made.change, made.detail)
+                return made
+              } catch (error) { throw new DbError(`Nothing was added. ${(error as Error).message}`, { detail: `The problem is in data row ${line}.` }) }
+            })
+          }
+        }
+        try {
+          const rows = await workspace.importKeys(database, keys, job.signal, count)
+          await remember(rows, database)
+          return rows
+        } finally {
+          this.exports.delete(request.jobId)
+        }
+      }
       let made = false
       try {
         if (create) {
@@ -450,15 +486,8 @@ export class App {
         let detail = await this.describe(id, database, schema, table)
         // An empty collection cannot say what its fields hold, so the file does.
         if (engine === 'mongodb' && fields) detail = { ...detail, columns: fields.map((f) => mongoColumn(f.name, f.type, '')) }
-        const rows = await workspace.importRows(database, detail, used.map((u) => u.name), batches(), job.signal, (n) => {
-          if (Date.now() - reported < 200) return
-          reported = Date.now()
-          this.progress({ jobId: request.jobId, rows: n })
-        })
-        await this.remember([{
-          id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
-          sql: `-- Imported ${basename(path)} into ${create ? 'the new table ' : ''}${schema}.${table}`, durationMs: Date.now() - at, ok: true, rows,
-        }])
+        const rows = await workspace.importRows(database, detail, used.map((u) => u.name), batches(), job.signal, count)
+        await remember(rows, `${create ? 'the new table ' : ''}${schema}.${table}`)
         return rows
       } catch (error) {
         // The table was made a moment ago for this file, and nothing was added to it.
@@ -599,6 +628,8 @@ export class App {
     },
     clearHistory: () => this.historyFile.set([]),
     getSettings: () => this.settingsFile.get(),
+    // A copy that is being worked on has no newer version to install.
+    newerVersion: async () => (this.settingsFile.get().checkUpdates && (app.isPackaged || process.env['DB_CLIENT_CHECK_UPDATES']) ? newerVersion() : null),
     saveSettings: async (raw) => {
       const settings = parseSettings(raw)
       nativeTheme.themeSource = settings.theme

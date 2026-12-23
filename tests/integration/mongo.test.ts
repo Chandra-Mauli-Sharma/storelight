@@ -179,6 +179,30 @@ describe.each([['alone, with a password', 27018, false], ['a replica set', 27019
     expect(await db.collection('people').countDocuments({ _id: 20000 as never })).toBe(0)
   })
 
+  it('shows what is running, and stops it', async () => {
+    const slow = db.collection('people').find({ $where: 'sleep(20) || true', age: { $gte: 0 } }).sort({ _id: 1 }).limit(900).toArray().then(() => 'finished', (e: Error) => e.message)
+    const find = async () => (await ws.processes('a')).find((p) => p.sql.includes('sleep'))
+    await expect.poll(find).toMatchObject({ user: port === 27018 ? 'root' : '', from: expect.stringMatching(/^\d/), database: 'shop', state: 'running', sql: 'db.people.find({ $where: "sleep(20) || true", age: { $gte: 0 } }).sort({ _id: 1 }).limit(900)' })
+    const seen = (await find())!
+    await expect(ws.stopProcess('a', seen, 'connection')).rejects.toThrow(/cannot close/)
+    await ws.stopProcess('a', seen, 'query')
+    expect(await slow).toMatch(/interrupted/i)
+    await expect(ws.stopProcess('a', seen, 'query')).rejects.toThrow(/already/)
+  })
+
+  it.runIf(atomic)('ends a transaction that was left open', async () => {
+    const session = client.startSession()
+    try {
+      session.startTransaction()
+      await db.collection('people').insertOne({ _id: 30000 as never }, { session })
+      const open = (await ws.processes('a')).filter((p) => p.state === 'transaction')
+      expect(open).toEqual([expect.objectContaining({ id: expect.stringMatching(/^[0-9a-f]{8}$/), from: expect.stringMatching(/^\d/) })])
+      await ws.stopProcess('a', open[0]!, 'connection')
+      await expect(session.commitTransaction()).rejects.toThrow()
+    } finally { await session.endSession() }
+    expect(await db.collection('people').countDocuments({ _id: 30000 as never })).toBe(0)
+  })
+
   it('keeps a read-only connection from writing', async () => {
     const safe = new Workspace(profile(port, { readOnly: true }), { password: 'testpw' })
     try {

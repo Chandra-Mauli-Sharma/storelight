@@ -13,6 +13,7 @@ async function rows(session: DbSession, sql: string): Promise<string[][]> {
 
 /** The connections of other programs and tabs to the server, without the server's own background work. */
 export function listProcesses(session: DbSession, engine: Engine): Promise<ServerProcess[]> {
+  if (session.processes) return session.processes()
   if (engine === 'sqlite') throw new DbError('A SQLite file has no server.')
   return engine === 'postgres' ? postgres(session) : engine === 'mssql' ? mssql(session) : mysql(session)
 }
@@ -88,6 +89,7 @@ export async function stopProcess(session: DbSession, engine: Engine, seen: Serv
   const now = (await listProcesses(session, engine)).find((p) => p.id === seen.id && p.user === seen.user && p.from === seen.from)
   if (!now) throw new DbError('That connection has already ended.')
   if (what === 'query' && (now.state !== 'running' || now.sql !== seen.sql)) throw new DbError('That query has already finished.')
+  if (session.stopProcess) return session.stopProcess(now, what)
   const id = BigInt(now.id)
   if (engine === 'mssql') {
     if (what === 'query') throw new DbError('SQL Server can only end a whole connection.')

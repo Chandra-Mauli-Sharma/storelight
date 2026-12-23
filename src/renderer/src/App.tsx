@@ -9,7 +9,7 @@ import { CompareTab } from './CompareTab'
 import { FindTab } from './FindTab'
 import { ConnectionDialog } from './ConnectionDialog'
 import { DiagramTab } from './DiagramTab'
-import { Questions } from './dialogs'
+import { ask, Questions } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { HistoryDialog, Palette, SavedQueriesDialog, SettingsDialog } from './panels'
 import { QueryTab } from './QueryTab'
@@ -57,6 +57,16 @@ export function App(): ReactElement {
     return () => stop.forEach((s) => s())
   }, [])
 
+  const [newer, setNewer] = useState<string | null>(null)
+  useEffect(() => {
+    if (!ready) return
+    if (!settings.checkUpdates) return setNewer(null)
+    const look = (): void => void api.newerVersion().then((v) => v && setNewer(v), () => {})
+    look()
+    const timer = setInterval(look, 24 * 3600_000)
+    return () => clearInterval(timer)
+  }, [ready, settings.checkUpdates])
+
   // Query text is saved as it is typed, so quitting or crashing never loses it.
   const lastSaved = useRef('')
   useEffect(() => {
@@ -98,6 +108,7 @@ export function App(): ReactElement {
     <div className="app" data-platform={window.bridge.platform} style={{ gridTemplateColumns: `${sidebar}px 1fr` }}>
       <div className="titlebar">
         <span className="grow" />
+        {newer && <button className="newer" title={`Storelight ${newer} is out`} onClick={() => void explainUpdate(newer)}>Update</button>}
         <button className="icon-button" aria-label="AI access" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'AI access is on') : 'AI access'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={() => setDialog({ type: 'ai-access' })}><Icon name="spark" /></button>
         <button className="icon-button" aria-label="Saved queries" title="Saved queries" onClick={() => setDialog({ type: 'saved-queries' })}><Icon name="saved" /></button>
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
@@ -153,6 +164,15 @@ export function App(): ReactElement {
       </div>
     </div>
   )
+}
+
+async function explainUpdate(version: string): Promise<void> {
+  const command = 'npx storelight@latest'
+  const copy = await ask({
+    title: `Storelight ${version} is out`, confirm: 'Copy command', width: 460,
+    body: <><p>Close Storelight, then run this in a terminal. Your connections and queries stay as they are.</p><code className="block">{command}</code></>,
+  })
+  if (copy && await attempt(async () => { await api.copy(command); return true })) toast('Copied. Close Storelight and run it in a terminal.', 'good')
 }
 
 function tabIcon(tab: Tab, objects: Record<string, DbObject[]>): IconName {

@@ -1,7 +1,7 @@
 import type { Duplex } from 'node:stream'
 import type { Diagram } from '../shared/diagram'
 import type {
-  Cell, ConnectionProfile, DbObject, IncomingKey, ResultColumn, ResultSet, Secrets, ServerInfo, TableDetail,
+  Cell, ConnectionProfile, DbObject, IncomingKey, ResultColumn, ResultSet, Secrets, ServerInfo, ServerProcess, TableDetail,
 } from '../shared/types'
 
 export interface ExecuteOptions {
@@ -34,6 +34,9 @@ export interface DbSession {
   diagram(schema: string): Promise<Diagram>
   columnNames(schema: string): Promise<Record<string, string[]>>
   definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>): Promise<string>
+  /** For servers that are not asked with SQL. The others are in activity.ts. */
+  processes?(): Promise<ServerProcess[]>
+  stopProcess?(now: ServerProcess, what: 'query' | 'connection'): Promise<void>
 }
 
 /** Groups catalog rows of (constraint, schema, table, column, referenced column) into keys. */

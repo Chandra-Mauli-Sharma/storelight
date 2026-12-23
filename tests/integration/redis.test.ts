@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Workspace } from '../../src/core/workspace'
-import { redisWord } from '../../src/shared/redis'
+import { redisWord, rowToKey } from '../../src/shared/redis'
 import type { BrowseRequest, Cell, ConnectionProfile, RowChange, Secrets } from '../../src/shared/types'
 
 const profileOf = (port: number, more: Partial<ConnectionProfile> = {}): ConnectionProfile => ({
@@ -43,6 +43,33 @@ describe.each([['Redis', 63791, {}], ['Valkey', 63792, { password: 'testpw' }]] 
     expect(info).toMatchObject({ flavor, encrypted: false, database: 'db3' })
     expect(info.version).toMatch(/^8\./)
     expect(info.databases).toEqual(expect.arrayContaining(['db0', 'db3']))
+  })
+  it('adds keys from a file, and nothing when one exists', async () => {
+    const add = (rows: string[][], stop = new AbortController().signal) => db.importKeys('db3', async function* () { for (let i = 0; i < rows.length; i += 700) yield rows.slice(i, i + 700).map((r) => rowToKey(r, ['id', 'name'], 0, 'fresh:')) }, stop, () => {})
+    const many = Array.from({ length: 1500 }, (_, i) => [String(i), `Name ${i}`])
+    expect(await add(many)).toBe(1500)
+    expect((await one('HGETALL fresh:1499')).rows).toEqual([['name', 'Name 1499'], ['id', '1499']])
+    await expect(add([['2000', 'a'], ['7', 'b']])).rejects.toThrow(/already a key fresh:7. Nothing was added/)
+    await expect(add([['2000', 'a'], ['2000', 'b']])).rejects.toThrow(/more than once/)
+    await expect(add([['2000', 'a']], AbortSignal.abort())).rejects.toThrow(/Import stopped. Nothing was added/)
+    expect((await one('EXISTS fresh:2000')).rows).toEqual([['0']])
+    for (let i = 0; i < 1500; i += 500) await one(`UNLINK ${many.slice(i, i + 500).map(([id]) => `fresh:${id}`).join(' ')}`)
+  })
+  it('shows who is connected, and stops a command that waits', async () => {
+    const other = new Workspace(profileOf(port, { database: 'db3' }), secrets)
+    try {
+      const waiting = other.run('t', 'BLPOP queue:none 0', { database: 'db3', maxRows: 10, manualCommit: false })
+      const find = async () => (await db.processes('a')).find((p) => p.sql === 'BLPOP')
+      await expect.poll(find).toMatchObject({ user: 'default', from: expect.stringMatching(/^\d/), database: 'db3', app: 'Storelight', state: 'running', detail: 'Waiting for data' })
+      await db.stopProcess('a', (await find())!, 'query')
+      expect((await waiting).outcomes[0]!.error?.message).toMatch(/UNBLOCKED/)
+      const idle = (await db.processes('a')).find((p) => p.app === 'Storelight' && p.sql === 'BLPOP')!
+      expect(idle.state).toBe('idle')
+      await expect(db.stopProcess('a', idle, 'query')).rejects.toThrow(/already finished/)
+      await db.stopProcess('a', idle, 'connection')
+      expect((await db.processes('a')).map((p) => p.id)).not.toContain(idle.id)
+      await expect(db.stopProcess('a', idle, 'connection')).rejects.toThrow(/already ended/)
+    } finally { await other.close() }
   })
   it('works for a user who may only read some keys', async () => {
     await one('ACL SETUSER limited on >limitedpw resetkeys ~config:* resetchannels -@all +get +strlen +type +pttl +scan +select')

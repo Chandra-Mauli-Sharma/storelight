@@ -521,6 +521,49 @@ export class Workspace {
     }).finally(() => this.closeSlot(key))
   }
 
+  /** Adds keys to Redis. Looks at all of them first, because what is added stays. */
+  importKeys(database: string, rows: () => AsyncIterable<{ change: RowChange; detail: TableDetail }[]>, signal: AbortSignal, progress: (rows: number) => void): Promise<number> {
+    if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
+    const key = `import:${crypto.randomUUID()}`
+    return this.use(key, database, async (opened) => {
+      const session = opened as RedisSession
+      let done = 0
+      const kept = (): string => (done ? `The first ${done.toLocaleString('en')} keys were added.` : 'Nothing was added.')
+      const stop = (): void => void session.cancel()
+      signal.addEventListener('abort', stop, { once: true })
+      try {
+        const seen = new Set<string>()
+        for await (const batch of rows()) {
+          signal.throwIfAborted()
+          const names = batch.map(({ change }) => (change.type === 'insert' ? change.values['key']! : ''))
+          for (const name of names) {
+            if (seen.has(name)) throw new DbError(`The file has the key ${name} more than once. Nothing was added.`, { code: 'ROW_CONFLICT' })
+            seen.add(name)
+          }
+          const there = await session.whichExist(database, names)
+          if (there.length) throw new DbError(`There is already a key ${there[0]}. Nothing was added.`, { code: 'ROW_CONFLICT' })
+        }
+        for await (const batch of rows()) {
+          for (let i = 0; i < batch.length; i += 500) {
+            signal.throwIfAborted()
+            const part = batch.slice(i, i + 500)
+            await session.saveKeys(part.map(({ change, detail }) => ({ change, sql: changeSql(change, detail, 'redis') })), { ...part[0]!.detail, schema: database })
+            done += part.length
+            progress(done)
+          }
+        }
+        return done
+      } catch (error) {
+        if (signal.aborted) throw new DbError(`Import stopped. ${kept()}`, { code: 'CANCELLED' })
+        if (!done) throw error
+        const info = toErrorInfo(error)
+        throw new DbError(info.message.replace(/ ?Nothing was saved\./, ''), { ...info, detail: [info.detail, kept()].filter(Boolean).join(' ') })
+      } finally {
+        signal.removeEventListener('abort', stop)
+      }
+    }).finally(() => this.closeSlot(key))
+  }
+
   shape(database: string, schema: string): Promise<SchemaShape> {
     const key = `shape:${crypto.randomUUID()}`
     return this.use(key, database, (session) => readShape(session, this.profile.engine, schema, true)).finally(() => this.closeSlot(key))

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClient } from '@redis/client'
@@ -31,7 +31,7 @@ beforeAll(async () => {
   await client.zAdd('board:weekly', [{ value: 'asha', score: 120 }, { value: 'ben', score: 87.5 }])
   await client.sAdd('tags:popular', ['garden', 'kitchen'])
   await client.set('config:theme', 'dark')
-  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder } })
+  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder, DB_CLIENT_CHECK_UPDATES: '1' } })
   page = await mainWindow(app)
   page.setDefaultTimeout(8000)
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
@@ -132,6 +132,63 @@ it('runs commands, and asks before a database is emptied', async () => {
   await dialog('Run this statement?').getByText(/deletes every key of this database/).waitFor()
   await page.keyboard.press('Escape')
   expect(await client.dbSize()).toBeGreaterThan(200)
+})
+
+it('adds keys from a file', async () => {
+  const path = join(folder, 'Products 2026.csv')
+  await writeFile(path, 'sku,name,price\nA-1,Garden hose,24.50\nB-2,"Lamp, small",12\n')
+  await app.evaluate(({ dialog: d }, file) => { d.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [file] })) as never }, path)
+  await page.getByRole('treeitem', { name: /^db7/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'New keys from a file…' }).click()
+  const d = dialog('Import Products 2026.csv as keys')
+  expect(await d.getByLabel('Keys start with').inputValue()).toBe('products_2026:')
+  await d.getByLabel('Keys start with').fill('product:')
+  await d.getByText('This makes keys such as product:A-1 and product:B-2.').waitFor()
+  await shot('import')
+  await d.getByRole('button', { name: 'Import', exact: true }).click()
+  await panel().getByRole('gridcell', { name: 'Lamp, small' }).waitFor()
+  await expect.poll(() => client.hGetAll('product:A-1')).toEqual({ sku: 'A-1', name: 'Garden hose', price: '24.50' })
+  // The same file again finds its keys there.
+  await panel().getByRole('button', { name: 'Import' }).click()
+  await dialog(/^Import Products/).getByRole('button', { name: 'Import', exact: true }).click()
+  await dialog(/^Import Products/).getByText('There is already a key product:A-1. Nothing was added.').waitFor()
+  await dialog(/^Import Products/).getByRole('button', { name: 'Cancel' }).click()
+})
+
+it('shows who is connected', async () => {
+  await page.getByRole('treeitem', { name: /^Cache/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Server activity' }).click()
+  const waiting = client.duplicate()
+  waiting.on('error', () => {})
+  await waiting.connect()
+  const answer = waiting.blPop('jobs:none', 0).then(() => 'done', (e: Error) => e.message)
+  await panel().getByRole('button', { name: 'Refresh' }).click()
+  await panel().getByRole('row', { name: /BLPOP/ }).click()
+  await panel().getByText('Waiting for data').waitFor()
+  await shot('activity')
+  await panel().getByRole('button', { name: 'Stop query' }).click()
+  await dialog('Stop this query?').getByRole('button', { name: 'Stop query' }).click()
+  expect(await answer).toMatch(/UNBLOCKED/)
+  waiting.destroy()
+})
+
+it('says when a new version is out', async () => {
+  await app.evaluate(({ net }) => { net.fetch = (() => Promise.resolve(new Response('{"version":"99.0.0"}'))) as never })
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = dialog('Settings')
+  const box = settings.getByLabel('Tell me when a new version is out')
+  await box.uncheck()
+  await settings.getByRole('button', { name: 'Save' }).click()
+  await settings.waitFor({ state: 'detached' })
+  expect(await page.getByRole('button', { name: 'Update', exact: true }).count()).toBe(0)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await box.check()
+  await settings.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Update', exact: true }).click()
+  await dialog('Storelight 99.0.0 is out').getByText('npx storelight@latest').waitFor()
+  await shot('update')
+  await dialog('Storelight 99.0.0 is out').getByRole('button', { name: 'Copy command' }).click()
+  expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('npx storelight@latest')
 })
 
 it('only offers what fits Redis, and leaves no errors behind', async () => {
