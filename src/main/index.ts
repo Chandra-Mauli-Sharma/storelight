@@ -50,6 +50,8 @@ function createWindow(): void {
     width: 1360, height: 860, minWidth: 900, minHeight: 560, show: false, title: APP_NAME,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 18, y: 18 },
+    // Linux takes the icon from the window. The other systems take it from the app.
+    ...(process.platform === 'linux' && app.isPackaged ? { icon: join(process.resourcesPath, 'icon.png') } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1214' : '#eceff0',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
@@ -125,7 +127,7 @@ function buildMenu(): void {
       label: 'View',
       submenu: [
         { label: 'Search…', accelerator: 'CmdOrCtrl+K', click: send('go-to') },
-        { label: 'History', accelerator: 'CmdOrCtrl+Y', click: send('history') },
+        { label: 'History', accelerator: mac ? 'Cmd+Y' : 'Ctrl+H', click: send('history') },
         { label: 'AI Access…', click: send('ai-access') },
         { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: send('refresh') },
         { type: 'separator' },

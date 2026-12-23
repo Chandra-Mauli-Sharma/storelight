@@ -1,7 +1,7 @@
 /** Backs up and restores PostgreSQL with its own programs, which know every kind of object it has. */
 import { execFile, spawn } from 'node:child_process'
 import { access, constants, readdir } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { devNull, homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -14,9 +14,13 @@ const run = promisify(execFile)
 async function folders(): Promise<string[]> {
   const inside = async (parent: string, tail: string, only = /./): Promise<string[]> =>
     (await readdir(parent).catch(() => [])).filter((n) => only.test(n)).map((n) => join(parent, n, tail))
+  const path = (process.env['PATH'] ?? '').split(delimiter).filter(Boolean)
+  if (process.platform === 'win32') {
+    return [...path, ...(await inside(join(process.env['ProgramFiles'] ?? 'C:\\Program Files', 'PostgreSQL'), 'bin'))]
+  }
   // An app opened from the Finder does not get the PATH of the terminal.
   return [
-    ...(process.env['PATH'] ?? '').split(delimiter).filter(Boolean),
+    ...path,
     '/opt/homebrew/bin', '/usr/local/bin',
     ...(await inside('/opt/homebrew/opt', 'bin', /^(?:libpq|postgresql)/)), ...(await inside('/usr/local/opt', 'bin', /^(?:libpq|postgresql)/)),
     ...(await inside('/Applications/Postgres.app/Contents/Versions', 'bin')), ...(await inside('/Library/PostgreSQL', 'bin')), ...(await inside('/usr/lib/postgresql', 'bin')),
@@ -27,18 +31,19 @@ async function folders(): Promise<string[]> {
 export async function findPgTool(name: 'pg_dump' | 'psql', server: number): Promise<string> {
   let best: { path: string; major: number } | null = null
   for (const folder of new Set(await folders())) {
-    const path = join(folder, name)
+    const path = join(folder, process.platform === 'win32' ? `${name}.exe` : name)
     if (!(await access(path, constants.X_OK).then(() => true, () => false))) continue
     const version = await run(path, ['--version']).then((r) => Number(/(\d+)(?:\.\d+)?/.exec(r.stdout)?.[1]), () => 0)
     if (version > (best?.major ?? 0)) best = { path, major: version }
   }
-  const install = 'Install it with "brew install libpq", then try again.'
+  const install = process.platform === 'darwin' ? 'Install it with "brew install libpq", then try again.'
+    : process.platform === 'win32' ? 'Install the PostgreSQL command line tools from postgresql.org, then try again.' : 'Install the PostgreSQL client package of your system, then try again.'
   if (!best) throw new DbError(`PostgreSQL's ${name} program was not found on this computer. ${install}`, { code: 'PG_TOOL_MISSING' })
   if (name === 'pg_dump' && best.major < server) throw new DbError(`The pg_dump on this computer is version ${best.major}, and the server is version ${server}. It has to be at least as new. ${install}`, { code: 'PG_TOOL_OLD' })
   return best.path
 }
 
-const home = (path: string): string => (path.startsWith('~/') ? join(homedir(), path.slice(2)) : path)
+const home = (path: string): string => (/^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path)
 
 function environment(profile: ConnectionProfile, secrets: Secrets, database: string, port: number | null): NodeJS.ProcessEnv {
   const { tls } = profile
@@ -47,7 +52,7 @@ function environment(profile: ConnectionProfile, secrets: Secrets, database: str
   Object.assign(env, {
     PGHOST: profile.host, PGPORT: String(port ?? profile.port), PGUSER: profile.user, PGDATABASE: database, PGPASSWORD: secrets.password ?? '',
     PGSSLMODE: { disable: 'disable', prefer: 'prefer', require: 'require', verify: 'verify-full' }[tls.mode], PGCONNECT_TIMEOUT: String(Math.ceil(profile.connectTimeoutMs / 1000)),
-    PGCLIENTENCODING: 'UTF8', PGAPPNAME: 'Rowlight', PGPASSFILE: '/dev/null',
+    PGCLIENTENCODING: 'UTF8', PGAPPNAME: 'Rowlight', PGPASSFILE: devNull,
     ...(profile.readOnly ? { PGOPTIONS: '-c default_transaction_read_only=on' } : {}),
   })
   // The name stays the real one, so that the certificate can still be checked through a tunnel.

@@ -4,7 +4,7 @@ import type { ConnectionProfile, Engine, ProfileSummary, SecretName, Secrets, Se
 import { parseConnectionUrl, PORTS } from '../../shared/url'
 import { closeTabs, connect, forgetConnection } from './actions'
 import { ask, Modal } from './dialogs'
-import { api, errorInfo } from './request'
+import { api, errorInfo, SAVED_IN } from './request'
 import { attempt, getState, setState } from './state'
 
 const blank = (): ConnectionProfile => ({
@@ -184,7 +184,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
         <div className="row">
           <label className="field"><span>Database</span><input value={p.database} placeholder="Optional" onChange={(e) => set({ database: e.target.value })} /></label>
           <div className="field checks">
-            <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save password in the keychain</label>
+            <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save password {SAVED_IN}</label>
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
           </div>
         </div>

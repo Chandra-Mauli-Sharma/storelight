@@ -16,9 +16,10 @@ function app(folder: string, v: string, id = 'com.dbclient.desktop'): void {
   writeFileSync(join(contents, 'Info.plist'), `<key>CFBundleIdentifier</key>\n<string>${id}</string>\n<key>CFBundleShortVersionString</key>\n<string>${v}</string>`)
 }
 const fake = (name: string, script: string): void => writeFileSync(join(root, 'bin', name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
-const launch = (...args: string[]) => {
-  const r = spawnSync(process.execPath, ['--import', `data:text/javascript,Object.defineProperty(process,'platform',{value:'darwin'})`, join(root, 'package/rowlight.mjs'), ...args], {
-    encoding: 'utf8', env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env['PATH']}`, ROWLIGHT_TEST_ROOT: join(root, 'mac') },
+const launch = (...args: string[]) => launchOn('darwin', 'arm64', ...args)
+const launchOn = (platform: string, arch: string, ...args: string[]) => {
+  const r = spawnSync(process.execPath, ['--import', `data:text/javascript,Object.defineProperty(process,'platform',{value:'${platform}'});Object.defineProperty(process,'arch',{value:'${arch}'})`, join(root, 'package/rowlight.mjs'), ...args], {
+    encoding: 'utf8', env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env['PATH']}`, ROWLIGHT_TEST_ROOT: join(root, 'mac'), XDG_DATA_HOME: join(root, 'da ta'), LOCALAPPDATA: join(root, 'local') },
   })
   return { code: r.status, text: r.stdout + r.stderr, opened: existsSync(join(root, 'opened')) ? readFileSync(join(root, 'opened'), 'utf8').trim() : null }
 }
@@ -76,12 +77,61 @@ it('keeps the old app when the new one is damaged, and never replaces another ap
   expect(readdirSync(own())).toEqual(['Rowlight.app'])
   fake('codesign', 'exit 0')
   app(own(), '1.0.0', 'com.other.app')
-  expect(launch()).toMatchObject({ code: 1, text: expect.stringMatching(/another app/) })
+  expect(launch()).toMatchObject({ code: 1, text: expect.stringMatching(/something else/) })
   expect(version(own())).toBe('1.0.0')
 })
 
 it('says which computers it is for', () => {
+  expect(launchOn('darwin', 'x64')).toMatchObject({ code: 1, text: expect.stringMatching(/Install Node\.js for Apple silicon/) })
   fake('sysctl', 'echo 0')
-  expect(launch()).toMatchObject({ code: 1, text: expect.stringMatching(/Apple silicon/) })
+  expect(launchOn('darwin', 'x64').code).toBe(0)
+  expect(launchOn('freebsd', 'x64')).toMatchObject({ code: 1, text: expect.stringMatching(/no version for this computer/) })
   expect(launch('--nope').text).toMatch(/no option --nope/)
+})
+
+/** A small package that finds the app for this system next to it, as npm lays them out. */
+function split(system: string, binary: string): void {
+  rmSync(join(root, 'package/app.tar.xz'))
+  const own = join(root, 'package/node_modules', `rowlight-${system}`)
+  mkdirSync(join(own, 'app'), { recursive: true })
+  writeFileSync(join(own, 'package.json'), '{}')
+  writeFileSync(join(own, 'app', binary), `#!/bin/sh\necho "$0" > '${join(root, 'opened')}'\n`, { mode: 0o755 })
+  writeFileSync(join(own, 'app/rowlight.json'), '{"id":"com.dbclient.desktop","version":"2.10.0"}')
+}
+
+it('installs on Linux, with an entry in the menu', async () => {
+  split('linux-x64', 'rowlight')
+  const place = join(root, 'da ta/rowlight')
+  expect(launchOn('linux', 'x64')).toMatchObject({ code: 0 })
+  await expect.poll(() => existsSync(join(root, 'opened')) && readFileSync(join(root, 'opened'), 'utf8').trim()).toBe(join(place, 'rowlight'))
+  expect(readFileSync(join(root, 'da ta/applications/rowlight.desktop'), 'utf8')).toContain(`Exec="${place}/rowlight"\n`)
+  writeFileSync(join(place, 'rowlight.json'), '{"id":"com.dbclient.desktop","version":"2.9.0"}')
+  fake('ps', `echo "${join(place, 'rowlight')} --type=gpu-process"`)
+  expect(launchOn('linux', 'x64')).toMatchObject({ code: 1, text: expect.stringMatching(/Quit it/) })
+  fake('ps', 'exit 0')
+  expect(launchOn('linux', 'x64', '--no-open').text).toMatch(/Updating Rowlight from 2\.9\.0 to 2\.10\.0/)
+  expect(launchOn('linux', 'arm64')).toMatchObject({ code: 1, text: expect.stringMatching(/linux, arm64/) })
+})
+
+it('explains the permission that Ubuntu wants, once', () => {
+  split('linux-x64', 'rowlight')
+  mkdirSync(join(root, 'mac/proc/sys/kernel'), { recursive: true })
+  writeFileSync(join(root, 'mac/proc/sys/kernel/apparmor_restrict_unprivileged_userns'), '1\n')
+  const asked = launchOn('linux', 'x64')
+  expect(asked).toMatchObject({ code: 1, text: expect.stringMatching(/apparmor_parser/) })
+  mkdirSync(join(root, 'mac/etc/apparmor.d'), { recursive: true })
+  writeFileSync(join(root, 'mac/etc/apparmor.d/rowlight'), asked.text)
+  expect(launchOn('linux', 'x64').code).toBe(0)
+})
+
+it('installs on Windows, and waits for every copy to close', () => {
+  split('win32-x64', 'Rowlight.exe')
+  const place = join(root, 'local/Programs/Rowlight')
+  fake('tasklist', 'echo "INFO: No tasks are running which match the specified criteria."')
+  fake('powershell', `echo "$4" > ${join(root, 'shortcut')}`)
+  expect(launchOn('win32', 'x64', '--no-open')).toMatchObject({ code: 0 })
+  expect(readFileSync(join(root, 'shortcut'), 'utf8')).toContain(`TargetPath = '${place}/Rowlight.exe'`)
+  writeFileSync(join(place, 'rowlight.json'), '{"id":"com.dbclient.desktop","version":"2.9.0"}')
+  fake('tasklist', `echo '"Rowlight.exe","4321","Console","1","90,000 K"'`)
+  expect(launchOn('win32', 'x64')).toMatchObject({ code: 1, text: expect.stringMatching(/an AI tool is using it/) })
 })

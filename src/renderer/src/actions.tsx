@@ -2,7 +2,7 @@ import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
 import { isClipped } from '../../shared/types'
 import { ask } from './dialogs'
-import { api, errorInfo } from './request'
+import { api, errorInfo, SAVED_IN } from './request'
 import { attempt, dropTabs, getState, hasTableEdits, newQuery, profileOf, setState, tableChanged, toast } from './state'
 
 /** Connects, asking for a password or for trust in an SSH host when needed. */
@@ -19,7 +19,7 @@ export async function connect(id: string): Promise<boolean> {
     if (profile.ssh.enabled && sshSecret && !profile.savedSecrets.includes(sshSecret)) {
       const answer = await ask({
         title: `SSH password for ${profile.name}`, confirm: 'Continue',
-        input: { label: `Password for ${profile.ssh.user}@${profile.ssh.host}`, password: true, checkbox: 'Save in the keychain' },
+        input: { label: `Password for ${profile.ssh.user}@${profile.ssh.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
       })
       if (!answer) return false
       secrets[sshSecret] = answer.text
@@ -28,7 +28,7 @@ export async function connect(id: string): Promise<boolean> {
     if (profile.engine !== 'sqlite' && !profile.savedSecrets.includes('password')) {
       const answer = await ask({
         title: `Connect to ${profile.name}`, confirm: 'Connect',
-        input: { label: `Password for ${profile.user}@${profile.host}`, password: true, checkbox: 'Save in the keychain' },
+        input: { label: `Password for ${profile.user}@${profile.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
       })
       if (!answer) return false
       secrets.password = answer.text

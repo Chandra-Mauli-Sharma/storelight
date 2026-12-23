@@ -24,3 +24,12 @@ mac:
   icon: build/icon.png
   target: [zip]
   # Set CSC_LINK and the APPLE_* variables on a Mac to sign and notarize.
+win:
+  icon: build/icon.png
+  target: [dir]
+linux:
+  icon: build/icon.png
+  executableName: rowlight
+  category: Development
+  target: [dir]
+  extraResources: [{ from: build/icon.png, to: icon.png }]

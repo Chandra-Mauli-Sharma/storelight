@@ -2,14 +2,16 @@
  * What an AI tool actually starts: `Rowlight --mcp`. It only passes bytes between that
  * tool and the running app, which holds the connections and decides what is allowed.
  */
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from 'electron'
 
+/** Windows shares one list of pipes between all its users, so the name comes from the whole folder. */
 export const socketPath = (folder: string): string =>
-  process.platform === 'win32' ? `\\\\.\\pipe\\db-client-${Buffer.from(folder).toString('hex').slice(-40)}` : join(folder, 'mcp.sock')
+  process.platform === 'win32' ? `\\\\.\\pipe\\db-client-${createHash('sha256').update(folder.toLowerCase()).digest('hex').slice(0, 40)}` : join(folder, 'mcp.sock')
 
 export function runBridge(folder: string): void {
   // This process must not touch the browser profile that the real app is using.

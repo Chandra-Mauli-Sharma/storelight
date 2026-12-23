@@ -49,7 +49,7 @@ function friendly(error: { message: string; code?: number }): DbError {
   return new DbError(error.message)
 }
 
-export const sqlitePath = (file: string): string => (file.startsWith('~/') ? join(homedir(), file.slice(2)) : file)
+export const sqlitePath = (file: string): string => (/^~[\\/]/.test(file) ? join(homedir(), file.slice(2)) : file)
 
 export class SqliteSession implements DbSession {
   private process: SqliteProcess | null = null

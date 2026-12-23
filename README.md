@@ -1,6 +1,6 @@
 # Rowlight
 
-A desktop client for MySQL, MariaDB, PostgreSQL and SQLite. Built with Electron, React and TypeScript.
+A desktop client for MySQL, MariaDB, PostgreSQL and SQLite, for macOS, Windows and Linux. Built with Electron, React and TypeScript.
 
 ## What it does
 
@@ -92,15 +92,18 @@ To share the app without a security warning, it must be signed with an Apple Dev
 
 A build made on Linux is unsigned, and Apple Silicon refuses to run unsigned apps. Sign it with `rcodesign sign "Rowlight.app"` or build on a Mac.
 
-### Through npm
+## Package for every system
 
 ```sh
-node npm/build.mjs         # writes the package to release/npm, from the signed app in release/mac-arm64
+npm run package            # builds the apps for macOS, Windows and Linux into release/
+node npm/build.mjs         # writes the npm packages to release/npm
 ```
 
-`npx rowlight@latest` then installs, updates and opens the app. macOS does not mark files that npm downloads, so an app that is signed without an Apple account opens without a warning. The package is marked private until it is decided where to publish it. Give another name for an organization: `node npm/build.mjs @team/rowlight`.
+Sign the two Mac apps before the second step. `npx rowlight@latest` then installs, updates and opens the app. A small package picks one of six others, so only the app for that computer is downloaded. macOS and Windows warn about files from a browser, and npm does not mark its files as such. The packages are private until it is decided where to publish them. Give another name for an organization: `node npm/build.mjs @team/rowlight`.
 
-Settings, connections, history and logs are in `~/Library/Application Support/DB Client`.
+The Windows app has not been run on Windows, and the Intel Mac and ARM apps have not been run on such a computer.
+
+Settings, connections, history and logs are in `~/Library/Application Support/DB Client`, on Windows in `%APPDATA%\DB Client`, and on Linux in `~/.config/DB Client`.
 
 ## Not included
 

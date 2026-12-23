@@ -1,11 +1,17 @@
 # Rowlight
 
-A desktop client for MySQL, MariaDB, PostgreSQL and SQLite, for Macs with Apple silicon.
+A desktop client for MySQL, MariaDB, PostgreSQL and SQLite, for macOS, Windows and Linux.
 
 ```sh
 npx rowlight@latest
 ```
 
-This puts Rowlight in the Applications folder of your home folder and opens it. If Rowlight is already in an Applications folder, it is updated where it is. Run the same command again to update. Your connections stay.
+This installs Rowlight for you, without an administrator, and opens it. Run the same command again to update. Your connections stay.
 
-After an update macOS may ask for your Mac password, so that Rowlight can read its saved passwords. Choose *Always Allow*.
+| System | Where it goes |
+|---|---|
+| macOS | The Applications folder it is already in, or the one in your home folder |
+| Windows 10 and later | `%LOCALAPPDATA%\Programs\Rowlight`, with an entry in the Start menu |
+| Linux | `~/.local/share/rowlight`, with an entry in the application menu |
+
+After an update macOS may ask for your Mac password, so that Rowlight can read its saved passwords. Choose *Always Allow*. On Linux, passwords can only be saved when a keyring such as GNOME Keyring or KWallet is running.

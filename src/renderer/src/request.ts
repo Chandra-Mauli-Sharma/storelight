@@ -22,3 +22,6 @@ export function errorInfo(error: unknown): DbErrorInfo {
   if (error instanceof RequestError) return error.info
   return { message: error instanceof Error ? error.message : String(error) }
 }
+
+/** Where saved passwords are kept, as the person knows it. */
+export const SAVED_IN = window.bridge.platform === 'win32' ? 'on this computer, encrypted' : 'in the keychain'
