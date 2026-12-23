@@ -71,7 +71,7 @@ it('browses, filters and edits documents', async () => {
   await panel().getByLabel('MongoDB filter').fill('{ "customer.city": "Oslo", total: { $gt: 300 } }')
   await panel().getByRole('button', { name: 'Apply' }).click()
   const wanted = await db.collection('orders').countDocuments({ 'customer.city': 'Oslo', total: { $gt: 300 } })
-  await panel().getByText(`1 to ${wanted}`, { exact: true }).waitFor()
+  await panel().getByText(`1 to ${wanted} of ${wanted}`, { exact: true }).waitFor()
   const first = (await db.collection('orders').find({ 'customer.city': 'Oslo', total: { $gt: 300 } }).sort({ _id: 1 }).limit(1).toArray())[0]!
   const cell = panel().getByRole('gridcell', { name: first['status'] as string, exact: true }).first()
   await cell.dblclick()

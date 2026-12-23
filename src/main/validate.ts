@@ -81,7 +81,7 @@ export function parseSecrets(raw: unknown): Secrets {
   return out
 }
 
-export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, checkUpdates: true }
+export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true }
 
 export function parseSettings(raw: unknown): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(raw as Partial<Settings>) }
@@ -90,6 +90,7 @@ export function parseSettings(raw: unknown): Settings {
     maxRows: whole(s.maxRows, 1, 100_000, 'Row limit'),
     pageSize: whole(s.pageSize, 10, 5000, 'Page size'),
     fontSize: whole(s.fontSize, 10, 24, 'Font size'),
+    compactRows: s.compactRows === true,
     wrapLines: s.wrapLines !== false,
     checkUpdates: s.checkUpdates !== false,
   }

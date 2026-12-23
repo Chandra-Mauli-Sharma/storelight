@@ -5,6 +5,7 @@ import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../s
 import { renameSql } from '../../shared/ddl'
 import { canBeOpen, isClipped } from '../../shared/types'
 import { ask } from './dialogs'
+import { Sql } from './Sql'
 import { api, errorInfo, SAVED_IN } from './request'
 import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
 
@@ -166,7 +167,7 @@ export async function confirmRun(script: string, profile: ProfileSummary): Promi
         <div className="risk-list">
           {risky.slice(0, 8).map((j, i) => (
             <div key={i}>
-              <code className="block">{j.sql.slice(0, 400)}</code>
+              <Sql engine={profile.engine} text={j.sql.slice(0, 400)} />
               {j.dangers.map((d) => <p key={d} className="risk">{d}</p>)}
             </div>
           ))}

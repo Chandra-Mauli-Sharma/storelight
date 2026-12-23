@@ -32,6 +32,7 @@ interface Row {
   catalog?: { id: string; database: string }
   object?: { database: string; schema: string; object: DbObject }
   folder?: { name: string; ids: string[] }
+  pinned?: boolean
 }
 interface Context {
   x: number
@@ -140,6 +141,14 @@ export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p
     if (answer) await moveTo(ids, answer.text.trim())
   }
 
+  const [pins, setPins] = useState<ReadonlySet<string>>(() => new Set(JSON.parse(localStorage.getItem('pins') ?? '[]') as string[]))
+  const pin = (key: string): void => {
+    const next = new Set(pins)
+    if (!next.delete(key)) next.add(key)
+    setPins(next)
+    localStorage.setItem('pins', JSON.stringify([...next]))
+  }
+
   const needle = filter.trim().toLowerCase()
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = []
@@ -151,8 +160,10 @@ export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p
       out.push({ key, depth, label: schema, icon: hasSchemas(p.engine) ? 'schema' : 'database', expandable: true, action: () => void openSchema(p.id, database, schema), schema: { id: p.id, database, schema } })
       if (!open.has(key) && !(needle && matches?.length)) return
       if (list && !list.length) out.push({ key: `${key}/empty`, depth: depth + 1, label: 'Nothing here yet', expandable: false, action: () => {} })
-      for (const object of matches ?? []) {
+      const isPinned = (o: DbObject): boolean => pins.has(`${key}/${o.kind}/${o.name}`)
+      for (const object of pins.size ? (matches ?? []).toSorted((a, b) => Number(isPinned(b)) - Number(isPinned(a))) : matches ?? []) {
         out.push({
+          ...(isPinned(object) ? { pinned: true } : {}),
           key: `${key}/${object.kind}/${object.name}/${object.signature ?? object.table ?? ''}`, depth: depth + 1, label: p.engine === 'redis' && object.name === ALL_KEYS ? 'All keys' : object.name, expandable: false,
           icon: object.kind === 'table' ? 'table' : object.kind.includes('view') ? 'view' : object.kind === 'trigger' ? 'trigger' : object.kind === 'event' ? 'event' : 'routine',
           note: object.rowEstimate !== null ? compact(object.rowEstimate) : '',
@@ -188,7 +199,7 @@ export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p
       }
     }
     return out
-  }, [profiles, connected, objects, open, needle, schemas])
+  }, [profiles, connected, objects, open, needle, schemas, pins])
 
   const list = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: (i) => (rows[i]?.profile ? 38 : 28), overscan: 15, getItemKey: (i) => rows[i]!.key })
   useEffect(() => list.measure(), [rows])
@@ -235,6 +246,7 @@ export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p
         ...(relation ? [{ label: 'Open', run: row.action }] : []),
         ...(object.kind === 'procedure' || object.kind === 'function' ? [{ label: 'Run…', run: () => newQuery({ title: `Run ${object.name}`, connectionId: id, database, whole: true, sql: callScript(owner.engine, schema, object) }) }] : []),
         ...(object.kind === 'table' || owner.readOnly || !isSql(owner.engine) ? [] : [{ label: 'Edit…', run: () => void openScript(id, database, schema, object) }]),
+        ...(relation ? [{ label: row.pinned ? 'Unpin' : 'Pin to the top', run: () => pin(`${objectsKey(id, database, schema)}/${object.kind}/${object.name}`) }] : []),
         { label: 'Copy name', run: () => void api.copy(object.name) },
         ...(owner.engine === 'redis' ? [] : [{ label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) }]),
         ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
@@ -314,6 +326,7 @@ export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p
                 {row.expandable ? <Icon name="chevron" size={12} className={isOpen ? 'chevron open' : 'chevron'} /> : <span className="indent" />}
                 {p ? <EngineTile profile={p} /> : row.icon && <Icon name={row.icon} size={16} />}
                 <span className="label">{row.label}</span>
+                {row.pinned && <Icon name="pin" size={12} />}
                 {p?.readOnly && <Icon name="lock" size={12} />}
                 {busy ? <span className="spinner" /> : row.note && <span className="note">{row.note}</span>}
               </button>

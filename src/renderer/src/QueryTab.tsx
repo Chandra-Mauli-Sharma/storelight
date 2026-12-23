@@ -13,6 +13,9 @@ import { ask } from './dialogs'
 import { Editor, type EditorHandle } from './Editor'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, type CellRef, isBlock, SelectionSummary } from './Grid'
+import { Sql } from './Sql'
+import { useUndo } from './undo'
+import { optionsOf } from '../../shared/options'
 import { Keys } from './shortcuts'
 import { Icon } from './icons'
 import { PlanView } from './PlanView'
@@ -343,7 +346,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             </div>
           )}
           {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><Keys keys="Mod Enter" /> runs {tab.whole ? 'everything' : 'the statement at the cursor'}</p><p><Keys keys="Mod I" /> asks AI to write it</p></div>
-            : result.error ? <ErrorPanel error={result.error} sql={result.sql} onFix={() => void fix(result.error, result.sql)} />
+            : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} chart={chart} setChart={setChart}
@@ -367,14 +370,14 @@ function Running({ since }: { since: number }): ReactElement {
   return <p className="empty" role="status">{ms > 300 ? `Running, ${(ms / 1000).toFixed(1)} s` : ''}</p>
 }
 
-export function ErrorPanel({ error, sql, onFix }: { error: DbErrorInfo; sql?: string; onFix?: () => void }): ReactElement {
+export function ErrorPanel({ error, sql, engine, onFix }: { error: DbErrorInfo; sql?: string; engine?: Engine; onFix?: () => void }): ReactElement {
   return (
     <div className="error-panel" role="alert">
       <h3>{error.message}</h3>
       {error.detail && <p>{error.detail}</p>}
       {error.hint && <p>{error.hint}</p>}
       {error.code && <p className="muted">Code {error.code}</p>}
-      {sql && <code className="block">{sql.slice(0, 2000)}</code>}
+      {sql && <Sql engine={engine} text={sql.slice(0, 2000)} />}
       {onFix && <p><button onClick={onFix}><Icon name="spark" />Fix with AI</button></p>}
     </div>
   )
@@ -408,6 +411,7 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
   const [sort, setSort] = useState<{ index: number; descending: boolean } | null>(null)
+  const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const exporter = useExport()
 
   const [source, setSource] = useState<ResultSource | null>(null)
@@ -443,6 +447,7 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
   const from = source && 'detail' in source ? source : null
   const why = profile?.readOnly ? 'This connection is read-only' : locked ? 'Commit first. Rows are not edited beside an open transaction' : source && 'why' in source ? source.why : null
   const pending = countDrafts(drafts)
+  const history = useUndo(drafts, set, setDrafts)
   /** New rows come after the ones from the server. This is the place among them, or below zero. */
   const newAt = (row: number): number => row - order.length
   const canEdit = (row: number, col: number): boolean => {
@@ -545,19 +550,21 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
         <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
           {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})}
           editing={{
-            canEdit, onEdit: edit, onPaste: paste, isDirty: (r, c) => (newAt(r) < 0 ? drafts.edits[order[r]!] : drafts.added[newAt(r)])?.[c] !== undefined, rowState: (r) => (newAt(r) >= 0 ? 'new' : drafts.deleted.has(order[r]!) ? 'deleted' : null),
+            canEdit, onEdit: edit, onPaste: paste, onUndo: history.undo, onRedo: history.redo, optionsOf: (c) => optionsOf(set.columns[c]!.type), isDirty: (r, c) => (newAt(r) < 0 ? drafts.edits[order[r]!] : drafts.added[newAt(r)])?.[c] !== undefined, rowState: (r) => (newAt(r) >= 0 ? 'new' : drafts.deleted.has(order[r]!) ? 'deleted' : null),
           }}
           menu={(at) => (!from || locked ? [] : [
             { label: 'Set to NULL', disabled: !canEdit(at.row, at.col) || !from.detail.columns.find((c) => c.name === from.columns[at.col])?.nullable, run: () => edit(at.row, at.col, null) },
             { label: newAt(at.row) >= 0 ? 'Remove new row' : drafts.deleted.has(order[at.row]!) ? 'Keep row' : 'Delete row', danger: !drafts.deleted.has(order[at.row]!), run: () => remove(at) }, 'line',
           ])}
+          hidden={hiddenColumns} onHide={setHiddenColumns}
+          setSort={(next) => { setSelection(null); setSort(next && { index: set.columns.findIndex((c) => c.name === next.column), descending: next.descending }) }}
           sort={sort ? { column: set.columns[sort.index]!.name, descending: sort.descending } : null}
           onSort={(name) => {
             const index = set.columns.findIndex((c) => c.name === name)
             setSelection(null)
             setSort((s) => (s?.index !== index ? { index, descending: false } : s.descending ? null : { index, descending: true }))
           }} />
-        {inspect && column && focus && <Inspector column={column} cell={rows[focus.row]?.[focus.col]} onClose={() => setInspect(false)} onChange={canEdit(focus.row, focus.col) ? (value) => edit(focus.row, focus.col, value) : undefined} />}
+        {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)} />}
       </div>}
       {pending > 0 && (
         <div className="savebar" role="status">
@@ -573,7 +580,8 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
         {set.cancelled && <span className="warn">Stopped early</span>}
         {set.notices.length > 0 && <span className="notice" title={set.notices.join('\n')}>{set.notices[0]}</span>}
         {!drawn && from && !locked && <button className="quiet" disabled={saving} onClick={() => { setDrafts({ ...drafts, added: [...drafts.added, {}] }); const at = { row: rows.length, col: 0 }; setSelection({ anchor: at, focus: at }) }}><Icon name="plus" />Add row</button>}
-        {!drawn && <SelectionSummary columns={set.columns} rows={rows} selection={selection} />}
+        {!drawn && hiddenColumns.size > 0 && <button className="link" onClick={() => setHiddenColumns(new Set())}>Show {hiddenColumns.size} hidden</button>}
+        {!drawn && <SelectionSummary hidden={hiddenColumns} columns={set.columns} rows={rows} selection={selection} />}
         {!drawn && !pending && !isBlock(selection) && (from && !locked ? <span className="hint">Double-click to edit {from.detail.name}</span> : why && <span className="hint" title={why}><Icon name="lock" size={12} /> {why}</span>)}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />

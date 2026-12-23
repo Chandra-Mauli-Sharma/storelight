@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import {
   ChartBarIcon,
+  PushPinIcon,
   CheckCircleIcon,
   WarningIcon,
   LightningIcon,
@@ -55,6 +56,7 @@ const icons = {
   code: [CodeIcon, 'regular'],
   panel: [SidebarSimpleIcon, 'regular'],
   sidebar: [SidebarSimpleIcon, 'regular'],
+  pin: [PushPinIcon, 'fill'],
   check: [CheckCircleIcon, 'fill'],
   warning: [WarningIcon, 'fill'],
 } satisfies Record<string, [Glyph, IconWeight, string?]>

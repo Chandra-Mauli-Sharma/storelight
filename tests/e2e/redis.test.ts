@@ -76,7 +76,7 @@ it('shows hashes as a table, and edits them', async () => {
   await panel().getByRole('button', { name: 'Filter' }).click()
   await panel().getByLabel('Key pattern').fill('user:24*')
   await panel().getByRole('button', { name: 'Apply' }).click()
-  await panel().getByText('1 to 2', { exact: true }).waitFor()
+  await panel().getByText('1 to 2 of 2', { exact: true }).waitFor()
   await panel().getByRole('gridcell', { name: 'Asha Rao' }).first().dblclick()
   await panel().locator('.grid-input').fill('Asha "R"')
   await page.keyboard.press('Enter')
@@ -93,7 +93,7 @@ it('shows hashes as a table, and edits them', async () => {
   await review.getByText('HSET user:2400 name Noor').waitFor()
   await shot('review')
   await review.getByRole('button', { name: 'Save', exact: true }).click()
-  await panel().getByText('1 to 3', { exact: true }).waitFor()
+  await panel().getByText('1 to 3 of 3', { exact: true }).waitFor()
   expect([await client.hGet('user:24', 'name'), await client.hGet('user:2400', 'name')]).toEqual(['Asha "R"', 'Noor'])
 })
 
@@ -193,7 +193,7 @@ it('says when a new version is out', async () => {
 
 it('only offers what fits Redis, and leaves no errors behind', async () => {
   await page.getByRole('treeitem', { name: /^user:\*/ }).first().click({ button: 'right' })
-  expect(await page.getByRole('menuitem').allTextContents()).toEqual(['Open', 'Copy name'])
+  expect(await page.getByRole('menuitem').allTextContents()).toEqual(['Open', 'Pin to the top', 'Copy name'])
   await page.keyboard.press('Escape')
   expect(problems).toEqual([])
 })

@@ -5,6 +5,7 @@ import { confirmRun } from './actions'
 import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
+import { Sql } from './Sql'
 import { api, errorInfo } from './request'
 import { catalogDatabase, toast } from './state'
 
@@ -182,7 +183,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
           {statements.length > 0 && (
             <div className="preview">
               <h3>This will run</h3>
-              <code className="block tall">{statements.map((s) => `${s};`).join('\n')}</code>
+              <Sql className="block tall" engine={engine} text={statements.map((s) => `${s};`).join('\n')} />
               {engine === 'mysql' && detail && <p className="muted small">MySQL cannot undo a change to a table, and may lock a large one while it works.</p>}
             </div>
           )}

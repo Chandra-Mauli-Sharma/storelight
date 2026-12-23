@@ -21,6 +21,11 @@ export interface GridEditing {
   onEdit: (row: number, col: number, value: string | null) => void
   /** Writes a block of values from the clipboard, starting at a cell. */
   onPaste: (at: CellRef, block: (string | null)[][]) => void
+  /** Both say whether there was anything to go back or forward to. */
+  onUndo?: () => boolean
+  onRedo?: () => boolean
+  /** The only values that a column takes, when they are known. */
+  optionsOf?: (col: number) => string[] | null
 }
 interface Props {
   columns: ResultColumn[]
@@ -29,6 +34,7 @@ interface Props {
   keyColumns?: string[]
   sort?: { column: string; descending: boolean } | null
   onSort?: (column: string) => void
+  setSort?: (sort: { column: string; descending: boolean } | null) => void
   editing?: GridEditing
   engine: Engine
   /** The table that copied INSERT statements name. */
@@ -37,6 +43,9 @@ interface Props {
   menu?: (at: CellRef) => MenuItem[]
   /** Follows the foreign key in a cell. */
   follow?: (at: CellRef) => (() => void) | null
+  /** Columns that are left out of sight, by columnKey. */
+  hidden: ReadonlySet<string>
+  onHide: (hidden: ReadonlySet<string>) => void
   selection: { anchor: CellRef; focus: CellRef } | null
   onSelect: (selection: { anchor: CellRef; focus: CellRef } | null) => void
 }
@@ -45,17 +54,21 @@ type Selection = { anchor: CellRef; focus: CellRef } | null
 export const isBlock = (s: Selection): boolean => s !== null && (s.anchor.row !== s.focus.row || s.anchor.col !== s.focus.col)
 
 /** Counts what is selected, and adds up its numbers, as a spreadsheet does. */
-export function SelectionSummary({ columns, rows, selection }: { columns: ResultColumn[]; rows: Cell[][]; selection: Selection }): ReactElement | null {
+export function SelectionSummary({ columns, rows, selection, hidden }: { columns: ResultColumn[]; rows: Cell[][]; selection: Selection; hidden: ReadonlySet<string> }): ReactElement | null {
   const text = useMemo(() => {
     if (!selection || !isBlock(selection)) return null
     const [top, bottom] = [selection.anchor.row, selection.focus.row].toSorted((a, b) => a - b) as [number, number]
     const [left, right] = [selection.anchor.col, selection.focus.col].toSorted((a, b) => a - b) as [number, number]
-    return summarise(columns.slice(left, right + 1), rows.slice(top, bottom + 1).map((r) => r.slice(left, right + 1)))
-  }, [columns, rows, selection])
+    const shown = columns.map((_, i) => i).filter((i) => i >= left && i <= right && !hidden.has(columnKey(columns[i]!, i)))
+    return summarise(shown.map((i) => columns[i]!), rows.slice(top, bottom + 1).map((r) => shown.map((i) => r[i] ?? null)))
+  }, [columns, rows, selection, hidden])
   return text ? <span className="summary" title={text}>{text}</span> : null
 }
 
+/** A result can use one name twice. */
+export const columnKey = (column: ResultColumn, index: number): string => `${index}:${column.name}`
 const GUTTER = 52
+const MOST_FOUND = 10_000
 const clamp = (n: number, low: number, high: number): number => Math.max(low, Math.min(high, n))
 
 function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontSize: number, key = false): number {
@@ -66,9 +79,10 @@ function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontS
   return clamp(Math.round(Math.max(longest * fontSize * 0.61 + 22, head)), 72, 380)
 }
 
-export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, editing, engine, table, menu, follow, selection, onSelect }: Props): ReactElement {
+export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, menu, follow, selection, onSelect, hidden, onHide }: Props): ReactElement {
   const fontSize = useApp((s) => s.settings.fontSize)
-  const rowHeight = fontSize + 14
+  const compactRows = useApp((s) => s.settings.compactRows)
+  const rowHeight = fontSize + (compactRows ? 8 : 14)
   const typed = columns.some((c) => c.type)
   const headHeight = typed ? fontSize + 29 : rowHeight + 4
   const scroller = useRef<HTMLDivElement>(null)
@@ -80,16 +94,39 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   const signature = columns.map((c) => c.name).join('\0')
   // Widths come from the first page of a result and then stay put.
   const base = useMemo(() => columns.map((c, i) => initialWidth(c, i, rows, fontSize, keyColumns.includes(c.name))), [signature, fontSize, rows.length === 0])
-  const widths = base.map((w, i) => resized[`${i}:${columns[i]?.name}`] ?? w)
+  const isHidden = (i: number): boolean => hidden.has(columnKey(columns[i]!, i))
+  const widths = base.map((w, i) => (columns[i] && isHidden(i) ? 0 : resized[`${i}:${columns[i]?.name}`] ?? w))
 
   const rowsV = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => rowHeight, overscan: 12, scrollPaddingStart: headHeight })
   const colsV = useVirtualizer({ horizontal: true, count: columns.length, getScrollElement: () => scroller.current, estimateSize: (i) => widths[i] ?? 100, overscan: 3, paddingStart: GUTTER, scrollPaddingStart: GUTTER })
-  useEffect(() => { rowsV.measure(); colsV.measure() }, [fontSize, signature, resized, base])
+  useEffect(() => { rowsV.measure(); colsV.measure() }, [fontSize, compactRows, signature, resized, base, hidden])
 
   const range = selection && {
     top: Math.min(selection.anchor.row, selection.focus.row), bottom: Math.max(selection.anchor.row, selection.focus.row),
     left: Math.min(selection.anchor.col, selection.focus.col), right: Math.max(selection.anchor.col, selection.focus.col),
   }
+
+  const [headMenu, setHeadMenu] = useState<{ x: number; y: number; col: number } | null>(null)
+  const [find, setFind] = useState<string | null>(null)
+  const [foundAt, setFoundAt] = useState(0)
+  /** Where the words are, as one number for each cell, in reading order. */
+  const found = useMemo(() => {
+    const needle = find?.trim().toLowerCase()
+    const out: number[] = []
+    if (!needle) return out
+    for (let r = 0; r < rows.length && out.length < MOST_FOUND; r++) {
+      for (let c = 0; c < columns.length; c++) if (!isHidden(c) && cellText(rows[r]![c]).toLowerCase().includes(needle)) out.push(r * columns.length + c)
+    }
+    return out
+  }, [find, rows, columns, hidden])
+  const foundSet = useMemo(() => new Set(found), [found])
+  const goTo = (i: number): void => {
+    if (!found.length) return
+    const at = (i + found.length) % found.length
+    setFoundAt(at)
+    moveTo({ row: Math.floor(found[at]! / columns.length), col: found[at]! % columns.length }, false)
+  }
+  useEffect(() => { if (find) goTo(0) }, [found])
 
   const startEdit = (at: CellRef, value?: string): void => {
     if (!editing?.canEdit(at.row, at.col)) return
@@ -110,8 +147,20 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   }
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (editor || !rows.length) return
+    if (editor || (!rows.length && !((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z'))) return
     const command = e.metaKey || e.ctrlKey
+    if (command && e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      e.stopPropagation()
+      setFind(find ?? '')
+      return
+    }
+    if (command && editing && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
+      e.preventDefault()
+      const again = e.shiftKey || e.key.toLowerCase() === 'y'
+      if (!(again ? editing.onRedo?.() : editing.onUndo?.())) toast(again ? 'Nothing to redo' : 'Nothing to undo')
+      return
+    }
     if (command && e.key.toLowerCase() === 'a') {
       e.preventDefault()
       onSelect({ anchor: { row: 0, col: 0 }, focus: { row: rows.length - 1, col: columns.length - 1 } })
@@ -128,7 +177,12 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     const next = moves[e.key]
     if (next) {
       e.preventDefault()
-      moveTo({ row: clamp(next.row, 0, rows.length - 1), col: clamp(next.col, 0, columns.length - 1) }, e.shiftKey)
+      let col = clamp(next.col, 0, columns.length - 1)
+      // Steps over hidden columns, and stays where it is when there is no other on that side.
+      const way = next.col < at.col || e.key === 'End' || (e.key === 'ArrowRight' && command) ? -1 : 1
+      while (columns[col] && isHidden(col)) col += way
+      if (!columns[col]) col = at.col
+      moveTo({ row: clamp(next.row, 0, rows.length - 1), col }, e.shiftKey)
     } else if (!selection) return
     else if (e.key === 'Enter' || e.key === 'F2') {
       e.preventDefault()
@@ -148,6 +202,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     for (let r = range.top; r <= range.bottom; r++) {
       const line: string[] = []
       for (let c = range.left; c <= range.right; c++) {
+        if (isHidden(c) && !single) continue
         const cell = rows[r]?.[c]
         clipped ||= isClipped(cell)
         const text = cellText(cell)
@@ -178,8 +233,9 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   }
   const copyAs = (format: ExportFormat | 'markdown'): void => {
     if (!range) return
-    const picked = columns.slice(range.left, range.right + 1)
-    const block = rows.slice(range.top, range.bottom + 1).map((r) => picked.map((_, i) => r[range.left + i] ?? null))
+    const shown = columns.map((_, i) => i).filter((i) => i >= range.left && i <= range.right && !isHidden(i))
+    const picked = shown.map((i) => columns[i]!)
+    const block = rows.slice(range.top, range.bottom + 1).map((r) => shown.map((i) => r[i] ?? null))
     let text: string
     if (format === 'markdown') {
       const line = (cells: string[]): string => `| ${cells.map((c) => c.replaceAll('|', '\\|').replace(/\r?\n/g, '<br>')).join(' | ')} |`
@@ -212,8 +268,38 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     return () => window.removeEventListener('pointerup', up)
   }, [])
 
-  const cols = colsV.getVirtualItems()
+  const cols = colsV.getVirtualItems().filter((v) => columns[v.index] && !isHidden(v.index))
+  const fit = (index: number): void => setResized((r) => ({ ...r, [columnKey(columns[index]!, index)]: initialWidth(columns[index]!, index, rows, fontSize, keyColumns.includes(columns[index]!.name)) }))
+  const headItems = (index: number): MenuItem[] => {
+    const { name } = columns[index]!
+    const now = sort?.column === name ? sort : null
+    return [
+      ...(setSort ? [
+        { label: 'Sort ascending', disabled: now !== null && !now.descending, run: () => setSort({ column: name, descending: false }) },
+        { label: 'Sort descending', disabled: now?.descending === true, run: () => setSort({ column: name, descending: true }) },
+        ...(now ? [{ label: 'Remove sorting', run: () => setSort(null) }] : []), 'line' as const,
+      ] : []),
+      { label: 'Copy name', run: () => { void api.copy(name); toast('Copied') } },
+      { label: 'Fit to its values', run: () => fit(index) },
+      { label: 'Hide column', disabled: hidden.size >= columns.length - 1, run: () => { onSelect(null); onHide(new Set([...hidden, columnKey(columns[index]!, index)])) } },
+      ...(hidden.size ? [{ label: `Show ${hidden.size} hidden ${hidden.size === 1 ? 'column' : 'columns'}`, run: () => onHide(new Set()) }] : []),
+    ]
+  }
   return (
+    <div className="grid-wrap">
+    {find !== null && (
+      <div className="find-bar" role="search">
+        <Icon name="search" size={14} />
+        <input autoFocus aria-label="Find in these rows" placeholder="Find in these rows" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); goTo(foundAt + (e.shiftKey ? -1 : 1)) }
+          if (e.key === 'Escape') { setFind(null); scroller.current?.focus({ preventScroll: true }) }
+        }} />
+        <span className="muted">{!find.trim() ? '' : found.length ? `${(foundAt + 1).toLocaleString('en-US')} of ${found.length.toLocaleString('en-US')}${found.length >= MOST_FOUND ? '+' : ''}` : 'None'}</span>
+        <button className="icon-button" aria-label="Previous match" disabled={!found.length} onClick={() => goTo(foundAt - 1)}><Icon name="ascending" size={13} /></button>
+        <button className="icon-button" aria-label="Next match" disabled={!found.length} onClick={() => goTo(foundAt + 1)}><Icon name="descending" size={13} /></button>
+        <button className="icon-button" aria-label="Close search" onClick={() => { setFind(null); scroller.current?.focus({ preventScroll: true }) }}><Icon name="close" size={13} /></button>
+      </div>
+    )}
     <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} style={{ fontSize }}>
       <div className="grid-head" style={{ width: colsV.getTotalSize(), height: headHeight }}>
         <div className="grid-corner" style={{ width: GUTTER }} />
@@ -222,11 +308,11 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
           const sorted = sort?.column === column.name
           return (
             <div key={v.key} className="grid-th" role="columnheader" aria-label={column.name} data-kind={column.kind} aria-sort={sorted ? (sort.descending ? 'descending' : 'ascending') : undefined}
-              style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}`} onClick={() => onSort?.(column.name)} data-sortable={onSort ? '' : undefined}>
+              style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}`} onClick={() => onSort?.(column.name)} onContextMenu={(e) => { e.preventDefault(); setHeadMenu({ x: e.clientX, y: e.clientY, col: v.index }) }} data-sortable={onSort ? '' : undefined}>
               {keyColumns.includes(column.name) && <Icon name="key" size={12} />}
               <span className="name">{column.name}{column.type && <small>{column.type}</small>}</span>
               {sorted && <Icon name={sort.descending ? 'descending' : 'ascending'} size={12} className="sort" />}
-              <span className="grip" onPointerDown={(e) => resize(e, v.index)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); setResized((r) => ({ ...r, [`${v.index}:${column.name}`]: initialWidth(column, v.index, rows, fontSize, keyColumns.includes(column.name)) })) }} />
+              <span className="grip" onPointerDown={(e) => resize(e, v.index)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); fit(v.index) }} />
             </div>
           )
         })}
@@ -250,7 +336,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
                 const focused = selection?.focus.row === at.row && selection.focus.col === at.col
                 const go = cell !== null && cell !== undefined && !isEditing ? follow?.(at) : null
                 return (
-                  <div key={v.key} role="gridcell" className="grid-td" data-kind={kind} data-selected={selected ? '' : undefined} data-focused={focused ? '' : undefined}
+                  <div key={v.key} role="gridcell" className="grid-td" data-kind={kind} data-selected={selected ? '' : undefined} data-focused={focused ? '' : undefined} data-found={foundSet.has(at.row * columns.length + at.col) ? '' : undefined}
                     data-dirty={editing?.isDirty(at.row, at.col) ? '' : undefined} style={{ left: v.start, width: v.size }}
                     onPointerDown={(e) => {
                       if (isEditing || e.button !== 0) return
@@ -270,13 +356,13 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
                     }}>
                     {go && <button className="follow" tabIndex={-1} aria-label="Open the row this points to" title="Open the row this points to" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={go}><Icon name="follow" size={12} /></button>}
                     {isEditing ? (
-                      <input autoFocus className="grid-input" aria-label={columns[v.index]!.name} value={editor.value} onChange={(e) => setEditor({ ...editor, value: e.target.value })} onBlur={() => commit()}
+                      <><input autoFocus list={editing?.optionsOf?.(at.col) ? 'grid-options' : undefined} className="grid-input" aria-label={columns[v.index]!.name} value={editor.value} onChange={(e) => setEditor({ ...editor, value: e.target.value })} onBlur={() => commit()}
                         onKeyDown={(e) => {
                           e.stopPropagation()
                           if (e.key === 'Enter') commit('down')
                           else if (e.key === 'Tab') { e.preventDefault(); commit('right') }
                           else if (e.key === 'Escape') { setEditor(null); scroller.current?.focus({ preventScroll: true }) }
-                        }} />
+                        }} />{editing?.optionsOf?.(at.col) && <datalist id="grid-options">{editing.optionsOf(at.col)!.map((o) => <option key={o} value={o} />)}</datalist>}</>
                     ) : cell === null ? <span className="null">NULL</span>
                       : cell === undefined ? <span className="null">default</span>
                       : cellText(cell).slice(0, 400).replace(/[\r\n]+/g, ' ⏎ ')}
@@ -296,17 +382,76 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
           { label: 'Copy as a Markdown table', run: () => copyAs('markdown') },
         ]} />
       )}
+      {headMenu && <ContextMenu x={headMenu.x} y={headMenu.y} close={() => setHeadMenu(null)} items={headItems(headMenu.col)} />}
+    </div>
     </div>
   )
 }
 
-/** Shows one value in full, and edits it when the table allows it. */
-export function Inspector({ column, cell, onChange, onClose }: {
-  column: ResultColumn
-  cell: Cell | undefined
-  onChange?: ((value: string | null) => void) | undefined
+interface InspectorProps {
+  columns: ResultColumn[]
+  row: Cell[] | undefined
+  col: number
+  canEdit: (col: number) => boolean
+  onChange: (col: number, value: string | null) => void
+  onPick: (col: number) => void
   onClose: () => void
-}): ReactElement {
+}
+
+/** Shows one value in full, or every value of its row below each other. */
+export function Inspector({ columns, row, col, canEdit, onChange, onPick, onClose }: InspectorProps): ReactElement {
+  const [whole, setWhole] = useState(() => localStorage.getItem('inspect') === 'row')
+  const column = columns[col]!
+  const show = (all: boolean): void => { setWhole(all); localStorage.setItem('inspect', all ? 'row' : 'value') }
+  return (
+    <aside className="inspector" aria-label={whole ? 'Row' : 'Value'}>
+      <header>
+        <div className="segments" role="group" aria-label="What to show">
+          <button aria-pressed={!whole} onClick={() => show(false)}>Value</button>
+          <button aria-pressed={whole} onClick={() => show(true)}>Row</button>
+        </div>
+        <span className="grow" />
+        <button className="icon-button" aria-label="Close value panel" onClick={onClose}><Icon name="close" /></button>
+      </header>
+      {whole ? <RowForm columns={columns} row={row} col={col} canEdit={canEdit} onChange={onChange} onPick={onPick} />
+        : <OneValue column={column} cell={row?.[col]} {...(canEdit(col) ? { onChange: (value: string | null) => onChange(col, value) } : {})} />}
+    </aside>
+  )
+}
+
+function RowForm({ columns, row, col, canEdit, onChange, onPick }: Omit<InspectorProps, 'onClose'>): ReactElement {
+  const [search, setSearch] = useState('')
+  const list = useRef<HTMLDivElement>(null)
+  // Keeps up with the grid, but does not move while the person types here.
+  useEffect(() => { if (!list.current?.contains(document.activeElement)) list.current?.querySelector('[data-current]')?.scrollIntoView({ block: 'nearest' }) }, [col, row])
+  const needle = search.trim().toLowerCase()
+  return (
+    <>
+      {columns.length > 8 && <div className="search"><Icon name="search" size={14} /><input aria-label="Filter columns" placeholder="Filter columns" value={search} onChange={(e) => setSearch(e.target.value)} /></div>}
+      <div className="row-form" ref={list}>
+        {columns.map((c, i) => {
+          if (needle && !c.name.toLowerCase().includes(needle)) return null
+          const cell = row?.[i]
+          const text = cellText(cell)
+          const editable = canEdit(i) && !isClipped(cell)
+          return (
+            <label key={i} data-current={i === col ? '' : undefined}>
+              <span><strong>{c.name}</strong><small>{c.type}</small></span>
+              <textarea key={`${text}/${cell === null}`} rows={1} spellCheck={false} readOnly={!editable} defaultValue={text.slice(0, 20_000)} placeholder={cell === null ? 'NULL' : cell === undefined ? 'default' : ''}
+                onFocus={() => { if (i !== col) onPick(i) }} onBlur={(e) => { if (editable && e.target.value !== text && text.length <= 20_000) onChange(i, e.target.value) }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.value = text; e.currentTarget.blur() }
+                  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur() }
+                }} />
+            </label>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+function OneValue({ column, cell, onChange }: { column: ResultColumn; cell: Cell | undefined; onChange?: ((value: string | null) => void) | undefined }): ReactElement {
   const text = cellText(cell)
   const [draft, setDraft] = useState<string | null>(null)
   useEffect(() => setDraft(null), [cell, column.name])
@@ -321,11 +466,8 @@ export function Inspector({ column, cell, onChange, onClose }: {
   }, [text, draft, column.kind])
   const clipped = isClipped(cell)
   return (
-    <aside className="inspector" aria-label="Value">
-      <header>
-        <div><strong>{column.name}</strong><span className="muted">{column.type}</span></div>
-        <button className="icon-button" aria-label="Close value panel" onClick={onClose}><Icon name="close" /></button>
-      </header>
+    <>
+      <div className="value-name"><strong>{column.name}</strong><span className="muted">{column.type}</span></div>
       {cell === null && draft === null && <p className="muted pad">NULL</p>}
       {clipped && <p className="muted pad">This value is too large to show in full. Export it to get all of it.</p>}
       <textarea spellCheck={false} aria-label={`Value of ${column.name}`} readOnly={!onChange || clipped} value={draft ?? pretty ?? text} placeholder={cell === undefined ? 'The default will be used' : ''} onChange={(e) => setDraft(e.target.value)} />
@@ -338,7 +480,7 @@ export function Inspector({ column, cell, onChange, onClose }: {
           </>
         )}
       </footer>
-    </aside>
+    </>
   )
 }
 

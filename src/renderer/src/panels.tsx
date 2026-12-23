@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { isRelation } from '../../shared/routines'
 import { isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
@@ -8,6 +8,13 @@ import { Icon, type IconName } from './icons'
 import { api } from './request'
 import { Keys, type Shortcut, shortcutOf } from './shortcuts'
 import { attempt, newQuery, openActivity, openDiagram, openTable, openUsers, profileOf, setState, useApp } from './state'
+
+const dayOf = (at: number): string => {
+  const date = new Date(at).toDateString()
+  if (date === new Date().toDateString()) return 'Today'
+  if (date === new Date(Date.now() - 86_400_000).toDateString()) return 'Yesterday'
+  return new Date(at).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+}
 
 export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElement {
   const [search, setSearch] = useState('')
@@ -28,12 +35,14 @@ export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElemen
       <div className="search"><Icon name="search" size={14} /><input autoFocus aria-label="Search history" placeholder="Search statements" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <div className="history-list">
         {!entries.length && <p className="empty">{search ? 'No statement matches.' : 'Statements you run appear here.'}</p>}
-        {entries.map((e) => (
-          <button key={e.id} onClick={() => open(e)}>
+        {entries.map((e, i) => {
+          const day = dayOf(e.at)
+          return <Fragment key={e.id}>{(i === 0 || day !== dayOf(entries[i - 1]!.at)) && <h3>{day}</h3>}
+          <button onClick={() => open(e)}>
             <code>{e.sql.replace(/\s+/g, ' ').slice(0, 240)}</code>
-            <span className="muted">{e.source && <span className="badge">{e.source}</span>}{new Date(e.at).toLocaleString()} on {e.connectionName}{e.database ? `, ${e.database}` : ''}. {e.ok ? `${formatCount(e.rows ?? 0)} rows, ${formatDuration(e.durationMs)}` : <span className="bad">{e.error}</span>}</span>
-          </button>
-        ))}
+            <span className="muted">{e.source && <span className="badge">{e.source}</span>}{new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} on {e.connectionName}{e.database ? `, ${e.database}` : ''}. {e.ok ? `${formatCount(e.rows ?? 0)} ${e.rows === 1 ? 'row' : 'rows'}, ${formatDuration(e.durationMs)}` : <span className="bad">{e.error}</span>}</span>
+          </button></Fragment>
+        })}
       </div>
     </Modal>
   )
@@ -96,6 +105,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
       {number('Most rows a query shows', 'maxRows', 1, 100_000)}
       {number('Rows on each table page', 'pageSize', 10, 5000)}
       {number('Text size in the editor and grid', 'fontSize', 10, 24)}
+      <label className="check"><input type="checkbox" checked={draft.compactRows} onChange={(e) => setDraft({ ...draft, compactRows: e.target.checked })} />Lower rows, to fit more on the screen</label>
       <label className="check"><input type="checkbox" checked={draft.wrapLines} onChange={(e) => setDraft({ ...draft, wrapLines: e.target.checked })} />Wrap long lines in the editor</label>
       <label className="check"><input type="checkbox" checked={draft.checkUpdates} onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })} />Tell me when a new version is out</label>
     </Modal>

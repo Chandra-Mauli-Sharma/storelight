@@ -10,6 +10,9 @@ import { Designer } from './Designer'
 import { ask } from './dialogs'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, type CellRef, SelectionSummary } from './Grid'
+import { Sql } from './Sql'
+import { useUndo } from './undo'
+import { optionsOf } from '../../shared/options'
 import { Icon } from './icons'
 import { ImportDialog } from './ImportDialog'
 import type { MenuItem } from './menu'
@@ -26,7 +29,8 @@ export function TableTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const [detail, setDetail] = useState<TableDetail | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const { database } = tab
-  const redis = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId)?.engine === 'redis')
+  const engine = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId)?.engine)
+  const redis = engine === 'redis'
 
   const loadDetail = useCallback(async () => {
     try {
@@ -55,7 +59,7 @@ export function TableTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         <>
           <div className="fill" hidden={view !== 'data'}><DataView tab={tab} database={database} detail={detail} bar={bar} active={active && view === 'data'} reloadDetail={loadDetail} /></div>
           {view === 'structure' && <Structure tab={tab} detail={detail} />}
-          {view === 'definition' && <Definition tab={tab} database={database} detail={detail} />}
+          {view === 'definition' && <Definition engine={engine} tab={tab} database={database} detail={detail} />}
         </>
       )}
     </div>
@@ -77,7 +81,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const [page, setPage] = useState<BrowsePage | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const [loading, setLoading] = useState(true)
-  const [total, setTotal] = useState<string | null>(null)
+  const [counted, setTotal] = useState<string | null>(null)
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
@@ -86,6 +90,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const [added, setAdded] = useState<Draft[]>([])
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState<FilePreview | null>(null)
+  const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const exporter = useExport()
   const latest = useRef(0)
 
@@ -258,6 +263,8 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     setFilterOpen(true)
     return go({ filters: [...request.filters, { column, op, value }], offset: 0 })
   }
+  const draft = useMemo(() => ({ edits, deleted, added }), [edits, deleted, added])
+  const history = useUndo(draft, page, (d) => { setEdits(d.edits); setDeleted(d.deleted); setAdded(d.added) })
   const discard = (): void => { setEdits({}); setDeleted(new Set()); setAdded([]); setSelection(null) }
 
   const changes = (): RowChange[] => {
@@ -293,6 +300,8 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const filters = request.filters.length + (request.rawWhere.trim() ? 1 : 0)
   const from = request.offset + 1
   const to = request.offset + loaded.length
+  // The last page shows how many rows there are, unless the server did not look at all of them.
+  const total = counted ?? (page && !page.hasMore && !page.note && loaded.length ? String(to) : null)
   const count = async (): Promise<void> => {
     const n = await attempt(() => api.count(tab.connectionId, tab.id, database, request))
     if (n !== undefined) setTotal(n)
@@ -324,17 +333,18 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
           {page && !outOfDate && (
             <Grid columns={columns} rows={rows} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
               engine={profile?.engine ?? 'mysql'} table={{ schema: tab.schema, name: tab.table }} menu={menu} follow={follow}
-              sort={request.sort}
+              sort={request.sort} setSort={(sort) => void go({ offset: 0, sort })} hidden={hiddenColumns} onHide={setHiddenColumns}
               onSort={(column) => void go({ offset: 0, sort: request.sort?.column !== column ? { column, descending: false } : request.sort.descending ? null : { column, descending: true } })}
               editing={{
+                onUndo: history.undo, onRedo: history.redo, optionsOf: (c) => optionsOf(columns[c]!.type),
                 canEdit, onEdit: edit, onPaste: (at, block) => (editable ? pasteAt(at, block) : toast(why, 'bad')),
                 isDirty: (r, c) => (r < loaded.length ? edits[r]?.[columns[c]!.name] !== undefined : added[r - loaded.length]?.[columns[c]!.name] !== undefined),
                 rowState: (r) => (deleted.has(r) ? 'deleted' : r >= loaded.length ? 'new' : null),
               }} />
           )}
           {inspect && focus && columns[focus.col] && (
-            <Inspector column={columns[focus.col]!} cell={rows[focus.row]?.[focus.col]} onClose={() => setInspect(false)}
-              onChange={canEdit(focus.row, focus.col) ? (value) => edit(focus.row, focus.col, value) : undefined} />
+            <Inspector columns={columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)}
+              canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)} />
           )}
         </div>
       )}
@@ -352,7 +362,8 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         <button className="icon-button" aria-label="Next page" disabled={!page?.hasMore || loading} onClick={() => void go({ offset: request.offset + request.limit })}><Icon name="chevron" /></button>
         {total === null && <button className="link" onClick={() => void count()}>Count exactly</button>}
         {page && <span className="muted">{formatDuration(page.result.durationMs)}</span>}
-        <SelectionSummary columns={columns} rows={rows} selection={selection} />
+        {hiddenColumns.size > 0 && <button className="link" onClick={() => setHiddenColumns(new Set())}>Show {hiddenColumns.size} hidden</button>}
+        <SelectionSummary hidden={hiddenColumns} columns={columns} rows={rows} selection={selection} />
         {page?.note && <span className="muted">{page.note}</span>}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
@@ -483,7 +494,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
   )
 }
 
-function Definition({ tab, database, detail }: { tab: Tab; database: string; detail: TableDetail }): ReactElement {
+function Definition({ tab, database, detail, engine }: { engine: Engine | undefined; tab: Tab; database: string; detail: TableDetail }): ReactElement {
   const [sql, setSql] = useState<string | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)
   useEffect(() => {
@@ -493,7 +504,7 @@ function Definition({ tab, database, detail }: { tab: Tab; database: string; det
   return (
     <div className="definition">
       <button onClick={() => { void api.copy(sql ?? ''); toast('Copied') }} disabled={!sql}>Copy</button>
-      <pre>{sql ?? ''}</pre>
+      <pre><Sql className="plain" engine={engine} text={sql ?? ''} /></pre>
     </div>
   )
 }

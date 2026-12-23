@@ -128,7 +128,6 @@ it('browses, sorts, filters and pages', async () => {
   await panel().getByLabel('SQL condition').fill('total > 6900')
   await panel().getByRole('button', { name: 'Apply' }).click()
   await panel().getByText(/^1 to [1-9]\b/).waitFor()
-  await panel().getByRole('button', { name: 'Count exactly' }).click()
   await panel().getByText(/of \d+$/).waitFor()
   await panel().getByRole('button', { name: 'Clear' }).click()
   await panel().getByText(/1 to 200/).waitFor()
@@ -259,6 +258,22 @@ it('copies rows as Markdown and pastes cells from a spreadsheet', async () => {
   await panel().getByText('2 unsaved').waitFor()
   await panel().getByRole('gridcell', { name: 'Oslo' }).waitFor()
   await panel().getByRole('button', { name: 'Discard' }).click()
+})
+
+it('offers the values of an enum, and undoes the edit', async () => {
+  await page.getByRole('treeitem', { name: /^orders/ }).first().click()
+  const cell = panel().locator('.grid-row').first().getByRole('gridcell').nth(2)
+  const before = await cell.textContent()
+  await cell.dblclick()
+  expect(await panel().locator('#grid-options option').evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value))).toEqual(['new', 'paid', 'shipped'])
+  await page.keyboard.press(`${mod}+A`)
+  await page.keyboard.type(before === 'paid' ? 'new' : 'paid')
+  await page.keyboard.press('Enter')
+  await panel().getByText('1 unsaved').waitFor()
+  await page.keyboard.press(`${mod}+z`)
+  await panel().getByText('1 unsaved').waitFor({ state: 'detached' })
+  expect(await cell.textContent()).toBe(before)
+  await page.getByRole('tab', { name: /^customers/ }).first().click()
 })
 
 it('imports a CSV file and explains a bad one', async () => {

@@ -9,6 +9,8 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **Data files:** choose *Query a file* on the start page, or *Query Data Files…* in the File menu, to use SQL on CSV, Excel (.xlsx) and JSON files. Pick several to join them. Each file, and each sheet of a workbook, becomes a table in a SQLite database that Storelight keeps for them, with column types chosen from the values. The files are only read, so later changes to them do not show, and changes you make to the tables never reach the files. Removing the connection deletes that database.
 - **Sample data:** *Try sample data* on the start page makes a small shop with made-up customers and orders, to look around in.
 - **Tabs:** drag them into the order you like, right-click one to close the others or to duplicate a query, and bring back a closed one with ⇧⌘T. A tab that was closed with unsaved changes comes back without them.
+- **Rows:** *Value* below a table shows the selected value in full, or its whole row as a form that you can edit. ⌘F finds words in the rows shown, and ⌘Z takes back edits before you save them. Right-click a column's name to sort by it, hide it or fit it to its values. *Lower rows* in Settings fits more on the screen.
+- **Pinned tables:** right-click a table in the sidebar to keep it at the top of its list.
 - **Selected cells:** select numbers in any table or result to see their sum, average and range below it. The sum is left out when it would be too large to be exact.
 - **MongoDB:** servers, replica sets and Atlas (`mongodb+srv://`). Documents show as rows, with a column for every field. Filter by field or with a MongoDB filter, edit values and lists, and review the commands before they are saved. A query tab takes the commands of MongoDB's shell, such as `find`, `aggregate` and `updateMany`, and its results can be charted and exported. A value that has another type than the rest of its column is shown like `NumberInt(5)`. Import and export CSV, Excel and JSON.
 - **ClickHouse:** browse, filter, export and query tables, import files, create tables and change their columns, read query plans, and see or stop what the server is running. It is reached over HTTP, on port 8123 or 8443. Rows are changed with a query, because ClickHouse tables have no unique keys.
@@ -101,6 +103,8 @@ Storelight must be open while the tool uses it.
 | ⌃Tab, ⌘1 to ⌘9 | Next tab, a tab by its place |
 | ⌘B | Show or hide the sidebar |
 | ⌘/ | List every shortcut |
+| ⌘F | Find in the rows shown |
+| ⌘Z / ⇧⌘Z | Undo or redo an edit to a row that is not saved yet |
 | ⌘K | Search tables, connections and actions |
 | ⌘Y | History |
 | ⌘R | Refresh |

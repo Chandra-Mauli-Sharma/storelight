@@ -326,6 +326,8 @@ export interface Settings {
   fontSize: number
   /** Shows long lines of a query on several rows. */
   wrapLines: boolean
+  /** Fits more rows on the screen. */
+  compactRows: boolean
   /** Asks npm once a day whether there is a newer version. */
   checkUpdates: boolean
 }

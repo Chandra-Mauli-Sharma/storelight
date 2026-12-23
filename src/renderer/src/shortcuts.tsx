@@ -14,7 +14,7 @@ const LIST: [string, [string, Shortcut, MenuCommand?][]][] = [
     ['New query', 'Mod T', 'new-query'], ['Run the statement at the cursor', 'Mod Enter', 'run'], ['Run all', 'Mod Shift Enter', 'run-all'], ['Stop', 'Mod .', 'cancel'], ['Explain', 'Mod E', 'explain'], ['Ask AI', 'Mod I', 'ask-ai'],
     ['Format SQL', 'Mod Shift F', 'format'], ['Save query', 'Mod D', 'save-query'], ['Saved queries', 'Mod Shift D', 'saved-queries'],
   ]],
-  ['Rows', [['Edit a cell', 'Enter'], ['Select more cells', 'Shift Arrows'], ['Select every cell', 'Mod A'], ['Copy the selection', 'Mod C'], ['Review and save changes', 'Mod S', 'save-file']]],
+  ['Rows', [['Edit a cell', 'Enter'], ['Select more cells', 'Shift Arrows'], ['Select every cell', 'Mod A'], ['Copy the selection', 'Mod C'], ['Find in the rows shown', 'Mod F'], ['Undo an edit', 'Mod Z'], ['Review and save changes', 'Mod S', 'save-file']]],
   ['Files and connections', [['New connection', 'Mod N', 'new-connection'], ['Open SQL file', 'Mod O', 'open-file'], ['Query data files', 'Mod Shift O', 'query-files']]],
 ]
 export const shortcutOf = (command: MenuCommand): Shortcut | undefined => LIST.flatMap(([, rows]) => rows).find((r) => r[2] === command)?.[1]

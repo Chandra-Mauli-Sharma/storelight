@@ -1,6 +1,5 @@
 import { autocompletion, closeCompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { MSSQL, MySQL, PostgreSQL, sql, SQLDialect, SQLite } from '@codemirror/lang-sql'
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState } from '@codemirror/state'
@@ -9,6 +8,7 @@ import { tags as t } from '@lezer/highlight'
 import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } from 'react'
 import type { Engine } from '../../shared/types'
 import { sendCommand } from './commands'
+import { sqlLanguage } from './dialects'
 import { mongoLanguage } from './mongoEditor'
 import { redisLanguage } from './redisEditor'
 
@@ -32,14 +32,7 @@ const highlight = HighlightStyle.define([
   { tag: [t.typeName, t.standard(t.name)], color: 'var(--sql-type)' },
 ])
 
-const ClickHouse = SQLDialect.define({
-  keywords: 'add after alias all alter and anti any array as asc asof attach between by case check cluster codec column comment constraint create cross cube database databases deduplicate default delete desc describe detach dictionary distinct drop else end engine ephemeral except exchange exists explain extract false fill final first following for format from full function global grant group having if ilike in index inner insert interpolate intersect interval into is join key kill last left like limit live materialize materialized modify not null nulls offset on optimize or order outer over partition paste policy populate preceding prewhere primary projection qualify query range rename replace revoke right rollup row rows sample select semi set settings show step system table tables temporary then ties to totals true truncate ttl type unbounded union update use using values view when where window with',
-  types: 'Array Bool Date Date32 DateTime DateTime64 Decimal Dynamic Enum8 Enum16 FixedString Float32 Float64 Int8 Int16 Int32 Int64 Int128 Int256 IPv4 IPv6 JSON LowCardinality Map Nested Nullable String Tuple UInt8 UInt16 UInt32 UInt64 UInt128 UInt256 UUID Variant',
-  backslashEscapes: true, doubleQuotedStrings: false, identifierQuotes: '`"', hashComments: true, slashComments: false, doubleDollarQuotedStrings: true, caseInsensitiveIdentifiers: false,
-})
-
-const language = (engine: Engine, schema: Record<string, string[]>) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) :
-  sql({ dialect: { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse }[engine], schema, upperCaseKeywords: true }))
+const language = (engine: Engine, schema: Record<string, string[]>) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : sqlLanguage(engine, schema))
 
 export function Editor({ initial, engine, schema, fontSize, wrap, onChange, ref }: {
   initial: string

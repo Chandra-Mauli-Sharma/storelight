@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactElement, type Ref } from 'react'
 import { describeRows, readAnswer, SENT_ROWS, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantStep, type AssistantTurn } from '../../shared/assistant'
-import type { DbErrorInfo, ResultSet } from '../../shared/types'
+import type { Engine, DbErrorInfo, ResultSet } from '../../shared/types'
 import { ask } from './dialogs'
 import { Icon } from './icons'
+import { Sql } from './Sql'
 import { api, errorInfo, SAVED_IN } from './request'
-import { toast } from './state'
+import { toast, useApp } from './state'
 
 interface About { sql: string; error?: string; extra?: string }
 export interface AskHandle {
@@ -49,6 +50,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   const waiting = useRef<Parameters<AskHandle['ask']> | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const engine = useApp((a) => a.profiles.find((p) => p.id === connection)?.engine)
   const writing = log.at(-1)?.state === 'writing' ? log.at(-1)! : null
   const change = (id: string, next: (e: Exchange) => Exchange): void => setLog((all) => all.map((e) => (e.id === id ? next(e) : e)))
 
@@ -122,7 +124,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
                 <p className="muted small">With each question, {service} gets the names, types and comments of tables and columns, and the query at the cursor. “Fix with AI” adds the error from the server. {explores ? 'It may also run queries here, and gets the rows they return.' : 'Rows stay here unless you add them to a question.'}</p>
               </div>
             )}
-            {log.map((e) => <Answer key={e.id} exchange={e} onUse={(code) => onUse(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
+            {log.map((e) => <Answer key={e.id} engine={engine} exchange={e} onUse={(code) => onUse(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
           </div>
           <div className="ask-quick">
             {quick('Explain query', 'Explain what this query does.')}
@@ -145,7 +147,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   )
 }
 
-function Answer({ exchange: e, onUse, onRetry, onSetUp }: { exchange: Exchange; onUse: (code: string) => void; onRetry: () => void; onSetUp: () => void }): ReactElement {
+function Answer({ exchange: e, engine, onUse, onRetry, onSetUp }: { exchange: Exchange; engine: Engine | undefined; onUse: (code: string) => void; onRetry: () => void; onSetUp: () => void }): ReactElement {
   const parts = readAnswer(e.answer)
   const ran = e.steps.filter((s) => !s.error).length
   return (
@@ -160,7 +162,7 @@ function Answer({ exchange: e, onUse, onRetry, onSetUp }: { exchange: Exchange; 
         )}
         {parts.map((part, i) => (part.type === 'text' ? <p key={i}>{inline(part.text)}</p> : (
           <div key={i} className="ask-code">
-            <code className="block tall">{part.text}</code>
+            <Sql className="block tall" engine={engine} text={part.text} />
             {(e.state !== 'writing' || i < parts.length - 1) && (
               <div>
                 <button onClick={() => onUse(part.text)}>Put in editor</button>
