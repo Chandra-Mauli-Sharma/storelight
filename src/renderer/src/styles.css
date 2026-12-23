@@ -680,7 +680,7 @@ code.plain { font: inherit; }
 .board-card[data-dragged] { opacity: 0.5; }
 .board-card header { display: flex; flex: none; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 14px; cursor: grab; }
 .board-card header strong { flex: 0 1 auto; min-width: 40px; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.board-card header .muted { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.board-card header .muted { flex: 0 1000 auto; min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .board-card header [data-env='production'] { color: var(--production); }
 .board-card .chart { border-top: 0; }
 .board-card .empty { margin: auto; padding: 8px 14px; text-align: center; }
