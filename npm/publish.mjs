@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Publishes the Rowlight packages that are in the same folder as this file.
+//   node publish.mjs public         for everyone, as `npx rowlight@latest`
+//   node publish.mjs @my-team       only for members of that npm organization, as `npx @my-team/rowlight@latest`
+// It can be run again after a failure. What is already published is left alone.
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const shell = process.platform === 'win32'
+const npm = (args, options = {}) => execFileSync('npm', args, { encoding: 'utf8', shell, ...options })
+const quiet = (args) => { try { return npm(args, { stdio: ['ignore', 'pipe', 'pipe'] }).trim() } catch { return '' } }
+const stop = (message) => { console.error(message); process.exit(1) }
+
+const where = process.argv[2] ?? ''
+const open = where === 'public'
+if (!open && !/^@[a-z0-9][a-z0-9._-]*$/.test(where)) stop('Say who may install it:\n  node publish.mjs public       everyone\n  node publish.mjs @my-team     only members of the npm organization my-team')
+const base = open ? 'rowlight' : `${where}/rowlight`
+
+const files = readdirSync(here).map((file) => ({ file, match: /^rowlight(?:-((?:darwin|win32|linux)-(?:x64|arm64)))?-(\d+\.\d+\.\d+)\.tgz$/.exec(file) })).filter((f) => f.match)
+const versions = [...new Set(files.map((f) => f.match[2]))]
+if (versions.length !== 1) stop(versions.length ? `There are several versions here: ${versions.join(', ')}. Keep the files of one.` : 'There are no Rowlight .tgz files in this folder.')
+const [version] = versions
+const launcher = files.find((f) => !f.match[1])
+const apps = files.filter((f) => f.match[1])
+if (!launcher || !apps.length) stop(`This needs rowlight-${version}.tgz and at least one app, such as rowlight-darwin-arm64-${version}.tgz.`)
+
+const user = quiet(['whoami'])
+if (!user) stop('You are not signed in to npm. Run this first:\n  npm login')
+console.log(`Publishing ${base} ${version} as ${user}, for ${open ? 'everyone' : `members of ${where}`}: ${apps.map((a) => a.match[1]).join(', ')}\n`)
+
+const work = mkdtempSync(join(tmpdir(), 'rowlight-publish-'))
+try {
+  // The small package comes last, because it points at the others.
+  for (const { file, match } of [...apps, launcher]) {
+    const system = match[1]
+    const name = system ? `${base}-${system}` : base
+    if (quiet(['view', `${name}@${version}`, 'version']) === version) { console.log(`${name} is already there`); continue }
+    const folder = join(work, system ?? 'launcher')
+    mkdirSync(folder)
+    execFileSync('tar', ['-xzf', join(here, file), '-C', folder])
+    const from = join(folder, 'package')
+    const { private: _private, ...details } = JSON.parse(readFileSync(join(from, 'package.json'), 'utf8'))
+    details.name = name
+    if (!system) {
+      details.optionalDependencies = Object.fromEntries(apps.map((a) => [`${base}-${a.match[1]}`, version]))
+      const readme = join(from, 'README.md')
+      if (existsSync(readme)) writeFileSync(readme, readFileSync(readme, 'utf8').replaceAll('npx rowlight@', `npx ${base}@`))
+    }
+    writeFileSync(join(from, 'package.json'), `${JSON.stringify(details, null, 2)}\n`)
+    console.log(`\n${name}`)
+    npm(['publish', '--access', open ? 'public' : 'restricted', '--loglevel', 'warn'], { cwd: from, stdio: 'inherit' })
+    rmSync(folder, { recursive: true, force: true })
+  }
+  console.log(`\nDone. Install or update it with:\n  npx ${base}@latest`)
+} catch {
+  console.error('\nnpm did not accept that. Its reason is above. When it is fixed, run this again, and it goes on where it stopped.')
+  process.exitCode = 1
+} finally {
+  rmSync(work, { recursive: true, force: true })
+}

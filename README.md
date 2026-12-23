@@ -106,7 +106,7 @@ npm run package            # builds the apps for macOS, Windows and Linux into r
 node npm/build.mjs         # writes the npm packages to release/npm
 ```
 
-Sign the two Mac apps before the second step. `npx rowlight@latest` then installs, updates and opens the app. A small package picks one of six others, so only the app for that computer is downloaded. macOS and Windows warn about files from a browser, and npm does not mark its files as such. The packages are private until it is decided where to publish them. Give another name for an organization: `node npm/build.mjs @team/rowlight`.
+Sign the two Mac apps before the second step. `npx rowlight@latest` then installs, updates and opens the app. A small package picks one of six others, so only the app for that computer is downloaded. macOS and Windows warn about files from a browser, and npm does not mark its files as such. The packages are marked private, so they cannot be published by accident. To publish, pack them (`npm pack`), put `npm/publish.mjs` in the same folder as the `.tgz` files, sign in with `npm login`, and run `node publish.mjs public`, or `node publish.mjs @my-team` for an organization on npm.
 
 The Windows app has not been run on Windows, and the Intel Mac and ARM apps have not been run on such a computer.
 
