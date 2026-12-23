@@ -45,7 +45,7 @@ try {
     writeFileSync(database, '')
     await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
     const dialog = page.getByRole('dialog', { name: 'New connection' })
-    await dialog.getByRole('radio', { name: 'SQLite file' }).click()
+    await dialog.getByRole('radio', { name: 'SQLite', exact: true }).click()
     await dialog.getByLabel('Database file').fill(database)
     await dialog.getByRole('button', { name: 'Save and connect' }).click()
     await page.getByRole('treeitem', { name: 'main', exact: true }).waitFor()
