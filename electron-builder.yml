@@ -1,7 +1,7 @@
 appId: com.dbclient.desktop
 # The name people see. productName in package.json stays "DB Client": Electron derives the data
 # folder and the keychain entry from it, so changing it would lose saved connections and passwords.
-productName: Rowlight
+productName: Storelight
 directories: { output: release, buildResources: build }
 files:
   - out/**
@@ -29,7 +29,7 @@ win:
   target: [dir]
 linux:
   icon: build/icon.png
-  executableName: rowlight
+  executableName: storelight
   category: Development
   target: [dir]
   extraResources: [{ from: build/icon.png, to: icon.png }]

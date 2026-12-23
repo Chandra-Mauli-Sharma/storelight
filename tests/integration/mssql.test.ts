@@ -313,7 +313,7 @@ create   trigger tidy on customers after update as begin set nocount on; end`)
     await new Promise((r) => setTimeout(r, 700))
     const list = await ws.catalog('', (s) => listProcesses(s, 'mssql'))
     const blocked = list.find((p) => p.blockedBy.length)!
-    expect(blocked).toMatchObject({ state: 'running', detail: 'Waiting for a lock', app: 'Rowlight' })
+    expect(blocked).toMatchObject({ state: 'running', detail: 'Waiting for a lock', app: 'Storelight' })
     expect(list.find((p) => p.id === blocked.blockedBy[0])).toMatchObject({ state: 'transaction' })
     await other.close()
     expect((await waiting).outcomes[0]!.error).toBeUndefined()

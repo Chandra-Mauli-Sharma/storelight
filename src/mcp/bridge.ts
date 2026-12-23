@@ -1,5 +1,5 @@
 /**
- * What an AI tool actually starts: `Rowlight --mcp`. It only passes bytes between that
+ * What an AI tool actually starts: `Storelight --mcp`. It only passes bytes between that
  * tool and the running app, which holds the connections and decides what is allowed.
  */
 import { createHash } from 'node:crypto'
@@ -33,7 +33,7 @@ export function runBridge(folder: string): void {
     app.exit(code)
   }
   const socket = net.connect(socketPath(folder))
-  socket.on('error', () => finish(1, 'Rowlight is not reachable. Open the app and turn on AI access.'))
+  socket.on('error', () => finish(1, 'Storelight is not reachable. Open the app and turn on AI access.'))
   socket.on('close', () => finish(0))
   process.stdout.on('error', () => finish(0))
   process.stdin.on('end', () => socket.end())

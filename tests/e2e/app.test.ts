@@ -72,7 +72,7 @@ afterAll(async () => {
 afterEach(async ({ task }) => { if (task.result?.state === 'fail') await shot(`failed-${task.name.slice(0, 20)}`) })
 
 it('shows the new name but keeps the one that saved data depends on', async () => {
-  expect(await page.title()).toBe('Rowlight')
+  expect(await page.title()).toBe('Storelight')
   expect(await app.evaluate(({ app: a }) => a.name)).toBe('DB Client')
 })
 

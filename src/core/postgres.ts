@@ -45,7 +45,7 @@ async function dialServer(options: OpenOptions): Promise<{ client: pg.Client; en
       ssl: tls ?? false,
       connectionTimeoutMillis: profile.connectTimeoutMs,
       keepAlive: true,
-      application_name: 'Rowlight',
+      application_name: 'Storelight',
     }
     if (stream) config.stream = () => stream
     const client = new pg.Client(config)

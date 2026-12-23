@@ -1,13 +1,13 @@
-# Rowlight guide
+# Storelight guide
 
-Everything Rowlight does, and where its limits are. For a short introduction, see the [front page](../README.md).
+Everything Storelight does, and where its limits are. For a short introduction, see the [front page](../README.md).
 
 ## Features
 
 - **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Group them in folders. Paste a `mysql://`, `mariadb://`, `postgres://`, `sqlserver://` or JDBC URL, a `Server=…;Database=…` connection string, or a whole `DATABASE_URL=` line, to fill in the form.
 - **SQLite:** open a database file, or create one. Nothing has to be installed.
 - **SQL Server:** T-SQL scripts with `GO` and variables, tables, views, routines, triggers, plans and server activity. It signs in with a SQL Server user name and password. Users, roles, rights, comparing and backups work too.
-- **Back up and restore:** right-click a database. MySQL and MariaDB are saved as one SQL file with tables, rows, views, triggers, routines and events. SQL Server 2017 or later is saved as one SQL file too, and Rowlight restores it in full or not at all. It leaves out filegroups, compression and other storage settings, and refuses databases with something it cannot save, such as memory-optimized or temporal tables, rather than leave it out. For those, use the server's own `BACKUP DATABASE`. SQLite is saved as a copy that is safe to take while the file is in use. PostgreSQL uses its own `pg_dump` and `psql`, which must be installed and at least as new as the server. Restoring also accepts files from `mysqldump`, and `.gz` files.
+- **Back up and restore:** right-click a database. MySQL and MariaDB are saved as one SQL file with tables, rows, views, triggers, routines and events. SQL Server 2017 or later is saved as one SQL file too, and Storelight restores it in full or not at all. It leaves out filegroups, compression and other storage settings, and refuses databases with something it cannot save, such as memory-optimized or temporal tables, rather than leave it out. For those, use the server's own `BACKUP DATABASE`. SQLite is saved as a copy that is safe to take while the file is in use. PostgreSQL uses its own `pg_dump` and `psql`, which must be installed and at least as new as the server. Restoring also accepts files from `mysqldump`, and `.gz` files.
 - **Queries:** an editor with completion from your own schema, several results per run, stop, formatting, manual transactions, history, saved queries, and tabs that survive a restart. Write `:name` in a query to be asked for its value each time. Explain shows the query plan as a tree, marks the slowest step, and can run the query to measure it.
 - **Edit results:** change, add or delete rows directly in the result of a query on one table that includes its key, then review the SQL before it is saved.
 - **Views, routines, triggers and MySQL events:** right-click to create, edit, run or drop them. Run asks for each argument. Editing opens a script that replaces the old version.
@@ -18,9 +18,9 @@ Everything Rowlight does, and where its limits are. For a short introduction, se
 - **Structure:** create and change tables, with their columns, indexes and foreign keys. The SQL is shown before it runs. Rename, empty or drop from the sidebar.
 - **Diagram:** right-click a database or schema to see its tables and how they are linked. Drag to arrange, or copy it as Mermaid.
 - **Users and rights:** right-click a connection to create users and roles, change passwords, lock or remove accounts, and choose what each may do on a server, database, schema or table. The SQL is shown before it runs. Rights on single columns, routines and single PostgreSQL tables are left to SQL.
-- **Compare:** right-click a database and choose *Compare with…* to see how its tables, views, routines and triggers differ from another one, such as staging and production. Rowlight writes the SQL that makes them alike, and nothing changes until you run it. Partitions, events, rights, and the user that something belongs to are not compared. On PostgreSQL, a view that is in the way of a change is dropped and made again, and if any part fails, none of it happens. On SQL Server, neither are XML, spatial and full-text indexes, storage settings, and the default collation of the database, and changes to temporal, partitioned and memory-optimized tables are left for you.
-- **Compare rows:** right-click a table and choose *Compare rows with…* to see which rows are missing, different or extra in another table of the same kind of database. Rows are matched by primary key, and you choose which columns count. Rowlight writes the SQL in one transaction, and rows are only deleted when you ask for it. It handles up to 5 million rows, and lists up to 20,000 that differ.
-- **Test data:** right-click a table and choose *Fill with test data…*. Rowlight suggests something for each column from its name, type and links, such as names, prices, dates, or rows of another table, and shows examples before you add up to a million rows. Unique values stay unique, and either all rows are added or none. It does not read check constraints, so set the limits yourself where a table has them.
+- **Compare:** right-click a database and choose *Compare with…* to see how its tables, views, routines and triggers differ from another one, such as staging and production. Storelight writes the SQL that makes them alike, and nothing changes until you run it. Partitions, events, rights, and the user that something belongs to are not compared. On PostgreSQL, a view that is in the way of a change is dropped and made again, and if any part fails, none of it happens. On SQL Server, neither are XML, spatial and full-text indexes, storage settings, and the default collation of the database, and changes to temporal, partitioned and memory-optimized tables are left for you.
+- **Compare rows:** right-click a table and choose *Compare rows with…* to see which rows are missing, different or extra in another table of the same kind of database. Rows are matched by primary key, and you choose which columns count. Storelight writes the SQL in one transaction, and rows are only deleted when you ask for it. It handles up to 5 million rows, and lists up to 20,000 that differ.
+- **Test data:** right-click a table and choose *Fill with test data…*. Storelight suggests something for each column from its name, type and links, such as names, prices, dates, or rows of another table, and shows examples before you add up to a million rows. Unique values stay unique, and either all rows are added or none. It does not read check constraints, so set the limits yourself where a table has them.
 - **Server activity:** right-click a connection to see what the server is running, who waits for whom, and to stop a query or close a connection.
 - **Imports:** CSV, Excel (.xlsx) and JSON files into a table, or into a new table whose column types are chosen from the values. Every row is added, or none.
 - **AI access:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose.
@@ -41,10 +41,10 @@ Everything Rowlight does, and where its limits are. For a short introduction, se
 AI access is off until you turn it on with the spark button at the top of the sidebar. There you choose what each connection allows, and copy the setup for your tool. For Claude Code it is:
 
 ```sh
-claude mcp add --transport stdio --scope user rowlight -- "/Applications/Rowlight.app/Contents/MacOS/Rowlight" --mcp
+claude mcp add --transport stdio --scope user storelight -- "/Applications/Storelight.app/Contents/MacOS/Storelight" --mcp
 ```
 
-Rowlight must be open while the tool uses it.
+Storelight must be open while the tool uses it.
 
 | Tool | What it does |
 |---|---|

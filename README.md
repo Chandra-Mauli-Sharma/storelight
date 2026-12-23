@@ -2,7 +2,7 @@
 
 <img src="build/icon.svg" width="128" alt="">
 
-# Rowlight
+# Storelight
 
 **A fast, careful desktop client for your databases.**
 
@@ -13,7 +13,7 @@ macOS · Windows · Linux
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/table-dark.png">
-  <img src="docs/images/table.png" alt="Rowlight showing the orders table of a PostgreSQL database">
+  <img src="docs/images/table.png" alt="Storelight showing the orders table of a PostgreSQL database">
 </picture>
 
 </div>
@@ -23,10 +23,10 @@ macOS · Windows · Linux
 With [Node.js](https://nodejs.org) 20.6 or later:
 
 ```sh
-npx @cmsdev/rowlight@latest
+npx @cmsdev/storelight@latest
 ```
 
-This installs Rowlight without an administrator and opens it. Run it again to update. Your connections stay.
+This installs Storelight without an administrator and opens it. Run it again to update. Your connections stay.
 
 ## Features
 
@@ -92,7 +92,7 @@ The [guide](docs/GUIDE.md) describes each one, with its limits.
 
 ## AI access
 
-Rowlight has a built-in [MCP](https://modelcontextprotocol.io) server, so Claude, Cursor and other AI tools can use the connections you choose. It is off until you turn it on. AI tools never get your passwords, and they can only change data after you approve the exact SQL in the app.
+Storelight has a built-in [MCP](https://modelcontextprotocol.io) server, so Claude, Cursor and other AI tools can use the connections you choose. It is off until you turn it on. AI tools never get your passwords, and they can only change data after you approve the exact SQL in the app.
 
 [Set it up](docs/GUIDE.md#ai-access-mcp)
 

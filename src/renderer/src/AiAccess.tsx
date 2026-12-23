@@ -47,12 +47,12 @@ export function AiAccessDialog({ status, onChange, onClose }: { status: AiStatus
   }
   if (!status) return <Modal title="AI access" onClose={onClose}><p className="empty">Loading</p></Modal>
   const setup = tool === 'code'
-    ? `claude mcp add --transport stdio --scope user rowlight -- ${[status.command, ...status.args].map(quote).join(' ')}`
-    : JSON.stringify({ mcpServers: { rowlight: { command: status.command, args: status.args } } }, null, 2)
+    ? `claude mcp add --transport stdio --scope user storelight -- ${[status.command, ...status.args].map(quote).join(' ')}`
+    : JSON.stringify({ mcpServers: { storelight: { command: status.command, args: status.args } } }, null, 2)
   return (
     <Modal title="AI access" width={640} onClose={onClose} footer={<><span className="muted">Everything an AI tool runs is kept in History.</span><span className="grow" /><button className="primary" onClick={onClose}>Done</button></>}>
       <label className="switch-row">
-        <span><strong>Let AI tools use Rowlight</strong><span className="muted">Claude, Cursor and other tools that support MCP can query the connections you share, while this app is open. They never see your passwords.</span></span>
+        <span><strong>Let AI tools use Storelight</strong><span className="muted">Claude, Cursor and other tools that support MCP can query the connections you share, while this app is open. They never see your passwords.</span></span>
         <input type="checkbox" role="switch" checked={status.enabled} onChange={(e) => void save({ enabled: e.target.checked })} />
       </label>
       {status.error && <p className="outcome" role="alert">{status.error}</p>}
@@ -78,7 +78,7 @@ export function AiAccessDialog({ status, onChange, onClose }: { status: AiStatus
           </section>
           <section>
             <h3>Connect a tool {status.clients.length > 0 && <span className="live">{status.clients.join(', ')} connected</span>}</h3>
-            {status.temporaryLocation && <p className="outcome" role="alert">Move Rowlight to your Applications folder and open it from there first. macOS is running it from a temporary place.</p>}
+            {status.temporaryLocation && <p className="outcome" role="alert">Move Storelight to your Applications folder and open it from there first. macOS is running it from a temporary place.</p>}
             <div className="segments" role="tablist">
               <button role="tab" aria-selected={tool === 'code'} onClick={() => setTool('code')}>Claude Code</button>
               <button role="tab" aria-selected={tool === 'json'} onClick={() => setTool('json')}>Claude Desktop, Cursor and others</button>

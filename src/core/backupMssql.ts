@@ -70,7 +70,7 @@ export async function backupMssql(session: DbSession, database: string, sink: Ba
   if (snapshot?.[0] === '1') await rows('SET TRANSACTION ISOLATION LEVEL SNAPSHOT')
   await rows('BEGIN')
 
-  await batch(`-- Rowlight backup of ${database.replace(/\s+/g, ' ')}, ${new Date().toISOString()}
+  await batch(`-- Storelight backup of ${database.replace(/\s+/g, ' ')}, ${new Date().toISOString()}
 -- Restore it into an empty database.
 SET LANGUAGE us_english;
 SET DATEFORMAT ymd;

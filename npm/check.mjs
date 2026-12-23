@@ -1,6 +1,6 @@
 // Installs the packed app for this computer the way npx does, opens it and uses it once.
 //   node npm/check.mjs <folder with the .tgz files> [screenshot.png]
-// It installs for real, so it is meant for a build machine. It stops if Rowlight is already there.
+// It installs for real, so it is meant for a build machine. It stops if Storelight is already there.
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -9,18 +9,18 @@ import { chromium } from 'playwright-core'
 
 const { platform, arch, env } = process
 const [folder = '.', screenshot] = process.argv.slice(2)
-const file = readdirSync(folder).find((f) => f.startsWith(`rowlight-${platform}-${arch}-`))
+const file = readdirSync(folder).find((f) => f.startsWith(`storelight-${platform}-${arch}-`))
 if (!file) throw new Error(`There is no package for ${platform}-${arch} in ${folder}`)
 
 const [place, program] = {
-  darwin: [join(homedir(), 'Applications', 'Rowlight.app'), 'Contents/MacOS/Rowlight'],
-  win32: [join(env.LOCALAPPDATA ?? '', 'Programs', 'Rowlight'), 'Rowlight.exe'],
-  linux: [join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'rowlight'), 'rowlight'],
+  darwin: [join(homedir(), 'Applications', 'Storelight.app'), 'Contents/MacOS/Storelight'],
+  win32: [join(env.LOCALAPPDATA ?? '', 'Programs', 'Storelight'), 'Storelight.exe'],
+  linux: [join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'storelight'), 'storelight'],
 }[platform]
 if (existsSync(place)) throw new Error(`${place} is already there`)
 
-const work = mkdtempSync(join(tmpdir(), 'rowlight-check-'))
-const install = () => execFileSync('npx', ['--yes', `--package=${resolve(folder, file)}`, `rowlight-${platform}-${arch}`, '--no-open'], { cwd: work, encoding: 'utf8', shell: platform === 'win32' })
+const work = mkdtempSync(join(tmpdir(), 'storelight-check-'))
+const install = () => execFileSync('npx', ['--yes', `--package=${resolve(folder, file)}`, `storelight-${platform}-${arch}`, '--no-open'], { cwd: work, encoding: 'utf8', shell: platform === 'win32' })
 console.log(install().trim())
 if (!install().includes('already installed')) throw new Error('The second run did not see the installed app')
 

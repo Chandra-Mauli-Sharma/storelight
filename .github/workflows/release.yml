@@ -35,7 +35,7 @@ jobs:
       - run: npx electron-builder --${{ matrix.system }} dir --x64 --arm64 --publish never
       - name: Sign the Mac apps without a certificate
         if: matrix.system == 'mac'
-        run: for app in release/mac*/Rowlight.app; do codesign --force --deep --sign - "$app" && codesign --verify --deep --strict "$app"; done
+        run: for app in release/mac*/Storelight.app; do codesign --force --deep --sign - "$app" && codesign --verify --deep --strict "$app"; done
       - run: node npm/build.mjs --built-here
       - name: Pack
         run: mkdir packages && cd packages && for folder in ../release/npm/*; do npm pack --silent "$folder"; done && ls -l

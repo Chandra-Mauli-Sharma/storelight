@@ -65,7 +65,7 @@ async function dialServer(options: OpenOptions): Promise<{ connection: Connectio
       authentication: { type: 'default', options: { userName: profile.user, password: secrets.password ?? '' } },
       options: {
         port: profile.port, encrypt, trustServerCertificate: profile.tls.mode !== 'verify', cryptoCredentialsDetails: credentials,
-        connectTimeout: profile.connectTimeoutMs, requestTimeout: 0, appName: 'Rowlight', useUTC: true, enableArithAbort: true,
+        connectTimeout: profile.connectTimeoutMs, requestTimeout: 0, appName: 'Storelight', useUTC: true, enableArithAbort: true,
         ...(wanted ? { database: wanted } : {}), ...(options.dial ? { connector: async () => asSocket(await options.dial!()) } : {}),
       },
     }

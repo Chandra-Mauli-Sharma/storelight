@@ -18,7 +18,7 @@ export async function* backupText(path: string): AsyncGenerator<string> {
     try {
       return bytes ? decoder.decode(bytes, { stream: true }) : decoder.decode()
     } catch {
-      throw new DbError('This file holds raw binary data, which would be damaged. Make it again with mysqldump --hex-blob, or with Back up in Rowlight.')
+      throw new DbError('This file holds raw binary data, which would be damaged. Make it again with mysqldump --hex-blob, or with Back up in Storelight.')
     }
   }
   for await (const bytes of openBackup(path)) yield decode(bytes as Buffer)

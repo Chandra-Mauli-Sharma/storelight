@@ -52,7 +52,7 @@ function environment(profile: ConnectionProfile, secrets: Secrets, database: str
   Object.assign(env, {
     PGHOST: profile.host, PGPORT: String(port ?? profile.port), PGUSER: profile.user, PGDATABASE: database, PGPASSWORD: secrets.password ?? '',
     PGSSLMODE: { disable: 'disable', prefer: 'prefer', require: 'require', verify: 'verify-full' }[tls.mode], PGCONNECT_TIMEOUT: String(Math.ceil(profile.connectTimeoutMs / 1000)),
-    PGCLIENTENCODING: 'UTF8', PGAPPNAME: 'Rowlight', PGPASSFILE: devNull,
+    PGCLIENTENCODING: 'UTF8', PGAPPNAME: 'Storelight', PGPASSFILE: devNull,
     ...(profile.readOnly ? { PGOPTIONS: '-c default_transaction_read_only=on' } : {}),
   })
   // The name stays the real one, so that the certificate can still be checked through a tunnel.

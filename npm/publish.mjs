@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Publishes the Rowlight packages that are in the same folder as this file.
-//   node publish.mjs public         for everyone, as `npx @user/rowlight@latest`, under the npm user who publishes.
-//                                   npm refuses the name without a scope, as too similar to another package.
-//   node publish.mjs @my-team       only for members of that npm organization, as `npx @my-team/rowlight@latest`
+// Publishes the Storelight packages that are in the same folder as this file.
+//   node publish.mjs public         for everyone, as `npx @user/storelight@latest`, under the npm user who publishes.
+//                                   The small package also goes out as plain `storelight`, if npm accepts that name.
+//   node publish.mjs @my-team       only for members of that npm organization, as `npx @my-team/storelight@latest`
 // It can be run again after a failure. What is already published is left alone.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,13 +20,13 @@ const where = process.argv[2] ?? ''
 const open = where === 'public'
 if (!open && !/^@[a-z0-9][a-z0-9._-]*$/.test(where)) stop('Say who may install it:\n  node publish.mjs public       everyone\n  node publish.mjs @my-team     only members of the npm organization my-team')
 
-const files = readdirSync(here).map((file) => ({ file, match: /^rowlight(?:-((?:darwin|win32|linux)-(?:x64|arm64)))?-(\d+\.\d+\.\d+)\.tgz$/.exec(file) })).filter((f) => f.match)
+const files = readdirSync(here).map((file) => ({ file, match: /^storelight(?:-((?:darwin|win32|linux)-(?:x64|arm64)))?-(\d+\.\d+\.\d+)\.tgz$/.exec(file) })).filter((f) => f.match)
 const versions = [...new Set(files.map((f) => f.match[2]))]
-if (versions.length !== 1) stop(versions.length ? `There are several versions here: ${versions.join(', ')}. Keep the files of one.` : 'There are no Rowlight .tgz files in this folder.')
+if (versions.length !== 1) stop(versions.length ? `There are several versions here: ${versions.join(', ')}. Keep the files of one.` : 'There are no Storelight .tgz files in this folder.')
 const [version] = versions
 const launcher = files.find((f) => !f.match[1])
 const apps = files.filter((f) => f.match[1])
-if (!launcher || !apps.length) stop(`This needs rowlight-${version}.tgz and at least one app, such as rowlight-darwin-arm64-${version}.tgz.`)
+if (!launcher || !apps.length) stop(`This needs storelight-${version}.tgz and at least one app, such as storelight-darwin-arm64-${version}.tgz.`)
 
 // GitHub Actions has no user. npm recognizes the workflow itself while it publishes.
 const trusted = process.env.ACTIONS_ID_TOKEN_REQUEST_URL && !process.env.NPM_TOKEN
@@ -35,11 +35,11 @@ if (!user) stop(process.env.NPM_TOKEN ? 'npm does not accept the token in NPM_TO
 // A workflow that npm recognizes by itself has no user name, so there the scope comes from APP_SCOPE.
 const scope = open ? process.env.APP_SCOPE || (trusted ? '' : `@${user}`) : where
 if (!/^@[a-z0-9][a-z0-9._-]*$/.test(scope)) stop('Set APP_SCOPE to the npm user or organization that has the app packages, such as @my-name.')
-const base = `${scope}/rowlight`
+const base = `${scope}/storelight`
 const appName = (system) => `${base}-${system}`
 console.log(`Publishing ${base} ${version} as ${user}, for ${open ? 'everyone' : `members of ${where}`}: ${apps.map((a) => a.match[1]).join(', ')}\n`)
 
-const work = mkdtempSync(join(tmpdir(), 'rowlight-publish-'))
+const work = mkdtempSync(join(tmpdir(), 'storelight-publish-'))
 try {
   // The small package comes last, because it points at the others.
   for (const { file, match } of [...apps, launcher]) {
@@ -57,14 +57,27 @@ try {
     if (!system) {
       details.optionalDependencies = Object.fromEntries(apps.map((a) => [appName(a.match[1]), version]))
       const readme = join(from, 'README.md')
-      if (existsSync(readme)) writeFileSync(readme, readFileSync(readme, 'utf8').replaceAll('npx rowlight@', `npx ${base}@`))
+      if (existsSync(readme)) writeFileSync(readme, readFileSync(readme, 'utf8').replaceAll('npx storelight@', `npx ${base}@`))
     }
     writeFileSync(join(from, 'package.json'), `${JSON.stringify(details, null, 2)}\n`)
     console.log(`\n${name}`)
     npm(['publish', '--access', open ? 'public' : 'restricted', '--loglevel', 'warn'], { cwd: from, stdio: 'inherit' })
     rmSync(folder, { recursive: true, force: true })
   }
-  console.log(`\nDone. Install or update it with:\n  npx ${base}@latest`)
+  let short = ''
+  // npm refuses a new name without a scope when it is too similar to another one. The scoped one works all the same.
+  if (open && quiet(['view', `storelight@${version}`, 'version']) !== version) {
+    const folder = join(work, 'short')
+    mkdirSync(folder)
+    execFileSync('tar', ['-xzf', join(here, launcher.file), '-C', folder])
+    const from = join(folder, 'package')
+    const { private: _private, ...details } = JSON.parse(readFileSync(join(from, 'package.json'), 'utf8'))
+    details.optionalDependencies = Object.fromEntries(apps.map((a) => [appName(a.match[1]), version]))
+    if (process.env.GITHUB_REPOSITORY) details.repository = { type: 'git', url: `git+https://github.com/${process.env.GITHUB_REPOSITORY}.git` }
+    writeFileSync(join(from, 'package.json'), `${JSON.stringify(details, null, 2)}\n`)
+    try { npm(['publish', '--access', 'public', '--loglevel', 'warn'], { cwd: from, stdio: 'inherit' }); short = `\nor\n  npx storelight@latest` } catch { console.log('\nnpm did not accept the plain name storelight.') }
+  }
+  console.log(`\nDone. Install or update it with:\n  npx ${base}@latest${short}`)
 } catch {
   console.error('\nnpm did not accept that. Its reason is above. When it is fixed, run this again, and it goes on where it stopped.')
   process.exitCode = 1

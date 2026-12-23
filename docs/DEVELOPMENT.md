@@ -1,4 +1,4 @@
-# Developing Rowlight
+# Developing Storelight
 
 ## Run and test
 
@@ -20,12 +20,12 @@ npm run db:down
 ## Package for macOS
 
 ```sh
-npm run package:mac        # writes release/Rowlight-<version>-arm64-mac.zip
+npm run package:mac        # writes release/Storelight-<version>-arm64-mac.zip
 ```
 
 To share the app without a security warning, it must be signed with an Apple Developer ID and notarized. On a Mac, set `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`, then run the same command.
 
-A build made on Linux is unsigned, and Apple Silicon refuses to run unsigned apps. Sign it with `rcodesign sign "Rowlight.app"` or build on a Mac.
+A build made on Linux is unsigned, and Apple Silicon refuses to run unsigned apps. Sign it with `rcodesign sign "Storelight.app"` or build on a Mac.
 
 ## Package for every system
 
@@ -34,7 +34,7 @@ npm run package            # builds the apps for macOS, Windows and Linux into r
 node npm/build.mjs         # writes the npm packages to release/npm
 ```
 
-Sign the two Mac apps before the second step. `npx @cmsdev/rowlight@latest` then installs, updates and opens the app. A small package picks one of six others, so only the app for that computer is downloaded. macOS and Windows warn about files from a browser, and npm does not mark its files as such. The packages are marked private, so they cannot be published by accident. To publish, pack them (`npm pack`), put `npm/publish.mjs` in the same folder as the `.tgz` files, sign in with `npm login`, and run `node publish.mjs public`, or `node publish.mjs @my-team` for an organization on npm.
+Sign the two Mac apps before the second step. `npx @cmsdev/storelight@latest` then installs, updates and opens the app. A small package picks one of six others, so only the app for that computer is downloaded. macOS and Windows warn about files from a browser, and npm does not mark its files as such. The packages are marked private, so they cannot be published by accident. To publish, pack them (`npm pack`), put `npm/publish.mjs` in the same folder as the `.tgz` files, sign in with `npm login`, and run `node publish.mjs public`, or `node publish.mjs @my-team` for an organization on npm.
 
 ## GitHub
 
@@ -42,9 +42,9 @@ Sign the two Mac apps before the second step. `npx @cmsdev/rowlight@latest` then
 
 To publish, set the repository variable `NPM_TARGET` to `public` or `@my-team`, and start `release.yml` by hand with **Publish to npm** ticked, or push a tag such as `v1.22.0` that matches the version in `package.json`.
 
-All seven packages are published under the npm user who has them, such as `@my-name/rowlight` and `@my-name/rowlight-linux-x64`. npm refuses `rowlight` itself, as too similar to `lowlight`. When no token is used, put that scope in the repository variable `APP_SCOPE`.
+All seven packages are published under the npm user who has them, such as `@my-name/storelight` and `@my-name/storelight-linux-x64`. The small package also goes out as plain `storelight`. If npm refuses that name, the one with the scope still works. When no token is used, put that scope in the repository variable `APP_SCOPE`.
 
-npm accepts a workflow without a token only for packages that exist. The first version therefore needs an npm token as the repository secret `NPM_TOKEN`, with a short life, permission to publish, and two-factor bypass. Afterwards run `npm trust github <package> --repo <owner>/rowlight --file release.yml --allow-publish` for each of the seven packages, and delete the secret and the token.
+npm accepts a workflow without a token only for packages that exist. The first version therefore needs an npm token as the repository secret `NPM_TOKEN`, with a short life, permission to publish, and two-factor bypass. Afterwards run `npm trust github <package> --repo <owner>/<repository> --file release.yml --allow-publish` for each of the seven packages, and delete the secret and the token.
 
 `release.yml` opens the app on Apple silicon, 64-bit Windows and 64-bit Linux. The apps for Intel Macs and for ARM versions of Windows and Linux are built, but have not been run on such a computer.
 

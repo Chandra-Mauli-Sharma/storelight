@@ -10,9 +10,9 @@ import { Profiles } from './profiles'
 import { showSplash } from './splash'
 
 const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
-// `app.name` is still "DB Client", the name before 1.2. The data folder and the keychain entry depend
+// `app.name` is still "DB Client", the name before 1.2 (it was Rowlight until 1.22). The data folder and the keychain entry depend
 // on it, so it must not change. Anything a person reads uses this name instead.
-const APP_NAME = 'Rowlight'
+const APP_NAME = 'Storelight'
 const ORIGIN = 'app://db-client'
 const RENDERER = join(import.meta.dirname, '../renderer')
 
@@ -28,7 +28,7 @@ app.commandLine.appendSwitch('disable-component-update')
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
 setSqliteProcess(() => {
-  const child = utilityProcess.fork(join(import.meta.dirname, 'sqliteHost.js'), [], { serviceName: 'Rowlight SQLite', stdio: 'ignore' })
+  const child = utilityProcess.fork(join(import.meta.dirname, 'sqliteHost.js'), [], { serviceName: 'Storelight SQLite', stdio: 'ignore' })
   return {
     send: (message) => child.postMessage(message),
     onMessage: (listener) => void child.on('message', listener),

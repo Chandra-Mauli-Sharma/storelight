@@ -12,7 +12,7 @@ export function showSplash(url: string, reveal: () => void): () => void {
   let done = false
   const splash = new BrowserWindow({
     width: 560, height: 330, center: true, show: false, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true,
-    title: 'Rowlight is starting', backgroundColor: '#0b5351',
+    title: 'Storelight is starting', backgroundColor: '#0b5351',
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, javascript: false, spellcheck: false },
   })
   splash.once('ready-to-show', () => { if (!done) splash.show() })

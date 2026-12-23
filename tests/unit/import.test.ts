@@ -34,7 +34,7 @@ describe('Excel files', () => {
   it('opens on the first sheet with rows, and refuses what it cannot read', async () => {
     expect(await previewFile(prices)).toMatchObject({ format: 'excel', sheet: 1, sheets: ['Notes', 'Price list & more'] })
     expect((await previewFile(prices, { sheet: 0 })).rows).toEqual([])
-    const folder = await mkdtemp(join(tmpdir(), 'rowlight-import-'))
+    const folder = await mkdtemp(join(tmpdir(), 'storelight-import-'))
     try {
       const old = join(folder, 'old.xls')
       await writeFile(old, Buffer.from('d0cf11e0a1b11ae1', 'hex'))

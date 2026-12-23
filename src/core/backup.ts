@@ -45,7 +45,7 @@ export async function backupMysql(session: DbSession, database: string, sink: Ba
   const real = tables.filter(([, type]) => !type.includes('VIEW') && type !== 'SEQUENCE').map(([name]) => name)
   const w = (text: string): Promise<void> => sink.write(`${text}\n`)
 
-  await w(`-- Rowlight backup of ${database.replace(/\s+/g, ' ')}, ${new Date().toISOString()}
+  await w(`-- Storelight backup of ${database.replace(/\s+/g, ' ')}, ${new Date().toISOString()}
 -- Restore it into an empty database.
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';

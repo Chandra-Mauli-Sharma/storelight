@@ -53,7 +53,7 @@ describe.each(servers)('$name', ({ engine, port }) => {
   const source = async (sql: string) => ws.resultSource(database, sql, (await sets(sql)).findLast((r) => r.columns.length)!.columns)
 
   beforeAll(async () => {
-    folder = await mkdtemp(join(tmpdir(), 'rowlight-written-'))
+    folder = await mkdtemp(join(tmpdir(), 'storelight-written-'))
     const file = join(folder, 'a.db')
     await writeFile(file, '')
     const profile: ConnectionProfile = {

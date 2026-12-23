@@ -67,7 +67,7 @@ const fill = (name: Name): string => {
 }
 
 beforeAll(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'rowlight-copy-'))
+  folder = await mkdtemp(join(tmpdir(), 'storelight-copy-'))
   for (const file of ['a.sqlite', 'b.sqlite']) await writeFile(join(folder, file), '')
   for (const name of NAMES) spaces[name] = new Workspace(profile(name, join(folder, 'a.sqlite')), { password: 'testpw' })
   other = new Workspace(profile('sqlite', join(folder, 'b.sqlite')), {})
