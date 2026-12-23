@@ -402,6 +402,7 @@ export class MysqlSession implements DbSession {
     )
     const signature = (type: string, name: string): string =>
       parameters.filter((p) => p[0] === type && p[1] === name).map(([, , mode, arg, dataType]) => `${mode && mode !== 'IN' ? `${mode} ` : ''}${arg} ${dataType}`).join(', ')
+    const events = await this.read(`SELECT EVENT_NAME FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ${s} ORDER BY EVENT_NAME`)
     const triggers = await this.read(`SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ${s} ORDER BY TRIGGER_NAME`)
     return [
       ...tables.map(([name, type, rows, size]): DbObject => {
@@ -416,6 +417,7 @@ export class MysqlSession implements DbSession {
       ...routines.map(([name, type]): DbObject => ({
         name: name!, kind: type === 'PROCEDURE' ? 'procedure' : 'function', signature: signature(type!, name!), rowEstimate: null, sizeBytes: null,
       })),
+      ...events.map(([name]): DbObject => ({ name: name!, kind: 'event', rowEstimate: null, sizeBytes: null })),
       ...triggers.map(([name, table]): DbObject => ({ name: name!, kind: 'trigger', table: table!, rowEstimate: null, sizeBytes: null })),
     ]
   }
@@ -518,9 +520,9 @@ export class MysqlSession implements DbSession {
   }
 
   async definition(schema: string, object: { name: string; kind: ObjectKind }): Promise<string> {
-    const what = { table: 'TABLE', view: 'VIEW', 'materialized view': 'VIEW', procedure: 'PROCEDURE', function: 'FUNCTION', trigger: 'TRIGGER' }[object.kind]
+    const what = { table: 'TABLE', view: 'VIEW', 'materialized view': 'VIEW', procedure: 'PROCEDURE', function: 'FUNCTION', trigger: 'TRIGGER', event: 'EVENT' }[object.kind]
     const [row] = await this.read(`SHOW CREATE ${what} ${qualified(schema, object.name, 'mysql')}`)
-    const text = row?.[what === 'TABLE' || what === 'VIEW' ? 1 : 2]
+    const text = row?.[what === 'TABLE' || what === 'VIEW' ? 1 : what === 'EVENT' ? 3 : 2]
     if (!text) throw new DbError('Your account is not allowed to see this definition.')
     return text
   }

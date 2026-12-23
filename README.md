@@ -8,8 +8,8 @@ A desktop client for MySQL, MariaDB, PostgreSQL and SQLite, for macOS, Windows a
 - **SQLite:** open a database file, or create one. Nothing has to be installed.
 - **Back up and restore:** right-click a database. MySQL and MariaDB are saved as one SQL file with tables, rows, views, triggers, routines and events. SQLite is saved as a copy that is safe to take while the file is in use. PostgreSQL uses its own `pg_dump` and `psql`, which must be installed and at least as new as the server. Restoring also accepts files from `mysqldump`, and `.gz` files.
 - **Queries:** an editor with completion from your own schema, several results per run, stop, formatting, manual transactions, history, saved queries, and tabs that survive a restart. Write `:name` in a query to be asked for its value each time. Explain shows the query plan as a tree, marks the slowest step, and can run the query to measure it.
-- **Edit results:** change or delete rows directly in the result of a query on one table that includes its key, then review the SQL before it is saved.
-- **Views, routines and triggers:** right-click to create, edit, run or drop them. Run asks for each argument. Editing opens a script that replaces the old version.
+- **Edit results:** change, add or delete rows directly in the result of a query on one table that includes its key, then review the SQL before it is saved.
+- **Views, routines, triggers and MySQL events:** right-click to create, edit, run or drop them. Run asks for each argument. Editing opens a script that replaces the old version.
 - **Charts:** draw any result as bars or lines, combine rows by sum or average, split by a column, and copy the chart as an image.
 - **Find a value:** right-click a database to look for an email, a number or a name in every column of every table, then open the matching rows. Very large tables are left out unless you ask for them.
 - **Copy tables:** copy one table or many, with their rows, to another connection. Between two databases of the same kind the copy is exact. Between MySQL, MariaDB, PostgreSQL and SQLite the types are translated, and you are told what was left out, such as foreign keys. Each table is copied in full or not at all.
@@ -19,7 +19,7 @@ A desktop client for MySQL, MariaDB, PostgreSQL and SQLite, for macOS, Windows a
 - **Users and rights:** right-click a connection to create users and roles, change passwords, lock or remove accounts, and choose what each may do on a server, database, schema or table. The SQL is shown before it runs. Rights on single columns, routines and single PostgreSQL tables are left to SQL.
 - **Compare:** right-click a database and choose *Compare with…* to see how its tables differ from another one, such as staging and production. Rowlight writes the SQL that makes them alike, and nothing changes until you run it. Views, routines, triggers and partitions are not compared.
 - **Server activity:** right-click a connection to see what the server is running, who waits for whom, and to stop a query or close a connection.
-- **Imports:** CSV files into a table. Every row is added, or none.
+- **Imports:** CSV, Excel (.xlsx) and JSON files into a table, or into a new table whose column types are chosen from the values. Every row is added, or none.
 - **AI access:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose.
 - **Exports:** CSV, JSON or SQL inserts. Whole tables and query results stream to disk, so size is not limited by memory.
 

@@ -2,7 +2,7 @@
 import { freeDelimiter, literal, qualified, quoteIdent, tokenize } from './sql'
 import type { DbObject, Engine, ObjectKind } from './types'
 
-export type WrittenKind = 'view' | 'function' | 'procedure' | 'trigger'
+export type WrittenKind = 'view' | 'function' | 'procedure' | 'trigger' | 'event'
 type Named = Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>
 
 /** Has rows that can be read. */
@@ -38,6 +38,7 @@ export function newScript(engine: Engine, schema: string, kind: WrittenKind): st
   if (kind === 'view') return `CREATE VIEW ${name('new_view')} AS\nSELECT *\nFROM some_table\nWHERE some_column > 0;\n`
   if (engine === 'mysql') {
     if (kind === 'trigger') return delimited(`CREATE TRIGGER ${name('new_trigger')} BEFORE INSERT ON some_table FOR EACH ROW\nBEGIN\n  SET NEW.some_column = TRIM(NEW.some_column);\nEND`)
+    if (kind === 'event') return `-- Events only run while SHOW VARIABLES LIKE 'event_scheduler' says ON.\n${delimited(`CREATE EVENT ${name('new_event')} ON SCHEDULE EVERY 1 DAY\nDO BEGIN\n  DELETE FROM some_table WHERE some_column < NOW() - INTERVAL 90 DAY;\nEND`)}`
     if (kind === 'function') return delimited(`CREATE FUNCTION ${name('new_function')}(amount DECIMAL(10,2)) RETURNS DECIMAL(10,2)\nDETERMINISTIC\nBEGIN\n  RETURN amount * 2;\nEND`)
     return delimited(`CREATE PROCEDURE ${name('new_procedure')}(IN some_id BIGINT)\nBEGIN\n  SELECT * FROM some_table WHERE id = some_id;\nEND`)
   }

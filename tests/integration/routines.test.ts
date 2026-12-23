@@ -6,7 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { setSqliteProcess } from '../../src/core/sqlite'
 import type { HostReply } from '../../src/core/sqliteHost'
 import { Workspace } from '../../src/core/workspace'
-import { callScript, dropSql, editScript, newScript } from '../../src/shared/routines'
+import { createTableSql } from '../../src/shared/ddl'
+import { TableGuess } from '../../src/shared/guess'
+import { callScript, dropSql, editScript, newScript, type WrittenKind } from '../../src/shared/routines'
 import type { Cell, ConnectionProfile, DbObject, ObjectKind, ResultSet } from '../../src/shared/types'
 
 setSqliteProcess(() => {
@@ -86,7 +88,7 @@ describe.each(servers)('$name', ({ engine, port }) => {
   })
 
   it('runs every template as it is, except for the names', async () => {
-    const kinds = engine === 'sqlite' ? ['trigger'] as const : ['function', 'procedure', 'trigger'] as const
+    const kinds: WrittenKind[] = engine === 'sqlite' ? ['trigger'] : ['function', 'procedure', 'trigger', ...(my ? ['event' as const] : [])]
     for (const kind of kinds) await sets(newScript(engine, schema, kind))
     await sets(newScript(engine, schema, 'view').replace('some_column > 0', 'id > 0'))
     const names = (await objects()).filter((o) => o.name.startsWith('new_')).map((o) => `${o.kind} ${o.name}${o.table ? ` on ${o.table}` : ''}`)
@@ -103,7 +105,11 @@ describe.each(servers)('$name', ({ engine, port }) => {
     else if (engine === 'sqlite') await sets(await edit('new_trigger', 'trigger', 'trim(', 'upper('))
     else await sets(await edit('new_trigger', 'trigger', 'BEFORE INSERT', 'BEFORE INSERT OR UPDATE'))
     if (engine === 'postgres') expect(await ws.catalog(database, (s) => s.definition(schema, before))).toContain('INSERT OR UPDATE')
-    else {
+    if (my) {
+      await sets(await edit('new_event', 'event', 'INTERVAL 90 DAY', 'INTERVAL 30 DAY'))
+      expect(await ws.catalog(database, (s) => s.definition(schema, { name: 'new_event', kind: 'event' }))).toContain('INTERVAL 30 DAY')
+    }
+    if (engine !== 'postgres') {
       await sets("INSERT INTO some_table (id, some_column) VALUES (4, 'four')")
       expect(await rows('SELECT some_column FROM some_table WHERE id = 4')).toEqual([['FOUR']])
     }
@@ -136,6 +142,28 @@ describe.each(servers)('$name', ({ engine, port }) => {
       if (!my) expect(await rows(callScript(engine, schema, await find('bare', 'function')).replace(':arg1', '6').replace(':arg2', "'z'"))).toEqual([['6']])
     })
   }
+
+  it('makes a table for any file, and keeps every value', async () => {
+    const names = ['code', 'price', 'day', 'at', 'ok', 'doc', 'word']
+    const rows = [['007', '12.50', '2026-02-28', '2026-02-28 13:45:30', 'true', '{"a": [1]}', "it's é🙂"], ['8', '3', null, '2026-03-01', 'false', '[]', null]]
+    const guess = new TableGuess(names, engine)
+    guess.add(rows)
+    await ws.applySchema(database, createTableSql(schema, guess.draft('from_file'), engine))
+    const detail = await ws.catalog(database, (s) => s.describeTable(schema, 'from_file'))
+    expect(detail.rowKey).toEqual(['id'])
+    const ready = rows.map((r) => r.map((v, i) => (guess.booleans[i] && v ? (v === 'true' ? '1' : '0') : v)))
+    expect(await ws.importRows(database, detail, names, (async function* () { yield ready })(), new AbortController().signal, () => {})).toBe(2)
+    const back = await sets('SELECT code, price, day, at, ok, doc, word FROM from_file ORDER BY id')
+    const [first, second] = back.findLast((r) => r.columns.length)!.rows
+    expect(first![0]).toBe('007')
+    expect(Number(first![1])).toBe(12.5)
+    expect(first![2]).toBe('2026-02-28')
+    expect(first![3]).toBe('2026-02-28 13:45:30')
+    expect(['1', 'true', 't']).toContain(first![4])
+    expect(first![6]).toBe("it's é🙂")
+    expect([second![2], second![6]]).toEqual([null, null])
+    expect(Number(second![1])).toBe(3)
+  })
 
   it('drops each kind', async () => {
     const mine = (await objects()).filter((o) => o.name.startsWith('new_') && !(engine === 'postgres' && o.name === 'new_trigger_function'))

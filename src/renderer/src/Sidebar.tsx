@@ -1,13 +1,14 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
-import type { DbObject, ProfileSummary } from '../../shared/types'
+import type { DbObject, FilePreview, ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
 import { CopyDialog, type CopySource } from './CopyDialog'
 import { Designer, type DesignTarget } from './Designer'
 import { ask } from './dialogs'
+import { ImportDialog } from './ImportDialog'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
@@ -49,6 +50,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
   const [pgSchemas, setPgSchemas] = useState<Record<string, string[]>>({})
   const [filter, setFilter] = useState('')
   const [context, setContext] = useState<Context | null>(null)
+  const [importing, setImporting] = useState<{ profile: ProfileSummary; database: string; schema: string; first: FilePreview } | null>(null)
   const [creating, setCreating] = useState<DesignTarget | null>(null)
   const [backup, setBackup] = useState<BackupTarget | null>(null)
   const [copying, setCopying] = useState<CopySource | null>(null)
@@ -137,7 +139,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       for (const object of matches ?? []) {
         out.push({
           key: `${key}/${object.kind}/${object.name}/${object.signature ?? object.table ?? ''}`, depth: depth + 1, label: object.name, expandable: false,
-          icon: object.kind === 'table' ? 'table' : object.kind.includes('view') ? 'view' : object.kind === 'trigger' ? 'trigger' : 'routine',
+          icon: object.kind === 'table' ? 'table' : object.kind.includes('view') ? 'view' : object.kind === 'trigger' ? 'trigger' : object.kind === 'event' ? 'event' : 'routine',
           note: object.rowEstimate !== null ? compact(object.rowEstimate) : '',
           title: [object.name + (object.signature !== undefined ? `(${object.signature})` : ''), object.table ? `trigger on ${object.table}` : object.kind, object.rowEstimate !== null && `about ${formatCount(object.rowEstimate)} rows`, object.sizeBytes !== null && formatBytes(object.sizeBytes)].filter(Boolean).join('\n'),
           action: () => void openObject(p.id, database, schema, object), object: { database, schema, object },
@@ -250,7 +252,8 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       const owner = profiles.find((x) => x.id === id)!
       return [
         { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
-        ...(owner.readOnly || SYSTEM.has(schema) ? [] : (owner.engine === 'sqlite' ? ['view', 'trigger'] as const : ['view', 'function', 'procedure', 'trigger'] as const).map((kind) => ({
+        { label: 'New table from a file…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) },
+        ...(owner.readOnly || SYSTEM.has(schema) ? [] : ({ sqlite: ['view', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'] } as const)[owner.engine].map((kind) => ({
           label: `New ${kind}…`, run: () => newQuery({ title: `New ${kind}`, connectionId: id, database, whole: true, sql: newScript(owner.engine, schema, kind) }),
         }))),
         'line',
@@ -300,6 +303,13 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       </div>
       {backup && <BackupDialog target={backup} onClose={() => setBackup(null)} />}
       {copying && <CopyDialog source={copying} onClose={() => setCopying(null)} />}
+      {importing && (
+        <ImportDialog {...importing} table="" detail={null} onClose={() => setImporting(null)} onDone={(name) => {
+          const { profile, database, schema } = importing
+          void openSchema(profile.id, database, schema, true)
+          openTable(profile.id, database, schema, name)
+        }} />
+      )}
       {creating && (
         <Designer target={creating} onClose={() => setCreating(null)} onDone={(name) => {
           const { profile, database, schema } = creating

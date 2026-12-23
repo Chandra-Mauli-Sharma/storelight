@@ -8,14 +8,16 @@ import { copyTables } from '../core/copy'
 import { readRights, readUsers } from '../core/users'
 import { Workspace } from '../core/workspace'
 import type { Requests } from '../shared/api'
+import { createTableSql, draftProblem } from '../shared/ddl'
+import { TableGuess } from '../shared/guess'
 import { formatter } from '../shared/export'
 import { browseSql } from '../shared/rows'
-import { redact } from '../shared/sql'
+import { qualified, redact } from '../shared/sql'
 import type { ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
 import { backupText, openBackup } from './backupFile'
-import { csvBatches, previewCsv } from './csvImport'
+import { fileRows, previewFile } from './importFile'
 import { inFolder, JsonFile } from './store'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
 
@@ -31,7 +33,7 @@ export class App {
   private readonly tabsFile: JsonFile<{ tabs: SavedTab[]; paths: string[] }>
   private readonly queriesFile: JsonFile<SavedQuery[]>
   /** CSV files picked in a dialog. The interface may read no others. */
-  private readonly pickedCsv = new Set<string>()
+  private readonly pickedImports = new Set<string>()
   private readonly pickedBackups = new Set<string>()
   private unsavedEdits = 0
   /** Passwords typed for connections that are open now, for the ones not in the keychain. */
@@ -104,8 +106,8 @@ export class App {
     if (!state.paths.includes(path)) await this.tabsFile.set({ ...state, paths: [path, ...state.paths].slice(0, 200) })
   }
 
-  private csvPath(path: string): string {
-    if (!this.pickedCsv.has(path)) throw new DbError('Choose the file again.')
+  private importPath(path: string): string {
+    if (!this.pickedImports.has(path)) throw new DbError('Choose the file again.')
     return path
   }
 
@@ -384,39 +386,60 @@ export class App {
       }
       await this.remember([entry(true)])
     },
-    openCsv: async () => {
+    openImport: async () => {
       const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
-        properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv', 'tsv', 'txt'] }, { name: 'All files', extensions: ['*'] }],
+        properties: ['openFile'], filters: [{ name: 'CSV, Excel or JSON', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson'] }, { name: 'All files', extensions: ['*'] }],
       })
       const path = filePaths[0]
       if (canceled || !path) return null
-      const preview = await previewCsv(path, null)
-      this.pickedCsv.add(path)
+      const preview = await previewFile(path)
+      this.pickedImports.add(path)
       return preview
     },
-    previewCsv: (path, separator) => previewCsv(this.csvPath(path), String(separator).slice(0, 1)),
-    importCsv: async (id, database, schema, table, request) => {
+    previewImport: (path, choice) => previewFile(this.importPath(path), {
+      ...(choice.separator === undefined ? {} : { separator: String(choice.separator).slice(0, 1) }), ...(choice.sheet === undefined ? {} : { sheet: Number(choice.sheet) }),
+    }),
+    importFile: async (id, database, schema, table, request, create) => {
       const workspace = this.workspace(id)
-      const path = this.csvPath(request.path)
-      const detail = await this.describe(id, database, schema, table)
+      const { engine } = workspace.profile
+      const path = this.importPath(request.path)
+      if (workspace.profile.readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
       const used = request.mapping.flatMap((name, i) => (name === null ? [] : [{ name, i }]))
       if (!used.length) throw new DbError('Choose at least one column to import.')
-      if (new Set(used.map((u) => u.name)).size !== used.length) throw new DbError('Two file columns go into the same table column.')
+      if (new Set(used.map((u) => (create ? u.name.toLowerCase() : u.name))).size !== used.length) throw new DbError('Two file columns go into the same table column.')
       const job = new AbortController()
       this.exports.set(request.jobId, job)
+      const read = fileRows({ ...request, path }, job.signal)
+      let booleans: boolean[] = []
       const batches = async function* () {
         let line = 0
-        for await (const rows of csvBatches(path, request.separator, request.header, job.signal)) {
+        for await (const rows of read()) {
+          if (job.signal.aborted) throw new DbError('Import stopped. Nothing was added.', { code: 'CANCELLED' })
           yield rows.map((row) => {
             line++
             if (row.length > request.mapping.length) throw new DbError(`Nothing was imported. Data row ${line} has ${row.length} values, but the file has ${request.mapping.length} columns.`)
-            return used.map((u) => row[u.i] ?? null)
+            return used.map((u, n) => {
+              const value = row[u.i] ?? null
+              return booleans[n] && value !== null ? (/^true$/i.test(value) ? '1' : '0') : value
+            })
           })
         }
       }
       const at = Date.now()
       let reported = 0
+      let made = false
       try {
+        if (create) {
+          const guess = new TableGuess(used.map((u) => u.name), engine)
+          for await (const rows of batches()) guess.add(rows)
+          const draft = guess.draft(table)
+          const problem = draftProblem(draft)
+          if (problem) throw new DbError(problem)
+          await workspace.applySchema(database, createTableSql(schema, draft, engine))
+          made = true
+          booleans = guess.booleans
+        }
+        const detail = await this.describe(id, database, schema, table)
         const rows = await workspace.importRows(database, detail, used.map((u) => u.name), batches(), job.signal, (n) => {
           if (Date.now() - reported < 200) return
           reported = Date.now()
@@ -424,9 +447,13 @@ export class App {
         })
         await this.remember([{
           id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
-          sql: `-- Imported ${basename(path)} into ${schema}.${table}`, durationMs: Date.now() - at, ok: true, rows,
+          sql: `-- Imported ${basename(path)} into ${create ? 'the new table ' : ''}${schema}.${table}`, durationMs: Date.now() - at, ok: true, rows,
         }])
         return rows
+      } catch (error) {
+        // The table was made a moment ago for this file, and nothing was added to it.
+        if (made) await workspace.applySchema(database, [`DROP TABLE ${qualified(schema, table, engine)}`]).catch(() => {})
+        throw error
       } finally {
         this.exports.delete(request.jobId)
       }

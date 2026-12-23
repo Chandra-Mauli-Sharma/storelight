@@ -215,7 +215,7 @@ export class AiAccessServer implements Gateway {
   async objects(connection: string, database: string, schema: string): ReturnType<Gateway['objects']> {
     const { profile } = this.find(connection)
     const name = this.schemaFor(profile, database, schema)
-    return { schema: name, objects: (await (await this.workspace(profile, 'read')).catalog(database, (s) => s.listObjects(name))).filter((o) => o.kind !== 'trigger') }
+    return { schema: name, objects: (await (await this.workspace(profile, 'read')).catalog(database, (s) => s.listObjects(name))).filter((o) => o.kind !== 'trigger' && o.kind !== 'event') }
   }
 
   async describe(connection: string, database: string, schema: string, table: string): ReturnType<Gateway['describe']> {

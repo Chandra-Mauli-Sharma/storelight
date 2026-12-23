@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, CsvPreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
+import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
 import { isClipped } from '../../shared/types'
 import { formatCount, formatDuration, keepEditsFirst } from './actions'
 import { useCommands } from './commands'
@@ -78,7 +78,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
   const [deleted, setDeleted] = useState<Set<number>>(new Set())
   const [added, setAdded] = useState<Draft[]>([])
   const [saving, setSaving] = useState(false)
-  const [importing, setImporting] = useState<CsvPreview | null>(null)
+  const [importing, setImporting] = useState<FilePreview | null>(null)
   const exporter = useExport()
   const latest = useRef(0)
 
@@ -301,7 +301,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
         ) : <span className="muted"><Icon name="lock" size={13} /> {why}</span>}
         <span className="grow" />
         {detail.kind === 'table' && !profile?.readOnly && (
-          <button className="quiet" onClick={() => void attempt(() => api.openCsv()).then((file) => file && setImporting(file))}><Icon name="upload" />Import CSV</button>
+          <button className="quiet" onClick={() => void attempt(() => api.openImport()).then((file) => file && setImporting(file))}><Icon name="upload" />Import</button>
         )}
       </div>
       {filterOpen && <FilterBar key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
@@ -324,7 +324,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
           )}
         </div>
       )}
-      {importing && profile && <ImportDialog tab={tab} database={database} detail={detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
+      {importing && profile && <ImportDialog schema={tab.schema} table={tab.table} database={database} detail={detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
       {pending > 0 && (
         <div className="savebar" role="status">
           <span>{pending} unsaved</span>

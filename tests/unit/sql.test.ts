@@ -131,6 +131,10 @@ describe('redact', () => {
 })
 
 describe('asScript', () => {
+  it('sees DELIMITER after a comment', () => {
+    expect(split('-- about this\nDELIMITER //\nCREATE EVENT e DO BEGIN a; b; END//\nDELIMITER ;\nSELECT 1')).toEqual(['CREATE EVENT e DO BEGIN a; b; END', 'SELECT 1'])
+  })
+
   it('keeps the body of a routine in one piece', () => {
     const body = "CREATE PROCEDURE p()\nBEGIN\n  SELECT 'a//b';\n  SELECT 2;\nEND"
     const { text, lead } = asScript(body, 'mysql')

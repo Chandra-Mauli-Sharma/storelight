@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { csvBatches, previewCsv } from '../../src/main/csvImport'
+import { fileRows, previewFile } from '../../src/main/importFile'
 import { CsvReader, guessSeparator, matchColumns, readCsv } from '../../src/shared/csv'
 import { chunkRows } from '../../src/shared/rows'
 
@@ -45,7 +45,7 @@ describe('CSV', () => {
     const folder = await mkdtemp(join(tmpdir(), 'csv-'))
     const all = async (path: string, header: boolean) => {
       const rows = []
-      for await (const batch of csvBatches(path, ',', header, new AbortController().signal)) rows.push(...batch)
+      for await (const batch of fileRows({ path, separator: ',', sheet: 0, header }, new AbortController().signal)()) rows.push(...batch)
       return rows
     }
     try {
@@ -56,10 +56,10 @@ describe('CSV', () => {
       const rows = await all(good, true)
       expect(rows).toHaveLength(60_000)
       expect(rows.every((r, i) => r[0] === String(i) && r[1] === `é${i}`)).toBe(true)
-      expect((await previewCsv(good, null)).rows[0]).toEqual(['id', 'name'])
+      expect((await previewFile(good)).rows[0]).toEqual(['id', 'name'])
       const small = join(folder, 'small.csv')
       await writeFile(small, 'a,b\n1,2')
-      expect((await previewCsv(small, null)).rows).toEqual([['a', 'b'], ['1', '2']])
+      expect((await previewFile(small)).rows).toEqual([['a', 'b'], ['1', '2']])
       const bad = join(folder, 'latin.csv')
       await writeFile(bad, Buffer.from('id,name\n1,Jos\xe9\n', 'latin1'))
       await expect(all(bad, true)).rejects.toThrow(/UTF-8/)

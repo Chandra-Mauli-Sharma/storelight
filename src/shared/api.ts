@@ -1,7 +1,7 @@
 import type { SchemaShape } from './compare'
 import type { Diagram } from './diagram'
 import type {
-  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CopyRequest, CopyResult, CsvImport, CsvPreview, DbObject, ExportProgress, ExportRequest, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
+  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
@@ -52,8 +52,8 @@ export interface Requests {
   /** Runs a backup into a database. Returns the number of statements, or null when that is not known. */
   restore(id: string, database: string, path: string, jobId: string): number | null
   cancelExport(jobId: string): void
-  openCsv(): CsvPreview | null
-  previewCsv(path: string, separator: string): CsvPreview
+  openImport(): FilePreview | null
+  previewImport(path: string, choice: Partial<ImportSource>): FilePreview
   /** Every table of a schema with its columns and links. */
   diagram(id: string, database: string, schema: string): Diagram
   /** Every table of a schema in full, for comparing two of them. */
@@ -70,7 +70,8 @@ export interface Requests {
   /** Copies tables with their rows to another place, one after the other. */
   copyTables(id: string, database: string, schema: string, request: CopyRequest): CopyResult[]
   /** Adds every row or none, and returns how many. */
-  importCsv(id: string, database: string, schema: string, table: string, request: CsvImport): number
+  /** Adds the rows of a file to a table. With `create`, it makes the table first, with columns named as in the mapping. */
+  importFile(id: string, database: string, schema: string, table: string, request: FileImport, create: boolean): number
   saveText(suggestedName: string, content: string): string | null
   openSql(): { path: string; content: string } | null
   saveSql(path: string | null, suggestedName: string, content: string): string | null

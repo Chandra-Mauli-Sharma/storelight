@@ -340,9 +340,9 @@ export function ErrorPanel({ error, sql }: { error: DbErrorInfo; sql?: string })
 
 type Draft = Record<number, string | null>
 /** Changed values by row and column of the result as it came from the server. */
-interface RowDrafts { edits: Record<number, Draft>; deleted: ReadonlySet<number> }
-const NO_DRAFTS: RowDrafts = { edits: {}, deleted: new Set() }
-const countDrafts = (d: RowDrafts): number => d.deleted.size + Object.keys(d.edits).filter((r) => !d.deleted.has(Number(r))).length
+interface RowDrafts { edits: Record<number, Draft>; deleted: ReadonlySet<number>; added: Draft[] }
+const NO_DRAFTS: RowDrafts = { edits: {}, deleted: new Set(), added: [] }
+const countDrafts = (d: RowDrafts): number => d.added.length + d.deleted.size + Object.keys(d.edits).filter((r) => !d.deleted.has(Number(r))).length
 
 interface ResultProps {
   set: ResultSet
@@ -396,47 +396,51 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
       return order * direction
     })
   }, [set, sort])
-  const rows = useMemo<Cell[][]>(() => order.map((i) => (drafts.edits[i] ? set.rows[i]!.map((cell, c) => { const d = drafts.edits[i]![c]; return d === undefined ? cell : d }) : set.rows[i]!)), [order, set, drafts])
+  const rows = useMemo<Cell[][]>(() => order.map((i) => (drafts.edits[i] ? set.rows[i]!.map((cell, c) => { const d = drafts.edits[i]![c]; return d === undefined ? cell : d }) : set.rows[i]!)).concat(drafts.added.map((draft) => set.columns.map((_, c) => draft[c] as Cell))), [order, set, drafts])
 
   const from = source && 'detail' in source ? source : null
   const why = profile?.readOnly ? 'This connection is read-only' : locked ? 'Commit first. Rows are not edited beside an open transaction' : source && 'why' in source ? source.why : null
   const pending = countDrafts(drafts)
+  /** New rows come after the ones from the server. This is the place among them, or below zero. */
+  const newAt = (row: number): number => row - order.length
   const canEdit = (row: number, col: number): boolean => {
     const name = from?.columns[col]
     const target = name ? from!.detail.columns.find((c) => c.name === name) : undefined
-    if (!target || target.generated || locked || saving || drafts.deleted.has(order[row]!)) return false
+    if (!target || target.generated || locked || saving || (newAt(row) < 0 && drafts.deleted.has(order[row]!))) return false
     // The same column twice could be given two values.
     if (from!.columns.indexOf(name!) !== col) return false
     if (engine === 'mysql' && target.kind === 'other') return false
-    return !isClipped(set.rows[order[row]!]?.[col])
+    return newAt(row) >= 0 || !isClipped(set.rows[order[row]!]?.[col])
   }
-  const withEdit = (all: RowDrafts['edits'], row: number, col: number, value: string | null): RowDrafts['edits'] => {
+  const withEdit = (all: RowDrafts, row: number, col: number, value: string | null): RowDrafts => {
+    if (newAt(row) >= 0) return { ...all, added: all.added.map((a, i) => (i === newAt(row) ? { ...a, [col]: value } : a)) }
     const at = order[row]!
-    const draft = { ...all[at], [col]: value }
+    const draft = { ...all.edits[at], [col]: value }
     if (set.rows[at]![col] === value) delete draft[col]
-    const next = { ...all, [at]: draft }
-    if (!Object.keys(draft).length) delete next[at]
-    return next
+    const edits = { ...all.edits, [at]: draft }
+    if (!Object.keys(draft).length) delete edits[at]
+    return { ...all, edits }
   }
-  const edit = (row: number, col: number, value: string | null): void => setDrafts({ ...drafts, edits: withEdit(drafts.edits, row, col, value) })
+  const edit = (row: number, col: number, value: string | null): void => setDrafts(withEdit(drafts, row, col, value))
   const paste = (at: CellRef, block: (string | null)[][]): void => {
     if (!from) return toast(why ?? 'These rows cannot be edited', 'bad')
-    let edits = drafts.edits
+    let next = drafts
     let left = 0
     for (const [r, line] of block.entries()) {
       for (const [c, value] of line.entries()) {
-        if (at.row + r < rows.length && canEdit(at.row + r, at.col + c)) edits = withEdit(edits, at.row + r, at.col + c, value ?? (set.columns[at.col + c]!.kind === 'text' ? '' : null))
+        if (at.row + r < rows.length && canEdit(at.row + r, at.col + c)) next = withEdit(next, at.row + r, at.col + c, value ?? (set.columns[at.col + c]!.kind === 'text' ? '' : null))
         else left++
       }
     }
-    setDrafts({ ...drafts, edits })
+    setDrafts(next)
     if (left) toast(`${left} ${left === 1 ? 'value does' : 'values do'} not fit here and ${left === 1 ? 'was' : 'were'} left out.`)
   }
   const remove = (at: CellRef): void => {
+    if (newAt(at.row) >= 0) return setDrafts({ ...drafts, added: drafts.added.filter((_, i) => i !== newAt(at.row)) })
     const box = selection ?? { anchor: at, focus: at }
     const deleted = new Set(drafts.deleted)
     const keep = deleted.has(order[at.row]!)
-    for (let r = Math.min(box.anchor.row, box.focus.row); r <= Math.max(box.anchor.row, box.focus.row); r++) {
+    for (let r = Math.min(box.anchor.row, box.focus.row); r <= Math.min(order.length - 1, Math.max(box.anchor.row, box.focus.row)); r++) {
       if (keep) deleted.delete(order[r]!)
       else deleted.add(order[r]!)
     }
@@ -449,13 +453,15 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
       if (typeof cell !== 'string') throw new Error(`Row ${row + 1} has no usable value in ${name}.`)
       return [name, cell]
     }))
+    const named = (draft: Draft): Record<string, string | null> => Object.fromEntries(Object.entries(draft).map(([c, value]) => [columns[Number(c)]!, value]))
     return [
       ...[...drafts.deleted].map((r): RowChange => ({ type: 'delete', key: keyOf(r) })),
       ...Object.entries(drafts.edits).filter(([r]) => !drafts.deleted.has(Number(r))).map(([r, draft]): RowChange => ({
         type: 'update', key: keyOf(Number(r)),
-        set: Object.fromEntries(Object.entries(draft).map(([c, value]) => [columns[Number(c)]!, value])),
+        set: named(draft),
         before: Object.fromEntries(Object.keys(draft).map((c) => [columns[Number(c)]!, set.rows[Number(r)]![Number(c)]!])),
       })),
+      ...drafts.added.map((draft): RowChange => ({ type: 'insert', values: named(draft) })),
     ]
   }
   const save = async (): Promise<void> => {
@@ -497,11 +503,11 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
         <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
           {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})}
           editing={{
-            canEdit, onEdit: edit, onPaste: paste, isDirty: (r, c) => drafts.edits[order[r]!]?.[c] !== undefined, rowState: (r) => (drafts.deleted.has(order[r]!) ? 'deleted' : null),
+            canEdit, onEdit: edit, onPaste: paste, isDirty: (r, c) => (newAt(r) < 0 ? drafts.edits[order[r]!] : drafts.added[newAt(r)])?.[c] !== undefined, rowState: (r) => (newAt(r) >= 0 ? 'new' : drafts.deleted.has(order[r]!) ? 'deleted' : null),
           }}
           menu={(at) => (!from || locked ? [] : [
             { label: 'Set to NULL', disabled: !canEdit(at.row, at.col) || !from.detail.columns.find((c) => c.name === from.columns[at.col])?.nullable, run: () => edit(at.row, at.col, null) },
-            { label: drafts.deleted.has(order[at.row]!) ? 'Keep row' : 'Delete row', danger: !drafts.deleted.has(order[at.row]!), run: () => remove(at) }, 'line',
+            { label: newAt(at.row) >= 0 ? 'Remove new row' : drafts.deleted.has(order[at.row]!) ? 'Keep row' : 'Delete row', danger: !drafts.deleted.has(order[at.row]!), run: () => remove(at) }, 'line',
           ])}
           sort={sort ? { column: set.columns[sort.index]!.name, descending: sort.descending } : null}
           onSort={(name) => {
@@ -524,6 +530,7 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
         {set.truncated && <span className="warn">Stopped at the row limit. Export to get every row.</span>}
         {set.cancelled && <span className="warn">Stopped early</span>}
         {set.notices.length > 0 && <span className="notice" title={set.notices.join('\n')}>{set.notices[0]}</span>}
+        {!drawn && from && !locked && <button className="quiet" disabled={saving} onClick={() => { setDrafts({ ...drafts, added: [...drafts.added, {}] }); const at = { row: rows.length, col: 0 }; setSelection({ anchor: at, focus: at }) }}><Icon name="plus" />Add row</button>}
         {!drawn && !pending && (from && !locked ? <span className="muted">Double-click to edit {from.detail.name}</span> : why && <span className="muted" title={why}><Icon name="lock" size={12} /> {why}</span>)}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />

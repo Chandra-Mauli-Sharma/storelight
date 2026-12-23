@@ -1,0 +1,129 @@
+/** Chooses a table for the rows of a file, from every value in it. */
+import { newColumn, type ColumnDraft, type TableDraft } from './ddl'
+import type { Engine } from './types'
+
+const WHOLE = /^-?(?:0|[1-9]\d*)$/
+const DECIMAL = /^-?(?:0|[1-9]\d*)\.\d+$/
+const FLOAT = /^-?\d+(?:\.\d+)?e[+-]?\d+$/i
+const DAY = /^\d{4}-(\d\d)-(\d\d)$/
+const MOMENT = /^(\d{4}-\d\d-\d\d)[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(\.\d{1,6})?)?(Z|[+-]\d\d:?\d\d)?$/
+
+const isDay = (text: string): boolean => {
+  if (!DAY.test(text) || text < '1000') return false
+  const at = new Date(`${text}T00:00:00Z`)
+  return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(text)
+}
+
+type Kind = 'whole' | 'decimal' | 'float' | 'bool' | 'day' | 'moment' | 'zoned' | 'json' | 'text'
+
+class Column {
+  private readonly kinds = new Set<Kind>()
+  private digits = 0
+  private scale = 0
+  private longest = 0
+  private fraction = false
+  private missing = false
+  /** Every value so far, while they are all different. */
+  private seen: Set<string> | null = new Set()
+
+  add(value: string | null): void {
+    if (value === null) { this.missing = true; return }
+    this.longest = Math.max(this.longest, value.length)
+    if (this.seen?.has(value)) this.seen = null
+    else this.seen?.add(value)
+    this.kinds.add(this.kindOf(value))
+  }
+
+  private kindOf(value: string): Kind {
+    if (WHOLE.test(value) || DECIMAL.test(value)) {
+      const [whole, part = ''] = value.replace('-', '').split('.')
+      this.digits = Math.max(this.digits, whole!.length)
+      this.scale = Math.max(this.scale, part.length)
+      return part ? 'decimal' : 'whole'
+    }
+    if (FLOAT.test(value)) return 'float'
+    if (/^(?:true|false)$/i.test(value)) return 'bool'
+    if (isDay(value)) return 'day'
+    const moment = MOMENT.exec(value)
+    if (moment && isDay(moment[1]!)) {
+      if (moment[2]) this.fraction = true
+      return moment[3] ? 'zoned' : 'moment'
+    }
+    if (/^[[{]/.test(value)) {
+      try { JSON.parse(value); return 'json' } catch { /* ordinary text */ }
+    }
+    return 'text'
+  }
+
+  get kind(): Kind {
+    const kinds = [...this.kinds]
+    const only = (...allowed: Kind[]): boolean => kinds.length > 0 && kinds.every((k) => allowed.includes(k))
+    if (only('whole')) return this.digits <= 18 ? 'whole' : 'decimal'
+    if (only('whole', 'decimal')) return this.digits + this.scale <= 60 && this.scale <= 30 ? 'decimal' : 'text'
+    if (only('whole', 'decimal', 'float')) return 'float'
+    if (only('day', 'moment')) return kinds.includes('moment') ? 'moment' : 'day'
+    return kinds.length === 1 ? kinds[0]! : 'text'
+  }
+
+  /** Can identify a row. */
+  get key(): boolean {
+    return this.kind === 'whole' && this.seen !== null && this.seen.size > 0 && !this.missing
+  }
+
+  type(engine: Engine, wide: boolean): string {
+    const my = engine === 'mysql'
+    const lite = engine === 'sqlite'
+    switch (this.kind) {
+      case 'whole': return lite ? 'integer' : 'bigint'
+      // SQLite rounds long decimals, so those stay text there.
+      case 'decimal': return my ? `decimal(${Math.min(65, this.digits + this.scale + 4)},${this.scale})` : lite && this.digits + this.scale > 15 ? 'text' : 'numeric'
+      case 'float': return my ? 'double' : lite ? 'real' : 'double precision'
+      case 'bool': return my ? 'tinyint(1)' : 'boolean'
+      case 'day': return 'date'
+      case 'moment': return engine === 'postgres' ? 'timestamp' : this.fraction && my ? 'datetime(6)' : 'datetime'
+      case 'zoned': return engine === 'postgres' ? 'timestamptz' : my ? 'varchar(255)' : 'text'
+      case 'json': return engine === 'postgres' ? 'jsonb' : 'json'
+      default: return !my ? 'text' : this.longest <= 255 && !wide ? 'varchar(255)' : 'longtext'
+    }
+  }
+}
+
+export class TableGuess {
+  private readonly columns: Column[]
+  constructor(private readonly names: string[], private readonly engine: Engine) {
+    this.columns = names.map(() => new Column())
+  }
+  add(rows: (string | null)[][]): void {
+    for (const row of rows) for (const [i, column] of this.columns.entries()) column.add(row[i] ?? null)
+  }
+  /** Which columns hold true and false, that MySQL and SQLite store as 1 and 0. */
+  get booleans(): boolean[] {
+    return this.columns.map((c) => c.kind === 'bool' && this.engine !== 'postgres')
+  }
+  /** Rows can only be edited later when something identifies them, so the table always gets a key. */
+  draft(name: string): TableDraft {
+    const own = this.names.findIndex((n, i) => /^(?:id|_id|uid|key)$/i.test(n) && this.columns[i]!.key)
+    const columns = this.columns.map((c, i): ColumnDraft => ({
+      ...newColumn(this.engine), name: this.names[i]!, type: c.type(this.engine, this.columns.length > 40), nullable: i !== own, primaryKey: i === own,
+    }))
+    if (own < 0) {
+      const taken = new Set(this.names.map((n) => n.toLowerCase()))
+      let key = 'id'
+      while (taken.has(key)) key = `row_${key}`
+      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
+    }
+    return { name, columns, indexes: [], keys: [] }
+  }
+}
+
+/** Names for new columns: none empty, too long or used twice. */
+export function columnNames(raw: (string | null)[]): string[] {
+  const taken = new Set<string>()
+  return raw.map((given, i) => {
+    const base = (given ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 50) || `column_${i + 1}`
+    let name = base
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base}_${n}`
+    taken.add(name.toLowerCase())
+    return name
+  })
+}

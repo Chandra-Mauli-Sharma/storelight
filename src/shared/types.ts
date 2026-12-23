@@ -102,7 +102,7 @@ export interface RunReport {
   inTransaction: boolean
 }
 
-export type ObjectKind = 'table' | 'view' | 'materialized view' | 'procedure' | 'function' | 'trigger'
+export type ObjectKind = 'table' | 'view' | 'materialized view' | 'procedure' | 'function' | 'trigger' | 'event'
 export interface DbObject {
   name: string
   kind: ObjectKind
@@ -219,18 +219,26 @@ export interface ExportProgress {
   note?: string
 }
 
-export interface CsvPreview {
+export interface FilePreview {
   path: string
+  format: 'csv' | 'excel' | 'json'
   separator: string
+  /** The sheets of a workbook. */
+  sheets: string[]
+  sheet: number
   /** The first rows as they are in the file, header included. */
   rows: (string | null)[][]
   size: number
 }
-export interface CsvImport {
-  jobId: string
+/** Which rows of which file. */
+export interface ImportSource {
   path: string
   separator: string
+  sheet: number
   header: boolean
+}
+export interface FileImport extends ImportSource {
+  jobId: string
   /** The table column for each file column, or null to leave it out. */
   mapping: (string | null)[]
 }

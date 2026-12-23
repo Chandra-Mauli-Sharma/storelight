@@ -203,9 +203,10 @@ function splitWithDelimiter(
   let pos = 0
   while (pos < script.length) {
     const lineStart = pos === 0 || script[pos - 1] === '\n'
-    if (lineStart && !script.slice(start, pos).trim()) {
+    if (lineStart && /^[ \t]*delimiter[ \t]/i.test(script.slice(pos, pos + 200))) {
       const command = /^[ \t]*delimiter[ \t]+(\S+)[^\n]*(?:\n|$)/i.exec(script.slice(pos))
-      if (command) {
+      // Comments may come before the command, but not the start of a statement.
+      if (command && tokenize(script.slice(start, pos), engine).every((t) => t.kind === 'comment')) {
         delimiter = command[1]!
         pos += command[0].length
         start = pos
