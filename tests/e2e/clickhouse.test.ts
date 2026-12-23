@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
-import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { mainWindow } from './window'
 
 const SHOTS = process.env['SHOTS']
@@ -137,7 +137,7 @@ it('sets up the assistant, and says when a key does not work', async () => {
   await ask().getByText('The service did not accept this API key.').waitFor()
   await ask().getByLabel('API key').fill('test-key-1')
   await ask().getByRole('button', { name: 'Save' }).click()
-  await ask().getByText('Rows are never read for this').waitFor()
+  await ask().getByText('Rows stay here unless you add them').waitFor()
   await shot('ask-empty')
   expect(await readFile(join(folder, 'assistant.json'), 'utf8').catch(() => '')).not.toContain('test-key-1')
 })
@@ -177,6 +177,51 @@ it('fixes a query that failed', async () => {
   await shot('ask-fix')
   await ask().getByRole('button', { name: 'Put in editor' }).last().click()
   expect(await editorText()).toBe('SELECT 1;\nSELECT country FROM visits LIMIT 5')
+})
+
+it('sends rows only when they are chosen, and only for that result', async () => {
+  await panel().getByRole('button', { name: 'Run all' }).click()
+  await panel().getByRole('tab', { name: /5 rows/ }).click()
+  const box = ask().getByLabel('Send the rows below the query too')
+  expect(await box.isChecked()).toBe(false)
+  next = 'They are all from the front page.'
+  await question('What is this?')
+  await ask().getByText('all from the front page').waitFor()
+  expect(JSON.stringify(asked.at(-1)!.body.messages)).not.toContain('<rows>')
+  await box.check()
+  next = 'Five visits.'
+  await shot('ask-rows')
+  await question('And with the rows?')
+  await ask().getByText('Five visits.').waitFor()
+  expect(asked.at(-1)!.body.messages.at(-1)!.content).toMatch(/All 5 rows of its result:\n<rows>\n\["country"\]\n\["IN"\]/)
+  await panel().getByRole('button', { name: 'Run all' }).click()
+  await panel().getByRole('tab', { name: /5 rows/ }).click()
+  await vi.waitFor(async () => expect(await box.isChecked()).toBe(false))
+})
+
+it('explains a plan', async () => {
+  await panel().getByRole('button', { name: 'Explain', exact: true }).click()
+  next = 'It reads everything.'
+  await panel().getByRole('button', { name: 'Explain with AI' }).click()
+  await ask().getByText('It reads everything.').waitFor()
+  expect(asked.at(-1)!.body.messages.at(-1)!.content).toMatch(/Its plan, as the server estimates it:[\s\S]*ReadFromMergeTree/)
+  await shot('ask-plan')
+})
+
+it('turns words into a filter, which waits for Apply', async () => {
+  await page.getByRole('tab', { name: /^visits/ }).click()
+  await panel().getByRole('button', { name: 'Filter' }).click()
+  await panel().getByLabel('SQL condition').fill('slow visits from india')
+  next = "```sql\nWHERE country = 'IN'\n  AND ms > 400;\n```"
+  await panel().getByRole('button', { name: 'Write with AI' }).click()
+  await vi.waitFor(async () => expect(await panel().getByLabel('SQL condition').inputValue()).toBe("country = 'IN' AND ms > 400"))
+  expect(asked.at(-1)!.body.messages).toHaveLength(1)
+  await shot('ask-filter')
+  await panel().getByText('1 to 200').waitFor()
+  await panel().getByRole('button', { name: 'Apply' }).click()
+  await panel().getByRole('button', { name: 'Filter (1)' }).waitFor()
+  expect(await panel().locator('.error-panel').count()).toBe(0)
+  await page.getByRole('tab', { name: /^Query 1/ }).click()
 })
 
 it('can be stopped, and says what went wrong', async () => {

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { describeSchema, likelyTables, question, readAnswer, sameService, urlProblem } from '../../src/shared/assistant'
-import type { TableDetail } from '../../src/shared/types'
+import { describeRows, describeSchema, filterFrom, likelyTables, question, readAnswer, sameService, urlProblem } from '../../src/shared/assistant'
+import type { ResultSet, TableDetail } from '../../src/shared/types'
 
 it('reads an answer while it is still being written', () => {
   expect(readAnswer('```sql\nSELECT 1;\n```\n\nOne row.')).toEqual([{ type: 'code', text: 'SELECT 1;' }, { type: 'text', text: 'One row.' }])
@@ -38,7 +38,19 @@ it('describes tables without any rows, and says what is left out', () => {
   expect(describeSchema(many, [], 'mysql')).toMatch(/\d+ more tables do not fit/)
 })
 it('leaves passwords out of the query it sends', () => {
-  const text = question('Explain', "CREATE USER a IDENTIFIED BY 'hunter2'", 'Access denied', 'mysql')
+  const text = question('Explain', "CREATE USER a IDENTIFIED BY 'hunter2'", 'Access denied', '', 'mysql')
   expect(text).not.toContain('hunter2')
   expect(text).toContain('Access denied')
+})
+it('takes the condition out of an answer', () => {
+  expect(filterFrom("```sql\nWHERE total > 5\n  AND city = 'Pune';\n```")).toBe("total > 5 AND city = 'Pune'")
+  expect(filterFrom('There is no such column.')).toBeNull()
+})
+it('sends the first rows only, and says that there are more', () => {
+  const set = { columns: [{ name: 'n' }], rows: Array.from({ length: 150 }, (_, i) => [String(i)]), truncated: true } as unknown as ResultSet
+  const text = describeRows(set)
+  expect(text).toMatch(/^The first 100 rows of its result, which has more than 150/)
+  expect(text).toContain('["99"]')
+  expect(text).not.toContain('["100"]')
+  expect(describeRows({ ...set, rows: [['1'], [null]], truncated: false })).toMatch(/^All 2 rows of its result:/)
 })

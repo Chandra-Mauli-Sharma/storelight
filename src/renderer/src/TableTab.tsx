@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
+import { filterFrom, filterQuestion } from '../../shared/assistant'
 import { isHashTable } from '../../shared/redis'
 import { hasSchemas, isClipped, isRelational, isSql, rowNoun, type Engine } from '../../shared/types'
 import { formatCount, formatDuration, keepEditsFirst } from './actions'
@@ -14,7 +15,7 @@ import type { MenuItem } from './menu'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
 import { saveRows } from './saveRows'
-import { attempt, openTable, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
+import { attempt, catalogDatabase, openTable, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
 
 type Draft = Record<string, string | null>
 const OPS: FilterOp[] = ['=', '!=', '<', '<=', '>', '>=', 'contains', 'starts with', 'in', 'is null', 'is not null']
@@ -313,7 +314,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
           <button className="quiet" onClick={() => void attempt(() => api.openImport()).then((file) => file && setImporting(file))}><Icon name="upload" />Import</button>
         )}
       </div>
-      {filterOpen && <FilterBar engine={profile?.engine ?? 'mysql'} key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
+      {filterOpen && <FilterBar tab={tab} engine={profile?.engine ?? 'mysql'} key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
       {error ? <ErrorPanel error={error} /> : (
         <div className="with-inspector" aria-busy={loading}>
           {page && !outOfDate && (
@@ -357,10 +358,28 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
   )
 }
 
-function FilterBar({ detail, request, apply, engine }: { engine: Engine; detail: TableDetail; request: BrowseRequest; apply: (filters: ColumnFilter[], raw: string) => void }): ReactElement {
+function FilterBar({ tab, detail, request, apply, engine }: { tab: Tab; engine: Engine; detail: TableDetail; request: BrowseRequest; apply: (filters: ColumnFilter[], raw: string) => void }): ReactElement {
   const blank = (): ColumnFilter => ({ column: detail.columns[0]?.name ?? '', op: '=', value: '' })
   const [filters, setFilters] = useState<ColumnFilter[]>(request.filters.length ? request.filters : [blank()])
   const [raw, setRaw] = useState(request.rawWhere)
+  const [writing, setWriting] = useState(false)
+  const condition = useRef<HTMLInputElement>(null)
+  /** Turns the words in the field into a condition, which is only used after Apply. */
+  const write = async (): Promise<void> => {
+    if (!raw.trim()) { condition.current?.focus(); return toast('Type what you want to see first, such as: large orders from last month') }
+    setWriting(true)
+    try {
+      if (!(await api.assistant()).ready) return toast('Set up Ask AI first. You find it above a query.')
+      const answer = await api.askAssistant(tab.connectionId, { id: crypto.randomUUID(), database: catalogDatabase(tab.connectionId, tab.database), turns: [{ role: 'user', text: filterQuestion(raw, `${detail.schema}.${detail.name}`, engine) }], sql: '', error: '', extra: '' })
+      const found = filterFrom(answer)
+      if (found) setRaw(found)
+      else toast(answer.slice(0, 300), 'bad')
+    } catch (error) {
+      toast(errorInfo(error).message, 'bad')
+    } finally {
+      setWriting(false)
+    }
+  }
   const change = (i: number, part: Partial<ColumnFilter>): void => setFilters(filters.map((f, n) => (n === i ? { ...f, ...part } : f)))
   const needsValue = (f: ColumnFilter): boolean => f.op !== 'is null' && f.op !== 'is not null'
   // An untouched row means "no filter", but text columns can be compared with an empty value.
@@ -376,7 +395,8 @@ function FilterBar({ detail, request, apply, engine }: { engine: Engine; detail:
         </div>
       ))}
       <div>
-        <label className="raw"><span className="muted">{engine === 'redis' ? 'Keys like' : engine === 'mongodb' ? 'Filter' : 'WHERE'}</span><input aria-label={engine === 'redis' ? 'Key pattern' : engine === 'mongodb' ? 'MongoDB filter' : 'SQL condition'} value={raw} placeholder={engine === 'redis' ? 'Optional pattern, such as user:4* or *session*' : engine === 'mongodb' ? 'Optional MongoDB filter, such as { "address.city": "Pune", total: { $gt: 100 } }' : "Optional SQL condition, such as total > 100 AND status <> 'paid'"} onChange={(e) => setRaw(e.target.value)} /></label>
+        <label className="raw"><span className="muted">{engine === 'redis' ? 'Keys like' : engine === 'mongodb' ? 'Filter' : 'WHERE'}</span><input aria-label={engine === 'redis' ? 'Key pattern' : engine === 'mongodb' ? 'MongoDB filter' : 'SQL condition'} ref={condition} value={raw} disabled={writing} placeholder={engine === 'redis' ? 'Optional pattern, such as user:4* or *session*' : engine === 'mongodb' ? 'Optional MongoDB filter, such as { "address.city": "Pune", total: { $gt: 100 } }' : "Optional SQL condition, such as total > 100 AND status <> 'paid'"} onChange={(e) => setRaw(e.target.value)} /></label>
+        {engine !== 'redis' && <button type="button" className="quiet" disabled={writing} title="Type what you want to see in plain words, and this turns it into a condition" onClick={() => void write()}>{writing ? <span className="spinner" /> : <Icon name="spark" />}Write with AI</button>}
       </div>
       <div>
         <button type="submit" className="primary">Apply</button>

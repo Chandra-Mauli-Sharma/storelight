@@ -2,7 +2,7 @@
 import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { toErrorInfo } from '../core/errors'
-import type { PlanNode } from '../shared/plan'
+import { compactPlan, type PlanNode } from '../shared/plan'
 import { isClipped, type Cell, type DbObject, type FindRequest, type Found, type ResultSet, type TableDetail } from '../shared/types'
 
 export interface AiConnection {
@@ -41,14 +41,6 @@ export interface ValueSearch {
 
 const MAX_CELL = 2000
 const MAX_OUTPUT = 60_000
-
-/** A plan as short as it can be: a model reads every word of it. */
-export function compactPlan(nodes: PlanNode[]): Record<string, unknown>[] {
-  return nodes.map((n) => ({
-    step: n.title, ...(n.detail ? { detail: n.detail } : {}), ...(n.estimatedRows !== null ? { about_rows: n.estimatedRows } : {}), ...(n.cost !== null ? { cost: n.cost } : {}),
-    ...(n.fullScan ? { reads_whole_table: true } : {}), ...(n.children.length ? { from: compactPlan(n.children) } : {}),
-  }))
-}
 
 /** Keeps answers small enough for a model to read, and says when something was left out. */
 export function compactResult(set: ResultSet): Record<string, unknown> {

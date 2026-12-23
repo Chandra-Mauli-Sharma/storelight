@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { format } from 'sql-formatter'
 import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { formatter } from '../../shared/export'
-import { explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
+import { compactPlan, explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
 import { judge, splitStatements, statementAt, asScript } from '../../shared/sql'
 import { hasSchemas, isClipped, isRelational, isSql, mainSchema, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
@@ -233,6 +233,11 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     await new Promise(requestAnimationFrame)
     asker.current?.ask('This query failed. Fix it.', { sql, error: [error.message, error.detail, error.hint].filter(Boolean).join('\n') })
   }
+  const explainPlan = async (plan: { nodes: PlanNode[]; measured: boolean }, sql: string): Promise<void> => {
+    setAsking(true)
+    await new Promise(requestAnimationFrame)
+    asker.current?.ask('Explain this plan in plain words. What takes the most time, and what would make it faster?', { sql, extra: `Its plan, ${plan.measured ? 'measured by running it' : 'as the server estimates it'}:\n${JSON.stringify(compactPlan(plan.nodes)).slice(0, 60_000)}` })
+  }
   /** Puts an answer where the query was that it is about, or after everything else. */
   const useAnswer = (code: string, old: string): void => {
     const at = editor.current
@@ -338,14 +343,14 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           )}
           {running ? <Running since={startedAt} /> : !result ? <p className="empty">Results appear here.</p>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} onFix={() => void fix(result.error, result.sql)} />
-            : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)}
+            : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} tab={tab} engine={engine} chart={chart} setChart={setChart}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={() => reload(shown, result.sql)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
       </div>
-      {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={tab.database} current={currentSql} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))} onUse={useAnswer} onClose={() => setAsking(false)} />}
+      {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={tab.database} current={currentSql} result={result?.set?.columns.length ? { sql: result.sql, set: result.set } : null} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))} onUse={useAnswer} onClose={() => setAsking(false)} />}
       </div>
     </div>
   )

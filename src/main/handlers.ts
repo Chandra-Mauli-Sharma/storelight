@@ -169,7 +169,7 @@ export class App {
       const last = request.turns.at(-1)
       if (!last?.text.trim()) throw new DbError('Write a question first.')
       const place = await this.schemaFor(id, request.database, request.turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n'), request.sql)
-      const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, engine) }]
+      const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, request.extra, engine) }]
       return this.assistant.ask(request.id, instructions(engine, place.version, place.database, place.schema), turns, (text) => this.ui.notify('assistant-text', { id: request.id, text }))
     },
     listProfiles: () => this.profiles.list(),

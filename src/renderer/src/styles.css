@@ -526,3 +526,4 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .ask-setup { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 4px 14px 16px; }
 .ask-setup .field { flex: none; }
 .ask-actions { display: flex; align-items: center; gap: 8px; }
+.ask-rows { flex: none; padding: 8px 14px 0; }

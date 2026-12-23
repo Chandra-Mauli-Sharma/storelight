@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactElement, type Ref } from 'react'
-import { readAnswer, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../../shared/assistant'
-import type { DbErrorInfo } from '../../shared/types'
+import { describeRows, readAnswer, SENT_ROWS, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../../shared/assistant'
+import type { DbErrorInfo, ResultSet } from '../../shared/types'
 import { Icon } from './icons'
 import { api, errorInfo, SAVED_IN } from './request'
 import { toast } from './state'
 
+interface About { sql: string; error?: string; extra?: string }
 export interface AskHandle {
-  ask(text: string, about?: { sql: string; error?: string }): void
+  ask(text: string, about?: About): void
 }
 interface Exchange {
   id: string
@@ -14,6 +15,7 @@ interface Exchange {
   /** The query that it was about. */
   sql: string
   error: string
+  extra: string
   answer: string
   state: 'writing' | 'done' | 'failed'
   problem?: DbErrorInfo
@@ -25,17 +27,22 @@ interface Props {
   database: string
   /** The statement at the cursor, or the selection. */
   current: () => string
+  /** The result that is shown, with the query it came from. */
+  result: { sql: string; set: ResultSet } | null
   connect: () => Promise<boolean>
   /** Puts a query in the editor, in place of `old` when that is still there. */
   onUse: (code: string, old: string) => void
   onClose: () => void
 }
 
-export function AskPanel({ ref, connection, database, current, connect, onUse, onClose }: Props): ReactElement {
+export function AskPanel({ ref, connection, database, current, result, connect, onUse, onClose }: Props): ReactElement {
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [setup, setSetup] = useState(false)
   const [log, setLog] = useState<Exchange[]>([])
   const [text, setText] = useState('')
+  /** The result whose rows go along. The next result has to be chosen again. */
+  const [chosen, setChosen] = useState<ResultSet | null>(null)
+  const rows = result && chosen === result.set ? result : null
   const waiting = useRef<Parameters<AskHandle['ask']> | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -52,18 +59,18 @@ export function AskPanel({ ref, connection, database, current, connect, onUse, o
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [log])
   useEffect(() => { if (status && !setup) input.current?.focus() }, [setup, status === null])
 
-  const send = async (question: string, about?: { sql: string; error?: string }): Promise<void> => {
+  const send = async (question: string, about: About | undefined = rows ? { sql: rows.sql, extra: describeRows(rows.set) } : undefined): Promise<void> => {
     if (!question.trim() || latest.current) return
     if (!connection) return toast('Choose a connection first.', 'bad')
     if (!status?.ready) { waiting.current = [question, about]; return setSetup(true) }
-    const exchange: Exchange = { id: crypto.randomUUID(), question: question.trim(), sql: about?.sql ?? current(), error: about?.error ?? '', answer: '', state: 'writing' }
+    const exchange: Exchange = { id: crypto.randomUUID(), question: question.trim(), sql: about?.sql ?? current(), error: about?.error ?? '', extra: about?.extra ?? '', answer: '', state: 'writing' }
     latest.current = exchange
     const turns: AssistantTurn[] = log.filter((e) => e.state === 'done' && e.answer).slice(-8).flatMap((e) => [{ role: 'user', text: e.question }, { role: 'assistant', text: e.answer }])
     setLog((all) => [...all, exchange])
     setText('')
     try {
       if (!(await connect())) throw new Error('Connect to the database first.')
-      const answer = await api.askAssistant(connection, { id: exchange.id, database, turns: [...turns, { role: 'user', text: exchange.question }], sql: exchange.sql, error: exchange.error })
+      const answer = await api.askAssistant(connection, { id: exchange.id, database, turns: [...turns, { role: 'user', text: exchange.question }], sql: exchange.sql, error: exchange.error, extra: exchange.extra })
       change(exchange.id, (e) => ({ ...e, answer, state: 'done' }))
     } catch (error) {
       change(exchange.id, (e) => ({ ...e, state: 'failed', problem: errorInfo(error) }))
@@ -98,7 +105,7 @@ export function AskPanel({ ref, connection, database, current, connect, onUse, o
             {!log.length && (
               <div className="ask-start">
                 <p>Say what you want to know, and you get a query for this database. You decide if it runs.</p>
-                <p className="muted small">With each question, {status.service === 'ollama' ? 'Ollama' : SERVICES[status.service].name.replace(/^Another.*/, 'your service')} gets the names, types and comments of tables and columns, and the query at the cursor. “Fix with AI” adds the error from the server. Rows are never read for this.</p>
+                <p className="muted small">With each question, {status.service === 'ollama' ? 'Ollama' : SERVICES[status.service].name.replace(/^Another.*/, 'your service')} gets the names, types and comments of tables and columns, and the query at the cursor. “Fix with AI” adds the error from the server. Rows stay here unless you add them to a question.</p>
               </div>
             )}
             {log.map((e) => <Answer key={e.id} exchange={e} onUse={(code) => onUse(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
@@ -107,8 +114,13 @@ export function AskPanel({ ref, connection, database, current, connect, onUse, o
             {quick('Explain query', 'Explain what this query does.')}
             {quick('Make it faster', 'How can this query be made faster? Think of the way it is written and of the indexes there are.')}
           </div>
+          {result && result.set.rows.length > 0 && (
+            <label className="check small ask-rows"><input type="checkbox" checked={rows !== null} onChange={(e) => setChosen(e.target.checked ? result.set : null)} />
+              Send {result.set.rows.length <= SENT_ROWS && !result.set.truncated ? 'the rows below the query' : `the first ${SENT_ROWS} rows`} too
+            </label>
+          )}
           <form className="ask-form" onSubmit={(e) => { e.preventDefault(); void send(text) }}>
-            <textarea ref={input} aria-label="Your question" rows={3} value={text} placeholder="Customers who ordered twice this month" onChange={(e) => setText(e.target.value)}
+            <textarea ref={input} aria-label="Your question" rows={3} value={text} placeholder={rows ? 'What stands out in these rows?' : 'Customers who ordered twice this month'} onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text) } }} />
             {writing ? <button type="button" className="stop" onClick={() => void api.stopAssistant(writing.id)}><Icon name="stop" />Stop</button> : <button className="primary" disabled={!text.trim()}>Ask</button>}
           </form>

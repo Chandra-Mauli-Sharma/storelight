@@ -155,3 +155,11 @@ export function readPlan(columns: string[], rows: (string | null)[][], style: Pl
     }
   })
 }
+
+/** A plan as short as it can be, for a model to read. */
+export function compactPlan(nodes: PlanNode[]): Record<string, unknown>[] {
+  return nodes.map((n) => ({
+    step: n.title, ...(n.detail ? { detail: n.detail } : {}), ...(n.estimatedRows !== null ? { about_rows: n.estimatedRows } : {}), ...(n.actualRows !== null ? { actual_rows: n.actualRows } : {}),
+    ...(n.ms !== null ? { ms: n.ms } : {}), ...(n.cost !== null ? { cost: n.cost } : {}), ...(n.fullScan ? { reads_whole_table: true } : {}), ...(n.children.length ? { from: compactPlan(n.children) } : {}),
+  }))
+}
