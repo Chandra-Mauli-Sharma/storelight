@@ -21,6 +21,8 @@ import { redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
 import { CARD_ROWS, MAX_CARDS, type Dashboard } from '../shared/dashboard'
 import { MAX_TEST_ROWS } from '../shared/testData'
+import { checkUp } from '../core/checkup'
+import { shortProblem } from '../shared/snippets'
 import { Assistant } from './assistant'
 import { describeSchema, instructions, likelyTables, question, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { canBeOpen, hasSchemas } from '../shared/types'
@@ -447,6 +449,7 @@ export class App {
     shape: (id, database, schema) => this.workspace(id).shape(database, schema),
     users: (id, database) => { const w = this.workspace(id); return w.catalog(database, (s) => readUsers(s, w.profile.engine)) },
     userRights: (id, database, account, dialect) => { const w = this.workspace(id); return w.catalog(database, (s) => readRights(s, w.profile.engine, account, dialect)) },
+    checkUp: (id, database, schema) => { const w = this.workspace(id); return w.catalog(database, (s) => checkUp(s, w.profile.engine, schema)) },
     activity: (id, tab) => this.workspace(id).processes(tab),
     stopProcess: async (id, tab, process, what) => {
       const workspace = this.workspace(id)
@@ -786,8 +789,13 @@ export class App {
     saveQuery: async (query) => {
       const { id, name, sql, connectionId, database } = query
       if (!name.trim()) throw new DbError('Enter a name.')
-      const saved: SavedQuery = { id, name: name.trim().slice(0, 200), sql, connectionId, database }
-      await this.queriesFile.set([...this.queriesFile.get().filter((q) => q.id !== id), saved].sort((a, b) => a.name.localeCompare(b.name)))
+      const others = this.queriesFile.get().filter((q) => q.id !== id)
+      // Saving a query again from its tab says nothing about its short name, which then stays.
+      const short = (query.short ?? this.queriesFile.get().find((q) => q.id === id)?.short ?? '').trim()
+      const problem = short ? shortProblem(short, others.flatMap((q) => q.short ?? [])) : null
+      if (problem) throw new DbError(problem)
+      const saved: SavedQuery = { id, name: name.trim().slice(0, 200), sql, connectionId, database, ...(short ? { short } : {}) }
+      await this.queriesFile.set([...others, saved].sort((a, b) => a.name.localeCompare(b.name)))
     },
     removeQuery: (id) => this.queriesFile.set(this.queriesFile.get().filter((q) => q.id !== id)),
     history: (search) => {

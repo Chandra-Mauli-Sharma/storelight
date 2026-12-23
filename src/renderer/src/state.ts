@@ -79,7 +79,15 @@ export interface DashboardTab {
   /** Opened by the person just now, so it may connect and ask for passwords. */
   fresh?: true
 }
-export type Tab = DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
+export interface CheckupTab {
+  type: 'checkup'
+  id: string
+  title: string
+  connectionId: string
+  database: string
+  schema: string
+}
+export type Tab = CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
 
 export interface Toast {
   id: number
@@ -232,6 +240,14 @@ export function openUsers(connectionId: string): void {
 export function openFind(connectionId: string, database: string, schema: string): void {
   const profile = profileOf(connectionId)
   const tab: FindTab = { type: 'find', id: crypto.randomUUID(), title: `Find in ${profile?.engine === 'sqlite' ? profile.name : schema}`, connectionId, database, schema }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openCheckup(connectionId: string, database: string, schema: string): void {
+  const existing = state.tabs.find((t) => t.type === 'checkup' && t.connectionId === connectionId && t.database === database && t.schema === schema)
+  if (existing) return setState({ activeTab: existing.id })
+  const profile = profileOf(connectionId)
+  const tab: CheckupTab = { type: 'checkup', id: crypto.randomUUID(), title: `Check-up of ${profile?.engine === 'sqlite' ? profile.name : schema}`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

@@ -8,6 +8,8 @@ import { CompareRowsTab } from './CompareRowsTab'
 import { CompareTab } from './CompareTab'
 import { FindTab } from './FindTab'
 import { ConnectionDialog } from './ConnectionDialog'
+import { CheckupTab } from './CheckupTab'
+import { loadSnippets } from './snippets'
 import { DashboardTab } from './DashboardTab'
 import { DashboardsDialog } from './Dashboards'
 import { DiagramTab } from './DiagramTab'
@@ -58,6 +60,7 @@ export function App(): ReactElement {
   useEffect(() => window.bridge.onMenu(sendCommand), [])
   const [ai, setAi] = useState<AiStatus | null>(null)
   useEffect(() => {
+    void loadSnippets().catch(() => {})
     void attempt(() => api.aiStatus()).then((s) => s && setAi(s))
     const stop = [
       window.bridge.onAiChanged(setAi),
@@ -218,7 +221,7 @@ export function App(): ReactElement {
         </div>
         {tabs.map((t) => (
           <section key={t.id} className="tab-panel" hidden={t.id !== activeTab}>
-            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'users' ? <UsersTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'find' ? <FindTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
+            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'users' ? <UsersTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'find' ? <FindTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
           </section>
         ))}
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}

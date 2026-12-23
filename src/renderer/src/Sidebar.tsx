@@ -13,7 +13,7 @@ import { ImportDialog } from './ImportDialog'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openCompare, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openCheckup, openCompare, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
 import { TestDataDialog } from './TestDataDialog'
 
 interface Row {
@@ -310,7 +310,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(owner.engine === 'redis' ? [] : ['line' as const]),
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
         ...(owner.engine === 'redis' ? [] : [{ label: 'Find a value…', run: () => openFind(id, database, schema) }]),
-        ...(isRelational(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }] : []),
+        ...(isRelational(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }, { label: 'Check up…', run: () => openCheckup(id, database, schema) }] : []),
         ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
         ...(owner.engine === 'sqlite' || !isRelational(owner.engine) || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },

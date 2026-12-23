@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { loadSnippets } from './snippets'
 import type { Dashboard } from '../../shared/dashboard'
 import { isRelation } from '../../shared/routines'
 import { isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
@@ -9,7 +10,7 @@ import { Icon, type IconName } from './icons'
 import { api } from './request'
 import { Keys, type Shortcut, shortcutOf } from './shortcuts'
 import { Sql } from './Sql'
-import { attempt, newQuery, openActivity, openDashboard, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
+import { attempt, newQuery, openActivity, openCheckup, openDashboard, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
 
 const dayOf = (at: number): string => {
   const date = new Date(at).toDateString()
@@ -63,7 +64,7 @@ export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactE
   const profiles = useApp((s) => s.profiles)
   const here = useApp((s) => s.tabs.find((t) => t.id === s.activeTab)?.connectionId ?? null)
   const place = (q: SavedQuery): string => profiles.find((p) => p.id === q.connectionId)?.name ?? 'Any connection'
-  const matches = all.filter((q) => [q.name, q.sql, place(q)].some((text) => text.toLowerCase().includes(needle)))
+  const matches = all.filter((q) => [q.name, q.short ?? '', q.sql, place(q)].some((text) => text.toLowerCase().includes(needle)))
   // The queries of the connection that is in front come first.
   const shown = matches.toSorted((a, b) => Number(b.connectionId === here) - Number(a.connectionId === here) || place(a).localeCompare(place(b)) || a.name.localeCompare(b.name))
   const rename = async (q: SavedQuery): Promise<void> => {
@@ -74,9 +75,18 @@ export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactE
     await attempt(() => api.saveQuery({ ...q, name }))
     load()
   }
+  const shorten = async (q: SavedQuery): Promise<void> => {
+    const answer = await ask({
+      title: `Short name for ${q.name}`, confirm: 'Save', input: { label: 'Short name', value: q.short ?? '' },
+      body: <p className="muted">Type it in any editor to put the query there. Write <code>{'${name}'}</code> in the query for a part to fill in, and go to the next one with Tab.</p>,
+    })
+    if (!answer || answer.text.trim() === (q.short ?? '')) return
+    await attempt(async () => { await api.saveQuery({ ...q, short: answer.text.trim() }); await loadSnippets() })
+    load()
+  }
   const remove = async (q: SavedQuery): Promise<void> => {
     if (!(await ask({ title: `Remove ${q.name}?`, body: <p>Tabs that are open keep their text.</p>, confirm: 'Remove', danger: true }))) return
-    await attempt(() => api.removeQuery(q.id))
+    await attempt(async () => { await api.removeQuery(q.id); await loadSnippets() })
     load()
   }
   return (
@@ -88,9 +98,10 @@ export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactE
           {(i === 0 || place(q) !== place(shown[i - 1]!)) && <h3>{place(q)}</h3>}
           <div>
             <button onClick={() => { openSaved(q); onClose() }}>
-              <strong>{q.name}</strong>
+              <strong>{q.name}{q.short && <code className="short">{q.short}</code>}</strong>
               <Sql engine={profiles.find((p) => p.id === q.connectionId)?.engine} text={q.sql.replace(/\s+/g, ' ').slice(0, 200)} className="plain" />
             </button>
+            <button className="icon-button" aria-label={`Short name for ${q.name}`} title="Short name" onClick={() => void shorten(q)}><Icon name="snippet" /></button>
             <button className="icon-button" aria-label={`Rename ${q.name}`} title="Rename" onClick={() => void rename(q)}><Icon name="edit" /></button>
             <button className="icon-button" aria-label={`Remove ${q.name}`} title="Remove" onClick={() => void remove(q)}><Icon name="trash" /></button>
           </div></Fragment>
@@ -159,6 +170,10 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     ...Object.keys(objects).filter((key) => isRelational(profileOf((JSON.parse(key) as [string])[0])?.engine)).map((key): PaletteItem => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return { key: `${key}/diagram`, name: `${schema} diagram`, note: profileOf(id)?.name ?? '', icon: 'diagram', run: () => openDiagram(id, database, schema) }
+    }),
+    ...Object.keys(objects).filter((key) => isRelational(profileOf((JSON.parse(key) as [string])[0])?.engine)).map((key): PaletteItem => {
+      const [id, database, schema] = JSON.parse(key) as [string, string, string]
+      return { key: `${key}/checkup`, name: `${schema} check-up`, note: profileOf(id)?.name ?? '', icon: 'checkup', run: () => openCheckup(id, database, schema) }
     }),
     ...profiles.filter((p) => p.engine !== 'sqlite').map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
     ...profiles.filter((p) => p.engine !== 'sqlite' && isRelational(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/users`, name: `${p.name} users`, note: 'Users and rights', icon: 'users', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) })),

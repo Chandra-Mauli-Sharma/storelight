@@ -12,6 +12,7 @@ import { sendCommand } from './commands'
 import { sqlLanguage, type Known } from './dialects'
 import { mongoLanguage } from './mongoEditor'
 import { redisLanguage } from './redisEditor'
+import { snippetSource } from './snippets'
 
 export interface EditorHandle {
   text(): string
@@ -78,6 +79,8 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
   changed.current = onChange
 
   useEffect(() => {
+    // The editor knows a source by its identity, so it must stay the same one.
+    const snippets = [{ autocomplete: snippetSource(engine) }]
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -92,6 +95,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
             { key: 'Mod-Enter', run: (v) => (closeCompletion(v), sendCommand('run'), true), shift: (v) => (closeCompletion(v), sendCommand('run-all'), true) },
             ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
           ]),
+          EditorState.languageData.of(() => snippets),
           offering.current.of(offers ? offer(engine) : []),
           lang.current.of(language(engine, schema, known)),
           wrapping.current.of(wrap ? EditorView.lineWrapping : []),

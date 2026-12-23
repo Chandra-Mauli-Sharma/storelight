@@ -1,6 +1,7 @@
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
 import type { Dashboard } from './dashboard'
+import type { CheckReport } from './checkup'
 import type { SchemaShape } from './compare'
 import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
@@ -79,6 +80,7 @@ export interface Requests {
   users(id: string, database: string): UsersInfo
   /** For PostgreSQL, an empty name gives what everyone has. */
   userRights(id: string, database: string, account: Account, dialect: Dialect): UserRights
+  checkUp(id: string, database: string, schema: string): CheckReport
   activity(id: string, tab: string): ServerProcess[]
   stopProcess(id: string, tab: string, process: ServerProcess, what: 'query' | 'connection'): void
   /** Changes the structure of the database. */

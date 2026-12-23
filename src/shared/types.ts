@@ -276,6 +276,8 @@ export interface SavedQuery {
   sql: string
   connectionId: string | null
   database: string
+  /** Typing this in the editor offers the query. */
+  short?: string
 }
 
 export interface HistoryEntry {
