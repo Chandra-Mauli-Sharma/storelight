@@ -341,6 +341,9 @@ export interface SavedTab {
   /** Tabs that an older version saved have neither of these. */
   database?: string
   whole?: true
+  /** Set for a tab that shows a table rather than a query. */
+  table?: { schema: string; name: string; filters: ColumnFilter[] }
+  active?: true
 }
 
 export type Outcome<T> = { ok: true; value: T } | { ok: false; error: DbErrorInfo }

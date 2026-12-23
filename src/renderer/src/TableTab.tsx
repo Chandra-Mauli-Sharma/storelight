@@ -4,7 +4,7 @@ import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErro
 import { filterFrom, filterQuestion } from '../../shared/assistant'
 import { isHashTable } from '../../shared/redis'
 import { hasSchemas, isClipped, isRelational, isSql, rowNoun, type Engine } from '../../shared/types'
-import { formatCount, formatDuration, keepEditsFirst } from './actions'
+import { connect, formatCount, formatDuration, keepEditsFirst } from './actions'
 import { useCommands } from './commands'
 import { Designer } from './Designer'
 import { ask } from './dialogs'
@@ -25,6 +25,24 @@ type Draft = Record<string, string | null>
 const OPS: FilterOp[] = ['=', '!=', '<', '<=', '>', '>=', 'contains', 'starts with', 'in', 'is null', 'is not null']
 
 export function TableTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
+  const connected = useApp((s) => Boolean(s.connected[tab.connectionId]))
+  const connecting = useApp((s) => Boolean(s.connecting[tab.connectionId]))
+  const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
+  const [opened, setOpened] = useState(connected)
+  useEffect(() => { if (connected) setOpened(true) }, [connected])
+  if (opened) return <OpenTable tab={tab} active={active} />
+  // The tab is from the last time. Nothing connects on its own, because that can ask for a password or reach production.
+  return (
+    <div className="asleep">
+      <Icon name="table" size={28} />
+      <strong>{tab.title}</strong>
+      <span className="muted">{profile?.name} is not connected.</span>
+      <button className="primary" disabled={connecting} onClick={() => void connect(tab.connectionId)}>{connecting ? 'Connecting' : 'Connect'}</button>
+    </div>
+  )
+}
+
+function OpenTable({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
   const [view, setView] = useState<'data' | 'structure' | 'definition'>(tab.view ?? 'data')
   const [detail, setDetail] = useState<TableDetail | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)

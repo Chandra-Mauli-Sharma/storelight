@@ -2,7 +2,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
 import { ALL_KEYS, groupOf } from '../../shared/redis'
-import { hasSchemas, isRelational, isSql, mainSchema, rowNoun, type DbObject, type FilePreview, type ProfileSummary } from '../../shared/types'
+import { hasSchemas, isRelational, isSql, mainSchema, rowNoun, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
@@ -33,6 +33,8 @@ interface Row {
   object?: { database: string; schema: string; object: DbObject }
   folder?: { name: string; ids: string[] }
   pinned?: boolean
+  /** Holds what belongs to the server itself. */
+  group?: true
 }
 interface Context {
   x: number
@@ -43,7 +45,15 @@ interface Context {
 /** Databases that SQL Server keeps for itself. */
 const MONGO_SYSTEM = new Set(['admin', 'config', 'local'])
 const MS_SYSTEM = new Set(['master', 'model', 'msdb', 'tempdb'])
-const SYSTEM = new Set(['information_schema', 'INFORMATION_SCHEMA', 'mysql', 'performance_schema', 'sys', 'pg_catalog'])
+/** What the server keeps for itself: databases, or schemas where an engine has those. */
+const SYSTEM: Partial<Record<Engine, Set<string>>> = {
+  mysql: new Set(['information_schema', 'mysql', 'performance_schema', 'sys']),
+  postgres: new Set(['information_schema', 'pg_catalog']),
+  mssql: new Set(['INFORMATION_SCHEMA', 'sys', ...MS_SYSTEM]),
+  clickhouse: new Set(['information_schema', 'INFORMATION_SCHEMA', 'system']),
+  mongodb: MONGO_SYSTEM,
+}
+const isSystem = (engine: Engine | undefined, name: string): boolean => engine !== undefined && SYSTEM[engine]?.has(name) === true
 
 export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p: ProfileSummary) => void; onNew: () => void }): ReactElement {
   const profiles = useApp((s) => s.profiles)
@@ -189,13 +199,22 @@ export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p
       out.push({ key: p.id, depth: base, label: p.name, profile: p, expandable: true, action: () => void openProfile(p) })
       const info = connected[p.id]
       if (!info || (!open.has(p.id) && !needle)) continue
-      if (!hasSchemas(p.engine)) for (const d of info.databases) addSchema(p, d, d, base + 1)
+      /** Puts what the server keeps for itself in one closed group at the end, unless the person connected to it. */
+      const grouped = (names: string[], place: string, what: string, depth: number, add: (name: string, depth: number) => void): void => {
+        const inside = names.filter((n) => isSystem(p.engine, n) && n !== info.database)
+        for (const n of names) if (!inside.includes(n)) add(n, depth)
+        if (!inside.length) return
+        const key = `${place}/system`
+        if (!needle) out.push({ key, depth, label: `System ${what}`, expandable: true, note: String(inside.length), action: () => toggle(key), group: true })
+        if (open.has(key) || needle) for (const n of inside) add(n, depth + 1)
+      }
+      if (!hasSchemas(p.engine)) grouped(info.databases, p.id, 'databases', base + 1, (d, depth) => addSchema(p, d, d, depth))
       else {
-        for (const d of info.databases) {
+        grouped(info.databases, p.id, 'databases', base + 1, (d, depth) => {
           const key = `${p.id}/${d}`
-          out.push({ key, depth: base + 1, label: d, icon: 'database', expandable: true, action: () => void openCatalog(p.id, d), catalog: { id: p.id, database: d } })
-          if (open.has(key)) for (const s of schemas[key] ?? []) addSchema(p, d, s, base + 2)
-        }
+          out.push({ key, depth, label: d, icon: 'database', expandable: true, action: () => void openCatalog(p.id, d), catalog: { id: p.id, database: d } })
+          if (open.has(key)) grouped(schemas[key] ?? [], key, 'schemas', depth + 1, (s, at) => addSchema(p, d, s, at))
+        })
       }
     }
     return out
@@ -279,7 +298,7 @@ export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p
     if (row.schema) {
       const { id, database, schema } = row.schema
       const owner = profiles.find((x) => x.id === id)!
-      const system = SYSTEM.has(schema) || (owner.engine === 'clickhouse' && schema === 'system')
+      const system = isSystem(owner.engine, schema)
       return [
         ...(owner.engine === 'redis' ? [{ label: 'New keys from a file…', disabled: owner.readOnly, run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }] : [owner.engine === 'mongodb' ? { label: 'New collection…', disabled: owner.readOnly || MONGO_SYSTEM.has(schema), run: () => void newCollection(id, schema) } : { label: 'New table…', disabled: owner.readOnly || system, run: () => setCreating({ profile: owner, database, schema }) },
         { label: owner.engine === 'mongodb' ? 'New collection from a file…' : 'New table from a file…', disabled: owner.readOnly || system || (owner.engine === 'mongodb' && MONGO_SYSTEM.has(schema)), run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }]),
@@ -319,7 +338,7 @@ export function Sidebar({ hidden, onEdit, onNew }: { hidden: boolean; onEdit: (p
             const busy = loading.has(row.key) || (p && connecting[p.id])
             return (
               <button key={v.key} role="treeitem" aria-expanded={row.expandable ? isOpen : undefined} aria-level={row.depth + 1} title={row.title}
-                className={p ? 'node connection' : 'node'} data-current={current ? '' : undefined} data-system={SYSTEM.has(row.label) || (row.label === 'system' && profiles.find((x) => x.id === row.schema?.id)?.engine === 'clickhouse') || (row.schema && MONGO_SYSTEM.has(row.label) && !isSql(profiles.find((x) => x.id === row.schema!.id)?.engine)) ? '' : undefined} data-off={p && !connected[p.id] ? '' : undefined}
+                className={p ? 'node connection' : 'node'} data-current={current ? '' : undefined} data-system={row.group || (row.schema && isSystem(profiles.find((x) => x.id === row.schema!.id)?.engine, row.label)) || (row.catalog && MS_SYSTEM.has(row.label)) ? '' : undefined} data-off={p && !connected[p.id] ? '' : undefined}
                 style={{ height: v.size, transform: `translateY(${v.start}px)`, paddingLeft: 8 + row.depth * 14 }}
                 onClick={row.action}
                 onContextMenu={(e) => { e.preventDefault(); const items = menuFor(row); if (items.length) setContext({ x: e.clientX, y: e.clientY, items }) }}>

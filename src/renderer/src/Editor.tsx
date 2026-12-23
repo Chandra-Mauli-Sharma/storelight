@@ -6,6 +6,7 @@ import { Compartment, EditorState } from '@codemirror/state'
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } from 'react'
+import type { DiagramKey } from '../../shared/diagram'
 import type { Engine } from '../../shared/types'
 import { sendCommand } from './commands'
 import { sqlLanguage } from './dialects'
@@ -32,12 +33,14 @@ const highlight = HighlightStyle.define([
   { tag: [t.typeName, t.standard(t.name)], color: 'var(--sql-type)' },
 ])
 
-const language = (engine: Engine, schema: Record<string, string[]>) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : sqlLanguage(engine, schema))
+const language = (engine: Engine, schema: Record<string, string[]>, keys: DiagramKey[]) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : sqlLanguage(engine, schema, keys))
 
-export function Editor({ initial, engine, schema, fontSize, wrap, onChange, ref }: {
+export function Editor({ initial, engine, schema, keys, fontSize, wrap, onChange, ref }: {
   initial: string
   engine: Engine
   schema: Record<string, string[]>
+  /** Foreign keys, to suggest joins. */
+  keys: DiagramKey[]
   fontSize: number
   wrap: boolean
   onChange: (text: string) => void
@@ -65,7 +68,7 @@ export function Editor({ initial, engine, schema, fontSize, wrap, onChange, ref 
             { key: 'Mod-Enter', run: (v) => (closeCompletion(v), sendCommand('run'), true), shift: (v) => (closeCompletion(v), sendCommand('run-all'), true) },
             ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
           ]),
-          lang.current.of(language(engine, schema)),
+          lang.current.of(language(engine, schema, keys)),
           wrapping.current.of(wrap ? EditorView.lineWrapping : []),
           EditorView.updateListener.of((u) => { if (u.docChanged) changed.current(u.state.doc.toString()) }),
         ],
@@ -77,8 +80,8 @@ export function Editor({ initial, engine, schema, fontSize, wrap, onChange, ref 
   }, [])
 
   useEffect(() => {
-    view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, schema)) })
-  }, [engine, schema])
+    view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, schema, keys)) })
+  }, [engine, schema, keys])
   useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }) }, [wrap])
 
   useImperativeHandle(ref, () => ({

@@ -43,11 +43,12 @@ export function App(): ReactElement {
   useEffect(() => {
     void attempt(async () => {
       const [list, saved, stored] = await Promise.all([api.listProfiles(), api.getSettings(), api.getTabs()])
-      const restored = stored.map((t): Tab => {
+      const restored = stored.filter((t) => !t.table || list.some((p) => p.id === t.connectionId)).map((t): Tab => {
+        if (t.table) return { type: 'table', id: t.id, title: t.title, connectionId: t.connectionId!, database: t.database ?? '', schema: t.table.schema, table: t.table.name, filters: t.table.filters }
         const known = list.some((p) => p.id === t.connectionId)
         return { type: 'query', id: t.id, title: t.title, sql: t.sql, connectionId: known ? t.connectionId : null, database: known ? (t.database ?? '') : '', filePath: t.filePath, ...(t.whole ? { whole: true } : {}) }
       })
-      setState({ profiles: list, settings: saved, tabs: restored, activeTab: restored[0]?.id ?? null })
+      setState({ profiles: list, settings: saved, tabs: restored, activeTab: (restored.find((t) => stored.some((s) => s.id === t.id && s.active)) ?? restored[0])?.id ?? null })
     }).finally(() => setReady(true))
   }, [])
   useEffect(() => { if (ready) window.bridge.ready() }, [ready])
@@ -73,19 +74,20 @@ export function App(): ReactElement {
     return () => clearInterval(timer)
   }, [ready, settings.checkUpdates])
 
-  // Query text is saved as it is typed, so quitting or crashing never loses it.
+  // Tabs are saved as they change, and query text as it is typed, so quitting or crashing never loses it.
   const lastSaved = useRef('')
   useEffect(() => {
     if (!ready) return
     const timer = setTimeout(() => {
-      const list = tabs.flatMap((t): SavedTab[] => (t.type === 'query' ? [{ id: t.id, title: t.title, sql: t.sql, connectionId: t.connectionId, filePath: t.filePath, database: t.database, ...(t.whole ? { whole: true } : {}) }] : []))
+      const list = tabs.flatMap((t): SavedTab[] => (t.type === 'query' ? [{ id: t.id, title: t.title, sql: t.sql, connectionId: t.connectionId, filePath: t.filePath, database: t.database, ...(t.whole ? { whole: true } : {}), ...(t.id === activeTab ? { active: true } : {}) }]
+        : t.type === 'table' ? [{ id: t.id, title: t.title, sql: '', connectionId: t.connectionId, filePath: null, database: t.database, table: { schema: t.schema, name: t.table, filters: t.filters ?? [] }, ...(t.id === activeTab ? { active: true } : {}) }] : []))
       const text = JSON.stringify(list)
       if (text === lastSaved.current) return
       lastSaved.current = text
       void attempt(() => api.saveTabs(list))
     }, 500)
     return () => clearTimeout(timer)
-  }, [tabs, ready])
+  }, [tabs, activeTab, ready])
 
   useEffect(() => { document.documentElement.dataset['theme'] = settings.theme }, [settings.theme])
 

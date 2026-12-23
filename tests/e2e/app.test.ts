@@ -986,6 +986,37 @@ it('works with SQL Server', async () => {
   await server.close()
 }, 120_000)
 
+it('suggests a join from the foreign keys', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await panel().getByLabel('Connection').selectOption({ label: 'Shop' })
+  await expect.poll(async () => {
+    await type('SELECT * FROM e2e.orders o JOIN ')
+    await page.waitForTimeout(400)
+    return page.getByRole('option', { name: 'customers ON customers.id = o.customer_id' }).count()
+  }, { timeout: 8000, interval: 700 }).toBe(1)
+  await shot('38-join')
+})
+
+it('restores tables after a restart, and connects only when asked', async () => {
+  await page.getByRole('treeitem', { name: /^customers/ }).first().click()
+  await panel().getByRole('gridcell').first().waitFor()
+  await page.waitForTimeout(900)
+  await app.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 })
+  await app.close()
+  await launch()
+  await page.getByRole('tab', { name: /^customers/, selected: true }).waitFor()
+  await panel().getByText('is not connected').waitFor()
+  await shot('39-restored-table')
+  await panel().getByRole('button', { name: 'Connect' }).click()
+  await password()
+  await panel().getByRole('gridcell').first().waitFor()
+  // What the server keeps for itself is out of the way.
+  expect(await page.getByRole('treeitem', { name: 'performance_schema' }).count()).toBe(0)
+  await page.getByRole('treeitem', { name: /^System databases/ }).first().click()
+  await page.getByRole('treeitem', { name: 'performance_schema' }).waitFor()
+  await shot('40-system')
+})
+
 it('restores query text after a restart', async () => {
   await page.getByRole('button', { name: 'New query' }).click()
   await type('SELECT 1 AS remembered')

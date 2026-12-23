@@ -14,6 +14,7 @@ import { Editor, type EditorHandle } from './Editor'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, type CellRef, isBlock, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
+import type { DiagramKey } from '../../shared/diagram'
 import { useUndo } from './undo'
 import { optionsOf } from '../../shared/options'
 import { Keys } from './shortcuts'
@@ -40,6 +41,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
 
   const editor = useRef<EditorHandle>(null)
   const [schema, setSchema] = useState<Record<string, string[]>>({})
+  const [keys, setKeys] = useState<DiagramKey[]>([])
   const [results, setResults] = useState<Result[]>([])
   const [skipped, setSkipped] = useState(0)
   const [shown, setShown] = useState(0)
@@ -86,7 +88,10 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         }
         setSchema(merged)
       })
-      .catch(() => {}) // Completion is a convenience, so a failure is not worth a message.
+      .catch(() => {})
+    setKeys([])
+    const main = names.includes(mainSchema(engine)) ? mainSchema(engine) : names[0]
+    if (main && isRelational(engine)) api.diagram(id, catalogDatabase(id, database), main).then((d) => { if (!stale) setKeys(d.keys) }, () => {}) // Completion is a convenience, so a failure is not worth a message.
     return () => { stale = true }
   }, [info, tab.connectionId, database, engine, known])
 
@@ -331,7 +336,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       <div className="with-ask">
       <div className="split" ref={pane}>
         <div style={{ height: `${split}%` }} className="split-top">
-          <Editor ref={editor} initial={tab.sql} engine={engine} schema={schema} fontSize={settings.fontSize} wrap={settings.wrapLines} onChange={(sql) => updateQuery(tab.id, { sql })} />
+          <Editor ref={editor} initial={tab.sql} engine={engine} schema={schema} keys={keys} fontSize={settings.fontSize} wrap={settings.wrapLines} onChange={(sql) => updateQuery(tab.id, { sql })} />
         </div>
         <div className="splitter" role="separator" aria-orientation="horizontal" onPointerDown={drag} />
         <div className="split-bottom">

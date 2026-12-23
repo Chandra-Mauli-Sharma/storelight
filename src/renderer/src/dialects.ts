@@ -1,6 +1,8 @@
 import { keywordCompletionSource, MSSQL, MySQL, PostgreSQL, schemaCompletionSource, SQLDialect, SQLite } from '@codemirror/lang-sql'
 import type { CompletionSource } from '@codemirror/autocomplete'
 import { LanguageSupport } from '@codemirror/language'
+import type { DiagramKey } from '../../shared/diagram'
+import { joinHints } from '../../shared/joins'
 import type { Engine } from '../../shared/types'
 
 const ClickHouse = SQLDialect.define({
@@ -18,14 +20,22 @@ grant group having identity if ignore ilike in index inner insert instead int in
 partition pivot pragma preceding primary procedure qualify range real recursive references regexp replace restrict returning returns revoke right rollback row rows savepoint schema select sequence set show smallint sum avg min max table temporary text then time timestamp timestamptz tinyint to top trigger
 true truncate unbounded union unique unsigned update use using uuid values varchar view when where window with within`.split(/\s+/))
 
-export function sqlLanguage(engine: keyof typeof DIALECTS, schema: Record<string, string[]>): LanguageSupport {
+export function sqlLanguage(engine: keyof typeof DIALECTS, schema: Record<string, string[]>, keys: DiagramKey[]): LanguageSupport {
   const dialect = DIALECTS[engine]
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
     return found && engine !== 'clickhouse' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
+  // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
+  const joins: CompletionSource = (context) => {
+    const before = context.state.sliceDoc(Math.max(0, context.pos - 20_000), context.pos)
+    if (!keys.length || !/\b(?:join|on)\s+\w*$/i.test(before)) return null
+    const hints = joinHints(before, engine, keys)
+    if (!hints.length) return null
+    return { from: context.pos - before.length + hints[0]!.from, options: hints.map((h, i) => ({ label: h.text, type: 'join', boost: 99 - i })) }
+  }
   return new LanguageSupport(dialect.language, [
-    dialect.language.data.of({ autocomplete: schemaCompletionSource({ dialect, schema }) }), dialect.language.data.of({ autocomplete: common }),
+    dialect.language.data.of({ autocomplete: schemaCompletionSource({ dialect, schema }) }), dialect.language.data.of({ autocomplete: common }), dialect.language.data.of({ autocomplete: joins }),
   ])
 }
