@@ -798,7 +798,7 @@ it('edits rows in the result of a query', async () => {
   await shot('38-add-row')
   await panel().getByRole('button', { name: 'Review and save' }).click()
   await dialog('Save 1 change?').getByRole('button', { name: 'Save' }).click()
-  await panel().getByRole('gridcell', { name: 'ADDED HERE' }).waitFor()
+  await panel().getByRole('gridcell', { name: 'ADDED HERE', exact: true }).waitFor()
   await db.run('check', "DELETE FROM customers WHERE name = 'Added Here'", { database: 'e2e', maxRows: 1, manualCommit: false })
 })
 

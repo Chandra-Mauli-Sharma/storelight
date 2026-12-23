@@ -89,10 +89,12 @@ it('says which computers it is for', () => {
   expect(launch('--nope').text).toMatch(/no option --nope/)
 })
 
-/** A small package that finds the app for this system next to it, as npm lays them out. */
+/** A small package that finds the app for this system next to it, as npm lays them out. The app has the scope of its owner. */
 function split(system: string, binary: string): void {
   rmSync(join(root, 'package/app.tar.xz'))
-  const own = join(root, 'package/node_modules', `rowlight-${system}`)
+  const own = join(root, 'package/node_modules/@owner', `rowlight-${system}`)
+  const optionalDependencies = { '@owner/rowlight-other-x64': '2.10.0', [`@owner/rowlight-${system}`]: '2.10.0' }
+  writeFileSync(join(root, 'package/package.json'), JSON.stringify({ name: 'rowlight', version: '2.10.0', type: 'module', optionalDependencies }))
   mkdirSync(join(own, 'app'), { recursive: true })
   writeFileSync(join(own, 'package.json'), '{}')
   writeFileSync(join(own, 'app', binary), `#!/bin/sh\necho "$0" > '${join(root, 'opened')}'\n`, { mode: 0o755 })
