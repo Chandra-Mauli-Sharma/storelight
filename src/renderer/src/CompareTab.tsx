@@ -46,7 +46,7 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const picked = found?.diffs.filter((d) => chosen.has(id(d)) && migrationScript([d], '', found.flavor) !== migrationScript([], '', found.flavor)) ?? []
   const open = (): void => {
     if (!found) return
-    newQuery({ title: `Update ${found.target.schema}`, connectionId: found.target.connectionId, database: found.target.database, sql: migrationScript(picked, found.target.schema, found.flavor) })
+    newQuery({ title: `Update ${found.target.schema}`, connectionId: found.target.connectionId, database: found.target.database, whole: true, sql: migrationScript(picked, found.target.schema, found.flavor) })
   }
   const toggle = (d: TableDiff): void => setChosen((s) => { const next = new Set(s); if (!next.delete(id(d))) next.add(id(d)); return next })
   const counted = (n: number, word: string): string => `${formatCount(n)} ${word}${n === 1 ? '' : 's'}`

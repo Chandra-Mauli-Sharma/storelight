@@ -50,6 +50,8 @@ export interface CompareTab {
   connectionId: string
   database: string
   schema: string
+  /** Compares the rows of this table, rather than what the whole schema looks like. */
+  table?: string
 }
 export interface UsersTab {
   type: 'users'
@@ -212,8 +214,8 @@ export function openFind(connectionId: string, database: string, schema: string)
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
-export function openCompare(connectionId: string, database: string, schema: string): void {
-  const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Compare ${schema}`, connectionId, database, schema }
+export function openCompare(connectionId: string, database: string, schema: string, table?: string): void {
+  const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Compare ${table ?? schema}`, connectionId, database, schema, ...(table === undefined ? {} : { table }) }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

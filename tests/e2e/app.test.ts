@@ -541,6 +541,31 @@ it('finds a value in every table and opens its rows', async () => {
   await page.getByRole('button', { name: 'Close Find in e2e' }).click()
 })
 
+it('compares the rows of two tables and writes the SQL', async () => {
+  await db.run('seed', "DROP DATABASE IF EXISTS e2e_rows; CREATE DATABASE e2e_rows; CREATE TABLE e2e_rows.customers LIKE e2e.customers; INSERT INTO e2e_rows.customers SELECT * FROM e2e.customers; UPDATE e2e_rows.customers SET name = 'Old name' WHERE id = 1; DELETE FROM e2e_rows.customers WHERE id = 2; INSERT INTO e2e_rows.customers (id, name) VALUES (77, 'Only there')", { database: '', maxRows: 1, manualCommit: false })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
+  await page.getByRole('treeitem', { name: /^customers/ }).first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Compare rows with…' }).click()
+  await panel().getByLabel('Make this: database').selectOption('e2e_rows')
+  await expect.poll(() => panel().getByLabel('Make this: table').inputValue()).toBe('customers')
+  await panel().getByRole('button', { name: 'Compare', exact: true }).click()
+  await panel().getByText('3 rows differ, 1 the same').waitFor()
+  await panel().locator('del', { hasText: 'Old name' }).waitFor()
+  await shot('38-compare-rows')
+  // Deleting rows has to be chosen.
+  await panel().getByRole('checkbox', { name: 'Delete 1 extra' }).check()
+  await panel().getByRole('button', { name: 'Write SQL for Shop, 3 rows' }).click()
+  await panel().locator('.cm-content', { hasText: 'START TRANSACTION' }).waitFor()
+  await run()
+  await expect.poll(() => value('SELECT COUNT(*) FROM e2e_rows.customers r JOIN e2e.customers c ON c.id = r.id AND c.name = r.name')).toBe('3')
+  await page.getByRole('button', { name: 'Close Update customers' }).click()
+  await panel().getByRole('button', { name: 'Compare', exact: true }).click()
+  await panel().getByText('The rows are the same. 3 compared.').waitFor()
+  await page.getByRole('button', { name: 'Close Compare customers' }).click()
+  await db.run('seed', 'DROP DATABASE e2e_rows', { database: '', maxRows: 1, manualCommit: false })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
+})
+
 it('backs up a database and restores it into another', async () => {
   const path = join(folder, 'e2e.sql')
   await db.run('seed', 'DROP DATABASE IF EXISTS e2e_copy; CREATE DATABASE e2e_copy', { database: '', maxRows: 1, manualCommit: false })

@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { basename, extname } from 'node:path'
 import { clipboard, ClipboardItem, dialog, nativeTheme, type BrowserWindow, type FileFilter } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
+import { compareRows } from '../core/compareRows'
 import { copyTables } from '../core/copy'
 import { readRights, readUsers } from '../core/users'
 import { Workspace } from '../core/workspace'
@@ -526,6 +527,24 @@ export class App {
         return results
       } finally {
         this.exports.delete(request.jobId)
+      }
+    },
+
+    compareRows: async (id, database, schema, table, { jobId, target, ignore }) => {
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      let reported = 0
+      try {
+        return await compareRows({ workspace: this.workspace(id), database, schema, table }, { ...target, workspace: this.workspace(target.connectionId) }, ignore, job.signal, (note, rows) => {
+          if (Date.now() - reported < 200) return
+          reported = Date.now()
+          this.progress({ jobId, rows, note })
+        })
+      } catch (error) {
+        if (job.signal.aborted) return null
+        throw error
+      } finally {
+        this.exports.delete(jobId)
       }
     },
 

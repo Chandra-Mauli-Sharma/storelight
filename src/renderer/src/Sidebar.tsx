@@ -224,7 +224,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         ...(object.kind === 'table' || owner.readOnly ? [] : [{ label: 'Edit…', run: () => void openScript(id, database, schema, object) }]),
         { label: 'Copy name', run: () => void api.copy(object.name) },
         { label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) },
-        ...(object.kind === 'table' ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }] : []),
+        ...(object.kind === 'table' ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
         ...(owner.readOnly ? [] : [
           'line' as const,
           ...(relation ? [{ label: 'Rename…', run: change('rename') }] : []),

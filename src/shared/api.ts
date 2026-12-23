@@ -1,4 +1,5 @@
 import type { SchemaShape } from './compare'
+import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
   AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
@@ -58,6 +59,8 @@ export interface Requests {
   diagram(id: string, database: string, schema: string): Diagram
   /** Every table of a schema in full, for comparing two of them. */
   shape(id: string, database: string, schema: string): SchemaShape
+  /** Finds how the rows of another table differ from those of this one. Null when it was stopped. */
+  compareRows(id: string, database: string, schema: string, table: string, request: RowsRequest): RowsReport | null
   users(id: string, database: string): UsersInfo
   /** For PostgreSQL, an empty name gives what everyone has. */
   userRights(id: string, database: string, account: Account, dialect: Dialect): UserRights
