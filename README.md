@@ -109,6 +109,12 @@ node npm/build.mjs         # writes the npm packages to release/npm
 
 Sign the two Mac apps before the second step. `npx rowlight@latest` then installs, updates and opens the app. A small package picks one of six others, so only the app for that computer is downloaded. macOS and Windows warn about files from a browser, and npm does not mark its files as such. The packages are marked private, so they cannot be published by accident. To publish, pack them (`npm pack`), put `npm/publish.mjs` in the same folder as the `.tgz` files, sign in with `npm login`, and run `node publish.mjs public`, or `node publish.mjs @my-team` for an organization on npm.
 
+## GitHub
+
+`check.yml` runs every test on each push to `main`. `release.yml` builds the packages on macOS, Windows and Linux, installs one on each and opens it. Start it by hand under Actions to try that without publishing.
+
+To publish from GitHub, the packages must be on npm already, so the first version is published from a computer as above. Then, for each of the seven packages, run `npm trust github <package> --repo <owner>/rowlight --file release.yml --allow-publish`, and set the repository variable `NPM_TARGET` to `public` or `@my-team`. From then on a tag such as `v1.22.0` that matches the version in `package.json` publishes it. No npm token is stored.
+
 The Windows app has not been run on Windows, and the Intel Mac and ARM apps have not been run on such a computer.
 
 Settings, connections, history and logs are in `~/Library/Application Support/DB Client`, on Windows in `%APPDATA%\DB Client`, and on Linux in `~/.config/DB Client`.

@@ -1,0 +1,63 @@
+# Builds the npm packages on the system each one is for, installs one there and opens it.
+# Started by hand, it stops after that. A tag such as v1.22.0 also publishes to npm, once the repository
+# variable NPM_TARGET says who may install it: "public", or an npm organization such as "@my-team".
+name: Release
+
+on:
+  workflow_dispatch:
+  push: { tags: ['v*'] }
+
+permissions: { contents: read }
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: mac, runner: macos-15 }
+          - { system: win, runner: windows-2025 }
+          - { system: linux, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - name: The tag must match the version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --${{ matrix.system }} dir --x64 --arm64 --publish never
+      - name: Sign the Mac apps without a certificate
+        if: matrix.system == 'mac'
+        run: for app in release/mac*/Rowlight.app; do codesign --force --deep --sign - "$app" && codesign --verify --deep --strict "$app"; done
+      - run: node npm/build.mjs --built-here
+      - name: Pack
+        run: mkdir packages && cd packages && for folder in ../release/npm/*; do npm pack --silent "$folder"; done && ls -l
+      - name: Install it and open it
+        run: ${{ matrix.system == 'linux' && 'xvfb-run -a' || '' }} node npm/check.mjs packages check.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'screenshot-${{ matrix.system }}', path: check.png, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v7
+        with: { name: 'packages-${{ matrix.system }}', path: 'packages/*.tgz', compression-level: 0, retention-days: 7 }
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag' && vars.NPM_TARGET != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # npm trusts this workflow by its name (a "trusted publisher"), so no token is stored anywhere.
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v7
+        with: { sparse-checkout: npm }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v8
+        with: { pattern: 'packages-*', path: npm, merge-multiple: true }
+      - run: node npm/publish.mjs "$NPM_TARGET"
+        env: { NPM_TARGET: '${{ vars.NPM_TARGET }}' }

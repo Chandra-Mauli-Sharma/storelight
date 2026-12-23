@@ -1,5 +1,6 @@
 // Makes the npm packages from the apps in release/: one per system, and a small one that picks the right one.
 // It does not publish anything. For an organization give a name: node npm/build.mjs @team/rowlight
+// With --built-here it packs only the systems that are in release/, for when each one is built on its own computer.
 import { execFile } from 'node:child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +10,8 @@ const run = promisify(execFile)
 const root = join(import.meta.dirname, '..')
 const release = join(root, 'release')
 const out = join(release, 'npm')
-const name = process.argv[2] ?? 'rowlight'
+const builtHere = process.argv.includes('--built-here')
+const name = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'rowlight'
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const SYSTEMS = {
   'darwin-arm64': 'mac-arm64', 'darwin-x64': 'mac', 'win32-x64': 'win-unpacked', 'win32-arm64': 'win-arm64-unpacked', 'linux-x64': 'linux-unpacked', 'linux-arm64': 'linux-arm64-unpacked',
@@ -26,7 +28,7 @@ function begin(folder, details) {
 
 rmSync(out, { recursive: true, force: true })
 const missing = Object.values(SYSTEMS).filter((folder) => !existsSync(join(release, folder)))
-if (missing.length) throw new Error(`These have not been built: ${missing.join(', ')}`)
+if (missing.length && !(builtHere && missing.length < Object.keys(SYSTEMS).length)) throw new Error(`These have not been built: ${missing.join(', ')}`)
 
 begin(join(out, 'rowlight'), {
   name, description: 'Installs and updates Rowlight, a desktop client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite',
@@ -35,6 +37,7 @@ begin(join(out, 'rowlight'), {
 writeFileSync(join(out, 'rowlight', 'README.md'), readFileSync(join(import.meta.dirname, 'README.md'), 'utf8').replaceAll('npx rowlight@', `npx ${name}@`))
 
 for (const [system, folder] of Object.entries(SYSTEMS)) {
+  if (missing.includes(folder)) continue
   const [os, cpu] = system.split('-')
   const to = join(out, `rowlight-${system}`)
   // Each also works alone, which is how it can be tried before it is published.

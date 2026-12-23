@@ -28,7 +28,8 @@ const launcher = files.find((f) => !f.match[1])
 const apps = files.filter((f) => f.match[1])
 if (!launcher || !apps.length) stop(`This needs rowlight-${version}.tgz and at least one app, such as rowlight-darwin-arm64-${version}.tgz.`)
 
-const user = quiet(['whoami'])
+// GitHub Actions has no user. npm recognizes the workflow itself while it publishes.
+const user = process.env.ACTIONS_ID_TOKEN_REQUEST_URL ? 'this GitHub workflow' : quiet(['whoami'])
 if (!user) stop('You are not signed in to npm. Run this first:\n  npm login')
 console.log(`Publishing ${base} ${version} as ${user}, for ${open ? 'everyone' : `members of ${where}`}: ${apps.map((a) => a.match[1]).join(', ')}\n`)
 
@@ -45,6 +46,8 @@ try {
     const from = join(folder, 'package')
     const { private: _private, ...details } = JSON.parse(readFileSync(join(from, 'package.json'), 'utf8'))
     details.name = name
+    // npm compares this with the repository that the workflow runs in.
+    if (process.env.GITHUB_REPOSITORY) details.repository = { type: 'git', url: `git+https://github.com/${process.env.GITHUB_REPOSITORY}.git` }
     if (!system) {
       details.optionalDependencies = Object.fromEntries(apps.map((a) => [`${base}-${a.match[1]}`, version]))
       const readme = join(from, 'README.md')

@@ -1,0 +1,59 @@
+// Installs the packed app for this computer the way npx does, opens it and uses it once.
+//   node npm/check.mjs <folder with the .tgz files> [screenshot.png]
+// It installs for real, so it is meant for a build machine. It stops if Rowlight is already there.
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { chromium } from 'playwright-core'
+
+const { platform, arch, env } = process
+const [folder = '.', screenshot] = process.argv.slice(2)
+const file = readdirSync(folder).find((f) => f.startsWith(`rowlight-${platform}-${arch}-`))
+if (!file) throw new Error(`There is no package for ${platform}-${arch} in ${folder}`)
+
+const [place, program] = {
+  darwin: [join(homedir(), 'Applications', 'Rowlight.app'), 'Contents/MacOS/Rowlight'],
+  win32: [join(env.LOCALAPPDATA ?? '', 'Programs', 'Rowlight'), 'Rowlight.exe'],
+  linux: [join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'rowlight'), 'rowlight'],
+}[platform]
+if (existsSync(place)) throw new Error(`${place} is already there`)
+
+const work = mkdtempSync(join(tmpdir(), 'rowlight-check-'))
+const install = () => execFileSync('npx', ['--yes', `--package=${resolve(folder, file)}`, `rowlight-${platform}-${arch}`, '--no-open'], { cwd: work, encoding: 'utf8', shell: platform === 'win32' })
+console.log(install().trim())
+if (!install().includes('already installed')) throw new Error('The second run did not see the installed app')
+
+const app = spawn(join(place, program), ['--remote-debugging-port=9444', ...(platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], { stdio: 'inherit' })
+const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+async function until(what, attempt) {
+  const end = Date.now() + 60_000
+  for (;;) {
+    const result = await attempt().catch(() => undefined)
+    if (result) return result
+    if (Date.now() > end) throw new Error(`Waited a minute for ${what}`)
+    await wait(250)
+  }
+}
+
+try {
+  const browser = await until('the app to start', () => chromium.connectOverCDP('http://127.0.0.1:9444'))
+  const page = await until('the main window', async () => browser.contexts()[0].pages().find((p) => p.url().endsWith('index.html')))
+  page.setDefaultTimeout(20_000)
+  try {
+    const database = join(work, 'check.sqlite')
+    writeFileSync(database, '')
+    await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
+    const dialog = page.getByRole('dialog', { name: 'New connection' })
+    await dialog.getByRole('radio', { name: 'SQLite file' }).click()
+    await dialog.getByLabel('Database file').fill(database)
+    await dialog.getByRole('button', { name: 'Save and connect' }).click()
+    await page.getByRole('treeitem', { name: 'main', exact: true }).waitFor()
+    console.log(`${await page.title()} opened a database on ${platform}-${arch}`)
+  } finally {
+    if (screenshot) await page.screenshot({ path: screenshot })
+  }
+} finally {
+  app.kill()
+}
+process.exit()
