@@ -22,7 +22,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),

@@ -19,6 +19,15 @@ services:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 2s
       retries: 60
+  # Starting this accepts Microsoft's licence for the free Developer edition, which is only for development and testing.
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment: { ACCEPT_EULA: "Y", MSSQL_PID: Developer, MSSQL_SA_PASSWORD: Test-pw-1 }
+    ports: ["127.0.0.1:14331:1433"]
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "127.0.0.1", "-U", "sa", "-P", "Test-pw-1", "-Q", "SELECT 1"]
+      interval: 2s
+      retries: 60
   postgres:
     image: postgres:17
     environment: { POSTGRES_PASSWORD: testpw, POSTGRES_DB: shop }

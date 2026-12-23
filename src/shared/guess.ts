@@ -73,6 +73,18 @@ class Column {
   type(engine: Engine, wide: boolean): string {
     const my = engine === 'mysql'
     const lite = engine === 'sqlite'
+    if (engine === 'mssql') {
+      switch (this.kind) {
+        case 'whole': return 'bigint'
+        case 'decimal': return this.digits + this.scale > 38 ? 'nvarchar(255)' : `decimal(${Math.min(38, this.digits + this.scale + 4)},${this.scale})`
+        case 'float': return 'float'
+        case 'bool': return 'bit'
+        case 'day': return 'date'
+        case 'moment': return 'datetime2'
+        case 'zoned': return 'datetimeoffset'
+        default: return this.kind === 'text' && this.longest <= 255 ? 'nvarchar(255)' : 'nvarchar(max)'
+      }
+    }
     switch (this.kind) {
       case 'whole': return lite ? 'integer' : 'bigint'
       // SQLite rounds long decimals, so those stay text there.
@@ -96,7 +108,7 @@ export class TableGuess {
   add(rows: (string | null)[][]): void {
     for (const row of rows) for (const [i, column] of this.columns.entries()) column.add(row[i] ?? null)
   }
-  /** Which columns hold true and false, that MySQL and SQLite store as 1 and 0. */
+  /** Which columns hold true and false, that all but PostgreSQL store as 1 and 0. */
   get booleans(): boolean[] {
     return this.columns.map((c) => c.kind === 'bool' && this.engine !== 'postgres')
   }

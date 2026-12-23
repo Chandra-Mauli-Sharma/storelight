@@ -143,3 +143,47 @@ describe('asScript', () => {
     expect(asScript('SELECT 1', 'mysql')).toEqual({ text: 'SELECT 1', lead: 0 })
   })
 })
+
+describe('T-SQL', () => {
+  const parts = (sql: string): string[] => split(sql, 'mssql')
+  it('splits at GO and semicolons, but keeps what belongs together', () => {
+    expect(parts('SELECT 1; SELECT 2\nGO\nSELECT 3 -- go\n  go -- next\nSELECT 4')).toEqual(['SELECT 1', 'SELECT 2', 'SELECT 3 -- go', 'SELECT 4'])
+    expect(parts('DECLARE @a int = 1; SELECT @a; SELECT 2\nGO\nSELECT 3; SELECT 4')).toEqual(['DECLARE @a int = 1; SELECT @a; SELECT 2', 'SELECT 3', 'SELECT 4'])
+    expect(parts('SELECT 1; BEGIN TRY SELECT 1; END TRY BEGIN CATCH THROW; END CATCH')).toHaveLength(2)
+    expect(parts('BEGIN TRAN; UPDATE t SET a = 1; COMMIT')).toHaveLength(3)
+    expect(parts('DROP TABLE IF EXISTS a; DROP VIEW IF EXISTS b')).toHaveLength(2)
+    expect(parts('CREATE OR ALTER PROC p AS SELECT 1; SELECT 2;\nGO\nEXEC p')).toEqual(['CREATE OR ALTER PROC p AS SELECT 1; SELECT 2;', 'EXEC p'])
+    expect(parts("SELECT [a;]]b], 'c''; d', \"e;f\" /* ; /* ; */ ; */; SELECT 2")).toHaveLength(2)
+  })
+  it.each([
+    ['SELECT * FROM t', 'read'], ['WITH a AS (SELECT 1 x) SELECT * FROM a', 'read'], ['SELECT 1 DELETE FROM t', 'write'], ['WITH a AS (SELECT 1 x) UPDATE a SET x = 2', 'write'], ['SELECT * INTO b FROM a', 'write'],
+    ['SELECT 1 EXEC p', 'unknown'], ['sp_who', 'unknown'], ['DECLARE @a int DROP TABLE t', 'schema'], ['SELECT * FROM OPENROWSET(BULK N\'x\', SINGLE_BLOB) a', 'unknown'], ['SELECT 1 COMMIT', 'transaction'],
+    ['SELECT [delete], "drop", \'update\' FROM t -- exec', 'read'], ['SELECT * FROM a INNER MERGE JOIN b ON a.x = b.x OPTION (MERGE JOIN, USE HINT (\'x\'))', 'read'], ['SELECT * FROM t WITH (UPDLOCK)', 'read'], ['SET NOCOUNT ON', 'session'], ['CREATE PROC p AS DELETE FROM t', 'schema'],
+    ['SHUTDOWN', 'unknown'], ['MERGE a USING b ON a.x = b.x WHEN MATCHED THEN DELETE;', 'write'], ['DENY SELECT ON t TO u', 'schema'], ['SELECT 1 KILL 50', 'unknown'],
+  ])('judges %s', (sql, effect) => expect(judge(sql, 'mssql').effect).toBe(effect))
+  it('warns before every row changes', () => {
+    expect(judge('SELECT 1 DELETE FROM t', 'mssql').dangers).toHaveLength(1)
+    expect(judge('UPDATE t SET a = 1 DELETE FROM t WHERE a = 1', 'mssql').dangers).toHaveLength(1)
+    expect(judge('UPDATE t SET a = 1 WHERE b = 2', 'mssql').dangers).toEqual([])
+    expect(judge('CREATE TABLE a (b int REFERENCES c (d) ON DELETE CASCADE)', 'mssql').dangers).toEqual([])
+    expect(judge('MERGE a USING b ON a.x = b.x WHEN MATCHED THEN DELETE;', 'mssql').dangers).toEqual([])
+    expect(judge('DROP TABLE t', 'mssql').dangers).toHaveLength(1)
+  })
+  it('refuses what an AI tool may not read', () => {
+    expect(aiReadObjection('SELECT * FROM t', 'mssql')).toBeNull()
+    for (const sql of ['SELECT 1 SELECT 2 DELETE FROM t', "SELECT * FROM sys.fn_get_audit_file('x', NULL, NULL)", "SELECT * FROM [sys].[fn_trace_gettable]('x', 1)", 'SELECT 1; SELECT 2']) expect(aiReadObjection(sql, 'mssql'), sql).not.toBeNull()
+  })
+  it('writes names and values', () => {
+    expect(quoteIdent('a]b', 'mssql')).toBe('[a]]b]')
+    expect(literal("it's \\ ñ", 'text', 'mssql')).toBe("N'it''s \\ ñ'")
+    expect(literal('a\\\nb', 'text', 'mssql')).toBe('CONVERT(nvarchar(max), 0x61005c000a006200)')
+    expect(() => literal('1; DROP TABLE t', 'number', 'mssql')).toThrow()
+    expect(() => literal('0x0', 'binary', 'mssql')).toThrow()
+  })
+  it('hides passwords', () => {
+    expect(redact("CREATE LOGIN a WITH PASSWORD = N'topsecret'")).not.toContain('topsecret')
+    expect(redact("CREATE LOGIN a WITH PASSWORD = 'topsecret\\'")).not.toContain('topsecret')
+    expect(redact("CREATE CREDENTIAL a WITH IDENTITY = 'x', SECRET = 'topsecret'")).not.toContain('topsecret')
+    expect(redact("ALTER LOGIN a WITH PASSWORD = 'topsecret' OLD_PASSWORD = 'older'")).not.toMatch(/topsecret|older/)
+  })
+})

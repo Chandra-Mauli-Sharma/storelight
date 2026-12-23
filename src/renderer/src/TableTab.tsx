@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
-import { isClipped } from '../../shared/types'
+import { hasSchemas, isClipped } from '../../shared/types'
 import { formatCount, formatDuration, keepEditsFirst } from './actions'
 import { useCommands } from './commands'
 import { Designer } from './Designer'
@@ -196,7 +196,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
     setAdded((all) => [...all, copy])
     setSelection({ anchor: { row: rows.length, col: 0 }, focus: { row: rows.length, col: 0 } })
   }
-  const databaseOf = (schema: string): string => (profile?.engine === 'postgres' ? tab.database : schema)
+  const databaseOf = (schema: string): string => (hasSchemas(profile?.engine) ? tab.database : schema)
   /** The filters that find the other end of a key, or null when a part of it is empty. */
   const keyFilters = (row: number, from: string[], to: string[]): ColumnFilter[] | null => {
     const list = from.map((name, i): ColumnFilter | null => {

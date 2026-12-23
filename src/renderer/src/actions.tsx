@@ -1,6 +1,7 @@
 import { dropSql, isRelation } from '../../shared/routines'
 import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
+import { renameSql } from '../../shared/ddl'
 import { isClipped } from '../../shared/types'
 import { ask } from './dialogs'
 import { api, errorInfo, SAVED_IN } from './request'
@@ -158,6 +159,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   const relation = isRelation(object.kind)
   const name = qualified(schema, object.name, engine)
   const kind = object.kind.toUpperCase()
+  if (action === 'rename' && engine === 'mssql' && object.kind !== 'table') return toast('SQL Server keeps the old name in the text of a renamed view. Create it again with the new name.', 'bad')
   if (action === 'rename' && engine === 'sqlite' && object.kind !== 'table') return toast('SQLite cannot rename a view. Create it again with the new name.', 'bad')
   let sql: string
   let next: string | null = object.name
@@ -165,7 +167,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
     const answer = await ask({ title: `Rename ${object.name}`, confirm: 'Rename', input: { label: 'New name', value: object.name }, body: <p className="muted">Queries and apps that use the old name will stop working.</p> })
     next = answer?.text.trim() ?? ''
     if (!next || next === object.name) return
-    sql = engine === 'mysql' ? `RENAME TABLE ${name} TO ${qualified(schema, next, engine)}` : `ALTER ${kind} ${name} RENAME TO ${quoteIdent(next, engine)}`
+    sql = engine === 'mysql' ? `RENAME TABLE ${name} TO ${qualified(schema, next, engine)}` : engine === 'mssql' ? renameSql(name, next) : `ALTER ${kind} ${name} RENAME TO ${quoteIdent(next, engine)}`
   } else {
     const drop = action === 'drop'
     const production = profile.environment === 'production'

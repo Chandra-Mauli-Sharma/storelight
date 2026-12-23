@@ -14,7 +14,21 @@ async function rows(session: DbSession, sql: string): Promise<string[][]> {
 /** The connections of other programs and tabs to the server, without the server's own background work. */
 export function listProcesses(session: DbSession, engine: Engine): Promise<ServerProcess[]> {
   if (engine === 'sqlite') throw new DbError('A SQLite file has no server.')
-  return engine === 'postgres' ? postgres(session) : mysql(session)
+  return engine === 'postgres' ? postgres(session) : engine === 'mssql' ? mssql(session) : mysql(session)
+}
+
+async function mssql(session: DbSession): Promise<ServerProcess[]> {
+  const found = await rows(
+    session,
+    `SELECT s.session_id, s.login_name, COALESCE(s.host_name, ''), DB_NAME(s.database_id), COALESCE(s.program_name, ''), CASE WHEN r.session_id IS NOT NULL THEN 'running' WHEN s.open_transaction_count > 0 THEN 'transaction' ELSE 'idle' END,
+       CASE WHEN r.blocking_session_id > 0 THEN 'Waiting for a lock' ELSE '' END, DATEDIFF(second, CASE WHEN r.session_id IS NULL THEN COALESCE(s.last_request_end_time, s.login_time) ELSE r.start_time END, GETDATE()), COALESCE(t.text, ''), r.blocking_session_id
+     FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id LEFT JOIN sys.dm_exec_connections c ON c.session_id = s.session_id AND c.parent_connection_id IS NULL
+       OUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, c.most_recent_sql_handle)) t
+     WHERE s.is_user_process = 1 AND s.session_id <> @@SPID`,
+  )
+  return found.map(([id, user, from, database, app, state, detail, seconds, sql, blocker]) => ({
+    id: id!, user: user!, from: from!, database: database!, app: app!, state: state as ServerProcess['state'], detail: detail!, seconds: Math.max(0, Number(seconds)), sql: sql!, blockedBy: Number(blocker) > 0 ? [blocker!] : [],
+  }))
 }
 
 async function postgres(session: DbSession): Promise<ServerProcess[]> {
@@ -75,7 +89,10 @@ export async function stopProcess(session: DbSession, engine: Engine, seen: Serv
   if (!now) throw new DbError('That connection has already ended.')
   if (what === 'query' && (now.state !== 'running' || now.sql !== seen.sql)) throw new DbError('That query has already finished.')
   const id = BigInt(now.id)
-  if (engine === 'postgres') {
+  if (engine === 'mssql') {
+    if (what === 'query') throw new DbError('SQL Server can only end a whole connection.')
+    await session.execute(`KILL ${id}`, { maxRows: 0 })
+  } else if (engine === 'postgres') {
     const [done] = await rows(session, `SELECT pg_catalog.${what === 'query' ? 'pg_cancel_backend' : 'pg_terminate_backend'}(${id})`)
     if (!/^t/.test(done![0]!)) throw new DbError('That connection has already ended.')
   } else await session.execute(`KILL ${what === 'query' ? 'QUERY' : 'CONNECTION'} ${id}`, { maxRows: 0 })

@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
-import type { DbObject, FilePreview, ProfileSummary } from '../../shared/types'
+import { hasSchemas, mainSchema, type DbObject, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
@@ -37,7 +37,7 @@ interface Context {
   items: MenuItem[]
 }
 
-const SYSTEM = new Set(['information_schema', 'mysql', 'performance_schema', 'sys', 'pg_catalog'])
+const SYSTEM = new Set(['information_schema', 'INFORMATION_SCHEMA', 'mysql', 'performance_schema', 'sys', 'pg_catalog'])
 
 export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void; onNew: () => void }): ReactElement {
   const profiles = useApp((s) => s.profiles)
@@ -47,7 +47,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
   const activeTab = useApp((s) => s.tabs.find((t) => t.id === s.activeTab))
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState<Set<string>>(new Set())
-  const [pgSchemas, setPgSchemas] = useState<Record<string, string[]>>({})
+  const [schemas, setSchemas] = useState<Record<string, string[]>>({})
   const [filter, setFilter] = useState('')
   const [context, setContext] = useState<Context | null>(null)
   const [importing, setImporting] = useState<{ profile: ProfileSummary; database: string; schema: string; first: FilePreview } | null>(null)
@@ -73,15 +73,16 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
     if (open.has(key) && !force) return toggle(key, false)
     if (await withSpinner(key, () => loadObjects(id, database, schema, force))) toggle(key, true)
   }
-  const openPgDatabase = async (id: string, database: string, force = false): Promise<void> => {
+  const openCatalog = async (id: string, database: string, force = false): Promise<void> => {
     const key = `${id}/${database}`
     if (open.has(key) && !force) return toggle(key, false)
     if (await withSpinner(key, async () => {
       const info = await api.info(id, database)
-      setPgSchemas((s) => ({ ...s, [key]: info.schemas }))
-      if (info.schemas.includes('public')) {
-        await loadObjects(id, database, 'public', force)
-        toggle(objectsKey(id, database, 'public'), true)
+      setSchemas((s) => ({ ...s, [key]: info.schemas }))
+      const main = mainSchema(profiles.find((p) => p.id === id)!.engine)
+      if (info.schemas.includes(main)) {
+        await loadObjects(id, database, main, force)
+        toggle(objectsKey(id, database, main), true)
       }
     })) toggle(key, true)
   }
@@ -98,7 +99,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       seen.current.add(id)
       toggle(id, true)
       if (!info.database) continue
-      if (info.flavor === 'PostgreSQL') void openPgDatabase(id, info.database, true)
+      if (hasSchemas(profiles.find((p) => p.id === id)?.engine)) void openCatalog(id, info.database, true)
       else void openSchema(id, info.database, info.database, true)
     }
     for (const id of seen.current) if (!connected[id]) seen.current.delete(id)
@@ -133,7 +134,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       const list = objects[key]
       const matches = needle && list ? list.filter((o) => o.name.toLowerCase().includes(needle)) : list
       if (needle && !matches?.length && !schema.toLowerCase().includes(needle)) return
-      out.push({ key, depth, label: schema, icon: p.engine === 'postgres' ? 'schema' : 'database', expandable: true, action: () => void openSchema(p.id, database, schema), schema: { id: p.id, database, schema } })
+      out.push({ key, depth, label: schema, icon: hasSchemas(p.engine) ? 'schema' : 'database', expandable: true, action: () => void openSchema(p.id, database, schema), schema: { id: p.id, database, schema } })
       if (!open.has(key) && !(needle && matches?.length)) return
       if (list && !list.length) out.push({ key: `${key}/empty`, depth: depth + 1, label: 'Nothing here yet', expandable: false, action: () => {} })
       for (const object of matches ?? []) {
@@ -163,17 +164,17 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       out.push({ key: p.id, depth: base, label: p.name, profile: p, expandable: true, action: () => void openProfile(p) })
       const info = connected[p.id]
       if (!info || (!open.has(p.id) && !needle)) continue
-      if (p.engine !== 'postgres') for (const d of info.databases) addSchema(p, d, d, base + 1)
+      if (!hasSchemas(p.engine)) for (const d of info.databases) addSchema(p, d, d, base + 1)
       else {
         for (const d of info.databases) {
           const key = `${p.id}/${d}`
-          out.push({ key, depth: base + 1, label: d, icon: 'database', expandable: true, action: () => void openPgDatabase(p.id, d), catalog: { id: p.id, database: d } })
-          if (open.has(key)) for (const s of pgSchemas[key] ?? []) addSchema(p, d, s, base + 2)
+          out.push({ key, depth: base + 1, label: d, icon: 'database', expandable: true, action: () => void openCatalog(p.id, d), catalog: { id: p.id, database: d } })
+          if (open.has(key)) for (const s of schemas[key] ?? []) addSchema(p, d, s, base + 2)
         }
       }
     }
     return out
-  }, [profiles, connected, objects, open, needle, pgSchemas])
+  }, [profiles, connected, objects, open, needle, schemas])
 
   const list = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: (i) => (rows[i]?.profile ? 38 : 28), overscan: 15, getItemKey: (i) => rows[i]!.key })
   useEffect(() => list.measure(), [rows])
@@ -203,7 +204,8 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       return [
         connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
-        ...(p.engine === 'sqlite' ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }, { label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
+        ...(p.engine === 'sqlite' ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
+        ...(p.engine === 'sqlite' || p.engine === 'mssql' ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         { label: 'Edit', run: () => onEdit(p) },
         { label: 'Move to a folder…', run: () => void askFolder([p.id], p.folder ?? '') },
         { label: 'Remove', danger: true, run: () => void removeProfile(p) },
@@ -243,8 +245,8 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       return [
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
         { label: 'Copy name', run: () => void api.copy(database) },
-        { label: 'Refresh', run: () => void openPgDatabase(id, database, true) },
-        ...backups(id, database),
+        { label: 'Refresh', run: () => void openCatalog(id, database, true) },
+        ...(profiles.find((x) => x.id === id)!.engine === 'mssql' ? [] : backups(id, database)),
       ]
     }
     if (row.schema) {
@@ -253,7 +255,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       return [
         { label: 'New table…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => setCreating({ profile: owner, database, schema }) },
         { label: 'New table from a file…', disabled: owner.readOnly || SYSTEM.has(schema), run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) },
-        ...(owner.readOnly || SYSTEM.has(schema) ? [] : ({ sqlite: ['view', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'] } as const)[owner.engine].map((kind) => ({
+        ...(owner.readOnly || SYSTEM.has(schema) ? [] : ({ sqlite: ['view', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mssql: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'] } as const)[owner.engine].map((kind) => ({
           label: `New ${kind}…`, run: () => newQuery({ title: `New ${kind}`, connectionId: id, database, whole: true, sql: newScript(owner.engine, schema, kind) }),
         }))),
         'line',
@@ -261,10 +263,10 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         { label: 'Find a value…', run: () => openFind(id, database, schema) },
         { label: 'Show diagram', run: () => openDiagram(id, database, schema) },
         ...(SYSTEM.has(schema) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
-        ...(owner.engine === 'sqlite' || SYSTEM.has(schema) ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
+        ...(owner.engine === 'sqlite' || owner.engine === 'mssql' || SYSTEM.has(schema) ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
-        ...(owner.engine === 'postgres' || SYSTEM.has(schema) ? [] : backups(id, database)),
+        ...(hasSchemas(owner.engine) || SYSTEM.has(schema) ? [] : backups(id, database)),
       ]
     }
     return []

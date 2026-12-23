@@ -3,7 +3,7 @@ import { freeDelimiter, literal, qualified, quoteIdent, tokenize } from './sql'
 import type { DbObject, Engine, ObjectKind } from './types'
 
 export type WrittenKind = 'view' | 'function' | 'procedure' | 'trigger' | 'event'
-type Named = Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>
+type Named = Pick<DbObject, 'name' | 'kind' | 'signature' | 'table' | 'rows'>
 
 /** Has rows that can be read. */
 export const isRelation = (kind: ObjectKind): boolean => kind === 'table' || kind === 'view' || kind === 'materialized view'
@@ -27,10 +27,23 @@ export function editScript(engine: Engine, schema: string, object: Named, defini
     if (object.kind === 'view') return `${sql.replace(/^CREATE\b/i, 'CREATE OR REPLACE')};\n`
     return `-- MySQL cannot replace a ${object.kind} in one step. If the new version has a mistake,\n-- the old one is already gone, so correct it here and run everything again.\nUSE ${quoteIdent(schema, engine)};\n${dropSql(engine, schema, object).replace(/^(DROP \w+)/, '$1 IF EXISTS')};\n\n${delimited(sql)}`
   }
+  if (engine === 'mssql') return `${tsqlEdit(schema, object, sql)};\n`
   if (engine === 'postgres' && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
   // Both of these undo the whole script when a part of it fails.
   const note = object.kind === 'materialized view' ? '-- Its indexes and rights go with it, so add them again below.\n' : ''
   return `${note}BEGIN;\n\n${dropSql(engine, schema, object)};\n\n${sql};\n\nCOMMIT;\n`
+}
+
+/** The words that say what is made start at `at`, and its name comes after them. */
+function tsqlEdit(schema: string, object: Named, sql: string): string {
+  const tokens = tokenize(sql, 'mssql').filter((t) => t.kind !== 'comment')
+  let at = tokens[1]?.text.toUpperCase() === 'OR' ? 3 : 1
+  const kind = tokens[at]
+  let last = tokens[++at]
+  if (!kind || !last) return sql
+  while (tokens[at + 1]?.text === '.') last = tokens[at += 2]
+  // The text keeps the name that the object was made with, even when it was renamed since.
+  return `${sql.slice(0, tokens[0]!.start)}CREATE OR ALTER ${sql.slice(kind.start, tokens[tokens.indexOf(kind) + 1]!.start)}${qualified(schema, object.name, 'mssql')}${sql.slice(last!.end)}`
 }
 
 export function newScript(engine: Engine, schema: string, kind: WrittenKind): string {
@@ -43,6 +56,11 @@ export function newScript(engine: Engine, schema: string, kind: WrittenKind): st
     return delimited(`CREATE PROCEDURE ${name('new_procedure')}(IN some_id BIGINT)\nBEGIN\n  SELECT * FROM some_table WHERE id = some_id;\nEND`)
   }
   if (engine === 'sqlite') return `CREATE TRIGGER ${name('new_trigger')} AFTER INSERT ON some_table\nBEGIN\n  UPDATE some_table SET some_column = trim(NEW.some_column) WHERE rowid = NEW.rowid;\nEND;\n`
+  if (engine === 'mssql') {
+    if (kind === 'trigger') return `CREATE TRIGGER ${name('new_trigger')} ON ${name('some_table')} AFTER INSERT AS\nBEGIN\n  SET NOCOUNT ON;\n  UPDATE t SET some_column = TRIM(t.some_column)\n  FROM ${name('some_table')} AS t JOIN inserted AS i ON i.id = t.id;\nEND\n`
+    if (kind === 'function') return `CREATE FUNCTION ${name('new_function')}(@amount decimal(10,2)) RETURNS decimal(10,2) AS\nBEGIN\n  RETURN @amount * 2;\nEND\n`
+    return `CREATE PROCEDURE ${name('new_procedure')} @some_id bigint AS\nBEGIN\n  SET NOCOUNT ON;\n  SELECT * FROM some_table WHERE id = @some_id;\nEND\n`
+  }
   if (kind === 'trigger') {
     return `CREATE FUNCTION ${name('new_trigger_function')}() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  NEW.some_column := trim(NEW.some_column);\n  RETURN NEW;\nEND\n$$;\n\nCREATE TRIGGER new_trigger BEFORE INSERT ON ${name('some_table')}\nFOR EACH ROW EXECUTE FUNCTION ${name('new_trigger_function')}();\n`
   }
@@ -63,6 +81,17 @@ export function callScript(engine: Engine, schema: string, object: Named): strin
   }
   parts.push(signature.slice(from))
   const outs: string[] = []
+  if (engine === 'mssql') {
+    const args = parts.map((p) => p.trim()).filter(Boolean).map((part) => {
+      const [, name, type, out] = /^(@\S+)\s+(.*?)(\s+OUTPUT)?$/is.exec(part)!
+      if (out) outs.push(`${name} ${type}`)
+      return out ? `${name} = ${name} OUTPUT` : object.kind === 'procedure' ? `${name} = :${name!.slice(1)}` : `:${name!.slice(1)}`
+    })
+    const target = qualified(schema, object.name, engine)
+    if (object.kind === 'function') return object.rows ? `SELECT * FROM ${target}(${args.join(', ')});\n` : `SELECT ${target}(${args.join(', ')}) AS result;\n`
+    const names = outs.map((o) => o.split(' ')[0]!)
+    return `${outs.length ? `DECLARE ${outs.join(', ')};\n` : ''}EXEC ${target}${args.length ? ` ${args.join(', ')}` : ''};\n${outs.length ? `SELECT ${names.map((n) => `${n} AS ${quoteIdent(n.slice(1), engine)}`).join(', ')};\n` : ''}`
+  }
   const args = parts.map((p) => p.trim()).filter(Boolean).map((part, i): string => {
     const mode = /^(INOUT|IN|OUT|VARIADIC)\s+/i.exec(part)
     const rest = part.slice(mode?.[0].length ?? 0)
@@ -91,13 +120,15 @@ export function singleTable(sql: string, engine: Engine): string | null {
   const top = tokens.map((t, i) => (t.depth === 0 ? word(i) : ''))
   if (top.some((w) => ['JOIN', 'UNION', 'INTERSECT', 'EXCEPT', 'GROUP', 'HAVING', 'DISTINCT', 'DISTINCTROW', 'INTO', 'STRAIGHT_JOIN'].includes(w))) return null
   const from = top.indexOf('FROM')
+  // T-SQL needs nothing between two statements, and APPLY and PIVOT change the rows.
+  if (engine === 'mssql' && (top.filter((w) => w === 'SELECT').length > 1 || top.some((w) => /^(?:APPLY|PIVOT|UNPIVOT)$/.test(w)))) return null
   if (from < 0 || tokens.slice(1, from).some((t) => t.kind === 'word' && t.text.toUpperCase() === 'SELECT')) return null
   let at = from + 1
   if (word(at) === 'ONLY') at++
   while (tokens[at + 1]?.text === '.') at += 2
   const name = tokens[at]
   if (!name || (name.kind !== 'word' && name.kind !== 'ident')) return null
-  const end = tokens.findIndex((t, i) => i > at && t.depth === 0 && ['WHERE', 'ORDER', 'LIMIT', 'OFFSET', 'FETCH', 'FOR', 'WINDOW', 'LOCK'].includes(word(i)))
+  const end = tokens.findIndex((t, i) => i > at && t.depth === 0 && ['WHERE', 'ORDER', 'LIMIT', 'OFFSET', 'FETCH', 'FOR', 'WINDOW', 'LOCK', 'WITH', 'OPTION'].includes(word(i)))
   // What is left between the name and the next clause can only be another name for it.
   const alias = tokens.slice(at + 1, end < 0 ? undefined : end)
   if (alias.length > 2 || alias.some((t) => t.kind !== 'word' && t.kind !== 'ident') || (alias.length === 2 && alias[0]!.text.toUpperCase() !== 'AS')) return null

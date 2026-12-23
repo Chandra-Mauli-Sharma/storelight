@@ -1,18 +1,19 @@
 # Rowlight
 
-A desktop client for MySQL, MariaDB, PostgreSQL and SQLite, for macOS, Windows and Linux. Built with Electron, React and TypeScript.
+A desktop client for MySQL, MariaDB, PostgreSQL, Microsoft SQL Server and SQLite, for macOS, Windows and Linux. Built with Electron, React and TypeScript.
 
 ## What it does
 
-- **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Group them in folders. Paste a `mysql://`, `mariadb://`, `postgres://` or JDBC URL, or a whole `DATABASE_URL=` line, to fill in the form.
+- **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Group them in folders. Paste a `mysql://`, `mariadb://`, `postgres://`, `sqlserver://` or JDBC URL, a `Server=…;Database=…` connection string, or a whole `DATABASE_URL=` line, to fill in the form.
 - **SQLite:** open a database file, or create one. Nothing has to be installed.
+- **SQL Server:** T-SQL scripts with `GO` and variables, tables, views, routines, triggers, plans and server activity. It signs in with a SQL Server user name and password. Users and rights, comparing, and backups are not offered for it yet.
 - **Back up and restore:** right-click a database. MySQL and MariaDB are saved as one SQL file with tables, rows, views, triggers, routines and events. SQLite is saved as a copy that is safe to take while the file is in use. PostgreSQL uses its own `pg_dump` and `psql`, which must be installed and at least as new as the server. Restoring also accepts files from `mysqldump`, and `.gz` files.
 - **Queries:** an editor with completion from your own schema, several results per run, stop, formatting, manual transactions, history, saved queries, and tabs that survive a restart. Write `:name` in a query to be asked for its value each time. Explain shows the query plan as a tree, marks the slowest step, and can run the query to measure it.
 - **Edit results:** change, add or delete rows directly in the result of a query on one table that includes its key, then review the SQL before it is saved.
 - **Views, routines, triggers and MySQL events:** right-click to create, edit, run or drop them. Run asks for each argument. Editing opens a script that replaces the old version.
 - **Charts:** draw any result as bars or lines, combine rows by sum or average, split by a column, and copy the chart as an image.
 - **Find a value:** right-click a database to look for an email, a number or a name in every column of every table, then open the matching rows. Very large tables are left out unless you ask for them.
-- **Copy tables:** copy one table or many, with their rows, to another connection. Between two databases of the same kind the copy is exact. Between MySQL, MariaDB, PostgreSQL and SQLite the types are translated, and you are told what was left out, such as foreign keys. Each table is copied in full or not at all.
+- **Copy tables:** copy one table or many, with their rows, to another connection. Between two databases of the same kind the copy is exact, except for SQL Server. Otherwise the types are translated, and you are told what was left out, such as foreign keys. Each table is copied in full or not at all.
 - **Tables:** browse, sort, filter and page. Edit, add and delete rows, then review the SQL before it is saved. Follow foreign keys in both directions, filter from the right-click menu, copy as CSV, JSON, SQL or Markdown, and paste a block from a spreadsheet.
 - **Structure:** create and change tables, with their columns, indexes and foreign keys. The SQL is shown before it runs. Rename, empty or drop from the sidebar.
 - **Diagram:** right-click a database or schema to see its tables and how they are linked. Drag to arrange, or copy it as Mermaid.
@@ -30,7 +31,7 @@ A desktop client for MySQL, MariaDB, PostgreSQL and SQLite, for macOS, Windows a
 - Tables without a primary key or a unique, non-null key cannot be edited.
 - Each tab has its own server connection, so a transaction or a slow query in one tab does not affect another.
 - A connection marked *Production* asks before every write, and asks you to type its name before anything destructive.
-- A *Read-only* connection blocks writes in the app and also sets the server session to read-only. This prevents accidents. For a hard guarantee, use a database account without write permission.
+- A *Read-only* connection blocks writes in the app and also sets the server session to read-only, which SQL Server does not offer. This prevents accidents. For a hard guarantee, use a database account without write permission.
 - The history stays on this computer, and passwords in `CREATE USER` and similar statements are hidden.
 
 ## AI access (MCP)
@@ -51,7 +52,7 @@ Rowlight must be open while the tool uses it.
 | `open_query_in_app` | Puts SQL in a tab for you to check and run |
 
 - A connection is hidden from AI tools until you share it, and passwords are never sent to them.
-- Reads run in a read-only transaction that is always rolled back. Functions known to reach files or other sessions are refused. That list cannot be complete, so share a database account with few rights when the data matters.
+- Reads run in a transaction that is always rolled back, and that is read-only except on SQL Server, which has no such thing. Functions known to reach files or other sessions are refused. That list cannot be complete, so share a database account with few rights when the data matters.
 - Rows that a tool reads go to the AI service behind it.
 - Everything a tool runs, or was refused, appears in History under its name.
 - The app listens on a socket file that only your user account can open. It opens no network port. Any program running as you can use it while AI access is on.
@@ -79,7 +80,7 @@ npm install
 npm run dev                # start the app with live reload
 npm run typecheck
 npm test                   # unit tests
-npm run db:up              # throwaway databases on ports 33061, 33062 and 54321
+npm run db:up              # throwaway databases on ports 33061, 33062, 54321 and 14331
 npm run test:integration
 npm run test:e2e           # drives the real app
 npm run db:down
@@ -112,8 +113,8 @@ Settings, connections, history and logs are in `~/Library/Application Support/DB
 
 ## Not included
 
-SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. SQLite cannot change the type or default of a column that exists, so the designer does not offer it. Encrypted SQLite files cannot be opened. A backup leaves out user accounts, their rights and server settings, and restoring one never replaces tables that exist. There is no automatic update.
+SQL Server is reached with a user name and password of its own. Windows and Microsoft Entra sign-in, and instances that are only known by name, are not supported, so give the port. SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. SQLite cannot change the type or default of a column that exists, so the designer does not offer it. Encrypted SQLite files cannot be opened. A backup leaves out user accounts, their rights and server settings, and restoring one never replaces tables that exist. There is no automatic update.
 
 ## Credits
 
-Interface icons are from [Phosphor](https://phosphoricons.com) (MIT). Database logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. The app icon is drawn in `build/icon.svg`; export it to `build/icon.png` at 1024 px after a change.
+Interface icons are from [Phosphor](https://phosphoricons.com) (MIT). Database logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. Microsoft does not allow its own to be used, so SQL Server has a plain picture. The app icon is drawn in `build/icon.svg`; export it to `build/icon.png` at 1024 px after a change.

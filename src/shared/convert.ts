@@ -51,6 +51,23 @@ function readType(type: string, from: Engine): Portable {
     if (t === 'uuid') return { is: 'uuid' }
     return LONG
   }
+  if (from === 'mssql') {
+    if (/^(?:tinyint|smallint)$/.test(t)) return { is: 'integer', bits: 16 }
+    if (t === 'int') return { is: 'integer', bits: 32 }
+    if (t === 'bigint') return { is: 'integer', bits: 64 }
+    if (/^(?:decimal|numeric)/.test(t)) return { is: 'decimal', digits: size ?? 18, scale: scale ?? 0 }
+    if (t === 'money' || t === 'smallmoney') return { is: 'decimal', digits: t === 'money' ? 19 : 10, scale: 4 }
+    if (t === 'float' || t === 'real') return { is: 'float', single: t === 'real' }
+    if (t === 'bit') return { is: 'boolean' }
+    if (/^n?(?:var)?char/.test(t)) return { is: 'text', length: size ?? null, fixed: /^n?char/.test(t) }
+    if (/binary|^(?:image|timestamp|rowversion|geography|geometry|hierarchyid)$/.test(t)) return { is: 'binary' }
+    if (t === 'json') return { is: 'json' }
+    if (t === 'date') return { is: 'date' }
+    if (/^(?:datetime|smalldatetime)/.test(t)) return { is: 'moment', fraction: t === 'datetime' ? 3 : t === 'smalldatetime' ? 0 : (size ?? 7) }
+    if (/^time/.test(t)) return { is: 'time' }
+    if (t === 'uniqueidentifier') return { is: 'uuid' }
+    return LONG
+  }
   // SQLite does not hold a value to its type, so lengths and small sizes are not promises.
   if (t.includes('int')) return { is: 'integer', bits: 64 }
   if (/char|clob|text|uuid|json/.test(t)) return LONG
@@ -76,7 +93,7 @@ function writeType(p: Portable, to: Engine, keyed: boolean): string {
       case 'json': return 'jsonb'
       case 'date': return 'date'
       case 'time': return 'time'
-      case 'moment': return `timestamp(${p.fraction})`
+      case 'moment': return `timestamp(${Math.min(6, p.fraction)})`
       case 'uuid': return 'uuid'
     }
   }
@@ -91,8 +108,23 @@ function writeType(p: Portable, to: Engine, keyed: boolean): string {
       case 'json': return 'json'
       case 'date': return 'date'
       case 'time': return 'time(6)'
-      case 'moment': return `datetime(${p.fraction})`
+      case 'moment': return `datetime(${Math.min(6, p.fraction)})`
       case 'uuid': return 'char(36)'
+    }
+  }
+  if (to === 'mssql') {
+    switch (p.is) {
+      case 'integer': return { 16: 'smallint', 32: 'int', 64: 'bigint' }[p.bits]
+      case 'decimal': return p.digits === null || p.digits > 38 || p.scale > p.digits || p.scale < 0 ? 'decimal(38,18)' : `decimal(${p.digits},${p.scale})`
+      case 'float': return p.single ? 'real' : 'float'
+      case 'text': return p.length !== null && p.length <= 4000 ? `${p.fixed ? 'nchar' : 'nvarchar'}(${p.length})` : keyed ? 'nvarchar(450)' : 'nvarchar(max)'
+      case 'binary': return keyed ? 'varbinary(900)' : 'varbinary(max)'
+      case 'boolean': return 'bit'
+      case 'json': return 'nvarchar(max)'
+      case 'date': return 'date'
+      case 'time': return 'time(6)'
+      case 'moment': return `datetime2(${Math.min(7, p.fraction)})`
+      case 'uuid': return 'uniqueidentifier'
     }
   }
   switch (p.is) {
@@ -111,12 +143,19 @@ function writeType(p: Portable, to: Engine, keyed: boolean): string {
   }
 }
 
+/** SQL Server keeps every default in brackets, and marks text with an N. */
+function bare(value: string): string {
+  let v = value.trim()
+  while (/^\((?:[^()']|'(?:[^']|'')*'|\([^()]*\))*\)$/.test(v)) v = v.slice(1, -1).trim()
+  return v.replace(/^N(?=')/, '')
+}
+
 /** A default that means the same everywhere, or null. */
 function writeDefault(value: string, p: Portable, type: string, to: Engine): string | null {
-  const v = value.trim().replace(/::[\w\s"[\]().]+$/, '').trim()
-  if (/^(?:current_timestamp(?:\(\d*\))?|now\(\)|localtimestamp)$/i.test(v)) {
+  const v = bare(value).replace(/::[\w\s"[\]().]+$/, '').trim()
+  if (/^(?:current_timestamp(?:\(\d*\))?|now\(\)|localtimestamp|(?:getdate|sysdatetime|getutcdate|sysutcdatetime)\(\))$/i.test(v)) {
     if (p.is !== 'moment') return null
-    return to === 'mysql' ? `CURRENT_TIMESTAMP${p.fraction ? `(${p.fraction})` : ''}` : 'CURRENT_TIMESTAMP'
+    return to === 'mysql' ? `CURRENT_TIMESTAMP${p.fraction ? `(${Math.min(6, p.fraction)})` : ''}` : 'CURRENT_TIMESTAMP'
   }
   if (to === 'mysql' && /^(?:longtext|longblob|json)/.test(type)) return null
   if (p.is === 'boolean') {
@@ -125,7 +164,7 @@ function writeDefault(value: string, p: Portable, type: string, to: Engine): str
   }
   const plain = /^'((?:[^'\\]|'')*)'$/.exec(v)
   if (['integer', 'decimal', 'float'].includes(p.is)) return /^[+-]?\d+(?:\.\d+)?$/.test(plain ? plain[1]! : v) ? (plain ? plain[1]! : v) : null
-  return p.is === 'text' && plain ? v : null
+  return p.is === 'text' && plain ? (to === 'mssql' ? `N${v}` : v) : null
 }
 
 /** The same table for another kind of database, with what had to be left out. */
@@ -174,6 +213,17 @@ export function convertValue(value: string | null, source: TableColumn, target: 
     if (from !== 'sqlite' || target.kind !== 'binary') return value
     const bytes = Array.from(new TextEncoder().encode(value), (b) => b.toString(16).padStart(2, '0')).join('')
     return to === 'postgres' ? `\\x${bytes}` : `0x${bytes}`
+  }
+  if (to === 'mssql') {
+    // It would round quietly.
+    const scale = /^decimal\(\d+,(\d+)\)$/.exec(target.type)?.[1]
+    const decimals = /\.(\d*?)0*$/.exec(value)?.[1]?.length ?? 0
+    if (scale !== undefined && decimals > Number(scale)) throw new Error(`${source.name}: ${value} has more decimals than ${target.type} can hold.`)
+  }
+  if (from === 'mssql' && source.type.startsWith('datetimeoffset') && target.kind === 'temporal') {
+    const [, moment, part = '', sign, hours, minutes] = /^(\S+ \d\d:\d\d:\d\d)(\.\d+)? ([+-])(\d\d):(\d\d)$/.exec(value)!
+    const at = Date.parse(`${moment!.replace(' ', 'T')}Z`) - Number(`${sign}1`) * (Number(hours) * 60 + Number(minutes)) * 60_000
+    return new Date(at).toISOString().slice(0, 19).replace('T', ' ') + part
   }
   if (source.kind === 'boolean') return target.kind === 'boolean' ? value : value === 'true' ? '1' : value === 'false' ? '0' : value
   if (from === 'postgres' && source.kind === 'temporal') return value.replace(/^(.*\d)[+-]\d\d(?::\d\d){0,2}$/, (all, rest: string) => (/with time zone|tz/.test(source.type) ? rest : all))

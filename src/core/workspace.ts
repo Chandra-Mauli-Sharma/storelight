@@ -4,15 +4,16 @@ import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValue
 import type { SchemaShape } from '../shared/compare'
 import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
-import { literal, readOnlyObjection, splitStatements } from '../shared/sql'
+import { judge, literal, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
-  BrowsePage, BrowseRequest, ConnectionProfile, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableDetail,
+  BrowsePage, BrowseRequest, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableDetail,
 } from '../shared/types'
-import { FIND_LIMIT, isClipped } from '../shared/types'
+import { FIND_LIMIT, hasSchemas, isClipped } from '../shared/types'
 import { backupMysql, type BackupSink } from './backup'
 import type { DbSession, OpenOptions, StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
 import { DbError, toErrorInfo } from './errors'
+import { MssqlSession } from './mssql'
 import { MysqlSession } from './mysql'
 import { pgBackup, pgRestore, type PgJob } from './pgTools'
 import { PostgresSession } from './postgres'
@@ -50,6 +51,13 @@ function around(value: string, text: string): string {
  * the catalog, and a separate session for each tab, so that a transaction or a slow
  * query in one tab never affects another.
  */
+/** Whether a statement is one that a transaction should be opened for. */
+function needsTransaction(sql: string, engine: Engine): boolean {
+  if (engine !== 'mssql') return !/^\s*(?:begin|start|commit|rollback|end|abort|set|use|pragma|vacuum|attach|detach)\b/i.test(sql)
+  // A block starts with BEGIN too, and more statements can follow a SET without a semicolon.
+  return !/^\s*(?:begin\s+(?:distributed\s+)?tran|commit|rollback|use)/i.test(sql) && !(/^\s*set\b/i.test(sql) && judge(sql, engine).effect === 'session')
+}
+
 export class Workspace {
   private readonly slots = new Map<string, Slot>()
   private tunnel: Promise<SshTunnel> | null = null
@@ -69,7 +77,7 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession }[this.profile.engine]
     return session.open(options)
   }
 
@@ -101,7 +109,7 @@ export class Workspace {
       }
       const wanted = database || this.profile.database
       if (session && wanted && slot.database !== wanted) {
-        if (this.profile.engine !== 'postgres') await session.useDatabase(wanted)
+        if (!hasSchemas(this.profile.engine)) await session.useDatabase(wanted)
         else {
           if (session.inTransaction) throw new DbError('Commit or roll back before you change database.')
           await session.close()
@@ -133,8 +141,8 @@ export class Workspace {
   }
 
   catalog<T>(database: string, work: (session: DbSession) => Promise<T>): Promise<T> {
-    const postgres = this.profile.engine === 'postgres'
-    return this.use(postgres ? `catalog:${database}` : 'catalog', postgres ? database : '', work)
+    const apart = hasSchemas(this.profile.engine)
+    return this.use(apart ? `catalog:${database}` : 'catalog', apart ? database : '', work)
   }
 
   run(key: string, script: string, options: RunOptions): Promise<RunReport> {
@@ -155,7 +163,7 @@ export class Workspace {
         outcomes.push(outcome)
         const wasOpen = session.inTransaction
         try {
-          if (options.manualCommit && !wasOpen && !/^\s*(?:begin|start|commit|rollback|end|abort|set|use|pragma|vacuum|attach|detach)\b/i.test(s.sql)) {
+          if (options.manualCommit && !wasOpen && needsTransaction(s.sql, engine)) {
             await session.execute('BEGIN', { maxRows: 0 })
           }
           outcome.results = await session.execute(s.sql, { maxRows: options.maxRows })
@@ -191,7 +199,7 @@ export class Workspace {
       signal.addEventListener('abort', abort, { once: true })
       try {
         if (this.profile.engine === 'sqlite') await session.execute('PRAGMA query_only = 1', { maxRows: 0 })
-        await session.execute(this.profile.engine === 'sqlite' ? 'BEGIN' : 'START TRANSACTION READ ONLY', { maxRows: 0 })
+        await session.execute(this.profile.engine === 'sqlite' || this.profile.engine === 'mssql' ? 'BEGIN' : 'START TRANSACTION READ ONLY', { maxRows: 0 })
         signal.throwIfAborted()
         const results = await session.execute(sql, { maxRows })
         signal.throwIfAborted()
@@ -275,6 +283,18 @@ export class Workspace {
     return this.catalog(database, async (session) => {
       let place = { schema: first.schema, table: first.table }
       let names = origins.map((o) => o?.column ?? null)
+      if (engine === 'mssql') {
+        // The driver does not say where columns come from, so the server is asked about the query.
+        const [set] = await session.execute(
+          `SELECT DB_NAME(), source_database, source_schema, source_table, source_column, name FROM sys.dm_exec_describe_first_result_set(${literal(sql, 'text', engine)}, NULL, 1) WHERE is_hidden = 0 AND error_number IS NULL ORDER BY column_ordinal`, { maxRows: 5000 },
+        ).catch(() => [])
+        const rows = (set?.rows ?? []) as (string | null)[][]
+        const from = rows.find((r) => r[4])
+        // USE can have moved the tab to another database than the one it shows.
+        if (!from || rows.length !== columns.length || rows.some((r, i) => (r[5] ?? '') !== columns[i]!.name || (r[4] && (r[2] !== from[2] || r[3] !== from[3]))) || first.schema !== from[0] || (from[1] ?? from[0]) !== from[0]) return { why: 'These columns do not come straight from a table' }
+        place = { schema: from[2] ?? 'dbo', table: from[3]! }
+        names = rows.map((r) => r[4] ?? null)
+      }
       if (engine === 'postgres') {
         const [set] = await session.execute(
           `SELECT n.nspname, c.relname, a.attnum::text, a.attname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
@@ -332,7 +352,7 @@ export class Workspace {
     })
   }
 
-  /** Runs statements that change the structure. PostgreSQL undoes them all when one fails. MySQL cannot. */
+  /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
     const together = this.profile.engine !== 'mysql'

@@ -44,23 +44,24 @@ export interface TableDraft {
   keys: KeyDraft[]
 }
 
-export const REFERENCE_ACTIONS = ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL']
+export const referenceActions = (engine: Engine): string[] => ['NO ACTION', ...(engine === 'mssql' ? [] : ['RESTRICT']), 'CASCADE', 'SET NULL']
 export const COMMON_TYPES: Record<Engine, string[]> = {
   mysql: ['int', 'bigint', 'bigint unsigned', 'tinyint(1)', 'decimal(10,2)', 'double', 'varchar(255)', 'char(36)', 'text', 'longtext', 'date', 'datetime', 'timestamp', 'json', 'blob', "enum('a','b')"],
   postgres: ['integer', 'bigint', 'smallint', 'boolean', 'numeric(10,2)', 'double precision', 'text', 'varchar(255)', 'uuid', 'date', 'timestamp', 'timestamptz', 'jsonb', 'bytea', 'text[]'],
+  mssql: ['int', 'bigint', 'smallint', 'tinyint', 'bit', 'decimal(10,2)', 'money', 'float', 'nvarchar(255)', 'nvarchar(max)', 'varchar(255)', 'uniqueidentifier', 'date', 'datetime2', 'datetimeoffset', 'varbinary(max)', 'rowversion'],
   sqlite: ['integer', 'text', 'real', 'numeric', 'blob', 'boolean', 'date', 'datetime', 'json'],
 }
 
 let next = 0
 export const draftId = (): string => `draft-${++next}`
 export const newColumn = (engine: Engine): ColumnDraft => ({
-  id: draftId(), from: null, name: '', type: engine === 'mysql' ? 'varchar(255)' : 'text', nullable: true, default: '', primaryKey: false, autoIncrement: false, comment: '',
+  id: draftId(), from: null, name: '', type: engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : 'text', nullable: true, default: '', primaryKey: false, autoIncrement: false, comment: '',
   keep: { charset: '', onUpdate: '', invisible: false },
 })
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer' }[engine], nullable: false, primaryKey: true, autoIncrement: true },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint' }[engine], nullable: false, primaryKey: true, autoIncrement: true },
     newColumn(engine),
   ],
 })
@@ -189,6 +190,28 @@ function postgresColumn(c: ColumnDraft): string {
   return c.nullable && !c.primaryKey ? sql : `${sql} NOT NULL`
 }
 
+function mssqlColumn(c: ColumnDraft): string {
+  const value = c.autoIncrement ? ' IDENTITY(1,1)' : c.default.trim() ? ` DEFAULT ${c.default.trim()}` : ''
+  return `${c.type.trim()}${value}${c.nullable && !c.primaryKey ? ' NULL' : ' NOT NULL'}`
+}
+
+/** SQL Server keeps a comment as a property with this name. */
+function mssqlComment(schema: string, table: string, column: string, text: string, had: boolean): string {
+  const place = [['SCHEMA', schema], ['TABLE', table], ['COLUMN', column]].map(([kind, name]) => `N'${kind}', ${literal(name!, 'text', 'mssql')}`).join(', ')
+  const value = text ? `, ${literal(text, 'text', 'mssql', true)}` : ''
+  return `EXEC sys.${text ? (had ? 'sp_updateextendedproperty' : 'sp_addextendedproperty') : 'sp_dropextendedproperty'} N'MS_Description'${value}, ${place}`
+}
+
+/** A default is a constraint of its own, whose name is usually made up by the server. */
+function dropDefault(table: string, column: string): string {
+  const id = `OBJECT_ID(${literal(table, 'text', 'mssql')})`
+  return `DECLARE @sql nvarchar(max) = (SELECT N'ALTER TABLE ' + ${literal(table, 'text', 'mssql')} + N' DROP CONSTRAINT ' + QUOTENAME(name)
+  FROM sys.default_constraints WHERE parent_object_id = ${id} AND COL_NAME(parent_object_id, parent_column_id) = ${literal(column, 'text', 'mssql')});
+EXEC (@sql)`
+}
+
+export const renameSql = (name: string, next: string, column = false): string => `EXEC sys.sp_rename ${literal(name, 'text', 'mssql')}, ${literal(next, 'text', 'mssql')}${column ? `, N'COLUMN'` : ''}`
+
 /** `alone` is the one column of the primary key, which SQLite can number by itself. */
 function sqliteColumn(c: ColumnDraft, alone = false): string {
   if (alone && c.autoIncrement) return 'integer PRIMARY KEY AUTOINCREMENT'
@@ -225,12 +248,16 @@ export function createTableSql(schema: string, draft: TableDraft, engine: Engine
   const columns = draft.columns.filter((c) => c.name.trim())
   const primary = columns.filter((c) => c.primaryKey).map((c) => c.name.trim())
   const numbered = engine === 'sqlite' && primary.length === 1 && columns.some((c) => c.primaryKey && c.autoIncrement)
-  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
+  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, mssql: mssqlColumn, sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
   if (primary.length && !numbered) lines.push(`  PRIMARY KEY (${list(primary, engine)})`)
   if (engine === 'mysql') for (const i of draft.indexes) lines.push(`  ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${quoteIdent(i.name.trim(), engine)} ` : ''}(${list(i.columns, engine)})`)
   for (const k of draft.keys) lines.push(`  ${keySql(k, engine)}`)
   const out = [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
   if (engine === 'sqlite') for (const i of draft.indexes) out.push(sqliteIndex(schema, draft.name.trim(), i))
+  if (engine === 'mssql') {
+    for (const i of draft.indexes) out.push(mssqlIndex(table, draft.name.trim(), i))
+    for (const c of columns) if (c.comment) out.push(mssqlComment(schema, draft.name.trim(), c.name.trim(), c.comment, false))
+  }
   if (engine === 'postgres') {
     for (const i of draft.indexes) out.push(postgresIndex(table, i))
     for (const c of columns) if (c.comment) out.push(`COMMENT ON COLUMN ${table}.${quoteIdent(c.name.trim(), engine)} IS ${literal(c.comment, 'text', engine)}`)
@@ -240,6 +267,9 @@ export function createTableSql(schema: string, draft: TableDraft, engine: Engine
 
 const postgresIndex = (table: string, i: IndexDraft): string =>
   `CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${quoteIdent(i.name.trim(), 'postgres')} ` : ''}ON ${table} (${list(i.columns, 'postgres')})`
+
+const mssqlIndex = (table: string, name: string, i: IndexDraft): string =>
+  `CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${quoteIdent(i.name.trim() || `${name}_${i.columns.join('_')}`.slice(0, 128), 'mssql')} ON ${table} (${list(i.columns, 'mssql')})`
 
 /** SQLite wants a name for the index, and its schema on the index instead of the table. */
 const sqliteIndex = (schema: string, table: string, i: IndexDraft): string =>
@@ -289,6 +319,34 @@ export function alterTableSql(schema: string, before: TableDraft, after: TableDr
     for (const parts of renames.length ? [[...drops, ...renames], rest] : [[...drops, ...rest]]) {
       if (parts.length) out.push(`ALTER TABLE ${table}\n  ${parts.join(',\n  ')}`)
     }
+    return out
+  }
+
+  if (engine === 'mssql') {
+    for (const name of goneKeys) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}`)
+    for (const name of goneIndexes) out.push(before.indexes.find((i) => i.from === name)?.constraint ? `ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}` : `DROP INDEX ${q(name)} ON ${table}`)
+    for (const c of dropped) {
+      if (c.default) out.push(dropDefault(table, c.from!))
+      out.push(`ALTER TABLE ${table} DROP COLUMN ${q(c.from!)}`)
+    }
+    for (const c of kept) if (c.name.trim() !== c.from) out.push(renameSql(`${table}.${q(c.from!)}`, c.name.trim(), true))
+    for (const c of kept) {
+      const was = old.get(c.from!)!
+      const typed = c.type.trim() !== was.type.trim() || c.nullable !== was.nullable
+      const valued = c.default.trim() !== was.default.trim()
+      // The type of a column cannot change while it has a default.
+      if (was.default && (typed || valued)) out.push(dropDefault(table, c.name.trim()))
+      if (typed) out.push(`ALTER TABLE ${table} ALTER COLUMN ${q(c.name)} ${c.type.trim()}${c.nullable ? ' NULL' : ' NOT NULL'}`)
+      if (c.default.trim() && (typed || valued)) out.push(`ALTER TABLE ${table} ADD DEFAULT ${c.default.trim()} FOR ${q(c.name)}`)
+      if (c.comment !== was.comment) out.push(mssqlComment(schema, before.name, c.name.trim(), c.comment, was.comment !== ''))
+    }
+    for (const c of added) {
+      out.push(`ALTER TABLE ${table} ADD ${q(c.name)} ${mssqlColumn(c)}`)
+      if (c.comment) out.push(mssqlComment(schema, before.name, c.name.trim(), c.comment, false))
+    }
+    for (const i of newIndexes) out.push(mssqlIndex(table, before.name, i))
+    for (const k of newKeys) out.push(`ALTER TABLE ${table} ADD ${keySql(k, engine)}`)
+    if (after.name.trim() !== before.name) out.push(renameSql(table, after.name.trim()))
     return out
   }
 

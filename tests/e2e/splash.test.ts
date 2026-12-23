@@ -12,6 +12,8 @@ it('shows the splash screen first, then only the main window', async () => {
   const app = await _electron.launch({ args: ['.', ...flags], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder } })
   const visible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).map((w) => new URL(w.webContents.getURL()).pathname))
   try {
+    // Looking inside earlier can break the loading of Node's own modules, and then no page opens.
+    await app.firstWindow()
     await expect.poll(visible, { interval: 20 }).toEqual(['/splash.html'])
     const { version } = JSON.parse(await readFile('package.json', 'utf8')) as { version: string }
     // Read from the build, because the splash screen can be gone before a test gets to look inside it.

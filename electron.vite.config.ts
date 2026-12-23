@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 
@@ -6,7 +7,8 @@ import { defineConfig } from 'electron-vite'
 process.env['VITE_APP_VERSION'] = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version
 
 export default defineConfig({
-  main: { build: { rollupOptions: { input: { index: 'src/main/index.ts', sqliteHost: 'src/core/sqliteHost.ts' } } } },
+  // The SQL Server driver loads 47 MB of code for Microsoft's cloud sign-in, which is not offered.
+  main: { resolve: { alias: [{ find: /^@azure\/.*/, replacement: resolve('src/core/noAzure.ts') }] }, build: { rollupOptions: { input: { index: 'src/main/index.ts', sqliteHost: 'src/core/sqliteHost.ts' } } } },
   preload: { build: { rollupOptions: { input: 'src/preload/index.ts', output: { format: 'cjs', entryFileNames: 'index.cjs' } } } },
   renderer: {
     root: 'src/renderer',

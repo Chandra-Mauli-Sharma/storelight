@@ -13,7 +13,7 @@ const escapeLike = (value: string): string => value.replace(/[!%_]/g, '!$&')
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: Engine): string {
   const col = column(detail, filter.column)
   const name = quoteIdent(col.name, engine)
-  const asText = { mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)` }[engine]
+  const asText = { mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))` }[engine]
   const like = engine === 'postgres' ? 'ILIKE' : 'LIKE'
   switch (filter.op) {
     case 'is null':
@@ -50,12 +50,13 @@ export function browseSql(request: BrowseRequest, detail: TableDetail, engine: E
   for (const key of detail.rowKey) if (key !== request.sort?.column) order.push(quoteIdent(key, engine))
   let sql = `SELECT * FROM ${qualified(detail.schema, detail.name, engine)}${whereSql(request, detail, engine)}`
   if (order.length) sql += ` ORDER BY ${order.join(', ')}`
+  if (paged && engine === 'mssql') return `${sql}${order.length ? '' : ' ORDER BY (SELECT NULL)'} OFFSET ${Math.trunc(request.offset)} ROWS FETCH NEXT ${Math.trunc(request.limit)} ROWS ONLY`
   if (paged) sql += ` LIMIT ${Math.trunc(request.limit)} OFFSET ${Math.trunc(request.offset)}`
   return sql
 }
 
 export function countSql(request: BrowseRequest, detail: TableDetail, engine: Engine): string {
-  return `SELECT COUNT(*) FROM ${qualified(detail.schema, detail.name, engine)}${whereSql(request, detail, engine)}`
+  return `SELECT ${engine === 'mssql' ? 'COUNT_BIG' : 'COUNT'}(*) FROM ${qualified(detail.schema, detail.name, engine)}${whereSql(request, detail, engine)}`
 }
 
 /**
@@ -72,17 +73,21 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
     if (c.kind === 'number' && number) return `${quoteIdent(c.name, engine)} = ${literal(text.trim(), 'number', engine)}`
     const name = quoteIdent(c.name, engine)
     const value = literal(text, 'text', engine)
-    if (c.kind === 'text' && engine !== 'postgres') return `${name} = ${value}`
-    return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : `CAST(${name} AS ${engine === 'mysql' ? 'CHAR' : 'TEXT'})`} = ${value}`
+    if (c.kind === 'text' && engine !== 'postgres' && !/^n?text$/.test(engine === 'mssql' ? c.type : '')) return `${name} = ${value}`
+    return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
   })
-  const pairs = searched.map((c, i) => `(${tests[i]}) AS ${quoteIdent(`m${i}`, engine)}, ${quoteIdent(c.name, engine)} AS ${quoteIdent(`v${i}`, engine)}`)
-  return { sql: `SELECT ${pairs.join(', ')} FROM ${qualified(detail.schema, detail.name, engine)} WHERE ${tests.map((t) => `(${t})`).join(' OR ')} LIMIT ${FIND_LIMIT + 1}`, columns: searched.map((c) => c.name) }
+  const test = (sql: string): string => (engine === 'mssql' ? `CASE WHEN ${sql} THEN 1 ELSE 0 END` : `(${sql})`)
+  const pairs = searched.map((c, i) => `${test(tests[i]!)} AS ${quoteIdent(`m${i}`, engine)}, ${quoteIdent(c.name, engine)} AS ${quoteIdent(`v${i}`, engine)}`)
+  return { sql: `SELECT ${engine === 'mssql' ? `TOP (${FIND_LIMIT + 1}) ` : ''}${pairs.join(', ')} FROM ${qualified(detail.schema, detail.name, engine)} WHERE ${tests.map((t) => `(${t})`).join(' OR ')}${engine === 'mssql' ? '' : ` LIMIT ${FIND_LIMIT + 1}`}`, columns: searched.map((c) => c.name) }
 }
 
 /** Can the value the user saw be compared reliably with what is stored now? */
-function comparable(col: TableColumn, value: Cell): value is string | null {
+function comparable(col: TableColumn, value: Cell, engine: Engine): value is string | null {
   if (isClipped(value)) return false
   if (value === null) return true
+  // These cannot be compared at all.
+  if (engine === 'mssql' && (/^(?:n?text|image|geography|geometry)$/.test(col.type) || (col.kind === 'other' && col.type !== 'uniqueidentifier'))) return false
+  if (engine === 'mssql' && col.type === 'uniqueidentifier') return true
   if (/^(?:float|double|real|jsonb?$|xml|point|polygon|box|path|line|lseg|circle|bit|money)/i.test(col.type)) return false
   if (col.kind === 'other' && !/^(?:uuid|inet|cidr|interval)/.test(col.type)) return false
   if (col.kind === 'temporal' && value.startsWith('0000-')) return false
@@ -107,7 +112,7 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
     const names = Object.keys(change.values)
     if (!names.length) return engine === 'mysql' ? `INSERT INTO ${table} () VALUES ()` : `INSERT INTO ${table} DEFAULT VALUES`
     const values = names.map((n) => literal(change.values[n]!, column(detail, n).kind, engine, readable))
-    return `INSERT INTO ${table} (${names.map((n) => quoteIdent(n, engine)).join(', ')}) VALUES (${values.join(', ')})`
+    return numbered(names, detail, engine, `INSERT INTO ${table} (${names.map((n) => quoteIdent(n, engine)).join(', ')}) VALUES (${values.join(', ')})`)
   }
   const names = Object.keys(change.set)
   if (!names.length) throw new Error('There is nothing to update.')
@@ -115,11 +120,18 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   for (const name of names) {
     const col = column(detail, name)
     const before = change.before[name]
-    if (detail.rowKey.includes(name) || before === undefined || !comparable(col, before)) continue
+    if (detail.rowKey.includes(name) || before === undefined || !comparable(col, before, engine)) continue
     where.push(before === null ? `${quoteIdent(name, engine)} IS NULL` : `${quoteIdent(name, engine)} = ${literal(before, col.kind, engine, readable)}`)
   }
   const set = names.map((n) => `${quoteIdent(n, engine)} = ${literal(change.set[n]!, column(detail, n).kind, engine, readable)}`)
   return `UPDATE ${table} SET ${set.join(', ')} WHERE ${where.join(' AND ')}`
+}
+
+/** SQL Server gives out the numbers of an identity column itself, unless it is told not to. */
+function numbered(names: string[], detail: TableDetail, engine: Engine, sql: string): string {
+  if (engine !== 'mssql' || !names.some((n) => column(detail, n).autoIncrement)) return sql
+  const set = `SET IDENTITY_INSERT ${qualified(detail.schema, detail.name, engine)}`
+  return `${set} ON;\n${sql};\n${set} OFF`
 }
 
 /** One row of a multi-row insert, in the order of `columns`. An undefined value is a gap in the file. */
@@ -132,7 +144,7 @@ export function rowValues(row: (string | null)[], columns: string[], detail: Tab
 
 /** With `given`, PostgreSQL takes the numbers of an identity column as they are. */
 export function insertSql(columns: string[], values: string[], detail: TableDetail, engine: Engine, given = false): string {
-  return `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})${given && engine === 'postgres' ? ' OVERRIDING SYSTEM VALUE' : ''} VALUES\n${values.join(',\n')}`
+  return numbered(columns, detail, engine, `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})${given && engine === 'postgres' ? ' OVERRIDING SYSTEM VALUE' : ''} VALUES\n${values.join(',\n')}`)
 }
 
 /** Splits rows so that no statement gets too large for the server. */

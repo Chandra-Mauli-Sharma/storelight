@@ -1,6 +1,6 @@
 import { autocompletion, closeCompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { MySQL, PostgreSQL, sql, SQLite, type SQLNamespace } from '@codemirror/lang-sql'
+import { MSSQL, MySQL, PostgreSQL, sql, SQLite, type SQLNamespace } from '@codemirror/lang-sql'
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState } from '@codemirror/state'
@@ -29,7 +29,7 @@ const highlight = HighlightStyle.define([
 ])
 
 const language = (engine: Engine, schema: SQLNamespace) =>
-  sql({ dialect: { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite }[engine], schema, upperCaseKeywords: true })
+  sql({ dialect: { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL }[engine], schema, upperCaseKeywords: true })
 
 export function Editor({ initial, engine, schema, fontSize, onChange, ref }: {
   initial: string

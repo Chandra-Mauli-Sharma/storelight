@@ -14,6 +14,10 @@ const blank = (): ConnectionProfile => ({
   connectTimeoutMs: 10_000, statementTimeoutMs: 0,
 })
 
+// Switching to a SQLite file and back keeps the user that MySQL usually has.
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite' }
+
 export function ConnectionDialog({ existing, onClose }: { existing: ProfileSummary | null; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
     if (!existing) return blank()
@@ -40,7 +44,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   const folders = [...new Set(getState().profiles.flatMap((x) => x.folder ?? []))]
   const setEngine = (engine: Engine): void => set({
     engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: p.host || '127.0.0.1',
-    user: p.user === 'root' && engine === 'postgres' ? 'postgres' : p.user === 'postgres' && engine === 'mysql' ? 'root' : p.user,
+    user: p.user === DEFAULT_USER[p.engine] ? DEFAULT_USER[engine] : p.user,
   })
   /** Fills in the form from a URL. The URL itself is not kept, because it usually shows the password. */
   const fillFrom = (text: string): boolean => {
@@ -53,15 +57,15 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
       setUrlNote({ good: true, text: `Filled in the SQLite file ${file}` })
       return true
     }
-    set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : engine === 'postgres' ? 'postgres' : 'root'), tls: { ...p.tls, ...tls } })
+    set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : DEFAULT_USER[engine]), tls: { ...p.tls, ...tls } })
     if (password !== undefined) setSecrets((s) => ({ ...s, password }))
     setUrl('')
-    setUrlNote({ good: true, text: `Filled in ${engine === 'mysql' ? 'MySQL or MariaDB' : 'PostgreSQL'} at ${host}${password === undefined ? '. The URL has no password.' : ', with its password.'}` })
+    setUrlNote({ good: true, text: `Filled in ${NAMES[engine]} at ${host}${password === undefined ? '. The URL has no password.' : ', with its password.'}` })
     return true
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a MySQL, MariaDB, PostgreSQL or SQLite URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -152,6 +156,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
           <div className="segments" role="radiogroup" aria-label="Database type">
             <button type="button" role="radio" aria-checked={p.engine === 'mysql'} onClick={() => setEngine('mysql')}>MySQL or MariaDB</button>
             <button type="button" role="radio" aria-checked={p.engine === 'postgres'} onClick={() => setEngine('postgres')}>PostgreSQL</button>
+            <button type="button" role="radio" aria-checked={p.engine === 'mssql'} onClick={() => setEngine('mssql')}>SQL Server</button>
             <button type="button" role="radio" aria-checked={sqlite} onClick={() => setEngine('sqlite')}>SQLite file</button>
           </div>
         </div>

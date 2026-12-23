@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { alterTableSql, blankTable, COMMON_TYPES, createTableSql, draftFrom, draftId, draftProblem, newColumn, REFERENCE_ACTIONS, type ColumnDraft, type TableDraft } from '../../shared/ddl'
-import type { DbErrorInfo, ProfileSummary, TableDetail } from '../../shared/types'
+import { alterTableSql, blankTable, COMMON_TYPES, createTableSql, draftFrom, draftId, draftProblem, newColumn, referenceActions, type ColumnDraft, type TableDraft } from '../../shared/ddl'
+import { hasSchemas, type DbErrorInfo, type ProfileSummary, type TableDetail } from '../../shared/types'
 import { confirmRun } from './actions'
 import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
@@ -108,7 +108,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                 <input aria-label={`Type of column ${i + 1}`} className="mono" list="column-types" value={c.type} disabled={!!c.locked} onChange={(e) => setColumn(c, { type: e.target.value })} />
                 <input aria-label={`Column ${i + 1} is in the primary key`} type="checkbox" checked={c.primaryKey} disabled={!!detail} onChange={(e) => setColumn(c, { primaryKey: e.target.checked, ...(e.target.checked ? { nullable: false } : {}) })} />
                 <input aria-label={`Column ${i + 1} can be empty`} type="checkbox" checked={c.nullable} disabled={!!c.locked || c.primaryKey} onChange={(e) => setColumn(c, { nullable: e.target.checked })} />
-                <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || (engine === 'postgres' && !!c.from) || (sqlite && (!!detail || !c.primaryKey))} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
+                <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || (hasSchemas(engine) && !!c.from) || (sqlite && (!!detail || !c.primaryKey))} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
                 <input aria-label={`Default of column ${i + 1}`} className="mono" value={c.default} placeholder="None" disabled={!!c.locked || (c.autoIncrement && !c.default)} onChange={(e) => setColumn(c, { default: e.target.value })} />
                 <input aria-label={`Comment on column ${i + 1}`} value={c.comment} disabled={!!c.locked || sqlite} title={sqlite ? 'SQLite has no comments on columns' : undefined} onChange={(e) => setColumn(c, { comment: e.target.value })} />
                 <button className="icon-button" aria-label={`Remove column ${c.name || i + 1}`} onClick={() => removeColumn(c)}><Icon name="trash" /></button>
@@ -166,7 +166,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                 )}
                 <label className="inline">When its row is deleted
                   <select value={k.onDelete || 'NO ACTION'} disabled={!!k.from} onChange={(e) => set({ onDelete: e.target.value })}>
-                    {[...new Set([...REFERENCE_ACTIONS, k.onDelete || 'NO ACTION'])].map((a) => <option key={a} value={a}>{a.toLowerCase().replace(/^./, (x) => x.toUpperCase()).replace('null', 'NULL')}</option>)}
+                    {[...new Set([...referenceActions(engine), k.onDelete || 'NO ACTION'])].map((a) => <option key={a} value={a}>{a.toLowerCase().replace(/^./, (x) => x.toUpperCase()).replace('null', 'NULL')}</option>)}
                   </select>
                 </label>
                 <button className="icon-button" aria-label={`Remove foreign key ${i + 1}`} disabled={sqlite && !!k.from} onClick={() => change({ keys: draft.keys.filter((y) => y.id !== k.id) })}><Icon name="trash" /></button>

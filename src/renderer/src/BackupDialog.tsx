@@ -88,6 +88,7 @@ export function BackupDialog({ target: { kind, profile, database }, onClose }: {
           <p>{{
             mysql: 'This saves the tables, rows, views, triggers, routines and events as one SQL file, all as they are at this moment.',
             postgres: 'This saves the whole database as one SQL file, with PostgreSQL’s own pg_dump program.',
+            mssql: '',
             sqlite: 'This saves a copy of the file as it is at this moment, even if a program is using it.',
           }[engine]}</p>
           {engine !== 'sqlite' && <p className="muted small">User accounts and their rights are not part of it.</p>}

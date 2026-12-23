@@ -25,6 +25,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const mysql = engine === 'mysql'
   const postgres = engine === 'postgres'
   const sqlite = engine === 'sqlite'
+  const mssql = engine === 'mssql'
   let i = from
   let depth = 0
   const n = sql.length
@@ -69,7 +70,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
         if (sql[p] === '*' && sql[p + 1] === '/') {
           level--
           p += 2
-        } else if (postgres && sql[p] === '/' && sql[p + 1] === '*') {
+        } else if ((postgres || mssql) && sql[p] === '/' && sql[p + 1] === '*') {
           level++
           p += 2
         } else p++
@@ -85,13 +86,17 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql))
       continue
     }
-    if (c === '`' && !postgres) {
+    if (c === '`' && !postgres && !mssql) {
       push('ident', i, quoted(i, '`', false))
       continue
     }
     if (c === '[' && sqlite) {
       const close = sql.indexOf(']', i)
       push('ident', i, close < 0 ? n : close + 1)
+      continue
+    }
+    if (c === '[' && mssql) {
+      push('ident', i, quoted(i, ']', false))
       continue
     }
     if (postgres && (c === 'e' || c === 'E') && next === "'") {
@@ -159,6 +164,11 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
     return splitWithDelimiter(script, engine, add, out)
   }
 
+  if (engine === 'mssql') {
+    splitBatches(script, add)
+    return out
+  }
+
   let start = 0
   let atomic = 0
   let previous = ''
@@ -190,6 +200,43 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   }
   add(start, script.length)
   return out
+}
+
+const MODULE = /^(?:PROC|PROCEDURE|FUNCTION|TRIGGER)$/
+/** What can be tested with IF EXISTS in a DROP or ALTER, unlike the IF that starts a condition. */
+const DROPPABLE = /^(?:TABLE|VIEW|PROC|PROCEDURE|FUNCTION|TRIGGER|INDEX|SCHEMA|COLUMN|CONSTRAINT|DATABASE|USER|ROLE|TYPE|SEQUENCE|SYNONYM|STATISTICS|AGGREGATE|ASSEMBLY|DEFAULT|RULE)$/
+
+/**
+ * Splits T-SQL at GO and at semicolons. From a variable, a block or the body of a routine on, the
+ * rest of a batch stays in one piece, because it only works when it is sent together.
+ */
+function splitBatches(script: string, add: (start: number, end: number) => void): void {
+  let start = 0
+  let together = false
+  const tokens = tokenize(script, 'mssql')
+  for (const [i, t] of tokens.entries()) {
+    const word = t.kind === 'word' ? t.text.toUpperCase() : ''
+    if (word === 'GO') {
+      const from = script.lastIndexOf('\n', t.start) + 1
+      const eol = script.indexOf('\n', t.end)
+      const end = eol < 0 ? script.length : eol
+      if (!script.slice(from, t.start).trim() && /^\s*(?:--.*)?$/.test(script.slice(t.end, end))) {
+        add(start, t.start)
+        start = end
+        together = false
+        continue
+      }
+    }
+    if (together) continue
+    const near = (n: number): string => (tokens[i + n]?.kind === 'word' ? tokens[i + n]!.text.toUpperCase() : '')
+    if (word === 'DECLARE' || word === 'WHILE' || (word === 'BEGIN' && !/^(?:TRAN|TRANSACTION|DISTRIBUTED)$/.test(near(1))) || (word === 'IF' && !DROPPABLE.test(near(-1)))) together = true
+    else if ((word === 'CREATE' || word === 'ALTER') && (MODULE.test(near(1)) || (near(1) === 'OR' && near(2) === 'ALTER' && MODULE.test(near(3))))) together = true
+    else if (t.kind === 'semicolon') {
+      add(start, t.start)
+      start = t.end
+    }
+  }
+  add(start, script.length)
 }
 
 function splitWithDelimiter(
@@ -286,7 +333,58 @@ const SCHEMA = new Set([
 const TRANSACTION = new Set(['BEGIN', 'START', 'COMMIT', 'ROLLBACK', 'END', 'ABORT', 'SAVEPOINT', 'RELEASE'])
 const SESSION = new Set(['SET', 'USE', 'RESET', 'DISCARD', 'DEALLOCATE', 'PREPARE', 'DECLARE', 'CLOSE'])
 
+const effectOf = (verb: string): StatementEffect =>
+  READ.has(verb) ? 'read' : WRITE.has(verb) ? 'write' : SCHEMA.has(verb) ? 'schema' : TRANSACTION.has(verb) ? 'transaction' : SESSION.has(verb) ? 'session' : 'unknown'
+
+/** Words that start a statement in T-SQL. All are reserved, so none can be a plain name. */
+const T_SQL = new Set([
+  'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'EXEC', 'EXECUTE', 'CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'GRANT', 'REVOKE', 'DENY', 'KILL', 'SHUTDOWN', 'BACKUP', 'RESTORE', 'DBCC', 'BULK', 'RECONFIGURE',
+  'CHECKPOINT', 'COMMIT', 'ROLLBACK', 'SAVE', 'WRITETEXT', 'UPDATETEXT', 'SETUSER', 'REVERT', 'WAITFOR', 'USE', 'DECLARE', 'SET', 'BEGIN', 'IF', 'WHILE', 'RETURN', 'GOTO', 'DEALLOCATE', 'OPEN', 'CLOSE',
+])
+const RANK: StatementEffect[] = ['read', 'transaction', 'session', 'write', 'schema', 'unknown']
+
+/** T-SQL needs nothing between two statements, so every word that can start one is looked at. */
+function judgeTsql(sql: string): Judgement {
+  const tokens = tokenize(sql, 'mssql').filter((t) => t.kind !== 'comment')
+  const words = tokens.map((t) => (t.kind === 'word' ? t.text.toUpperCase() : ''))
+  const first = words[0] ?? ''
+  const dangers = new Set<string>()
+  if (first === 'EXPLAIN') return judgeTsql(sql.slice(tokens[words[1] === 'ANALYZE' ? 2 : 1]?.start ?? sql.length))
+  // Nothing in the body of a routine runs yet.
+  const body = (first === 'CREATE' || first === 'ALTER') && words.slice(1, 5).some((w) => MODULE.test(w) || w === 'VIEW')
+  let verb = first
+  let effect: StatementEffect = first === 'WITH' || first === 'PRINT' || first === 'SELECT' ? 'read' : first === 'SAVE' ? 'transaction' : first === 'DENY' ? 'schema' : effectOf(first)
+  const raise = (to: StatementEffect): void => { if (RANK.indexOf(to) > RANK.indexOf(effect)) effect = to }
+  if (body) return { verb, effect: 'schema', dangers: [] }
+  let merging = false
+  for (const [i, word] of words.entries()) {
+    // Reaches other servers and files, where anything can happen.
+    if (/^(?:OPENQUERY|OPENROWSET|OPENDATASOURCE)$/.test(word)) raise('unknown')
+    if (word === 'INTO' && !['INSERT', 'MERGE'].includes(words[i - 1]!)) raise('write')
+    if (!T_SQL.has(word)) continue
+    // Hints, not statements.
+    if ((word === 'MERGE' && (words[i + 1] === 'JOIN' || words[i + 1] === 'UNION')) || (word === 'USE' && ['HINT', 'PLAN'].includes(words[i + 1]!))) continue
+    if (word === 'IF' && DROPPABLE.test(words[i - 1] ?? '')) continue
+    if (first === 'WITH' && effect === 'read' && effectOf(word) === 'write') verb = word
+    const inside = word === 'SET' && ['UPDATE', 'MERGE', 'ALTER'].includes(verb)
+    if (!inside) raise(['DECLARE', 'SET', 'BEGIN', 'IF', 'WHILE', 'RETURN', 'USE', 'GOTO', 'CLOSE', 'DEALLOCATE', 'REVERT', 'SETUSER'].includes(word) ? 'session' : word === 'DENY' ? 'schema' : effectOf(word))
+    if (word === 'MERGE') merging = true
+    if ((word === 'UPDATE' || word === 'DELETE') && !merging) {
+      const next = words.findIndex((w, n) => n > i && (w === 'UPDATE' || w === 'DELETE' || w === 'TRUNCATE' || w === 'DROP'))
+      const own = words.slice(i, next < 0 ? undefined : next)
+      if (first !== 'ALTER' && first !== 'CREATE' && first !== 'GRANT' && first !== 'DENY' && first !== 'REVOKE' && !own.includes('WHERE')) {
+        dangers.add(word === 'UPDATE' ? 'It updates every row, because it has no WHERE clause.' : 'It deletes every row, because it has no WHERE clause.')
+      }
+    }
+    if (word === 'DROP') dangers.add(first === 'ALTER' ? 'It drops part of an object.' : 'It permanently drops an object.')
+    if (word === 'TRUNCATE') dangers.add('It permanently empties a table.')
+  }
+  if (first === 'WITH' && verb === 'WITH') verb = 'SELECT'
+  return { verb, effect, dangers: [...dangers] }
+}
+
 export function judge(sql: string, engine: Engine): Judgement {
+  if (engine === 'mssql') return judgeTsql(sql)
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const words = tokens.filter((t) => t.kind === 'word').map((t) => ({ text: t.text.toUpperCase(), depth: t.depth }))
   const dangers: string[] = []
@@ -366,7 +464,7 @@ export function readOnlyObjection(sql: string, engine: Engine): string | null {
 
 /** Functions that a SELECT can call to reach files, other servers or other sessions. */
 const REACHES_OUT =
-  /^(?:pg_(?:terminate|cancel)_backend|pg_(?:read|stat|write)_\w*file\w*|pg_ls_\w+|pg_file_\w+|pg_reload_conf|pg_rotate_logfile|pg_promote|pg_switch_wal|pg_logical_\w+|pg_(?:create|drop)_\w+|lo_\w+|dblink\w*|query_to_xml\w*|database_to_xml\w*|set_config|load_file|sys_exec|sys_eval|get_lock|release_\w*lock\w*|pg_(?:try_)?advisory_\w+|pg_sleep\w*|sleep|benchmark)$/i
+  /^(?:pg_(?:terminate|cancel)_backend|pg_(?:read|stat|write)_\w*file\w*|pg_ls_\w+|pg_file_\w+|pg_reload_conf|pg_rotate_logfile|pg_promote|pg_switch_wal|pg_logical_\w+|pg_(?:create|drop)_\w+|lo_\w+|dblink\w*|query_to_xml\w*|database_to_xml\w*|set_config|load_file|sys_exec|sys_eval|get_lock|release_\w*lock\w*|pg_(?:try_)?advisory_\w+|pg_sleep\w*|sleep|benchmark|fn_(?:get_audit_file|trace_gettable|xe_file\w*|dump_dblog)|dm_os_(?:file|enumerate)\w*)$/i
 
 /** Why an AI tool may not run a statement as a plain read, or null when it may. */
 export function aiReadObjection(sql: string, engine: Engine): string | null {
@@ -375,7 +473,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (effect !== 'read' || verb === 'FETCH') return `${verb || 'This statement'} is not a read.`
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const calls = tokens.filter((t, i) => (t.kind === 'word' || t.kind === 'ident') && tokens[i + 1]?.text === '(')
-  const outside = calls.map((t) => t.text.replace(/^["`]|["`]$/g, '')).find((n) => REACHES_OUT.test(n))
+  const outside = calls.map((t) => t.text.replace(/^["`[]|["`\]]$/g, '')).find((n) => REACHES_OUT.test(n))
   if (outside) return `${outside} can affect more than this query.`
   // U&"..." can spell any name in escapes, which would hide it from the check above.
   if (engine === 'postgres' && /\bu&"/i.test(sql)) return 'Names written as U&"..." are not accepted.'
@@ -384,6 +482,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
 
 export function quoteIdent(name: string, engine: Engine): string {
   const q = engine === 'mysql' ? '`' : '"'
+  if (engine === 'mssql') return `[${name.replaceAll(']', ']]')}]`
   if (name.includes('\0')) throw new Error('A name cannot contain a NUL character.')
   return q + name.replaceAll(q, q + q) + q
 }
@@ -425,6 +524,23 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
     if (value.includes('\0')) return `CAST(x'${Array.from(new TextEncoder().encode(value), (b) => b.toString(16).padStart(2, '0')).join('')}' AS TEXT)`
     return `'${value.replaceAll("'", "''")}'`
   }
+  if (engine === 'mssql') {
+    if (kind === 'number') {
+      if (!NUMBER.test(value.trim())) throw new Error(`"${value}" is not a number.`)
+      return value.trim()
+    }
+    if (kind === 'binary') {
+      if (!/^0x(?:[0-9a-f]{2})*$/i.test(value)) throw new Error('Binary values must be written as 0x followed by pairs of hex digits.')
+      return value
+    }
+    // A backslash at the end of a line joins it to the next one, even inside a string.
+    if (!readable && /\\\r?\n/.test(value)) {
+      let hex = ''
+      for (let i = 0; i < value.length; i++) { const code = value.charCodeAt(i); hex += (code & 0xff).toString(16).padStart(2, '0') + (code >> 8).toString(16).padStart(2, '0') }
+      return `CONVERT(nvarchar(max), 0x${hex})`
+    }
+    return `N'${value.replaceAll("'", "''")}'`
+  }
   if (value.includes('\0')) throw new Error('PostgreSQL text cannot contain a NUL character.')
   const doubled = value.replaceAll("'", "''")
   return value.includes('\\') ? `E'${doubled.replaceAll('\\', '\\\\')}'` : `'${doubled}'`
@@ -434,5 +550,5 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
 export function redact(sql: string): string {
   return sql
     .replace(/(\bidentified\s+(?:with\s+\S+\s+)?(?:by|as)\s+(?:password\s+)?)(?:'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
-    .replace(/(\bpassword\s*(?:=\s*|\(\s*)?)(?:E?'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
+    .replace(/((?:\b|_)(?:password|secret\s*=)\s*(?:=\s*|\(\s*)?)(?:[EN]?'(?:[^'\\]|\\.|'')*'|N?'(?:[^']|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
 }

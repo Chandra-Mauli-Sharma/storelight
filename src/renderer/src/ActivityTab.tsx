@@ -112,7 +112,7 @@ export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): Rea
         <div className="process">
           <div className="toolbar">
             <strong>Connection {current.id}</strong>
-            <button disabled={profile?.readOnly || current.state !== 'running'} onClick={() => void stop(current, 'query')}><Icon name="stop" size={13} />Stop query</button>
+            {profile?.engine !== 'mssql' && <button disabled={profile?.readOnly || current.state !== 'running'} onClick={() => void stop(current, 'query')}><Icon name="stop" size={13} />Stop query</button>}
             <button disabled={profile?.readOnly} onClick={() => void stop(current, 'connection')}>Close connection</button>
             {current.sql && <button className="quiet" onClick={() => newQuery({ connectionId: tab.connectionId, database: current.database, sql: current.sql })}>Open as a query</button>}
             <span className="muted">{[current.app, current.detail].filter(Boolean).join(', ')}</span>

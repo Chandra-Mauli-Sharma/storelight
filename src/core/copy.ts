@@ -4,7 +4,7 @@ import { createTableSql, draftFrom } from '../shared/ddl'
 import { isRelation } from '../shared/routines'
 import { chunkRows, insertSql, rowValues } from '../shared/rows'
 import { literal, qualified, quoteIdent } from '../shared/sql'
-import type { CopyRequest, CopyResult, TableDetail } from '../shared/types'
+import { hasSchemas, type CopyRequest, type CopyResult, type TableDetail } from '../shared/types'
 import type { DbSession } from './driver'
 import { DbError, toErrorInfo } from './errors'
 import { readShape } from './shape'
@@ -22,7 +22,7 @@ function same(a: Place, b: Place): boolean {
   if (p.engine !== q.engine) return false
   if (p.engine === 'sqlite') return p.file === q.file
   return p.host === q.host && p.port === q.port && (!p.ssh.enabled ? !q.ssh.enabled : q.ssh.enabled && p.ssh.host === q.ssh.host && p.ssh.port === q.ssh.port)
-    && (p.engine !== 'postgres' || (a.database || p.database) === (b.database || q.database)) && a.schema === b.schema
+    && (!hasSchemas(p.engine) || (a.database || p.database) === (b.database || q.database)) && a.schema === b.schema
 }
 
 /**
@@ -45,7 +45,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
     // The same server on both sides can make an exact copy. Otherwise the types are translated.
     let exact: Map<string, TableDiff> | null = null
     const prepare = async (source: DbSession): Promise<void> => {
-      if (a === 'sqlite' || !wanted.length || (await source.serverInfo()).flavor !== (await target.serverInfo()).flavor) return
+      if (a === 'sqlite' || a === 'mssql' || !wanted.length || (await source.serverInfo()).flavor !== (await target.serverInfo()).flavor) return
       const shape = await readShape(source, a, from.schema)
       const goal = await readShape(target, b, to.schema)
       const chosen: SchemaShape = {
@@ -63,7 +63,12 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
     const begin = async (source: DbSession): Promise<void> => {
       if (a === 'postgres') await source.execute("SET TIME ZONE 'UTC'", { maxRows: 0 })
       if (!exact) await prepare(source)
-      await source.execute(a === 'sqlite' ? 'BEGIN' : a === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', { maxRows: 0 })
+      if (a === 'mssql') {
+        // Not every database keeps old versions of rows. Without them, each table is read as it is when its turn comes.
+        const [set] = await source.execute('SELECT snapshot_isolation_state FROM sys.databases WHERE database_id = DB_ID()', { maxRows: 1 })
+        if (set!.rows[0]?.[0] === '1') await source.execute('SET TRANSACTION ISOLATION LEVEL SNAPSHOT', { maxRows: 0 })
+      }
+      await source.execute(a === 'sqlite' || a === 'mssql' ? 'BEGIN' : a === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', { maxRows: 0 })
     }
     const out: CopyResult[] = []
     const keys: { result: CopyResult; sql: string }[] = []
@@ -85,7 +90,8 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
           if (!statements) {
             const sql = a === 'mysql' ? await source.definition(from.schema, { name: table, kind: 'table' }) : ''
             // An index on the start of a value, or on its words, cannot be made elsewhere.
-            const special = sql ? parseMysqlTable(table, sql).parts.filter((p) => p.kind === 'index' && (/^(?:FULLTEXT|SPATIAL)/.test(p.sql) || /`\(\d+\)/.test(p.sql))).map((p) => p.name) : []
+            const special = sql ? parseMysqlTable(table, sql).parts.filter((p) => p.kind === 'index' && (/^(?:FULLTEXT|SPATIAL)/.test(p.sql) || /`\(\d+\)/.test(p.sql))).map((p) => p.name)
+              : a === 'mssql' ? detail.indexes.filter((i) => !/^(?:non)?clustered$/.test(i.method)).map((i) => i.name) : []
             const made = convertTable(detail, draftFrom(detail, a, sql), a, b, special)
             result.notes.push(...made.notes)
             statements = createTableSql(to.schema, made.draft, b)

@@ -1,4 +1,7 @@
-export type Engine = 'mysql' | 'postgres' | 'sqlite'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql'
+/** A database holds schemas, and each database needs a connection of its own. */
+export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql'
+export const mainSchema = (engine: Engine): string => (engine === 'mssql' ? 'dbo' : 'public')
 export type Environment = 'development' | 'staging' | 'production'
 export type TlsMode = 'disable' | 'prefer' | 'require' | 'verify'
 
@@ -108,6 +111,8 @@ export interface DbObject {
   kind: ObjectKind
   /** The arguments of a routine. Distinguishes overloaded PostgreSQL functions. */
   signature?: string
+  /** A function that gives rows, such as a table does. */
+  rows?: true
   /** What a trigger belongs to. */
   table?: string
   rowEstimate: number | null
@@ -165,7 +170,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server'
   encrypted: boolean
   database: string
   databases: string[]

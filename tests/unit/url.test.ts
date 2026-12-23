@@ -44,6 +44,20 @@ describe('connection URLs', () => {
     expect(parseConnectionUrl(`postgres://app@localhost/x?${query}`)?.tls).toEqual(tls)
   })
 
+  it.each([
+    ['sqlserver://app:secret@db.example.com/shop', {}], ['mssql+pyodbc://app:secret@db.example.com:1433/shop', {}],
+    ['jdbc:sqlserver://db.example.com:1433;databaseName=shop;user=app;password=secret;encrypt=true;trustServerCertificate=true', { mode: 'require' }],
+    ['Server=tcp:db.example.com,1433;Initial Catalog=shop;User ID=app;Password=secret;Encrypt=True;', { mode: 'verify' }],
+    ['ConnectionString="Data Source=db.example.com;Database=shop;UID=app;PWD=secret;Encrypt=False"', { mode: 'prefer' }],
+    ['Driver={ODBC Driver 18 for SQL Server};Server=db.example.com,1433;Database=shop;UID=app;PWD={secret}', {}],
+  ])('reads the SQL Server connection %s', (text, tls) => {
+    expect(parseConnectionUrl(text)).toEqual({ ...base, engine: 'mssql', port: 1433, tls })
+  })
+  it('reads a password with a semicolon and an instance name', () => {
+    expect(parseConnectionUrl('Server=.\\SQLEXPRESS,1500;User Id=sa;Password="a;b""c"')).toMatchObject({ host: 'localhost', port: 1500, password: 'a;b"c' })
+    expect(parseConnectionUrl('Server=here')).toMatchObject({ engine: 'mssql', host: 'here', database: '' })
+  })
+
   it.each(['', 'localhost', 'db.example.com:3306', 'https://example.com', 'mongodb://a:b@c/d', 'mysql://', 'mysql:///shop', 'postgres://a:b@one:1,two:2/x', 'mysql://a:b@host:99999/x', 'mysql://a b/x'])(
     'refuses %j', (text) => expect(parseConnectionUrl(text)).toBeNull())
 })

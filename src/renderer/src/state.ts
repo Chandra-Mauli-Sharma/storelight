@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { ColumnFilter, DbObject, ProfileSummary, ServerInfo, Settings } from '../../shared/types'
+import { hasSchemas, type ColumnFilter, type DbObject, type ProfileSummary, type ServerInfo, type Settings } from '../../shared/types'
 import { api, errorInfo } from './request'
 
 export interface QueryTab {
@@ -138,8 +138,8 @@ export async function attempt<T>(work: () => Promise<T>): Promise<T | undefined>
 export const profileOf = (id: string | null): ProfileSummary | undefined => state.profiles.find((p) => p.id === id)
 export const objectsKey = (id: string, database: string, schema: string): string => JSON.stringify([id, database, schema])
 
-/** MySQL calls a schema a database, and a SQLite file has one of each, so only PostgreSQL has both levels. */
-export const catalogDatabase = (id: string, database: string): string => (profileOf(id)?.engine === 'postgres' ? database : '')
+/** MySQL calls a schema a database, and a SQLite file has one of each, so only PostgreSQL and SQL Server have both levels. */
+export const catalogDatabase = (id: string, database: string): string => (hasSchemas(profileOf(id)?.engine) ? database : '')
 
 export async function loadObjects(id: string, database: string, schema: string, force = false): Promise<DbObject[]> {
   const key = objectsKey(id, database, schema)

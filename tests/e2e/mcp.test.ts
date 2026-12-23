@@ -24,10 +24,10 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<{
   const result = await client.callTool({ name, arguments: args })
   return { bad: result.isError === true, text: (result.content as { text: string }[])[0]!.text }
 }
-const share = async (access: string): Promise<void> => {
+const share = async (access: string, name = 'Shop'): Promise<void> => {
   await page.getByRole('button', { name: 'AI access' }).click()
   const d = page.getByRole('dialog', { name: 'AI access' })
-  await d.getByLabel('Access to Shop').selectOption(access)
+  await d.getByLabel(`Access to ${name}`).selectOption(access)
   await d.getByRole('button', { name: 'Done' }).click()
 }
 
@@ -155,6 +155,26 @@ it('still serves tools that speak the older protocol', async () => {
   expect(JSON.parse(lines[0]!).result.protocolVersion).toBe('2025-06-18')
   expect(lines[1]).toContain('Shop')
   socket.destroy()
+})
+
+it('reads SQL Server, and refuses a change hidden behind a read', async () => {
+  await page.getByRole('button', { name: 'New connection' }).first().click()
+  const d = page.getByRole('dialog', { name: 'New connection' })
+  await d.getByLabel(/^Host/).fill('sqlserver://sa:Test-pw-1@127.0.0.1:14331/master')
+  await d.getByLabel('Name', { exact: true }).fill('Billing')
+  await d.getByLabel('Save password in the keychain').uncheck()
+  await d.getByRole('button', { name: 'Save and connect' }).click()
+  const p = page.getByRole('dialog', { name: /^Connect to/ })
+  await p.getByLabel(/^Password for/).fill('Test-pw-1')
+  await p.getByLabel('Save in the keychain').uncheck()
+  await p.getByRole('button', { name: 'Connect' }).click()
+  await p.waitFor({ state: 'detached' })
+  await share('read', 'Billing')
+  expect((await call('list_connections')).text).toContain('Microsoft SQL Server')
+  expect((await call('list_schemas', { connection: 'Billing' })).text).toContain('dbo')
+  expect((await call('list_tables', { connection: 'Billing' })).text).toContain('spt_monitor')
+  expect(JSON.parse((await call('run_query', { connection: 'Billing', sql: 'SELECT CAST(1.10 AS decimal(9,2)) AS n' })).text).rows).toEqual([['1.10']])
+  for (const sql of ['SELECT 1 DELETE FROM dbo.spt_monitor', "SELECT 1 EXEC sp_who", 'SELECT 1 COMMIT']) expect((await call('run_query', { connection: 'Billing', sql })).bad, sql).toBe(true)
 })
 
 it('cuts everyone off when it is turned off', async () => {

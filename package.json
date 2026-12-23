@@ -1,8 +1,8 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.15.0",
-  "description": "Desktop client for MySQL, MariaDB, PostgreSQL and SQLite",
+  "version": "1.16.0",
+  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
@@ -52,6 +52,7 @@
     "react-dom": "^19.3.1",
     "simple-icons": "^16.41.0",
     "sql-formatter": "^15.10.1",
+    "tedious": "20.6.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"

@@ -16,6 +16,7 @@ const maybe = (session: DbSession) => (sql: string): Promise<Rows | null> => rea
 })
 
 export async function readUsers(session: DbSession, engine: Engine): Promise<UsersInfo> {
+  if (engine === 'mssql') throw new DbError('Users of SQL Server cannot be managed here yet.')
   if (engine === 'sqlite') throw new DbError('A SQLite file has no users.')
   const read = reader(session)
   const { flavor } = await session.serverInfo()

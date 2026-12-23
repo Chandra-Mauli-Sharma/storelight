@@ -7,7 +7,7 @@ import { Workspace } from '../core/workspace'
 import { socketPath } from '../mcp/bridge'
 import { createServer, type Caller, type Gateway } from '../mcp/server'
 import { aiReadObjection, judge, redact, splitStatements } from '../shared/sql'
-import type { AiAccess, AiSettings, AiStatus, ApprovalRequest, ConnectionProfile, HistoryEntry, ResultSet, Secrets } from '../shared/types'
+import { hasSchemas, mainSchema, type AiAccess, type AiSettings, type AiStatus, type ApprovalRequest, type ConnectionProfile, type HistoryEntry, type ResultSet, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -193,7 +193,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
     }))
   }
@@ -201,11 +201,11 @@ export class AiAccessServer implements Gateway {
   async schemas(connection: string, database: string): ReturnType<Gateway['schemas']> {
     const { profile } = this.find(connection)
     const info = await (await this.workspace(profile, 'read')).info(database)
-    return { databases: info.databases, schemas: profile.engine === 'postgres' ? info.schemas : [] }
+    return { databases: info.databases, schemas: hasSchemas(profile.engine) ? info.schemas : [] }
   }
 
   private schemaFor(profile: ConnectionProfile, database: string, schema: string): string {
-    if (profile.engine === 'postgres') return schema || 'public'
+    if (hasSchemas(profile.engine)) return schema || mainSchema(profile.engine)
     if (profile.engine === 'sqlite') return 'main'
     const name = database || schema || profile.database
     if (!name) throw new DbError('Name a database. Use list_schemas to see them.')

@@ -6,6 +6,7 @@ import { DbError } from './errors'
 
 /** Reads every table of a schema with all that the server knows about it, for comparing. */
 export async function readShape(session: DbSession, engine: Engine, schema: string): Promise<SchemaShape> {
+  if (engine === 'mssql') throw new DbError('SQL Server databases cannot be compared yet.')
   if (engine === 'sqlite') throw new DbError('SQLite files cannot be compared yet.')
   const { flavor } = await session.serverInfo()
   const read = async (sql: string): Promise<(string | null)[][]> => {
