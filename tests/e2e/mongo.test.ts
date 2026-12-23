@@ -96,6 +96,8 @@ it('runs commands, with a hint while typing and a chart', async () => {
   await editor.click()
   await page.keyboard.type('db.ord')
   await page.getByRole('option', { name: 'orders' }).waitFor()
+  // The editor takes Enter for a new line in the first 75 ms, so that a list that opens late catches nobody out.
+  await page.waitForTimeout(150)
   await page.keyboard.press('Enter')
   expect(await editor.innerText()).toContain('db.orders')
   await page.keyboard.press(`${mod}+a`)
