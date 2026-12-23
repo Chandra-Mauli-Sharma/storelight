@@ -1,4 +1,5 @@
 /** Finds how the tables of two databases differ, and writes the SQL that makes the second like the first. */
+import { compareCode, type CodeKind, type CodeShape } from './compareCode'
 import { literal, quoteIdent } from './sql'
 import type { ServerInfo } from './types'
 
@@ -39,11 +40,13 @@ export interface SchemaShape {
   schema?: string
   /** SQL Server: `ID` and `id` are the same name. */
   caseless?: boolean
+  /** Views, routines and triggers, when they were asked for. */
+  code?: CodeShape[]
 }
 
 export interface TableDiff {
   name: string
-  kind: 'table' | 'type'
+  kind: 'table' | 'type' | CodeKind
   /** Seen from the database that will change. */
   status: 'missing' | 'different' | 'extra'
   notes: string[]
@@ -53,6 +56,14 @@ export interface TableDiff {
   first: string[]
   main: string[]
   last: string[]
+  /** Views and triggers that go before anything else, the last one first. */
+  drops?: string[]
+  /** What is written in SQL comes after the tables. */
+  code?: string[]
+  /** Routines that nothing uses any more go at the end. */
+  after?: string[]
+  /** How another difference would make this again. When this is dropped, it must not. */
+  remade?: string
 }
 
 const my = (name: string): string => quoteIdent(name, 'mysql')
@@ -523,17 +534,31 @@ function mssqlDiff(source: SchemaShape, target: SchemaShape): TableDiff[] {
   return out
 }
 
-/** What has to change in `target` to make it like `source`. Views, routines and triggers are not compared. */
+/** What has to change in `target` to make it like `source`. */
 export function compareSchemas(source: SchemaShape, target: SchemaShape): TableDiff[] {
-  if (source.flavor === 'SQL Server') return mssqlDiff(source, target)
-  return source.flavor === 'PostgreSQL' ? postgresDiff(source, target) : mysqlDiff(source, target)
+  const tables = source.flavor === 'SQL Server' ? mssqlDiff(source, target) : source.flavor === 'PostgreSQL' ? postgresDiff(source, target) : mysqlDiff(source, target)
+  return [...tables, ...compareCode(source, target, tables)]
 }
 
-/** One script for the chosen differences, in an order that works whatever the tables point at. */
+/** One script for the chosen differences, in an order that works whatever they point at. */
 export function migrationScript(diffs: TableDiff[], schema: string, flavor: ServerInfo['flavor']): string {
+  const postgres = flavor === 'PostgreSQL'
+  const back = [...diffs].reverse()
+  const drops = back.flatMap((d) => d.drops ?? [])
+  const types = diffs.filter((d) => d.kind === 'type')
+  const gone = new Set(diffs.map((d) => d.remade))
+  // Something can be made again for several reasons. The last time is when all that it needs is there.
+  const code = [...new Set(back.flatMap((d) => [...(d.code ?? [])].reverse()))].reverse().filter((sql) => !gone.has(sql))
+  // Whatever is dropped to be made again must come back when a later part fails. New values of a type cannot be used in the same transaction.
+  const whole = postgres && drops.length > 0
   const statements = [...new Set([
-    ...(flavor === 'PostgreSQL' ? [`SET search_path TO ${pg(schema)}`] : []),
+    ...(postgres ? [`SET search_path TO ${pg(schema)}`] : []),
+    ...(postgres && diffs.some((d) => d.kind === 'function' || d.kind === 'procedure') ? ['SET check_function_bodies = off'] : []),
+    ...types.flatMap((d) => d.first), ...(whole ? ['BEGIN'] : []), ...drops,
     ...diffs.flatMap((d) => d.first), ...diffs.flatMap((d) => d.main), ...diffs.flatMap((d) => d.last),
+    ...code, ...back.flatMap((d) => d.after ?? []), ...(whole ? ['COMMIT'] : []),
   ])]
-  return statements.map((s) => `${s};\n`).join('\n')
+  // A view or routine must be alone in its batch, and keeps every character of it.
+  if (flavor === 'SQL Server') return statements.map((s) => `${s}\nGO\n`).join('\n')
+  return statements.map((s) => (/^DELIMITER ;$/m.test(s.slice(-12)) ? `${s}\n` : `${s};\n`)).join('\n')
 }

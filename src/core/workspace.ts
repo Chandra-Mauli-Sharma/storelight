@@ -433,7 +433,7 @@ export class Workspace {
 
   shape(database: string, schema: string): Promise<SchemaShape> {
     const key = `shape:${crypto.randomUUID()}`
-    return this.use(key, database, (session) => readShape(session, this.profile.engine, schema)).finally(() => this.closeSlot(key))
+    return this.use(key, database, (session) => readShape(session, this.profile.engine, schema, true)).finally(() => this.closeSlot(key))
   }
 
   processes(key: string): Promise<ServerProcess[]> {

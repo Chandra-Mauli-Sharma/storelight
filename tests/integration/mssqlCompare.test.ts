@@ -81,6 +81,42 @@ describe('comparing SQL Server databases', () => {
     expect(await compare(['cmp_b', 'dbo'], ['cmp_a', 'dbo'])).toMatchObject([{ name: 'past', status: 'extra', main: [], loses: false }])
   }, 60_000)
 
+  it('compares views, routines and triggers too', async () => {
+    await rows(`CREATE FUNCTION s.early(@a int) RETURNS int AS BEGIN RETURN @a + 1 END
+GO
+CREATE TABLE s.uses_it (id int PRIMARY KEY, b AS s.early(id))
+GO
+-- The first; one
+CREATE VIEW s.z_base AS SELECT id, code FROM s.parent
+GO
+CREATE VIEW [s].a_top AS SELECT code, 's.parent' AS k FROM S.z_base;
+GO
+CREATE FUNCTION s.f() RETURNS TABLE AS RETURN SELECT id FROM s.a_new
+GO
+CREATE PROCEDURE s.p @a int = 1 AS BEGIN SELECT @a AS a; SELECT s.id FROM s.parent AS s; END;
+GO
+CREATE TRIGGER s.tr ON s.child AFTER INSERT AS BEGIN SET NOCOUNT ON; END`, 'cmp_a')
+    await rows(`CREATE VIEW s.a_top AS SELECT 1 AS x
+GO
+CREATE FUNCTION s.f() RETURNS int AS BEGIN RETURN 1 END
+GO
+CREATE FUNCTION s.old_f() RETURNS int WITH SCHEMABINDING AS BEGIN RETURN 1 END
+GO
+CREATE VIEW s.uses_old WITH SCHEMABINDING AS SELECT s.old_f() AS a
+GO
+CREATE TRIGGER s.tr ON s.parent AFTER INSERT AS PRINT 'x'
+GO
+CREATE PROCEDURE s.hidden WITH ENCRYPTION AS SELECT 1`, 'cmp_b')
+    for (const to of [['cmp_b', 's'], ['cmp_a', 't ]x']] as [string, string][]) {
+      const diffs = await compare(['cmp_a', 's'], to)
+      await rows(migrationScript(diffs, to[1], 'SQL Server'), to[0])
+      expect((await compare(['cmp_a', 's'], to)).map((d) => d.name)).toEqual(to[0] === 'cmp_b' ? ['parent'] : [])
+      const name = `[${to[1].replace(']', ']]')}]`
+      expect(await rows(`SELECT m.definition FROM sys.sql_modules m WHERE object_id = OBJECT_ID('${name}.a_top')`, to[0])).toEqual([[`CREATE   VIEW ${name}.[a_top] AS SELECT code, 's.parent' AS k FROM ${name}.z_base`]])
+      expect(await rows(`EXEC ${name}.p 3`, to[0])).toHaveLength(to[0] === 'cmp_b' ? 1 : 0)
+    }
+  }, 60_000)
+
   it('tells names apart by case only where the server does', async () => {
     await rows('CREATE TABLE a (id int); CREATE TABLE A (id int, ID int)', 'cmp_cs')
     expect(await compare(['cmp_cs', 'dbo'], ['cmp_cs', 'dbo'])).toEqual([])

@@ -2,11 +2,24 @@ import { parseMysqlTable, type PartShape, type SchemaShape, type TableShape } fr
 import { literal, quoteIdent, qualified } from '../shared/sql'
 import type { Engine } from '../shared/types'
 import type { DbSession } from './driver'
+import { readCode } from './codeShape'
 import { DbError } from './errors'
 import { columnsSql, indexesSql, readIndexes } from './mssqlCatalog'
 
-/** Reads every table of a schema with all that the server knows about it, for comparing. */
-export async function readShape(session: DbSession, engine: Engine, schema: string): Promise<SchemaShape> {
+/** Reads every table of a schema with all that the server knows about it, for comparing. With `code`, views, routines and triggers too. */
+export async function readShape(session: DbSession, engine: Engine, schema: string, code = false): Promise<SchemaShape> {
+  const read = async (sql: string): Promise<(string | null)[][]> => {
+    const [set] = await session.execute(sql, { maxRows: 500_000 })
+    if (set!.truncated) throw new DbError('This schema is too large to compare.')
+    return set!.rows as (string | null)[][]
+  }
+  // Names of this schema then come without it, so that two schemas can be compared.
+  if (code && engine === 'mysql') await read(`USE ${quoteIdent(schema, engine)}`)
+  const shape = await readTables(session, engine, schema)
+  return code ? { ...shape, schema, code: await readCode(read, engine, schema, shape.tables.map((t) => t.name)) } : shape
+}
+
+async function readTables(session: DbSession, engine: Engine, schema: string): Promise<SchemaShape> {
   if (engine === 'sqlite') throw new DbError('SQLite files cannot be compared yet.')
   const { flavor } = await session.serverInfo()
   const read = async (sql: string): Promise<(string | null)[][]> => {

@@ -14,7 +14,7 @@ const STATUS = { missing: 'Missing', different: 'Different', extra: 'Extra' }
 export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
   const [source, setSource] = useState<Side>({ connectionId: tab.connectionId, database: tab.database, schema: tab.schema })
   const [target, setTarget] = useState<Side>({ connectionId: tab.connectionId, database: '', schema: '' })
-  const [found, setFound] = useState<{ diffs: TableDiff[]; same: number; flavor: ServerInfo['flavor']; target: Side } | null>(null)
+  const [found, setFound] = useState<{ diffs: TableDiff[]; same: number; code: number; flavor: ServerInfo['flavor']; target: Side } | null>(null)
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<DbErrorInfo | null>(null)
@@ -33,7 +33,7 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
       if (a.flavor !== b.flavor) throw new Error(`${a.flavor} and ${b.flavor} write their tables differently, so they cannot be compared.`)
       const diffs = compareSchemas(a, b)
       const names = new Set(diffs.filter((d) => d.kind === 'table').map((d) => d.name))
-      setFound({ diffs, same: a.tables.filter((t) => !names.has(t.name)).length, flavor: a.flavor, target })
+      setFound({ diffs, same: a.tables.filter((t) => !names.has(t.name)).length, code: a.code?.length ?? 0, flavor: a.flavor, target })
       setChosen(new Set(diffs.filter((d) => !d.loses).map(id)))
     } catch (e) {
       setError(errorInfo(e))
@@ -43,7 +43,7 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   }
   useCommands({ refresh: () => { if (ready && !busy) void compare() } }, active)
 
-  const picked = found?.diffs.filter((d) => chosen.has(id(d)) && (d.first.length || d.main.length || d.last.length)) ?? []
+  const picked = found?.diffs.filter((d) => chosen.has(id(d)) && migrationScript([d], '', found.flavor) !== migrationScript([], '', found.flavor)) ?? []
   const open = (): void => {
     if (!found) return
     newQuery({ title: `Update ${found.target.schema}`, connectionId: found.target.connectionId, database: found.target.database, sql: migrationScript(picked, found.target.schema, found.flavor) })
@@ -61,16 +61,16 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
         <button className="primary" disabled={!ready || busy} onClick={() => void compare()}>{busy ? 'Comparing' : 'Compare'}</button>
       </div>
       {error && <ErrorPanel error={error} />}
-      {!found ? !error && <p className="empty">{busy ? 'Reading both databases' : 'Choose two databases. Columns, indexes, keys and constraints are compared, not rows, views or routines. Nothing changes until you run the SQL.'}</p>
-        : !found.diffs.length ? <p className="empty">The tables are the same. {counted(found.same, 'table')} compared.</p> : (
+      {!found ? !error && <p className="empty">{busy ? 'Reading both databases' : 'Choose two databases. Tables, views, routines and triggers are compared, not rows. Nothing changes until you run the SQL.'}</p>
+        : !found.diffs.length ? <p className="empty">They are the same. {counted(found.same, 'table')} and {formatCount(found.code)} views, routines and triggers compared.</p> : (
           <>
             <div className="differences">
               {found.diffs.map((d) => (
                 <label key={id(d)}>
                   <input type="checkbox" checked={chosen.has(id(d))} onChange={() => toggle(d)} />
                   <div>
-                    <strong>{d.name}</strong>{d.kind === 'type' && <span className="muted"> type</span>} <span className={d.status === 'extra' ? 'bad' : d.status === 'missing' ? 'good' : 'warn'}>{STATUS[d.status]}</span>
-                    {d.loses && <span className="bad small"> {d.status === 'extra' ? 'Including it drops the table and its rows' : 'Including it drops a column and its values'}</span>}
+                    <strong>{d.name}</strong>{d.kind !== 'table' && <span className="muted"> {d.kind}</span>} <span className={d.status === 'extra' ? 'bad' : d.status === 'missing' ? 'good' : 'warn'}>{STATUS[d.status]}</span>
+                    {d.loses && <span className="bad small"> {d.kind !== 'table' ? 'Including it drops it' : d.status === 'extra' ? 'Including it drops the table and its rows' : 'Including it drops a column and its values'}</span>}
                     {d.notes.length > 0 && <ul>{d.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
                   </div>
                 </label>

@@ -79,4 +79,62 @@ describe.each([['MySQL', 'mysql', 33061], ['MariaDB', 'mysql', 33062], ['Postgre
     expect(await run(`${enter('cmp_b')} SELECT p.code, c.id FROM parent p JOIN child c ON c.parent_id = p.id`)).toEqual(['kept', '1'])
     if (!pg) expect(await run('SELECT w FROM cmp_b.words')).toEqual(['café'])
   })
+
+  it('compares views, routines and triggers too', async () => {
+    const split = (name: string, code: string) => run(`${enter(name)}\n${code}`)
+    if (pg) {
+      await split('cmp_a', `CREATE FUNCTION early(a int) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT a + 1';
+        CREATE TABLE uses_it (id int PRIMARY KEY, b int DEFAULT early(1));
+        CREATE VIEW z_base AS SELECT id, code, 1 AS more FROM parent; CREATE VIEW a_top AS SELECT code FROM z_base; CREATE VIEW kept AS SELECT id FROM z_base;
+        CREATE MATERIALIZED VIEW m AS SELECT id, 2 AS two FROM same; CREATE INDEX m_two ON m (two);
+        CREATE FUNCTION f(a int) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT code FROM cmp_a.parent LIMIT 1); END $$; CREATE FUNCTION f(a text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+        CREATE PROCEDURE p(a int) LANGUAGE sql AS 'DELETE FROM same WHERE id = a';
+        CREATE FUNCTION t() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$; CREATE TRIGGER tr BEFORE UPDATE ON same FOR EACH ROW EXECUTE FUNCTION t();`)
+      await split('cmp_b', `CREATE VIEW z_base AS SELECT id FROM parent; CREATE VIEW kept AS SELECT id FROM z_base; CREATE VIEW a_top AS SELECT id FROM kept; CREATE VIEW x_extra AS SELECT count(*) AS n FROM a_top;
+        CREATE MATERIALIZED VIEW m AS SELECT id FROM same;
+        CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql AS 'SELECT 2'; CREATE FUNCTION old_f() RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE VIEW uses_old AS SELECT old_f() AS a;
+        CREATE FUNCTION t() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$; CREATE TRIGGER tr AFTER INSERT ON same FOR EACH ROW EXECUTE FUNCTION t();`)
+    } else {
+      await split('cmp_a', `CREATE VIEW z_base AS SELECT id, code FROM parent; CREATE VIEW a_top AS SELECT code, 'x;y' AS k FROM z_base;
+DELIMITER //
+CREATE FUNCTION f(a int) RETURNS int DETERMINISTIC BEGIN DECLARE b int; SET b = a; RETURN b + (SELECT count(*) FROM cmp_a.parent); END//
+CREATE PROCEDURE p() BEGIN SELECT 'it''s'; SELECT 2; END//
+CREATE TRIGGER cmp_a.tr BEFORE INSERT ON cmp_a.words FOR EACH ROW BEGIN SET NEW.w = upper(NEW.w); END//
+SET sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT'//
+CREATE FUNCTION odd() RETURNS varchar(9) DETERMINISTIC RETURN 'a' || 'b'//
+SET sql_mode = DEFAULT//
+DELIMITER ;`)
+      await split('cmp_b', `CREATE VIEW a_top AS SELECT id FROM parent; CREATE VIEW old_v AS SELECT 1 AS a;
+DELIMITER //
+CREATE FUNCTION f(a int) RETURNS int DETERMINISTIC RETURN 1//
+CREATE PROCEDURE old_p() SELECT 1//
+CREATE TRIGGER tr BEFORE INSERT ON words FOR EACH ROW SET NEW.w = 'x'//
+DELIMITER ;`)
+    }
+    const flavor = (await ws.shape('', 'cmp_a')).flavor
+    const diffs = await compare()
+    expect(diffs.filter((d) => d.status === 'extra' && !d.loses)).toEqual([])
+    // Without what is extra, everything that is there stays and works.
+    await run(`${enter('cmp_b')}\n${migrationScript(diffs.filter((d) => !d.loses), 'cmp_b', flavor)}`)
+    const extra = await compare()
+    expect(extra.map((d) => d.name).sort()).toEqual(pg ? ['old_f()', 'uses_old', 'x_extra'] : ['old_p', 'old_v'])
+    await run(`${enter('cmp_b')}\n${migrationScript(extra, 'cmp_b', flavor)}`)
+    expect(await compare()).toEqual([])
+    if (pg) expect(await run(`${enter('cmp_b')} SELECT f(1), (SELECT count(*) FROM kept)`)).toEqual(['kept', '1'])
+    else {
+      await run("INSERT INTO cmp_b.words (id, w) VALUES (5, 'low')")
+      expect(await run('SELECT w, cmp_b.f(1), cmp_b.odd() FROM cmp_b.words WHERE id = 5')).toEqual(['LOW', '2', 'ab'])
+    }
+  }, 30_000)
+
+  if (pg) it('makes views again around a change to a column they use, or changes nothing', async () => {
+    await run(`${enter('cmp_a')} CREATE TABLE wide (id int PRIMARY KEY, n bigint); ${enter('cmp_b')} CREATE TABLE wide (id int PRIMARY KEY, n int, gone int); CREATE VIEW w1 AS SELECT n FROM wide; CREATE VIEW w2 AS SELECT n FROM w1;`)
+    const diffs = (await compare()).filter((d) => d.kind === 'table')
+    expect(diffs[0]!.notes.at(-1)).toContain('What uses it is made again: w1, w2')
+    await expect(run(`${migrationScript(diffs, 'cmp_b', 'PostgreSQL').replace('COMMIT', 'SELECT * FROM nothing_here; COMMIT')}`)).rejects.toThrow(/nothing_here/)
+    await ws.closeSlot('t')
+    expect(await run('SELECT count(*) FROM cmp_b.w2')).toEqual(['0'])
+    await run(migrationScript(diffs, 'cmp_b', 'PostgreSQL'))
+    expect((await compare()).map((d) => d.name).sort()).toEqual(['w1', 'w2'])
+  })
 })
