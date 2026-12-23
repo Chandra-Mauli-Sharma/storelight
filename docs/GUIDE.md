@@ -72,6 +72,8 @@ Storelight must be open while the tool uses it.
 |---|---|
 | `list_connections`, `list_schemas`, `list_tables`, `describe_table` | Look around |
 | `run_query` | Runs one read, with a 30 second limit |
+| `explain_query` | Shows how the server would run a query, without running it |
+| `find_value` | Looks for a value in every table, for up to 50 seconds |
 | `execute_statement` | Runs one change, after you approve the exact SQL in the app |
 | `open_query_in_app` | Puts SQL in a tab for you to check and run |
 

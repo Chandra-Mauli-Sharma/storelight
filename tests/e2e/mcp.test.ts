@@ -80,7 +80,7 @@ it('connects a real MCP client through the command shown in the app', async () =
   client = new Client({ name: 'test-client', version: '1.0.0' })
   await client.connect(new StdioClientTransport({ command: electron, args: ['.', ...flags, '--mcp'], env, stderr: 'ignore' }))
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
-    'describe_table', 'execute_statement', 'list_connections', 'list_schemas', 'list_tables', 'open_query_in_app', 'run_query',
+    'describe_table', 'execute_statement', 'explain_query', 'find_value', 'list_connections', 'list_schemas', 'list_tables', 'open_query_in_app', 'run_query',
   ])
   expect(JSON.parse((await call('list_connections')).text)).toEqual([])
   expect((await call('run_query', { connection: 'Shop', sql: 'SELECT 1' })).bad).toBe(true)
@@ -99,6 +99,19 @@ it('reads, and only reads, once a connection is shared', async () => {
   for (const sql of ['DELETE FROM notes', 'SELECT 1; SELECT 2', 'SELECT SLEEP(5)']) expect((await call('run_query', { connection: 'Shop', database: 'mcp_e2e', sql })).bad).toBe(true)
   expect((await call('execute_statement', { connection: 'Shop', database: 'mcp_e2e', sql: 'DELETE FROM notes', reason: 'x' })).text).toContain('reading only')
   expect((await call('run_query', { connection: 'Shop', sql: 'SELECT nope' })).text).toContain('nope')
+})
+
+it('explains a query without running it, and finds a value in every table', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e' }
+  const plan = await call('explain_query', { ...shop, sql: "SELECT * FROM notes WHERE body = 'one'" })
+  expect(plan.bad, plan.text).toBe(false)
+  expect(plan.text).toContain('"reads_whole_table":true')
+  for (const sql of ['ANALYZE SELECT * FROM notes', 'EXPLAIN ANALYZE SELECT 1', 'FORMAT=TREE SELECT 1', 'DELETE FROM notes', 'SELECT 1; DELETE FROM notes', 'SELECT SLEEP(5)', 'WITH a AS (SELECT 1) DELETE FROM notes']) {
+    expect((await call('explain_query', { ...shop, sql })).bad, sql).toBe(true)
+  }
+  expect(JSON.parse((await call('find_value', { ...shop, value: 'one' })).text)).toEqual({ schema: 'mcp_e2e', tables_searched: 1, found: [{ table: 'notes', column: 'body', rows: 1 }] })
+  expect(JSON.parse((await call('find_value', { ...shop, value: 'xxx' })).text).found).toEqual([])
+  expect(JSON.parse((await call('find_value', { ...shop, value: 'xxx', contains: true })).text).found).toMatchObject([{ column: 'body', rows: 1 }])
 })
 
 it('changes data only after the person approves', async () => {
@@ -173,6 +186,9 @@ it('reads SQL Server, and refuses a change hidden behind a read', async () => {
   expect((await call('list_schemas', { connection: 'Billing' })).text).toContain('dbo')
   expect((await call('list_tables', { connection: 'Billing' })).text).toContain('spt_monitor')
   expect(JSON.parse((await call('run_query', { connection: 'Billing', sql: 'SELECT CAST(1.10 AS decimal(9,2)) AS n' })).text).rows).toEqual([['1.10']])
+  expect((await call('explain_query', { connection: 'Billing', sql: 'SELECT * FROM dbo.spt_monitor' })).text).toMatch(/spt_monitor/)
+  expect((await call('explain_query', { connection: 'Billing', sql: 'SELECT 1 DELETE FROM dbo.spt_monitor' })).bad).toBe(true)
+  expect(JSON.parse((await call('run_query', { connection: 'Billing', sql: 'SELECT COUNT(*) FROM dbo.spt_monitor' })).text).rows).toEqual([['1']])
   for (const sql of ['SELECT 1 DELETE FROM dbo.spt_monitor', "SELECT 1 EXEC sp_who", 'SELECT 1 COMMIT']) expect((await call('run_query', { connection: 'Billing', sql })).bad, sql).toBe(true)
 })
 

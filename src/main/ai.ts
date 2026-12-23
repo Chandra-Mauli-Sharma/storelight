@@ -5,13 +5,15 @@ import { app } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
 import { Workspace } from '../core/workspace'
 import { socketPath } from '../mcp/bridge'
-import { createServer, type Caller, type Gateway } from '../mcp/server'
+import { createServer, type Caller, type Gateway, type ValueSearch } from '../mcp/server'
+import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
 import { aiReadObjection, judge, redact, splitStatements } from '../shared/sql'
-import { hasSchemas, mainSchema, type AiAccess, type AiSettings, type AiStatus, type ApprovalRequest, type ConnectionProfile, type HistoryEntry, type ResultSet, type Secrets } from '../shared/types'
+import { hasSchemas, isClipped, isSql, mainSchema, type AiAccess, type AiSettings, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type HistoryEntry, type ResultSet, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
 const READ_TIMEOUT_MS = 30_000
+const SEARCH_TIMEOUT_MS = 50_000
 const APPROVAL_TIMEOUT_MS = 5 * 60_000
 
 export interface AiHost {
@@ -239,6 +241,53 @@ export class AiAccessServer implements Gateway {
       this.record(profile, database, sql, caller, started, undefined, error)
       throw error
     }
+  }
+
+  async explain(connection: string, database: string, sql: string, caller: Caller): Promise<PlanNode[]> {
+    const { profile } = this.find(connection)
+    const { engine } = profile
+    if (!isSql(engine)) throw new DbError('explain_query is only for SQL databases. For MongoDB, add .explain() to the command and use run_query.')
+    const [statement] = splitStatements(sql, engine)
+    // Whatever stands first would otherwise become an option of EXPLAIN, and ANALYZE runs the query.
+    if (!['SELECT', 'WITH'].includes(judge(sql, engine).verb)) throw new DbError('Send one SELECT, without EXPLAIN before it.', { code: 'NOT_A_READ' })
+    const info = await (await this.workspace(profile, 'read')).info(hasSchemas(engine) ? database : '')
+    const style = planStyle(info.flavor, info.version)
+    const objection = aiReadObjection(sql, engine)
+    if (objection) throw new DbError(objection, { code: 'NOT_A_READ' })
+    const set = await this.query(connection, database, explainSql(statement!.sql, style, false), 10_000, caller)
+    if (set.rows.some((row) => row.some(isClipped))) throw new DbError('This plan is too long to be shown.')
+    return readPlan(set.columns.map((c) => c.name), set.rows as (string | null)[][], style)
+  }
+
+  async findValue(connection: string, database: string, schema: string, request: FindRequest, caller: Caller): Promise<ValueSearch> {
+    const { profile } = this.find(connection)
+    if (profile.engine === 'redis') throw new DbError('find_value does not work for Redis. Use run_query with SCAN.')
+    const workspace = await this.workspace(profile, 'read')
+    const name = this.schemaFor(profile, database, schema)
+    const started = performance.now()
+    const tables = (await workspace.catalog(database, (s) => s.listObjects(name))).filter((o) => o.kind === 'table').sort((a, b) => (a.rowEstimate ?? 0) - (b.rowEstimate ?? 0))
+    const result: ValueSearch = { schema: name, found: [], searched: 0, skipped: [] }
+    const late = AbortSignal.timeout(SEARCH_TIMEOUT_MS)
+    const cancel = (): void => void workspace.cancel('ai-find').catch(() => {})
+    for (const signal of [late, caller.signal]) signal.addEventListener('abort', cancel, { once: true })
+    try {
+      for (const { name: table } of tables) {
+        caller.signal.throwIfAborted()
+        if (late.aborted) { result.skipped.push({ table, reason: 'There was no time left' }); continue }
+        try {
+          const found = await workspace.find('ai-find', database, await workspace.describe(database, name, table), request)
+          result.found.push(...found.map((f) => ({ ...f, table })))
+          result.searched++
+        } catch (error) {
+          caller.signal.throwIfAborted()
+          result.skipped.push({ table, reason: late.aborted ? 'There was no time left' : toErrorInfo(error).message })
+        }
+      }
+    } finally {
+      for (const signal of [late, caller.signal]) signal.removeEventListener('abort', cancel)
+      this.record(profile, database || profile.database, `-- Searched ${result.searched} tables of ${name} for ${JSON.stringify(request.text)}`, caller, started, undefined)
+    }
+    return result
   }
 
   async execute(connection: string, database: string, sql: string, reason: string, caller: Caller): Promise<ResultSet[]> {

@@ -1,3 +1,4 @@
+import { explainSql } from '../../src/shared/plan'
 import { describe, expect, it } from 'vitest'
 import { aiReadObjection, judge, literal, quoteIdent, readOnlyObjection, redact, splitStatements, asScript, statementAt } from '../../src/shared/sql'
 import type { Engine } from '../../src/shared/types'
@@ -186,4 +187,10 @@ describe('T-SQL', () => {
     expect(redact("CREATE CREDENTIAL a WITH IDENTITY = 'x', SECRET = 'topsecret'")).not.toContain('topsecret')
     expect(redact("ALTER LOGIN a WITH PASSWORD = 'topsecret' OLD_PASSWORD = 'older'")).not.toMatch(/topsecret|older/)
   })
+})
+
+it('lets AI tools explain a plain read on every SQL database', () => {
+  for (const [engine, style] of [['mysql', 'mysql'], ['mysql', 'mariadb'], ['mysql', 'table'], ['postgres', 'postgres'], ['sqlite', 'sqlite'], ['mssql', 'mssql'], ['clickhouse', 'clickhouse']] as const) {
+    expect(aiReadObjection(explainSql('WITH a AS (SELECT 1 AS n) SELECT n FROM a', style, false), engine), style).toBeNull()
+  }
 })
