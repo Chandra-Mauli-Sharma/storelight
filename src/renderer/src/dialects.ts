@@ -1,7 +1,8 @@
-import { keywordCompletionSource, MSSQL, MySQL, PostgreSQL, schemaCompletionSource, SQLDialect, SQLite } from '@codemirror/lang-sql'
-import type { CompletionSource } from '@codemirror/autocomplete'
+import { keywordCompletionSource, MSSQL, MySQL, PostgreSQL, SQLDialect, SQLite } from '@codemirror/lang-sql'
+import type { CompletionContext, CompletionSource } from '@codemirror/autocomplete'
 import { LanguageSupport } from '@codemirror/language'
 import type { DiagramKey } from '../../shared/diagram'
+import { entityHints, missingSchemas, type Catalog, type KnownTable } from '../../shared/entities'
 import { joinHints } from '../../shared/joins'
 import type { Engine } from '../../shared/types'
 
@@ -20,7 +21,17 @@ grant group having identity if ignore ilike in index inner insert instead int in
 partition pivot pragma preceding primary procedure qualify range real recursive references regexp replace restrict returning returns revoke right rollback row rows savepoint schema select sequence set show smallint sum avg min max table temporary text then time timestamp timestamptz tinyint to top trigger
 true truncate unbounded union unique unsigned update use using uuid values varchar view when where window with within`.split(/\s+/))
 
-export function sqlLanguage(engine: keyof typeof DIALECTS, schema: Record<string, string[]>, keys: DiagramKey[]): LanguageSupport {
+/** What the editor suggests names from. */
+export interface Known {
+  catalog: Catalog
+  /** Foreign keys, to suggest joins. */
+  keys: DiagramKey[]
+  /** Reads the tables of another schema, once its name is written. */
+  load: (schema: string) => Promise<KnownTable[]>
+}
+export const NOTHING_KNOWN: Known = { catalog: { main: '', schemas: [], tables: [], routines: [] }, keys: [], load: () => Promise.resolve([]) }
+
+export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load }: Known): LanguageSupport {
   const dialect = DIALECTS[engine]
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
@@ -28,14 +39,29 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, schema: Record<string
     return found && engine !== 'clickhouse' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
+  const near = (context: CompletionContext): { text: string; start: number } => {
+    const start = Math.max(0, context.pos - 20_000)
+    return { text: context.state.sliceDoc(start, context.pos + 20_000), start }
+  }
   const joins: CompletionSource = (context) => {
-    const before = context.state.sliceDoc(Math.max(0, context.pos - 20_000), context.pos)
+    const { text, start } = near(context)
+    const before = text.slice(0, context.pos - start)
     if (!keys.length || !/\b(?:join|on)\s+\w*$/i.test(before)) return null
     const hints = joinHints(before, engine, keys)
     if (!hints.length) return null
-    return { from: context.pos - before.length + hints[0]!.from, options: hints.map((h, i) => ({ label: h.text, type: 'join', boost: 99 - i })) }
+    return { from: start + hints[0]!.from, options: hints.map((h, i) => ({ label: h.text, type: 'join', boost: 99 - i })) }
   }
-  return new LanguageSupport(dialect.language, [
-    dialect.language.data.of({ autocomplete: schemaCompletionSource({ dialect, schema }) }), dialect.language.data.of({ autocomplete: common }), dialect.language.data.of({ autocomplete: joins }),
-  ])
+  const extra = new Map<string, KnownTable[]>()
+  const entities: CompletionSource = async (context) => {
+    const { text, start } = near(context)
+    const at = context.pos - start
+    const all = (): Catalog => (extra.size ? { ...catalog, tables: [...catalog.tables, ...[...extra.values()].flat()] } : catalog)
+    // A schema without tables, or one that cannot be read, is not asked for again.
+    const missing = missingSchemas(text, at, engine, all()).filter((s) => !extra.has(s)).slice(0, 3)
+    await Promise.all(missing.map(async (s) => { extra.set(s, await load(s).catch(() => [])) }))
+    if (context.aborted) return null
+    const found = entityHints(text, at, engine, all(), context.explicit)
+    return found && { from: start + found.from, validFor: /^[\w$]*$/, options: found.hints.map((h) => ({ label: h.label, type: h.kind, boost: h.boost, ...(h.apply === undefined ? {} : { apply: h.apply }), ...(h.detail ? { detail: h.detail } : {}) })) }
+  }
+  return new LanguageSupport(dialect.language, [entities, joins, common].map((autocomplete) => dialect.language.data.of({ autocomplete })))
 }

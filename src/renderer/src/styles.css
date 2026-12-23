@@ -600,3 +600,25 @@ code.plain { font: inherit; }
 .asleep { display: grid; flex: 1; place-content: center; justify-items: center; gap: 6px; }
 .asleep svg { color: var(--ink-soft); }
 .asleep button { margin-top: 10px; }
+
+/* Suggestions say what they are with a letter in the colour of the sidebar. */
+.cm-tooltip.cm-tooltip-autocomplete { overflow: hidden; border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.18); }
+.cm-tooltip.cm-tooltip-autocomplete > ul { max-width: min(640px, 80vw) !important; max-height: 280px !important; }
+.cm-tooltip.cm-tooltip-autocomplete > ul > li { display: flex; align-items: center; gap: 7px; padding: 3px 10px 3px 6px !important; line-height: 1.5 !important; }
+.cm-tooltip-autocomplete .cm-completionIcon { flex: none; box-sizing: border-box; width: 17px; height: 17px; padding: 0; font: 600 10px/17px var(--sans, inherit); text-align: center; opacity: 1; color: var(--ink-soft); background: var(--well); border-radius: 5px; }
+.cm-tooltip-autocomplete .cm-completionIcon::after { content: '' !important; }
+.cm-tooltip-autocomplete .cm-completionIcon-table { color: var(--accent); }
+.cm-tooltip-autocomplete .cm-completionIcon-table::after { content: 'T' !important; }
+.cm-tooltip-autocomplete .cm-completionIcon-view { color: var(--sql-keyword); }
+.cm-tooltip-autocomplete .cm-completionIcon-view::after { content: 'V' !important; }
+.cm-tooltip-autocomplete .cm-completionIcon-column::after { content: 'C' !important; }
+.cm-tooltip-autocomplete .cm-completionIcon-schema::after { content: 'D' !important; }
+.cm-tooltip-autocomplete .cm-completionIcon-routine { color: var(--sql-number); }
+.cm-tooltip-autocomplete .cm-completionIcon-routine::after { content: 'ƒ' !important; }
+.cm-tooltip-autocomplete .cm-completionIcon-value { color: var(--sql-string); }
+.cm-tooltip-autocomplete .cm-completionIcon-value::after { content: '=' !important; }
+.cm-tooltip-autocomplete .cm-completionIcon-join { color: var(--accent); }
+.cm-tooltip-autocomplete .cm-completionIcon-join::after { content: 'J' !important; }
+.cm-tooltip-autocomplete .cm-completionMatchedText { color: var(--accent); font-weight: 600; text-decoration: none; }
+.cm-tooltip-autocomplete .cm-completionDetail { margin-left: auto; padding-left: 18px; overflow: hidden; color: var(--ink-soft); font-size: 11px; font-style: normal; text-overflow: ellipsis; }
+.cm-tooltip-autocomplete .cm-completionIcon-keyword, .cm-tooltip-autocomplete .cm-completionIcon-type { background: none; }

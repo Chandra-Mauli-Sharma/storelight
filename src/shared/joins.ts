@@ -1,5 +1,6 @@
 import type { DiagramKey } from './diagram'
-import { quoteIdent, tokenize } from './sql'
+import { sqlName } from './entities'
+import { tokenize } from './sql'
 import type { Engine } from './types'
 
 export interface JoinHint {
@@ -16,7 +17,7 @@ const NOT_A_NAME = new Set(['on', 'using', 'where', 'join', 'inner', 'left', 'ri
 export function joinHints(sql: string, engine: Engine, keys: DiagramKey[]): JoinHint[] {
   const all = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const tokens = all.slice(all.findLastIndex((t) => t.text === ';') + 1)
-  const name = (text: string): string => (/^[a-z_][a-z0-9_]*$/.test(text) ? text : quoteIdent(text, engine))
+  const name = (text: string): string => sqlName(text, engine)
   const bare = (text: string): string => text.replace(/^["`[]|["`\]]$/g, '')
   const isName = (i: number): boolean => tokens[i] !== undefined && (tokens[i].kind === 'ident' || (tokens[i].kind === 'word' && !NOT_A_NAME.has(tokens[i].text.toLowerCase())))
   const is = (i: number, word: string): boolean => tokens[i]?.kind === 'word' && tokens[i].text.toLowerCase() === word

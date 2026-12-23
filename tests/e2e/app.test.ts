@@ -997,6 +997,26 @@ it('suggests a join from the foreign keys', async () => {
   await shot('38-join')
 })
 
+it('suggests tables, columns and values from the database', async () => {
+  const offered = async (sql: string, name: string | RegExp): Promise<void> => {
+    await expect.poll(async () => {
+      await page.keyboard.press('Escape') // An open list can lie over the text.
+      await type(sql)
+      await page.waitForTimeout(400)
+      return page.getByRole('option', { name }).count()
+    }, { timeout: 8000, interval: 500 }).toBeGreaterThan(0)
+  }
+  await offered('SELECT * FROM ', /customers/)
+  await shot('41-tables')
+  await offered('SELECT * FROM orders o JOIN customers c ON c.id = o.customer_id WHERE sta', /^status/)
+  await shot('41-columns')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => panel().locator('.cm-content').textContent()).toMatch(/WHERE status$/)
+  await offered("SELECT * FROM orders WHERE status = 'p", 'paid')
+  await offered('SELECT * FROM shop.', /./) // Another database is read once its name is written.
+  await shot('41-other')
+})
+
 it('restores tables after a restart, and connects only when asked', async () => {
   await page.getByRole('treeitem', { name: /^customers/ }).first().click()
   await panel().getByRole('gridcell').first().waitFor()

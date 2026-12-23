@@ -14,7 +14,8 @@ import { Editor, type EditorHandle } from './Editor'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, type CellRef, isBlock, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
-import type { DiagramKey } from '../../shared/diagram'
+import type { KnownTable } from '../../shared/entities'
+import { NOTHING_KNOWN, type Known } from './dialects'
 import { useUndo } from './undo'
 import { optionsOf } from '../../shared/options'
 import { Keys } from './shortcuts'
@@ -41,7 +42,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
 
   const editor = useRef<EditorHandle>(null)
   const [schema, setSchema] = useState<Record<string, string[]>>({})
-  const [keys, setKeys] = useState<DiagramKey[]>([])
+  const [names, setNames] = useState<Known>(NOTHING_KNOWN)
   const [results, setResults] = useState<Result[]>([])
   const [skipped, setSkipped] = useState(0)
   const [shown, setShown] = useState(0)
@@ -74,24 +75,35 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!info || !tab.connectionId) return
     let stale = false
     const id = tab.connectionId
-    const names = !hasSchemas(engine) ? (database ? [database] : []) : info.schemas.filter((s) => !['pg_catalog', 'information_schema', 'sys', 'INFORMATION_SCHEMA'].includes(s)).slice(0, 5)
-    void Promise.all(names.map((name) => api.columns(id, catalogDatabase(id, database), name).then((c) => [name, c] as const)))
+    const at = catalogDatabase(id, database)
+    const main = hasSchemas(engine) ? mainSchema(engine) : database
+    const places = !hasSchemas(engine) ? (database ? [database] : []) : info.schemas.filter((s) => !['pg_catalog', 'information_schema', 'sys', 'INFORMATION_SCHEMA'].includes(s)).slice(0, 5)
+    const read = async (place: string): Promise<KnownTable[]> => {
+      // The columns come from both, because only the first knows the views and only the second knows the types.
+      const [columns, drawn] = await Promise.all([api.columns(id, at, place), isRelational(engine) ? api.diagram(id, at, place).catch(() => null) : null])
+      const types = new Map(drawn?.tables.map((t) => [t.name, new Map(t.columns.map((c) => [c.name, c.type]))]))
+      if (drawn && place === main) setNames((n) => (stale ? n : { ...n, keys: drawn.keys }))
+      return Object.entries(columns).map(([name, list]) => ({
+        schema: place, name, ...(place === main && known?.some((o) => o.name === name && o.kind.includes('view')) ? { view: true } : {}),
+        columns: list.map((c) => { const type = types.get(name)?.get(c); return { name: c, ...(type ? { type } : {}) } }),
+      }))
+    }
+    void Promise.all(places.map(read))
       .then((all) => {
         if (stale) return
+        const tables = all.flat()
+        // Tables of the main schema go last, because a later name takes the place of an earlier one.
         const merged: Record<string, string[]> = {}
-        // Later names win, so go backwards: the server lists the main schema first.
-        for (const [name, columns] of all.toReversed()) {
-          for (const [table, list] of Object.entries(columns)) {
-            merged[table] = list
-            if (hasSchemas(engine) && name !== mainSchema(engine)) merged[`${name}.${table}`] = list
-          }
+        for (const t of tables.toReversed()) {
+          const columns = t.columns.map((c) => c.name)
+          merged[t.name] = columns
+          if (hasSchemas(engine) && t.schema !== main) merged[`${t.schema}.${t.name}`] = columns
         }
         setSchema(merged)
+        const routines = (known ?? []).filter((o) => o.kind === 'function' || o.kind === 'procedure').map((o) => ({ name: o.name, detail: o.kind, ...(o.rows ? { table: true } : {}) }))
+        setNames((n) => ({ ...n, catalog: { main, schemas: hasSchemas(engine) ? info.schemas : engine === 'sqlite' ? [] : info.databases, tables, routines }, load: read }))
       })
-      .catch(() => {})
-    setKeys([])
-    const main = names.includes(mainSchema(engine)) ? mainSchema(engine) : names[0]
-    if (main && isRelational(engine)) api.diagram(id, catalogDatabase(id, database), main).then((d) => { if (!stale) setKeys(d.keys) }, () => {}) // Completion is a convenience, so a failure is not worth a message.
+      .catch(() => {}) // Completion is a convenience, so a failure is not worth a message.
     return () => { stale = true }
   }, [info, tab.connectionId, database, engine, known])
 
@@ -336,7 +348,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       <div className="with-ask">
       <div className="split" ref={pane}>
         <div style={{ height: `${split}%` }} className="split-top">
-          <Editor ref={editor} initial={tab.sql} engine={engine} schema={schema} keys={keys} fontSize={settings.fontSize} wrap={settings.wrapLines} onChange={(sql) => updateQuery(tab.id, { sql })} />
+          <Editor ref={editor} initial={tab.sql} engine={engine} schema={schema} known={names} fontSize={settings.fontSize} wrap={settings.wrapLines} onChange={(sql) => updateQuery(tab.id, { sql })} />
         </div>
         <div className="splitter" role="separator" aria-orientation="horizontal" onPointerDown={drag} />
         <div className="split-bottom">
