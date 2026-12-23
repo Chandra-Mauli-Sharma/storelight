@@ -6,6 +6,7 @@ A desktop client for MySQL, MariaDB, PostgreSQL and SQLite. Built with Electron,
 
 - **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Paste a `mysql://`, `mariadb://`, `postgres://` or JDBC URL, or a whole `DATABASE_URL=` line, to fill in the form.
 - **SQLite:** open a database file, or create one. Nothing has to be installed.
+- **Back up and restore:** right-click a database. MySQL and MariaDB are saved as one SQL file with tables, rows, views, triggers, routines and events. SQLite is saved as a copy that is safe to take while the file is in use. PostgreSQL uses its own `pg_dump` and `psql`, which must be installed and at least as new as the server. Restoring also accepts files from `mysqldump`, and `.gz` files.
 - **Queries:** an editor with completion from your own schema, several results per run, stop, formatting, manual transactions, history, saved queries, and tabs that survive a restart. Write `:name` in a query to be asked for its value each time. Explain shows the query plan as a tree, marks the slowest step, and can run the query to measure it.
 - **Tables:** browse, sort, filter and page. Edit, add and delete rows, then review the SQL before it is saved. Follow foreign keys in both directions, filter from the right-click menu, copy as CSV, JSON, SQL or Markdown, and paste a block from a spreadsheet.
 - **Structure:** create and change tables, with their columns, indexes and foreign keys. The SQL is shown before it runs. Rename, empty or drop from the sidebar.
@@ -92,7 +93,7 @@ Settings, connections, history and logs are in `~/Library/Application Support/DB
 
 ## Not included
 
-SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. SQLite cannot change the type or default of a column that exists, so the designer does not offer it. Encrypted SQLite files cannot be opened. There is no user management, backup or automatic update. For backups use `mysqldump` or `pg_dump`, which also cover users, triggers and settings.
+SSL certificates issued to an IP address cannot be checked for MySQL, so use a host name with the strictest encryption setting. The table designer cannot change the primary key of an existing table, and MySQL cannot undo a structure change that fails part of the way. SQLite cannot change the type or default of a column that exists, so the designer does not offer it. Encrypted SQLite files cannot be opened. A backup leaves out user accounts, their rights and server settings, and restoring one never replaces tables that exist. There is no user management or automatic update.
 
 ## Credits
 

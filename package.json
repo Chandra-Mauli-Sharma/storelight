@@ -1,7 +1,7 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Desktop client for MySQL, MariaDB and PostgreSQL",
   "private": true,
   "type": "module",

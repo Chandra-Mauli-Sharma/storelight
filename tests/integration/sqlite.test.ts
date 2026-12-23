@@ -202,3 +202,20 @@ it('imports rows', async () => {
   const rows = async function* () { yield Array.from({ length: 1200 }, (_, i) => [String(1000 + i), `n${i}`]) }
   expect(await ws.importRows('main', detail, ['id', 'name'], rows(), new AbortController().signal, () => {})).toBe(1200)
 })
+
+it('backs up a file while it is in use, and runs a SQL file into it as one change', async () => {
+  const copy = join(folder, "copy's.sqlite")
+  const signal = new AbortController().signal
+  await run("INSERT INTO log VALUES ('not yet')", 'holder', true)
+  await ws.backupSqlite(copy, signal)
+  await ws.endTransaction('holder', 'rollback')
+  const other = new Workspace(profile(copy), {})
+  const count = async (w: Workspace, table: string) => (await w.run('c', `SELECT count(*) FROM ${table}`, { database: '', maxRows: 1, manualCommit: false })).outcomes[0]!.results[0]!.rows[0]![0]
+  expect(await count(other, 'customers')).toBe(await count(ws, 'customers'))
+  const text = async function* (sql: string) { yield sql }
+  expect(await other.restoreScript('main', text("PRAGMA foreign_keys=OFF; BEGIN TRANSACTION; CREATE TABLE dumped (a); INSERT INTO dumped VALUES ('x;y'); COMMIT;"), signal, () => {})).toBe(3)
+  expect(await count(other, 'dumped')).toBe('1')
+  await expect(other.restoreScript('main', text('CREATE TABLE half (a); INSERT INTO nope VALUES (1)'), signal, () => {})).rejects.toMatchObject({ info: { detail: expect.stringMatching(/Nothing was changed/) } })
+  await expect(other.catalog('', (x) => x.describeTable('main', 'half'))).rejects.toThrow(/no longer exists/)
+  await other.close()
+})

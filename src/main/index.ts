@@ -163,6 +163,7 @@ else {
       return net.fetch(pathToFileURL(path).toString())
     })
     // Stops Chromium from downloading spelling dictionaries.
+    session.defaultSession.setSpellCheckerLanguages([])
     session.defaultSession.setSpellCheckerEnabled(false)
     // The interface never needs the network, the camera, or anything else.
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false))

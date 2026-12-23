@@ -1,0 +1,60 @@
+/** Reads the statements of a SQL file that is too large to hold in memory at once. */
+import { splitStatements } from './sql'
+import type { Engine } from './types'
+
+const DELIMITER = /^[ \t]*delimiter[ \t]+(\S+)[^\n]*$/gim
+
+export class ScriptReader {
+  private rest = ''
+  private delimiter = ';'
+  /** Reading the same text again for every small piece would be slow, so the wait doubles for a long statement. */
+  private wait = 1
+
+  constructor(private readonly engine: Engine) {}
+
+  /** Adds text, and returns the statements that are certainly complete. */
+  push(text: string): string[] {
+    this.rest += text
+    if (this.rest.length < this.wait) return []
+    return this.take(false)
+  }
+  end(): string[] {
+    return this.take(true)
+  }
+
+  private take(last: boolean): string[] {
+    const lead = this.delimiter === ';' ? '' : `DELIMITER ${this.delimiter}\n`
+    const script = lead + this.rest
+    const found = splitStatements(script, this.engine)
+    // The last one may go on in the next piece of the file.
+    const done = last ? found : found.slice(0, -1)
+    if (last) this.rest = ''
+    else if (done.length) {
+      const next = found.at(-1)!
+      if (this.engine === 'mysql') {
+        // DELIMITER is only a command between statements, never inside one.
+        let at = lead.length
+        for (const s of found) {
+          for (const command of script.slice(at, s.start).matchAll(DELIMITER)) this.delimiter = command[1]!
+          at = s.end
+        }
+      }
+      this.rest = script.slice(next.start)
+    }
+    this.wait = done.length ? 1 : this.rest.length * 2
+    return done.map((s) => s.sql)
+  }
+}
+
+/** Why a file must not be run into `database`, or null when nothing speaks against this statement. */
+export function restoreObjection(sql: string, database: string, engine: Engine): string | null {
+  if (/^\\/.test(sql) || /^copy\s[\s\S]*\sfrom\s+stdin/i.test(sql)) return 'This file was written for the psql program.'
+  if (engine !== 'mysql') return null
+  // mysqldump hides some commands in comments that MySQL runs.
+  const bare = sql.replace(/^\/\*M?!\d*\s*/, '').replace(/\/\*[\s\S]*?\*\//g, ' ')
+  const named = /^(use|create\s+(?:database|schema)|drop\s+(?:database|schema))\s+(?:if\s+(?:not\s+)?exists\s+)?(?:`((?:[^`]|``)+)`|([^\s;*]+))/i.exec(bare)
+  if (!named) return null
+  const name = (named[2] ?? named[3]!).replaceAll('``', '`')
+  if (/^drop/i.test(named[1]!)) return `This file deletes the database ${name}.`
+  return name === database ? null : `This file is for the database ${name}, not ${database}.`
+}

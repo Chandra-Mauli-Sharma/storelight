@@ -209,6 +209,8 @@ export interface ExportRequest {
 export interface ExportProgress {
   jobId: string
   rows: number
+  /** What is being worked on now. */
+  note?: string
 }
 
 export interface CsvPreview {

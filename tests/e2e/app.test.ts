@@ -395,6 +395,33 @@ it('draws the tables of a database', async () => {
   await page.getByRole('tab', { name: /^orders/, selected: true }).waitFor()
 })
 
+it('backs up a database and restores it into another', async () => {
+  const path = join(folder, 'e2e.sql')
+  await db.run('seed', 'DROP DATABASE IF EXISTS e2e_copy; CREATE DATABASE e2e_copy', { database: '', maxRows: 1, manualCommit: false })
+  await app.evaluate(({ dialog: d }, p) => {
+    d.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as never
+    d.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as never
+  }, path)
+  await page.getByRole('treeitem', { name: 'e2e', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Back up…' }).click()
+  await dialog('Back up e2e').getByRole('button', { name: 'Choose where to save' }).click()
+  await page.getByText('Backed up to e2e.sql').waitFor()
+  expect(await readFile(path, 'utf8')).toMatch(/-- End of backup\n$/)
+
+  await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
+  await page.getByRole('treeitem', { name: 'e2e_copy', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Restore from a file…' }).click()
+  const d = dialog('Restore into e2e_copy')
+  await d.getByRole('button', { name: 'Choose file' }).click()
+  await d.getByText('e2e.sql').waitFor()
+  await shot('24-restore')
+  await d.getByRole('button', { name: 'Restore', exact: true }).click()
+  await page.getByText(/^Restored into e2e_copy/).waitFor()
+  expect(await value('SELECT COUNT(*) FROM e2e_copy.orders')).toBe(await value('SELECT COUNT(*) FROM orders'))
+  await db.run('seed', 'DROP DATABASE e2e_copy', { database: '', maxRows: 1, manualCommit: false })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
+})
+
 it('exports a whole table to a file', async () => {
   const path = join(folder, 'orders.csv')
   await app.evaluate(({ dialog: d }, filePath) => { d.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath })) as never }, path)

@@ -12,6 +12,7 @@ import { redact } from '../shared/sql'
 import type { ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
+import { backupText, openBackup } from './backupFile'
 import { csvBatches, previewCsv } from './csvImport'
 import { inFolder, JsonFile } from './store'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
@@ -29,6 +30,7 @@ export class App {
   private readonly queriesFile: JsonFile<SavedQuery[]>
   /** CSV files picked in a dialog. The interface may read no others. */
   private readonly pickedCsv = new Set<string>()
+  private readonly pickedBackups = new Set<string>()
   private unsavedEdits = 0
   /** Passwords typed for connections that are open now, for the ones not in the keychain. */
   private readonly openSecrets = new Map<string, Secrets>()
@@ -46,7 +48,7 @@ export class App {
       profiles: () => this.profiles.list(),
       secrets: async (id) => {
         const secrets = this.openSecrets.get(id) ?? (await this.profiles.secrets(id))
-        return secrets.password === undefined ? null : secrets
+        return secrets.password === undefined && this.profiles.get(id).engine !== 'sqlite' ? null : secrets
       },
       remember: (entries) => this.remember(entries),
     })
@@ -69,7 +71,7 @@ export class App {
     const parts: string[] = []
     if (this.unsavedEdits > 0) parts.push(`${this.unsavedEdits} unsaved row ${this.unsavedEdits === 1 ? 'change' : 'changes'}`)
     if ([...this.workspaces.values()].some((w) => w.hasOpenTransaction())) parts.push('an open transaction')
-    if (this.exports.size > 0) parts.push('a running export or import')
+    if (this.exports.size > 0) parts.push('a running export, import or backup')
     return parts.length ? parts.join(' and ') : null
   }
 
@@ -268,6 +270,84 @@ export class App {
         this.exports.delete(request.jobId)
       }
     },
+    backup: async (id, database, jobId) => {
+      const workspace = this.workspace(id)
+      const { engine, name } = workspace.profile
+      const extension = engine === 'sqlite' ? 'sqlite' : 'sql'
+      const stamp = new Date().toISOString().slice(0, 10)
+      const path = await this.askWhereToSave(`${engine === 'sqlite' ? name.replace(/\.\w+$/, '') : database}-${stamp}.${extension}`, [{ name: extension === 'sql' ? 'SQL' : 'SQLite', extensions: [extension] }])
+      if (!path) return null
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      const partial = `${path}.${jobId.slice(0, 8)}.partial`
+      let rows = 0
+      let reported = 0
+      try {
+        if (engine === 'sqlite') await workspace.backupSqlite(partial, job.signal)
+        else {
+          const file = createWriteStream(partial, { mode: 0o600 })
+          if (engine === 'postgres') await workspace.backupPostgres(database, file, job.signal)
+          else {
+            const failed = new Promise<never>((_, reject) => file.on('error', (error) => { job.abort(); reject(error) }))
+            failed.catch(() => {})
+            const work = workspace.backupMysql(database, {
+              write: async (text) => { if (!file.write(text)) await once(file, 'drain', { signal: job.signal }) },
+              progress: (n, table) => {
+                if (Date.now() - reported < 200) return
+                reported = Date.now()
+                this.progress({ jobId, rows: n, note: table })
+              },
+            }, job.signal)
+            work.catch(() => {})
+            rows = await Promise.race([work, failed])
+            await Promise.race([new Promise<void>((resolve) => file.end(resolve)), failed])
+          }
+        }
+        await rename(partial, path)
+        return { path, rows }
+      } catch (error) {
+        await rm(partial, { force: true })
+        const { code } = error as NodeJS.ErrnoException
+        if (code === 'ENOSPC') throw new DbError('The disk is full, so the backup was not saved.')
+        if (job.signal.aborted && !(typeof code === 'string' && code.startsWith('E'))) throw new DbError('Backup stopped. Nothing was saved.', { code: 'CANCELLED' })
+        throw error
+      } finally {
+        this.exports.delete(jobId)
+      }
+    },
+    restore: async (id, database, path, jobId) => {
+      if (!this.pickedBackups.has(path)) throw new DbError('Choose the file again.')
+      const workspace = this.workspace(id)
+      const { engine } = workspace.profile
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      const at = Date.now()
+      const remember = (error?: string): Promise<void> => this.remember([{
+        id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
+        sql: `-- Restored ${basename(path)} into ${database}`, durationMs: Date.now() - at, ok: error === undefined, rows: null, ...(error === undefined ? {} : { error }),
+      }])
+      try {
+        let done: number | null = null
+        if (engine === 'postgres') await workspace.restorePostgres(database, openBackup(path), job.signal)
+        else {
+          let reported = 0
+          done = await workspace.restoreScript(database, backupText(path), job.signal, (n) => {
+            if (Date.now() - reported < 200) return
+            reported = Date.now()
+            this.progress({ jobId, rows: n })
+          })
+        }
+        await remember()
+        return done
+      } catch (error) {
+        const stopped = job.signal.aborted
+        await remember(stopped ? 'Stopped' : toErrorInfo(error).message)
+        if (stopped) throw new DbError(engine === 'mysql' ? 'Stopped. What ran before that stays in the database.' : 'Stopped. Nothing was changed.', { code: 'STOPPED' })
+        throw error
+      } finally {
+        this.exports.delete(jobId)
+      }
+    },
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
     diagram: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.diagram(schema)),
     applySchema: async (id, database, statements) => {
@@ -368,8 +448,10 @@ export class App {
         return filePath
       }
       const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
-        properties: ['openFile', 'showHiddenFiles'], message: { key: 'Choose a private key', certificate: 'Choose a certificate', database: 'Choose a SQLite database' }[kind],
+        properties: ['openFile', 'showHiddenFiles'], message: { key: 'Choose a private key', certificate: 'Choose a certificate', database: 'Choose a SQLite database', backup: 'Choose a backup to restore' }[kind],
+        ...(kind === 'backup' ? { filters: [{ name: 'SQL', extensions: ['sql', 'gz', 'txt'] }] } : {}),
       })
+      if (kind === 'backup' && !canceled && filePaths[0]) this.pickedBackups.add(filePaths[0])
       return canceled ? null : (filePaths[0] ?? null)
     },
     copy: (text) => clipboard.writeText(text),

@@ -2,6 +2,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { DbObject, ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
+import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
 import { Designer, type DesignTarget } from './Designer'
 import { EngineLogo, Icon, type IconName } from './icons'
@@ -21,6 +22,8 @@ interface Row {
   action: () => void
   /** A schema, or a database on MySQL. */
   schema?: { id: string; database: string; schema: string }
+  /** A PostgreSQL database, which holds schemas. */
+  catalog?: { id: string; database: string }
   object?: { database: string; schema: string; object: DbObject }
 }
 interface Context {
@@ -43,6 +46,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
   const [filter, setFilter] = useState('')
   const [context, setContext] = useState<Context | null>(null)
   const [creating, setCreating] = useState<DesignTarget | null>(null)
+  const [backup, setBackup] = useState<BackupTarget | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
 
   const toggle = (key: string, force?: boolean): void => setOpen((o) => {
@@ -128,7 +132,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       else {
         for (const d of info.databases) {
           const key = `${p.id}/${d}`
-          out.push({ key, depth: 1, label: d, icon: 'database', expandable: true, action: () => void openPgDatabase(p.id, d) })
+          out.push({ key, depth: 1, label: d, icon: 'database', expandable: true, action: () => void openPgDatabase(p.id, d), catalog: { id: p.id, database: d } })
           if (open.has(key)) for (const s of pgSchemas[key] ?? []) addSchema(p, d, s, 2)
         }
       }
@@ -182,6 +186,23 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         ]),
       ]
     }
+    const backups = (id: string, database: string): MenuItem[] => {
+      const owner = profiles.find((x) => x.id === id)!
+      return [
+        'line',
+        { label: 'Back up…', run: () => setBackup({ kind: 'backup', profile: owner, database }) },
+        { label: 'Restore from a file…', disabled: owner.readOnly, run: () => setBackup({ kind: 'restore', profile: owner, database }) },
+      ]
+    }
+    if (row.catalog) {
+      const { id, database } = row.catalog
+      return [
+        { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
+        { label: 'Copy name', run: () => void api.copy(database) },
+        { label: 'Refresh', run: () => void openPgDatabase(id, database, true) },
+        ...backups(id, database),
+      ]
+    }
     if (row.schema) {
       const { id, database, schema } = row.schema
       const owner = profiles.find((x) => x.id === id)!
@@ -191,6 +212,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         { label: 'Show diagram', run: () => openDiagram(id, database, schema) },
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
+        ...(owner.engine === 'postgres' || SYSTEM.has(schema) ? [] : backups(id, database)),
       ]
     }
     return []
@@ -227,6 +249,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
           })}
         </div>
       </div>
+      {backup && <BackupDialog target={backup} onClose={() => setBackup(null)} />}
       {creating && (
         <Designer target={creating} onClose={() => setCreating(null)} onDone={(name) => {
           const { profile, database, schema } = creating

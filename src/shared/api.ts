@@ -15,7 +15,7 @@ export interface ExportResult {
   path: string
   rows: number
 }
-export type FileKind = 'key' | 'certificate' | 'database' | 'new-database'
+export type FileKind = 'key' | 'certificate' | 'database' | 'new-database' | 'backup'
 
 /** Every request the interface can make. Each one is a method in src/main/handlers.ts. */
 export interface Requests {
@@ -42,6 +42,10 @@ export interface Requests {
   applyChanges(id: string, tab: string, database: string, schema: string, table: string, changes: RowChange[]): number
 
   export(id: string, database: string, request: ExportRequest): ExportResult | null
+  /** Saves a whole database to a file the person picks. Null when they pick none. */
+  backup(id: string, database: string, jobId: string): ExportResult | null
+  /** Runs a backup into a database. Returns the number of statements, or null when that is not known. */
+  restore(id: string, database: string, path: string, jobId: string): number | null
   cancelExport(jobId: string): void
   openCsv(): CsvPreview | null
   previewCsv(path: string, separator: string): CsvPreview

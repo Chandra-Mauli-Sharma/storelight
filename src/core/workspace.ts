@@ -1,12 +1,16 @@
-import type { Duplex } from 'node:stream'
+import { createServer, type AddressInfo, type Server } from 'node:net'
+import type { Duplex, Readable, Writable } from 'node:stream'
 import { browseSql, changeSql, chunkRows, countSql, insertSql, rowValues } from '../shared/rows'
-import { readOnlyObjection, splitStatements } from '../shared/sql'
+import { restoreObjection, ScriptReader } from '../shared/script'
+import { literal, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
   BrowsePage, BrowseRequest, ConnectionProfile, ResultSet, RowChange, RunReport, Secrets, ServerInfo, StatementOutcome, TableDetail,
 } from '../shared/types'
+import { backupMysql, type BackupSink } from './backup'
 import type { DbSession, OpenOptions, StreamSink } from './driver'
 import { DbError, toErrorInfo } from './errors'
 import { MysqlSession } from './mysql'
+import { pgBackup, pgRestore, type PgJob } from './pgTools'
 import { PostgresSession } from './postgres'
 import { SqliteSession } from './sqlite'
 import { SshTunnel } from './tunnel'
@@ -142,6 +146,8 @@ export class Workspace {
             await session.execute('BEGIN', { maxRows: 0 })
           }
           outcome.results = await session.execute(s.sql, { maxRows: options.maxRows })
+          // Dropping the current database leaves the session in none, so it is chosen again next time.
+          if (engine === 'mysql' && /^\s*drop\s+(?:database|schema)\b/i.test(s.sql)) slot.database = ''
           if (outcome.results.some((r) => r.cancelled)) break
         } catch (error) {
           outcome.error = toErrorInfo(error)
@@ -337,6 +343,97 @@ export class Workspace {
         signal.removeEventListener('abort', stop)
       }
     }).finally(() => this.closeSlot(key))
+  }
+
+  /** Runs a long job on connections of its own, with no time limit, and stops it when `signal` says so. */
+  private async apart<T>(database: string, signal: AbortSignal, work: (session: DbSession) => Promise<T>): Promise<T> {
+    const own = new Workspace({ ...this.profile, statementTimeoutMs: 0 }, this.secrets)
+    const stop = (): void => void own.close()
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      return await own.use('job', database, work)
+    } finally {
+      signal.removeEventListener('abort', stop)
+      await own.close()
+    }
+  }
+
+  /** Writes a script that builds a MySQL database again. Returns how many rows it holds. */
+  backupMysql(database: string, sink: BackupSink, signal: AbortSignal): Promise<number> {
+    return this.apart(database, signal, (session) => backupMysql(session, database, sink, signal))
+  }
+
+  /** Copies a SQLite file as it is at this moment, also while something is writing to it. */
+  async backupSqlite(path: string, signal: AbortSignal): Promise<void> {
+    await this.apart('', signal, (session) => session.execute(`VACUUM INTO ${literal(path, 'text', 'sqlite')}`, { maxRows: 0 }))
+  }
+
+  backupPostgres(database: string, output: Writable, signal: AbortSignal): Promise<void> {
+    return this.withPgJob(database, signal, (job) => pgBackup(job, output))
+  }
+
+  restorePostgres(database: string, input: Readable, signal: AbortSignal): Promise<void> {
+    if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
+    return this.withPgJob(database, signal, (job) => pgRestore(job, input))
+  }
+
+  /** Gives PostgreSQL's own programs a way in, through the SSH tunnel when the connection has one. */
+  private async withPgJob(database: string, signal: AbortSignal, work: (job: PgJob) => Promise<void>): Promise<void> {
+    const server = Number.parseInt((await this.info(database)).version.replace(/^\D+/, ''), 10)
+    let door: Server | null = null
+    try {
+      if (this.profile.ssh.enabled) {
+        door = createServer((socket) => {
+          socket.on('error', () => {})
+          this.dial().then((channel) => {
+            channel.on('error', () => socket.destroy())
+            channel.on('close', () => socket.destroy())
+            socket.on('close', () => channel.destroy())
+            socket.pipe(channel).pipe(socket)
+          }, () => socket.destroy())
+        })
+        await new Promise<void>((resolve, reject) => { door!.once('error', reject); door!.listen(0, '127.0.0.1', resolve) })
+      }
+      await work({ profile: this.profile, secrets: this.secrets, database, port: door ? (door.address() as AddressInfo).port : null, server, signal })
+    } finally {
+      door?.close()
+    }
+  }
+
+  /** Runs a SQL file of any size into a MySQL or SQLite database. Returns how many statements it had. */
+  restoreScript(database: string, text: AsyncIterable<string>, signal: AbortSignal, progress: (statements: number) => void): Promise<number> {
+    const { engine, readOnly } = this.profile
+    if (readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
+    const sqlite = engine === 'sqlite'
+    return this.apart(database, signal, async (session) => {
+      const reader = new ScriptReader(engine)
+      let done = 0
+      let begun = false
+      const run = async (sql: string): Promise<void> => {
+        signal.throwIfAborted()
+        try {
+          const objection = restoreObjection(sql, database, engine)
+          if (objection) throw new DbError(objection)
+          if (sqlite) {
+            // The whole file is one transaction, so its own are left out. A PRAGMA may only work before it.
+            if (/^(?:begin|commit|end|rollback)\b/i.test(sql)) return
+            if (!begun && !/^pragma\b/i.test(sql)) { await session.execute('BEGIN', { maxRows: 0 }); begun = true }
+          }
+          await session.execute(sql, { maxRows: 1 })
+          progress(++done)
+        } catch (error) {
+          signal.throwIfAborted()
+          const { position: _position, message, ...info } = toErrorInfo(error)
+          const after = sqlite || !done ? 'Nothing was changed.' : `The ${done === 1 ? 'statement' : `${done} statements`} before it already ran, so the database is partly restored.`
+          throw new DbError(message, { ...info, detail: `This is statement ${done + 1} in the file. ${after}\n${sql.slice(0, 300)}` })
+        }
+      }
+      for await (const piece of text) for (const sql of reader.push(piece)) await run(sql)
+      for (const sql of reader.end()) await run(sql)
+      signal.throwIfAborted()
+      if (begun || (!sqlite && done)) await session.execute('COMMIT', { maxRows: 0 })
+      return done
+    })
   }
 
   export(database: string, sql: string, sink: StreamSink, signal: AbortSignal): Promise<void> {
