@@ -37,3 +37,22 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
       interval: 2s
       retries: 60
+  mongo:
+    image: mongo:8.0
+    environment: { MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: testpw }
+    ports: ["127.0.0.1:27018:27017"]
+    tmpfs: [/data/db, /data/configdb]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "-u", "root", "-p", "testpw", "--eval", "db.adminCommand('ping').ok"]
+      interval: 2s
+      retries: 60
+  # A replica set of one, because only a replica set has transactions.
+  mongo-set:
+    image: mongo:8.0
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports: ["127.0.0.1:27019:27017"]
+    tmpfs: [/data/db, /data/configdb]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] }).ok }; if (!db.hello().isWritablePrimary) quit(1)"]
+      interval: 2s
+      retries: 60

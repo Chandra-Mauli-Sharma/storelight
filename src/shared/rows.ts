@@ -1,4 +1,5 @@
 /** Builds the SQL for browsing and editing table rows. Used for both the preview and the real run. */
+import { browseMongo, changeMongo, countMongo, documentText, findMongo, insertMongo } from './mongo'
 import { literal, qualified, quoteIdent } from './sql'
 import { FIND_LIMIT, isClipped, type BrowseRequest, type Cell, type ColumnFilter, type Engine, type FindRequest, type RowChange, type TableColumn, type TableDetail } from './types'
 
@@ -10,7 +11,9 @@ function column(detail: TableDetail, name: string): TableColumn {
 
 const escapeLike = (value: string): string => value.replace(/[!%_]/g, '!$&')
 
-function filterSql(filter: ColumnFilter, detail: TableDetail, engine: Engine): string {
+type SqlEngine = Exclude<Engine, 'mongodb'>
+
+function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
   const name = quoteIdent(col.name, engine)
   const asText = { mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))` }[engine]
@@ -34,7 +37,7 @@ function filterSql(filter: ColumnFilter, detail: TableDetail, engine: Engine): s
   }
 }
 
-function whereSql(request: BrowseRequest, detail: TableDetail, engine: Engine): string {
+function whereSql(request: BrowseRequest, detail: TableDetail, engine: SqlEngine): string {
   const parts = request.filters.map((f) => filterSql(f, detail, engine))
   // The newline keeps a trailing comment from swallowing the bracket.
   if (request.rawWhere.trim()) parts.push(`(${request.rawWhere.trim()}\n)`)
@@ -42,6 +45,7 @@ function whereSql(request: BrowseRequest, detail: TableDetail, engine: Engine): 
 }
 
 export function browseSql(request: BrowseRequest, detail: TableDetail, engine: Engine, paged = true): string {
+  if (engine === 'mongodb') return browseMongo(request, detail, paged)
   const order: string[] = []
   if (request.sort) {
     order.push(`${quoteIdent(column(detail, request.sort.column).name, engine)}${request.sort.descending ? ' DESC' : ''}`)
@@ -56,6 +60,7 @@ export function browseSql(request: BrowseRequest, detail: TableDetail, engine: E
 }
 
 export function countSql(request: BrowseRequest, detail: TableDetail, engine: Engine): string {
+  if (engine === 'mongodb') return countMongo(request, detail)
   return `SELECT ${engine === 'mssql' ? 'COUNT_BIG' : 'COUNT'}(*) FROM ${qualified(detail.schema, detail.name, engine)}${whereSql(request, detail, engine)}`
 }
 
@@ -64,6 +69,7 @@ export function countSql(request: BrowseRequest, detail: TableDetail, engine: En
  * result: whether it matches, and its value. Null when no column can hold the value.
  */
 export function findSql(detail: TableDetail, { text, exact }: FindRequest, engine: Engine): { sql: string; columns: string[] } | null {
+  if (engine === 'mongodb') return findMongo(detail, { text, exact }, FIND_LIMIT + 1)
   const number = /^[+-]?\d+(?:\.\d+)?$/.test(text.trim())
   const searched = detail.columns.filter((c) => c.kind !== 'binary' && !(exact && c.kind === 'json') && !(engine === 'mysql' && c.kind === 'other') && (c.kind !== 'number' || /^[+-]?[\d.]+$/.test(text.trim())))
   if (!searched.length) return null
@@ -104,6 +110,7 @@ function keySql(key: Record<string, string>, detail: TableDetail, engine: Engine
 }
 
 export function changeSql(change: RowChange, detail: TableDetail, engine: Engine, readable = false): string {
+  if (engine === 'mongodb') return changeMongo(change, detail)
   const table = qualified(detail.schema, detail.name, engine)
   if (change.type === 'delete') {
     return `DELETE FROM ${table} WHERE ${keySql(change.key, detail, engine, readable).join(' AND ')}`
@@ -136,6 +143,7 @@ function numbered(names: string[], detail: TableDetail, engine: Engine, sql: str
 
 /** One row of a multi-row insert, in the order of `columns`. An undefined value is a gap in the file. */
 export function rowValues(row: (string | null)[], columns: string[], detail: TableDetail, engine: Engine): string {
+  if (engine === 'mongodb') return documentText(row, columns, detail)
   return `(${columns.map((name, i) => {
     const { kind } = column(detail, name)
     return literal(row[i] ?? null, kind, engine)
@@ -144,6 +152,7 @@ export function rowValues(row: (string | null)[], columns: string[], detail: Tab
 
 /** With `given`, PostgreSQL takes the numbers of an identity column as they are. */
 export function insertSql(columns: string[], values: string[], detail: TableDetail, engine: Engine, given = false): string {
+  if (engine === 'mongodb') return insertMongo(values, detail)
   return numbered(columns, detail, engine, `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})${given && engine === 'postgres' ? ' OVERRIDING SYSTEM VALUE' : ''} VALUES\n${values.join(',\n')}`)
 }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
-import { hasSchemas, isClipped } from '../../shared/types'
+import { hasSchemas, isClipped, isSql } from '../../shared/types'
 import { formatCount, formatDuration, keepEditsFirst } from './actions'
 import { useCommands } from './commands'
 import { Designer } from './Designer'
@@ -83,8 +83,9 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
   const latest = useRef(0)
 
   const pending = Object.keys(edits).filter((r) => !deleted.has(Number(r))).length + deleted.size + added.length
+  const noun = isSql(profile?.engine) ? 'row' : 'document'
   const editable = detail.kind === 'table' && detail.rowKey.length > 0 && !profile?.readOnly
-  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? 'Views cannot be edited here' : 'No primary key, so rows cannot be edited safely'
+  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? 'Views cannot be edited here' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : 'No primary key, so rows cannot be edited safely'
 
   useEffect(() => setStatus(tab.id, { edits: pending }), [pending, tab.id])
 
@@ -137,6 +138,8 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
 
   const canEdit = (row: number, col: number): boolean => {
     const column = detail.columns[col]
+    // MongoDB never lets the _id of a document change.
+    if (profile?.engine === 'mongodb' && column?.name === '_id' && row < loaded.length) return false
     if (!editable || !column || column.generated || deleted.has(row) || saving) return false
     if (/^(?:geometry|point|linestring|polygon|multi|geomcollection)/i.test(column.type) && profile?.engine === 'mysql') return false
     return !isClipped(loaded[row]?.[col])
@@ -235,8 +238,8 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
         { label: 'Set to NULL', disabled: !detail.columns[at.col]?.nullable || !canEdit(at.row, at.col), run: () => {
           for (let r = 0; r < rows.length; r++) for (let c = 0; c < columns.length; c++) if (inside(r, c) && canEdit(r, c) && detail.columns[c]!.nullable) edit(r, c, null)
         } },
-        { label: 'Duplicate row', run: () => duplicate(at.row) },
-        { label: deleted.has(at.row) ? 'Keep row' : 'Delete row', danger: !deleted.has(at.row), run: removeSelected }, 'line',
+        { label: `Duplicate ${noun}`, run: () => duplicate(at.row) },
+        { label: deleted.has(at.row) ? `Keep ${noun}` : `Delete ${noun}`, danger: !deleted.has(at.row), run: removeSelected }, 'line',
       )
     }
     return items
@@ -295,8 +298,8 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
             <button className="quiet" onClick={() => {
               setAdded([...added, {}])
               setSelection({ anchor: { row: rows.length, col: 0 }, focus: { row: rows.length, col: 0 } })
-            }}><Icon name="plus" />Add row</button>
-            <button className="quiet" disabled={!selection} onClick={removeSelected}><Icon name="trash" />{selection && deleted.has(selection.focus.row) ? 'Keep row' : 'Delete row'}</button>
+            }}><Icon name="plus" />Add {noun}</button>
+            <button className="quiet" disabled={!selection} onClick={removeSelected}><Icon name="trash" />{selection && deleted.has(selection.focus.row) ? `Keep ${noun}` : `Delete ${noun}`}</button>
           </>
         ) : <span className="muted"><Icon name="lock" size={13} /> {why}</span>}
         <span className="grow" />
@@ -304,7 +307,7 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
           <button className="quiet" onClick={() => void attempt(() => api.openImport()).then((file) => file && setImporting(file))}><Icon name="upload" />Import</button>
         )}
       </div>
-      {filterOpen && <FilterBar key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
+      {filterOpen && <FilterBar mongo={!isSql(profile?.engine)} key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
       {error ? <ErrorPanel error={error} /> : (
         <div className="with-inspector" aria-busy={loading}>
           {page && !outOfDate && (
@@ -334,20 +337,20 @@ function DataView({ tab, database, detail, active, reloadDetail }: {
       )}
       <div className="statusbar">
         <button className="icon-button" aria-label="Previous page" disabled={request.offset === 0 || loading} onClick={() => void go({ offset: Math.max(0, request.offset - request.limit) })}><Icon name="chevron" className="flip" /></button>
-        <span>{loaded.length ? `${formatCount(from)} to ${formatCount(to)}` : 'No rows'}{total !== null ? ` of ${formatCount(Number(total))}` : !filters && estimate ? ` of about ${formatCount(estimate)}` : ''}</span>
+        <span>{loaded.length ? `${formatCount(from)} to ${formatCount(to)}` : `No ${noun}s`}{total !== null ? ` of ${formatCount(Number(total))}` : !filters && estimate ? ` of about ${formatCount(estimate)}` : ''}</span>
         <button className="icon-button" aria-label="Next page" disabled={!page?.hasMore || loading} onClick={() => void go({ offset: request.offset + request.limit })}><Icon name="chevron" /></button>
         {total === null && <button className="link" onClick={() => void count()}>Count exactly</button>}
         {page && <span className="muted">{formatDuration(page.result.durationMs)}</span>}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
-        <ExportMenu disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} />
+        <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} />
         <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>
       </div>
     </>
   )
 }
 
-function FilterBar({ detail, request, apply }: { detail: TableDetail; request: BrowseRequest; apply: (filters: ColumnFilter[], raw: string) => void }): ReactElement {
+function FilterBar({ detail, request, apply, mongo }: { mongo: boolean; detail: TableDetail; request: BrowseRequest; apply: (filters: ColumnFilter[], raw: string) => void }): ReactElement {
   const blank = (): ColumnFilter => ({ column: detail.columns[0]?.name ?? '', op: '=', value: '' })
   const [filters, setFilters] = useState<ColumnFilter[]>(request.filters.length ? request.filters : [blank()])
   const [raw, setRaw] = useState(request.rawWhere)
@@ -366,7 +369,7 @@ function FilterBar({ detail, request, apply }: { detail: TableDetail; request: B
         </div>
       ))}
       <div>
-        <label className="raw"><span className="muted">WHERE</span><input aria-label="SQL condition" value={raw} placeholder="Optional SQL condition, such as total > 100 AND status <> 'paid'" onChange={(e) => setRaw(e.target.value)} /></label>
+        <label className="raw"><span className="muted">{mongo ? 'Filter' : 'WHERE'}</span><input aria-label={mongo ? 'MongoDB filter' : 'SQL condition'} value={raw} placeholder={mongo ? 'Optional MongoDB filter, such as { "address.city": "Pune", total: { $gt: 100 } }' : "Optional SQL condition, such as total > 100 AND status <> 'paid'"} onChange={(e) => setRaw(e.target.value)} /></label>
       </div>
       <div>
         <button type="submit" className="primary">Apply</button>
@@ -380,16 +383,18 @@ function FilterBar({ detail, request, apply }: { detail: TableDetail; request: B
 function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactElement {
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
   const [changing, setChanging] = useState(false)
+  const sql = isSql(profile?.engine)
   return (
     <div className="structure">
-      {detail.kind === 'table' && profile && !profile.readOnly && (
+      {!sql && <p className="muted">Documents have no fixed fields. These were found in a sample of them.</p>}
+      {detail.kind === 'table' && profile && !profile.readOnly && sql && (
         <button className="change" onClick={() => { if (!keepEditsFirst(tab.connectionId, tab.schema, tab.table)) setChanging(true) }}>Change structure</button>
       )}
       {changing && profile && (
         <Designer target={{ profile, database: tab.database, schema: tab.schema, detail }} onClose={() => setChanging(false)}
           onDone={(name) => { setChanging(false); void tableChanged(tab.connectionId, tab.database, tab.schema, tab.table, name, 'structure') }} />
       )}
-      <h3>Columns</h3>
+      <h3>{sql ? 'Columns' : 'Fields'}</h3>
       <table>
         <thead><tr><th>Name</th><th>Type</th><th>Null</th><th>Default</th><th>Notes</th></tr></thead>
         <tbody>
@@ -399,7 +404,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
               <td className="mono">{c.type}</td>
               <td>{c.nullable ? 'Yes' : 'No'}</td>
               <td className="mono">{c.default ?? ''}</td>
-              <td>{[c.autoIncrement && 'Automatic number', c.generated && 'Generated', c.comment].filter(Boolean).join('. ')}</td>
+              <td>{[c.autoIncrement && (sql ? 'Automatic number' : 'Made automatically'), c.generated && 'Generated', c.comment].filter(Boolean).join('. ')}</td>
             </tr>
           ))}
         </tbody>
@@ -411,8 +416,8 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
           <tbody>{detail.indexes.map((i) => <tr key={i.name}><td>{i.name}</td><td className="mono">{i.columns.join(', ')}</td><td>{i.unique ? 'Yes' : 'No'}</td><td>{i.method}</td></tr>)}</tbody>
         </table>
       ) : <p className="muted">No indexes.</p>}
-      <h3>Foreign keys</h3>
-      {detail.foreignKeys.length ? (
+      {sql && <h3>Foreign keys</h3>}
+      {!sql ? null : detail.foreignKeys.length ? (
         <table>
           <thead><tr><th>Name</th><th>Columns</th><th>References</th><th>On update</th><th>On delete</th></tr></thead>
           <tbody>

@@ -6,6 +6,7 @@ import { clipboard, ClipboardItem, dialog, nativeTheme, type BrowserWindow, type
 import { DbError, toErrorInfo } from '../core/errors'
 import { compareRows } from '../core/compareRows'
 import { copyTables } from '../core/copy'
+import { mongoColumn } from '../core/mongo'
 import { readRights, readUsers } from '../core/users'
 import { testDataContext, testRows } from '../core/testData'
 import { Workspace } from '../core/workspace'
@@ -14,7 +15,8 @@ import { createTableSql, draftProblem } from '../shared/ddl'
 import { TableGuess } from '../shared/guess'
 import { formatter } from '../shared/export'
 import { browseSql } from '../shared/rows'
-import { qualified, redact } from '../shared/sql'
+import { redact } from '../shared/sql'
+import { dropSql } from '../shared/routines'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import type { ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { AiAccessServer, type AiHost } from './ai'
@@ -55,7 +57,9 @@ export class App {
       profiles: () => this.profiles.list(),
       secrets: async (id) => {
         const secrets = this.openSecrets.get(id) ?? (await this.profiles.secrets(id))
-        return secrets.password === undefined && this.profiles.get(id).engine !== 'sqlite' ? null : secrets
+        const { engine, user } = this.profiles.get(id)
+        const open = engine === 'sqlite' || (engine === 'mongodb' && !user)
+        return secrets.password === undefined && !open ? null : secrets
       },
       remember: (entries) => this.remember(entries),
     })
@@ -97,7 +101,7 @@ export class App {
   }
 
   private describe(id: string, database: string, schema: string, table: string): Promise<TableDetail> {
-    return this.workspace(id).catalog(database, (s) => s.describeTable(schema, table))
+    return this.workspace(id).describe(database, schema, table)
   }
 
   private async remember(entries: HistoryEntry[]): Promise<void> {
@@ -414,6 +418,7 @@ export class App {
       this.exports.set(request.jobId, job)
       const read = fileRows({ ...request, path }, job.signal)
       let booleans: boolean[] = []
+      let fields: { name: string; type: string }[] | null = null
       const batches = async function* () {
         let line = 0
         for await (const rows of read()) {
@@ -441,8 +446,11 @@ export class App {
           await workspace.applySchema(database, createTableSql(schema, draft, engine))
           made = true
           booleans = guess.booleans
+          fields = draft.columns
         }
-        const detail = await this.describe(id, database, schema, table)
+        let detail = await this.describe(id, database, schema, table)
+        // An empty collection cannot say what its fields hold, so the file does.
+        if (engine === 'mongodb' && fields) detail = { ...detail, columns: fields.map((f) => mongoColumn(f.name, f.type, '')) }
         const rows = await workspace.importRows(database, detail, used.map((u) => u.name), batches(), job.signal, (n) => {
           if (Date.now() - reported < 200) return
           reported = Date.now()
@@ -455,7 +463,7 @@ export class App {
         return rows
       } catch (error) {
         // The table was made a moment ago for this file, and nothing was added to it.
-        if (made) await workspace.applySchema(database, [`DROP TABLE ${qualified(schema, table, engine)}`]).catch(() => {})
+        if (made) await workspace.applySchema(database, [dropSql(engine, schema, { name: table, kind: 'table' })]).catch(() => {})
         throw error
       } finally {
         this.exports.delete(request.jobId)

@@ -1,3 +1,4 @@
+import { insertMongo, mongoKey, mongoLiteral } from './mongo'
 import { literal, qualified, quoteIdent } from './sql'
 import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn } from './types'
 
@@ -75,6 +76,20 @@ export function formatter(format: ExportFormat, engine: Engine, table: { schema:
           })
           .join(''),
       close: () => (first ? ']\n' : '\n]\n'),
+    }
+  }
+  if (engine === 'mongodb') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        let out = ''
+        for (let i = 0; i < rows.length; i += 100) {
+          const documents = rows.slice(i, i + 100).map((r) => `  { ${r.flatMap((v, n) => (v === null ? [] : [`${mongoKey(columns[n]!.name)}: ${mongoLiteral(text(v), columns[n]!.type)}`])).join(', ')} }`)
+          out += `${insertMongo(documents, { name: table?.name ?? 'exported' })};\n`
+        }
+        return out
+      },
+      close: () => '',
     }
   }
   const target = table ? qualified(table.schema, table.name, engine) : quoteIdent('exported_rows', engine)

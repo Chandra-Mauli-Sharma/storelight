@@ -1,4 +1,6 @@
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb'
+/** MongoDB has its own commands, and collections in place of tables. */
+export const isSql = (engine: Engine | undefined): boolean => engine !== 'mongodb'
 /** A database holds schemas, and each database needs a connection of its own. */
 export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql'
 export const mainSchema = (engine: Engine): string => (engine === 'mssql' ? 'dbo' : 'public')
@@ -28,6 +30,10 @@ export interface ConnectionProfile {
   folder?: string
   /** The database file. Only for SQLite, which has no server. */
   file?: string
+  /** Only for MongoDB. The host is then a name whose DNS records say where the servers are, as in mongodb+srv:// */
+  srv?: boolean
+  /** Only for MongoDB: what comes after the ? of its URL, such as authSource=admin&replicaSet=rs0 */
+  options?: string
   environment: Environment
   readOnly: boolean
   tls: { mode: TlsMode; caPath: string; certPath: string; keyPath: string }
@@ -170,11 +176,13 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB'
   encrypted: boolean
   database: string
   databases: string[]
   schemas: string[]
+  /** False when several changes cannot be saved as one. */
+  atomic?: boolean
 }
 
 export type FilterOp =

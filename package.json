@@ -1,8 +1,8 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.22.0",
-  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite",
+  "version": "1.23.0",
+  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite and MongoDB",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
@@ -58,7 +58,9 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@codemirror/lang-javascript": "^6.2.5",
     "@modelcontextprotocol/server": "^2.6.0",
+    "mongodb": "^7.10.1",
     "mysql2": "^3.27.0",
     "pg": "^8.23.1",
     "pg-cursor": "^2.22.1",

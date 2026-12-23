@@ -193,7 +193,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
     }))
   }
@@ -221,7 +221,7 @@ export class AiAccessServer implements Gateway {
   async describe(connection: string, database: string, schema: string, table: string): ReturnType<Gateway['describe']> {
     const { profile } = this.find(connection)
     const name = this.schemaFor(profile, database, schema)
-    return (await this.workspace(profile, 'read')).catalog(database, (s) => s.describeTable(name, table))
+    return (await this.workspace(profile, 'read')).describe(database, name, table)
   }
 
   async query(connection: string, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {

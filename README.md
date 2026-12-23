@@ -6,7 +6,7 @@
 
 **A fast, careful desktop client for your databases.**
 
-MySQL · MariaDB · PostgreSQL · SQL Server · SQLite<br>
+MySQL · MariaDB · PostgreSQL · SQL Server · SQLite · MongoDB<br>
 macOS · Windows · Linux
 
 [Install](#install) · [Features](#features) · [AI access](#ai-access) · [Guide](docs/GUIDE.md) · [Development](docs/DEVELOPMENT.md)
@@ -23,7 +23,7 @@ macOS · Windows · Linux
 With [Node.js](https://nodejs.org) 20.6 or later:
 
 ```sh
-npx @cmsdev/storelight@latest
+npx storelight@latest
 ```
 
 This installs Storelight without an administrator and opens it. Run it again to update. Your connections stay.

@@ -273,7 +273,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
           ...(menu?.(context.at) ?? []),
           { label: 'Copy as CSV with names', run: () => copyAs('csv') },
           { label: 'Copy as JSON', run: () => copyAs('json') },
-          { label: 'Copy as SQL inserts', run: () => copyAs('sql') },
+          { label: engine === 'mongodb' ? 'Copy as insertMany' : 'Copy as SQL inserts', run: () => copyAs('sql') },
           { label: 'Copy as a Markdown table', run: () => copyAs('markdown') },
         ]} />
       )}

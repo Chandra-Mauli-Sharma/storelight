@@ -1,4 +1,5 @@
 import { dropSql, isRelation } from '../../shared/routines'
+import { mongoCollection } from '../../shared/mongo'
 import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
 import { renameSql } from '../../shared/ddl'
@@ -27,7 +28,7 @@ export async function connect(id: string): Promise<boolean> {
       secrets[sshSecret] = answer.text
       remember = answer.checked
     }
-    if (profile.engine !== 'sqlite' && !profile.savedSecrets.includes('password')) {
+    if (profile.engine !== 'sqlite' && (profile.engine !== 'mongodb' || profile.user) && !profile.savedSecrets.includes('password')) {
       const answer = await ask({
         title: `Connect to ${profile.name}`, confirm: 'Connect',
         input: { label: `Password for ${profile.user}@${profile.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
@@ -161,23 +162,26 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   const kind = object.kind.toUpperCase()
   if (action === 'rename' && engine === 'mssql' && object.kind !== 'table') return toast('SQL Server keeps the old name in the text of a renamed view. Create it again with the new name.', 'bad')
   if (action === 'rename' && engine === 'sqlite' && object.kind !== 'table') return toast('SQLite cannot rename a view. Create it again with the new name.', 'bad')
+  const mongo = engine === 'mongodb'
+  if (action === 'rename' && mongo && object.kind !== 'table') return toast('MongoDB cannot rename a view. Create it again with the new name.', 'bad')
+  const [table, row] = mongo ? ['collection', 'document'] : ['table', 'row']
   let sql: string
   let next: string | null = object.name
   if (action === 'rename') {
     const answer = await ask({ title: `Rename ${object.name}`, confirm: 'Rename', input: { label: 'New name', value: object.name }, body: <p className="muted">Queries and apps that use the old name will stop working.</p> })
     next = answer?.text.trim() ?? ''
     if (!next || next === object.name) return
-    sql = engine === 'mysql' ? `RENAME TABLE ${name} TO ${qualified(schema, next, engine)}` : engine === 'mssql' ? renameSql(name, next) : `ALTER ${kind} ${name} RENAME TO ${quoteIdent(next, engine)}`
+    sql = mongo ? `${mongoCollection(object.name)}.renameCollection(${JSON.stringify(next)})` : engine === 'mysql' ? `RENAME TABLE ${name} TO ${qualified(schema, next, engine)}` : engine === 'mssql' ? renameSql(name, next) : `ALTER ${kind} ${name} RENAME TO ${quoteIdent(next, engine)}`
   } else {
     const drop = action === 'drop'
     const production = profile.environment === 'production'
     const yes = await ask({
-      title: drop ? `Drop ${object.name}?` : `Empty ${object.name}?`, danger: true, confirm: drop ? `Drop ${object.kind}` : 'Delete every row',
+      title: drop ? `Drop ${object.name}?` : `Empty ${object.name}?`, danger: true, confirm: drop ? `Drop ${object.kind === 'table' ? table : object.kind}` : `Delete every ${row}`,
       ...(production || object.kind === 'table' ? { typeToConfirm: object.name } : {}),
-      body: <p>{drop ? (object.kind === 'table' ? 'This deletes the table and every row in it.' : `This deletes the ${object.kind}. ${relation ? 'The tables it reads are' : 'Tables and rows are'} not touched.`) : 'This deletes every row and keeps the table.'} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
+      body: <p>{drop ? (object.kind === 'table' ? `This deletes the ${table} and every ${row} in it.` : `This deletes the ${object.kind}. ${relation ? `The ${table}s it reads are` : 'Tables and rows are'} not touched.`) : `This deletes every ${row} and keeps the ${table}.`} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
     })
     if (!yes) return
-    sql = drop ? dropSql(engine, schema, object) : engine === 'sqlite' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
+    sql = drop ? dropSql(engine, schema, object) : mongo ? `${mongoCollection(object.name)}.deleteMany({})` : engine === 'sqlite' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
     if (drop) next = null
   }
   const done = await attempt(async () => { await api.applySchema(profile.id, database, [sql]); return true })

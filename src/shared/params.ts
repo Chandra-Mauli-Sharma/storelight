@@ -14,6 +14,8 @@ export interface ParamValue {
 interface Place { name: string; start: number; end: number; counts: boolean }
 
 function places(sql: string, engine: Engine): Place[] {
+  // Every field of a filter has a colon.
+  if (engine === 'mongodb') return []
   const tokens = tokenize(sql, engine)
   return tokens.flatMap((t, i): Place[] => {
     const word = tokens[i + 1]

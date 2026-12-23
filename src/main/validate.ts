@@ -1,4 +1,5 @@
 import { DbError } from '../core/errors'
+import { mongoOptions } from '../core/mongo'
 import type { ConnectionProfile, Secrets, Settings } from '../shared/types'
 
 const text = (value: unknown, max = 1000): string => {
@@ -22,7 +23,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -56,6 +57,12 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     profile.ssh.enabled = false
     if (!profile.name) profile.name = profile.file.split(/[\\/]/).at(-1)!
     return profile
+  }
+  if (profile.engine === 'mongodb') {
+    if (p.srv === true) profile.srv = true
+    const options = text(p.options ?? '').trim().replace(/^\?/, '')
+    if (options) profile.options = options
+    mongoOptions(options)
   }
   if (!profile.host) throw new DbError('Enter a host.')
   if (profile.ssh.enabled && !profile.ssh.host) throw new DbError('Enter an SSH host.')

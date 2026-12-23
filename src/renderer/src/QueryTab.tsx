@@ -4,7 +4,7 @@ import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { formatter } from '../../shared/export'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
 import { judge, splitStatements, statementAt, asScript } from '../../shared/sql'
-import { hasSchemas, isClipped, mainSchema, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
+import { hasSchemas, isClipped, isSql, mainSchema, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { ChartView } from './ChartView'
 import { useCommands } from './commands'
@@ -101,7 +101,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       setStartedAt(Date.now())
       setStatus(tab.id, { running: true })
       const report: RunReport = await api.run(profile.id, {
-        tab: tab.id, database: tab.database, script, maxRows: getState().settings.maxRows, manualCommit: manual,
+        tab: tab.id, database: tab.database, script, maxRows: getState().settings.maxRows, manualCommit: manual && isSql(engine),
       })
       const next = report.outcomes.flatMap((o): Result[] => [
         ...o.results.map((set) => ({ sql: o.sql, set })),
@@ -133,6 +133,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const explain = async (measuredSql?: string): Promise<void> => {
     if (busy.current || !editor.current) return
     if (!profile) return toast('Choose a connection first.', 'bad')
+    if (!isSql(engine)) return toast('Add .explain() after the command to see how the server runs it.')
     const selected = editor.current.selection()?.text ?? statementAt(editor.current.text(), engine, editor.current.cursor())?.sql ?? ''
     const found = splitStatements(measuredSql ?? selected, engine)
     let sql = found[0]?.sql
@@ -188,6 +189,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     }
   }
   const tidy = (): void => {
+    if (engine === 'mongodb') return
     const text = editor.current?.text() ?? ''
     try {
       editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
@@ -262,8 +264,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           ? <button className="stop" onClick={stop}><Icon name="stop" />Stop</button>
           : <button className="primary" onClick={() => void run(false)} title={tab.whole ? 'Run the selection, or every statement here' : 'Run the selection, or the statement at the cursor'}><Icon name="play" />{tab.whole ? 'Run all' : 'Run'}</button>}
         {!tab.whole && <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>}
-        <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>
-        <button className="quiet" onClick={tidy}>Format</button>
+        {isSql(engine) && <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>}
+        {isSql(engine) && <button className="quiet" onClick={tidy}>Format</button>}
         <button className="quiet" onClick={() => void saveForLater()}><Icon name="saved" />Save query</button>
         <span className="grow" />
         {status?.transaction && (
@@ -273,9 +275,9 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             <button className="primary" disabled={running} onClick={() => void end('commit')}>Commit</button>
           </span>
         )}
-        <label className="check" title="Hold changes in a transaction until you commit them">
+        {isSql(engine) && <label className="check" title="Hold changes in a transaction until you commit them">
           <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />Commit manually
-        </label>
+        </label>}
         <select aria-label="Connection" value={tab.connectionId ?? ''} disabled={running || status?.transaction} onChange={(e) => void switchConnection(e.target.value)}>
           <option value="" disabled>Choose a connection</option>
           {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -534,7 +536,7 @@ function ResultView({ set, sql, tab, engine, profile, locked, chart, setChart, d
         {!drawn && !pending && (from && !locked ? <span className="muted">Double-click to edit {from.detail.name}</span> : why && <span className="muted" title={why}><Icon name="lock" size={12} /> {why}</span>)}
         <span className="grow" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
-        <ExportMenu onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />
+        <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />
         <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => setChart(drawn ? null : { columns: columnsOf(set), config: suggestChart(set.columns, set.rows) })}><Icon name="chart" />Chart</button>
         {!drawn && <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>}
       </div>

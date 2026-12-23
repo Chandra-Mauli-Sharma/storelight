@@ -6,14 +6,16 @@ import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
 import { judge, literal, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
-  BrowsePage, BrowseRequest, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableDetail,
+  BrowsePage, BrowseRequest, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
 import { FIND_LIMIT, hasSchemas, isClipped } from '../shared/types'
 import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
-import type { DbSession, OpenOptions, StreamSink } from './driver'
+import { emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
 import { DbError, toErrorInfo } from './errors'
+import { MongoSession, mongoColumn } from './mongo'
+import { cellOf, gatherFields, mainType, namesOf, rowOf } from './mongoValues'
 import { MssqlSession } from './mssql'
 import { MysqlSession } from './mysql'
 import { pgBackup, pgRestore, type PgJob } from './pgTools'
@@ -63,6 +65,8 @@ export class Workspace {
   private readonly slots = new Map<string, Slot>()
   private tunnel: Promise<SshTunnel> | null = null
   private closed = false
+  /** The fields of MongoDB collections that have been seen, so that a column keeps its place and type while the connection is open. */
+  private readonly fields = new Map<string, TableColumn[]>()
 
   constructor(
     readonly profile: ConnectionProfile,
@@ -78,7 +82,7 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession }[this.profile.engine]
     return session.open(options)
   }
 
@@ -146,6 +150,30 @@ export class Workspace {
     return this.use(apart ? `catalog:${database}` : 'catalog', apart ? database : '', work)
   }
 
+  async describe(database: string, schema: string, table: string): Promise<TableDetail> {
+    const detail = await this.catalog(database, (s) => s.describeTable(schema, table))
+    if (this.profile.engine !== 'mongodb') return detail
+    const place = JSON.stringify([schema, table])
+    const now = new Map(detail.columns.map((c) => [c.name, c]))
+    const known = (this.fields.get(place) ?? []).map((c) => (now.has(c.name) ? { ...now.get(c.name)!, ...(c.type === 'null' ? {} : { type: c.type, kind: c.kind }) } : c))
+    const columns = [...known, ...detail.columns.filter((c) => !known.some((k) => k.name === c.name))]
+    this.fields.set(place, columns)
+    return { ...detail, columns }
+  }
+
+  /** One page of documents, in the columns of the collection. A field that was not seen before becomes a new column. */
+  private async browseDocuments(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
+    const { documents, more, durationMs } = await this.use(key, database, (session) => (session as MongoSession).documents(browseSql({ ...request, limit: request.limit + 1 }, detail, 'mongodb'), request.limit + 1))
+    const hasMore = more || documents.length > request.limit
+    documents.length = Math.min(documents.length, request.limit)
+    const fields = gatherFields(documents)
+    const extra = namesOf(fields).filter((name) => !detail.columns.some((c) => c.name === name)).map((name) => mongoColumn(name, mainType(fields.get(name)!), 'In few documents'))
+    const columns = [...detail.columns, ...extra]
+    this.fields.set(JSON.stringify([detail.schema, detail.name]), columns)
+    const sql = browseSql(request, detail, 'mongodb')
+    return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: documents.map((d) => rowOf(d, columns)), durationMs }, hasMore, sql }
+  }
+
   run(key: string, script: string, options: RunOptions): Promise<RunReport> {
     const { engine, readOnly } = this.profile
     const statements = splitStatements(script, engine)
@@ -198,6 +226,16 @@ export class Workspace {
       signal.throwIfAborted()
       const abort = (): void => void session.cancel()
       signal.addEventListener('abort', abort, { once: true })
+      // Commands that change something were refused before this. MongoDB has no transaction that is only for reading.
+      if (this.profile.engine === 'mongodb') {
+        try {
+          const [result] = await session.execute(sql, { maxRows })
+          signal.throwIfAborted()
+          return result!
+        } finally {
+          signal.removeEventListener('abort', abort)
+        }
+      }
       try {
         if (this.profile.engine === 'sqlite') await session.execute('PRAGMA query_only = 1', { maxRows: 0 })
         await session.execute(this.profile.engine === 'sqlite' || this.profile.engine === 'mssql' ? 'BEGIN' : 'START TRANSACTION READ ONLY', { maxRows: 0 })
@@ -238,6 +276,7 @@ export class Workspace {
   browse(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
     // One extra row shows whether there is another page.
     const { engine } = this.profile
+    if (engine === 'mongodb') return this.browseDocuments(key, database, request, detail)
     const sql = browseSql({ ...request, limit: request.limit + 1 }, detail, engine)
     return this.use(key, database, async (session) => {
       const [result] = await session.execute(sql, { maxRows: request.limit + 1 })
@@ -258,6 +297,7 @@ export class Workspace {
   find(key: string, database: string, detail: TableDetail, request: FindRequest): Promise<Found[]> {
     const search = request.text === '' ? null : findSql(detail, request, this.profile.engine)
     if (!search) return Promise.resolve([])
+    if (this.profile.engine === 'mongodb') return this.findInDocuments(key, database, detail, request, search)
     return this.use(key, database, async (session) => {
       const [result] = await session.execute(search.sql, { maxRows: FIND_LIMIT + 1 })
       if (result!.cancelled) throw new DbError('Stopped.', { code: 'CANCELLED' })
@@ -272,9 +312,26 @@ export class Workspace {
     })
   }
 
+  /** The server only says which documents match, so the fields that made them match are found here. */
+  private async findInDocuments(key: string, database: string, detail: TableDetail, { text, exact }: FindRequest, search: { sql: string; columns: string[] }): Promise<Found[]> {
+    const { documents } = await this.use(key, database, (session) => (session as MongoSession).documents(search.sql, FIND_LIMIT + 1))
+    const more = documents.length > FIND_LIMIT
+    const wanted = text.toLowerCase()
+    return search.columns.flatMap((column): Found[] => {
+      const { type } = detail.columns.find((c) => c.name === column)!
+      const hits = documents.slice(0, FIND_LIMIT).flatMap((d) => {
+        const cell = Object.hasOwn(d, column) ? cellOf(d[column], type) : null
+        const value = isClipped(cell) ? cell.preview : cell
+        return value !== null && (exact ? value === text.trim() || Number(value) === Number(text || 'x') : value.toLowerCase().includes(wanted)) ? [value] : []
+      })
+      return hits.length ? [{ column, rows: hits.length, more, samples: [...new Set(hits)].slice(0, 3).map((v) => around(v, text)) }] : []
+    })
+  }
+
   /** Finds out whether the rows of a query result can be edited, and through which table. */
   async resultSource(database: string, sql: string, columns: ResultColumn[]): Promise<ResultSource> {
     const { engine } = this.profile
+    if (engine === 'mongodb') return { why: 'Open the collection itself to edit its documents' }
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
     const origins = columns.map((c) => c.origin ?? null)
@@ -325,20 +382,27 @@ export class Workspace {
     const statements = changes.map((change) => ({ change, sql: changeSql(change, detail, engine) }))
     return this.use(key, database, async (session) => {
       await session.execute('BEGIN', { maxRows: 0 })
+      let done = 0
+      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because a MongoDB server without a replica set cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
       try {
         for (const { change, sql } of statements) {
           const [result] = await session.execute(sql, { maxRows: 0 })
           if (result!.affected !== 1) {
             throw new DbError(
               change.type === 'insert'
-                ? 'A new row was not saved. Nothing was changed.'
-                : `A row was changed or deleted by someone else since you loaded it (${result!.affected ?? 0} rows matched). Nothing was saved. Refresh and try again.`,
+                ? `A new row was not saved. ${kept()}`
+                : `A row was changed or deleted by someone else since you loaded it (${result!.affected ?? 0} rows matched). ${kept()} Refresh and try again.`,
               { code: 'ROW_CONFLICT', detail: sql },
             )
           }
+          done++
         }
       } catch (error) {
         if (session.alive) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+        if (session.atomic === false && done && !(error instanceof DbError && error.info.code === 'ROW_CONFLICT')) {
+          const info = toErrorInfo(error)
+          throw new DbError(info.message, { ...info, detail: kept() })
+        }
         throw error
       }
       try {
@@ -356,7 +420,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = this.profile.engine !== 'mysql'
+    const together = this.profile.engine !== 'mysql' && this.profile.engine !== 'mongodb'
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })
@@ -385,12 +449,13 @@ export class Workspace {
     const key = `import:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       let done = 0
+      const kept = (what: string): string => (session.atomic === false && done ? `The first ${done.toLocaleString('en')} documents were ${what}.` : `Nothing was ${what}.`)
       const stop = (): void => void session.cancel()
       signal.addEventListener('abort', stop, { once: true })
       const fail = (error: unknown, from: number, to: number): never => {
-        if (signal.aborted) throw new DbError('Import stopped. Nothing was added.', { code: 'CANCELLED' })
+        if (signal.aborted) throw new DbError(`Import stopped. ${kept('added')}`, { code: 'CANCELLED' })
         const info = toErrorInfo(error)
-        throw new DbError(`Nothing was imported. ${info.message}`, {
+        throw new DbError(`${kept('imported')} ${info.message}`, {
           ...(info.code ? { code: info.code } : {}), detail: from === to ? `The problem is in data row ${from}.` : `The problem is between data rows ${from} and ${to}.`,
         })
       }
@@ -423,7 +488,7 @@ export class Workspace {
         return done
       } catch (error) {
         if (session.alive) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
-        if (signal.aborted) throw new DbError('Import stopped. Nothing was added.', { code: 'CANCELLED' })
+        if (signal.aborted) throw new DbError(`Import stopped. ${kept('added')}`, { code: 'CANCELLED' })
         throw error
       } finally {
         signal.removeEventListener('abort', stop)

@@ -1,6 +1,6 @@
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -12,6 +12,9 @@ export interface ParsedUrl {
   database: string
   /** The path of a SQLite file. */
   file?: string
+  /** MongoDB only. */
+  srv?: boolean
+  options?: string
   tls: Partial<ConnectionProfile['tls']>
 }
 
@@ -81,14 +84,52 @@ function sqlServerSettings(text: string): ParsedUrl | null {
   return result
 }
 
+/** The URL of a MongoDB server, of a replica set with several hosts, or of a name whose DNS records list them. */
+function mongoUrl(url: string): ParsedUrl | null {
+  const srv = /^mongodb\+srv:/i.test(url)
+  const rest = url.replace(/^[^/]*\/\//, '')
+  // The last @ comes before the hosts, unless the only one is among the options.
+  const plain = /^(?:([^@/?]*)@)?([^@/?]+)(?:\/([^?@]*))?(?:\?(.*))?$/.exec(rest) ?? /^(.*)@([^@/?]+)(?:\/([^?]*))?(?:\?(.*))?$/.exec(rest)
+  if (!plain) return null
+  const [, account, hosts, database, query] = plain
+  const list = hosts!.split(',').map((h) => /^(\[[0-9a-f:.%]+\]|[^\s:[\]]+)(?::(\d+))?$/i.exec(h.trim()))
+  if (list.some((h) => !h || (h[2] !== undefined && (Number(h[2]) < 1 || Number(h[2]) > 65535)))) return null
+  const options = new URLSearchParams(query ?? '')
+  const tls: ParsedUrl['tls'] = {}
+  const flag = options.get('tls') ?? options.get('ssl')
+  if (flag !== null) tls.mode = /^true$/i.test(flag) ? 'verify' : 'disable'
+  else if (srv) tls.mode = 'verify'
+  if (['tlsInsecure', 'tlsAllowInvalidCertificates', 'tlsAllowInvalidHostnames'].some((o) => /^true$/i.test(options.get(o) ?? '')) && tls.mode === 'verify') tls.mode = 'require'
+  const ca = options.get('tlsCAFile')
+  const cert = options.get('tlsCertificateKeyFile')
+  if (ca) tls.caPath = ca
+  // One file holds both.
+  if (cert) { tls.certPath = cert; tls.keyPath = cert }
+  const name = decode(database ?? '')
+  // The database in the URL is also where the user is looked up, unless the URL says otherwise.
+  if (account && name && !options.has('authSource') && !srv) options.set('authSource', name)
+  for (const key of [...options.keys()]) if (/^(?:tls|ssl|connectTimeoutMS$|socketTimeoutMS$|serverSelectionTimeoutMS$|maxPoolSize$|minPoolSize$|maxIdleTimeMS$|waitQueueTimeoutMS$|wtimeout|journal$|uuidRepresentation$|heartbeatFrequencyMS$)/i.test(key)) options.delete(key)
+  const one = list.length === 1 ? list[0]! : null
+  const result: ParsedUrl = {
+    engine: 'mongodb', host: one ? one[1]!.replace(/^\[|\]$/g, '') : list.map((h) => h![0]).join(','), port: Number(one?.[2] ?? PORTS.mongodb), database: name, tls, srv, options: options.toString().replaceAll('%2C', ','),
+  }
+  const at = account?.indexOf(':') ?? -1
+  if (account) {
+    result.user = decode(at < 0 ? account : account.slice(0, at))
+    if (at >= 0) result.password = decode(account.slice(at + 1))
+  } else result.user = ''
+  return result
+}
+
 /**
- * Reads a MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite file, the way people copy them: from a .env line, with quotes,
+ * Reads a MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite file, the way people copy them: from a .env line, with quotes,
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
   const settings = sqlServerSettings(text)
   if (settings) return settings
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
+  if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
   const file = /^(?:jdbc:)?sqlite3?:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:sqlite3?|db3?)$/i.exec(bare)?.[0]
   // SQLAlchemy writes an absolute path with four slashes.
   if (file) return { engine: 'sqlite', host: '', port: PORTS.sqlite, database: '', file: decode(file).replace(/^\/+/, '/').replace(/^\/([a-z]:)/i, '$1'), tls: {} }

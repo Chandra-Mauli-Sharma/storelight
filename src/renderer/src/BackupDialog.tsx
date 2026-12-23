@@ -89,6 +89,7 @@ export function BackupDialog({ target: { kind, profile, database }, onClose }: {
             mysql: 'This saves the tables, rows, views, triggers, routines and events as one SQL file, all as they are at this moment.',
             postgres: 'This saves the whole database as one SQL file, with PostgreSQL’s own pg_dump program.',
             mssql: 'This saves the tables, rows, views, triggers and routines as one SQL file. Tables are read one after the other, so if others write meanwhile they may not match each other, unless the database allows snapshot isolation.',
+            mongodb: '',
             sqlite: 'This saves a copy of the file as it is at this moment, even if a program is using it.',
           }[engine]}</p>
           {engine !== 'sqlite' && <p className="muted small">User accounts and their rights are not part of it.</p>}

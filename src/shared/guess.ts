@@ -73,6 +73,17 @@ class Column {
   type(engine: Engine, wide: boolean): string {
     const my = engine === 'mysql'
     const lite = engine === 'sqlite'
+    if (engine === 'mongodb') {
+      switch (this.kind) {
+        case 'whole': return this.digits > 9 ? 'long' : 'int'
+        case 'decimal': return this.digits + this.scale > 15 ? 'decimal' : 'double'
+        case 'float': return 'double'
+        case 'bool': return 'bool'
+        case 'day': case 'moment': case 'zoned': return 'date'
+        case 'json': return 'object'
+        default: return 'string'
+      }
+    }
     if (engine === 'mssql') {
       switch (this.kind) {
         case 'whole': return 'bigint'
@@ -108,9 +119,9 @@ export class TableGuess {
   add(rows: (string | null)[][]): void {
     for (const row of rows) for (const [i, column] of this.columns.entries()) column.add(row[i] ?? null)
   }
-  /** Which columns hold true and false, that all but PostgreSQL store as 1 and 0. */
+  /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && this.engine !== 'postgres')
+    return this.columns.map((c) => c.kind === 'bool' && this.engine !== 'postgres' && this.engine !== 'mongodb')
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {

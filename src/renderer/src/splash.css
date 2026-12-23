@@ -1,29 +1,20 @@
 @import '@fontsource-variable/geist/index.css';
 
-/* The app icon at the size of a window: a dim table in which one row lights up and carries the name. */
-:root { --row: 58px; --gap: 9px; --key: 150px; }
+/* The app icon at the size of a window: a store that opens and lets its light out. */
 * { box-sizing: border-box; margin: 0; }
 body { position: relative; height: 100vh; overflow: hidden; color: #cfe9e3; background: linear-gradient(#117668, #05303a); font: 12px/1 'Geist Variable', -apple-system, system-ui, sans-serif; user-select: none; cursor: default; -webkit-app-region: drag; -webkit-font-smoothing: antialiased; }
-.rows, .lit { position: absolute; left: -24px; right: -24px; display: grid; grid-template-columns: var(--key) 1fr; gap: var(--gap); }
-.rows { top: 50%; translate: 0 -50%; grid-template-rows: var(--row) var(--row) 70px var(--row) var(--row); }
-.rows > * { border-radius: 14px; background: #bff3e8; opacity: 0.1; }
-.rows i:nth-child(n + 3):nth-child(-n + 8) { animation: warm 0.9s 0.25s ease-out forwards; }
-.glow { position: absolute; top: 50%; left: 0; right: 0; height: 96px; translate: 0 -50%; background: #ffb347; filter: blur(38px); opacity: 0; animation: glow 0.9s 0.25s ease-out forwards; }
-.lit { top: 50%; height: 70px; margin-top: -35px; clip-path: inset(0 100% 0 0); animation: sweep 0.7s 0.12s cubic-bezier(0.2, 0.7, 0.2, 1) forwards; }
-.lit > * { display: flex; align-items: center; border-radius: 17px; }
-.lit > span { background: #fff6dc; }
-.lit > h1 { position: relative; overflow: hidden; padding-left: 26px; font-size: 34px; font-weight: 620; letter-spacing: -0.035em; color: #06323a; background: linear-gradient(90deg, #ffe7b4, #ffae3b); }
+svg { position: absolute; left: 62px; top: 0; height: 330px; overflow: visible; }
+.light { opacity: 0; animation: light 0.8s 0.2s ease-out forwards; }
+.glow { position: absolute; left: 44px; top: 130px; width: 220px; height: 84px; border-radius: 50%; background: #ffb347; filter: blur(26px); opacity: 0; animation: glow 0.9s 0.25s ease-out forwards; }
 /* A slow glint shows that the app is still loading. */
-.lit > h1::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 35%, #fff9 50%, transparent 65%); translate: -100% 0; animation: glint 1.6s 0.9s ease-in-out infinite; }
+h1 { position: absolute; left: 286px; top: 50%; translate: 0 -50%; font-size: 46px; font-weight: 620; letter-spacing: -0.035em; line-height: 1.2; color: transparent; background: linear-gradient(100deg, #eefaf7 40%, #ffc25c 50%, #eefaf7 60%) 100% 0 / 300% 100%; background-clip: text; animation: glint 1.8s 0.6s ease-in-out infinite; }
 p { position: absolute; right: 20px; bottom: 16px; opacity: 0.8; font-variant-numeric: tabular-nums; }
 
-@keyframes sweep { to { clip-path: inset(0 0 0 0); } }
-@keyframes glow { to { opacity: 0.5; } }
-@keyframes warm { to { background: #ffe9bd; opacity: 0.24; } }
-@keyframes glint { to { translate: 100% 0; } }
+@keyframes light { to { opacity: 1; } }
+@keyframes glow { to { opacity: 0.75; } }
+@keyframes glint { to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .lit { animation: none; clip-path: none; }
-  .glow { animation: none; opacity: 0.5; }
-  .rows i:nth-child(n + 3):nth-child(-n + 8) { animation: none; background: #ffe9bd; opacity: 0.24; }
-  .lit > h1::after { animation: none; }
+  .light { animation: none; opacity: 1; }
+  .glow { animation: none; opacity: 0.75; }
+  h1 { animation: none; }
 }

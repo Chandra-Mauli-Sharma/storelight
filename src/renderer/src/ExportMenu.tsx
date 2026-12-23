@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import type { ExportFormat, ExportRequest } from '../../shared/types'
+import { isSql, type Engine, type ExportFormat, type ExportRequest } from '../../shared/types'
 import { formatCount } from './actions'
 import { Icon } from './icons'
 import { api } from './request'
 import { attempt, toast } from './state'
 
-export function ExportMenu({ onPick, disabled }: { onPick: (format: ExportFormat) => void; disabled?: boolean }): ReactElement {
+export function ExportMenu({ onPick, disabled, engine }: { engine: Engine | undefined; onPick: (format: ExportFormat) => void; disabled?: boolean }): ReactElement {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -19,7 +19,7 @@ export function ExportMenu({ onPick, disabled }: { onPick: (format: ExportFormat
       <button className="quiet" disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="download" />Export</button>
       {open && (
         <div className="menu" role="menu">
-          {([['csv', 'CSV'], ['json', 'JSON'], ['sql', 'SQL inserts']] as const).map(([format, label]) => (
+          {([['csv', 'CSV'], ['json', 'JSON'], ['sql', 'SQL inserts']] as const).filter(([format]) => format !== 'sql' || isSql(engine)).map(([format, label]) => (
             <button key={format} role="menuitem" onClick={() => { setOpen(false); onPick(format) }}>{label}</button>
           ))}
         </div>

@@ -1,4 +1,5 @@
 /** Scripts for the things in a database that are written in SQL: views, functions, procedures and triggers. */
+import { mongoCollection } from './mongo'
 import { freeDelimiter, literal, qualified, quoteIdent, tokenize } from './sql'
 import type { DbObject, Engine, ObjectKind } from './types'
 
@@ -9,6 +10,7 @@ type Named = Pick<DbObject, 'name' | 'kind' | 'signature' | 'table' | 'rows'>
 export const isRelation = (kind: ObjectKind): boolean => kind === 'table' || kind === 'view' || kind === 'materialized view'
 
 export function dropSql(engine: Engine, schema: string, object: Named): string {
+  if (engine === 'mongodb') return `${mongoCollection(object.name)}.drop()`
   const name = object.kind === 'trigger' && engine === 'postgres' ? quoteIdent(object.name, engine) : qualified(schema, object.name, engine)
   const routine = object.kind === 'function' || object.kind === 'procedure'
   const rest = engine !== 'postgres' ? '' : object.kind === 'trigger' ? ` ON ${qualified(schema, object.table ?? '', engine)}` : routine ? `(${object.signature ?? ''})` : ''

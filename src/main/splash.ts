@@ -1,7 +1,7 @@
 import { BrowserWindow } from 'electron'
 import { log } from './log'
 
-// Long enough to see the row light up, so that a fast start does not look like a flicker.
+// Long enough to see the store light up, so that a fast start does not look like a flicker.
 const SHORTEST = 1200
 // The main window appears by then even if the interface never says that it is ready.
 const LONGEST = 10_000

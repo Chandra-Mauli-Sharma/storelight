@@ -58,6 +58,6 @@ describe('connection URLs', () => {
     expect(parseConnectionUrl('Server=here')).toMatchObject({ engine: 'mssql', host: 'here', database: '' })
   })
 
-  it.each(['', 'localhost', 'db.example.com:3306', 'https://example.com', 'mongodb://a:b@c/d', 'mysql://', 'mysql:///shop', 'postgres://a:b@one:1,two:2/x', 'mysql://a:b@host:99999/x', 'mysql://a b/x'])(
+  it.each(['', 'localhost', 'db.example.com:3306', 'https://example.com', 'cassandra://a:b@c/d', 'mysql://', 'mysql:///shop', 'postgres://a:b@one:1,two:2/x', 'mysql://a:b@host:99999/x', 'mysql://a b/x'])(
     'refuses %j', (text) => expect(parseConnectionUrl(text)).toBeNull())
 })

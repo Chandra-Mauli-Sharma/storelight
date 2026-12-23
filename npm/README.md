@@ -1,6 +1,6 @@
 # Storelight
 
-A desktop client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, for macOS, Windows and Linux.
+A desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite and MongoDB, for macOS, Windows and Linux.
 
 ```sh
 npx storelight@latest

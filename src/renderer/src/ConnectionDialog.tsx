@@ -15,8 +15,8 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a SQLite file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB' }
 
 export function ConnectionDialog({ existing, onClose }: { existing: ProfileSummary | null; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -41,6 +41,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   })
   const setTls = (change: Partial<ConnectionProfile['tls']>): void => set({ tls: { ...p.tls, ...change } })
   const sqlite = p.engine === 'sqlite'
+  const mongo = p.engine === 'mongodb'
   const folders = [...new Set(getState().profiles.flatMap((x) => x.folder ?? []))]
   const setEngine = (engine: Engine): void => set({
     engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: p.host || '127.0.0.1',
@@ -50,14 +51,14 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   const fillFrom = (text: string): boolean => {
     const parsed = parseConnectionUrl(text)
     if (!parsed) return false
-    const { engine, host, port, database, user, password, tls, file } = parsed
+    const { engine, host, port, database, user, password, tls, file, srv = false, options = '' } = parsed
     if (file !== undefined) {
       set({ engine, file })
       setUrl('')
       setUrlNote({ good: true, text: `Filled in the SQLite file ${file}` })
       return true
     }
-    set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : DEFAULT_USER[engine]), tls: { ...p.tls, ...tls } })
+    set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : DEFAULT_USER[engine]), tls: { ...p.tls, ...tls }, srv, options })
     if (password !== undefined) setSecrets((s) => ({ ...s, password }))
     setUrl('')
     setUrlNote({ good: true, text: `Filled in ${NAMES[engine]} at ${host}${password === undefined ? '. The URL has no password.' : ', with its password.'}` })
@@ -65,7 +66,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -157,6 +158,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
             <button type="button" role="radio" aria-checked={p.engine === 'mysql'} onClick={() => setEngine('mysql')}>MySQL or MariaDB</button>
             <button type="button" role="radio" aria-checked={p.engine === 'postgres'} onClick={() => setEngine('postgres')}>PostgreSQL</button>
             <button type="button" role="radio" aria-checked={p.engine === 'mssql'} onClick={() => setEngine('mssql')}>SQL Server</button>
+            <button type="button" role="radio" aria-checked={mongo} onClick={() => setEngine('mongodb')}>MongoDB</button>
             <button type="button" role="radio" aria-checked={sqlite} onClick={() => setEngine('sqlite')}>SQLite file</button>
           </div>
         </div>
@@ -183,7 +185,7 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
           <label className="field wide"><span>Host</span>
             <input value={p.host} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) set({ host: e.target.value }) }} />
           </label>
-          <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>
+          <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} disabled={mongo && p.srv === true} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>
         </div>
         <div className="row">
           <label className="field"><span>User</span><input value={p.user} onChange={(e) => set({ user: e.target.value })} /></label>
@@ -196,6 +198,13 @@ export function ConnectionDialog({ existing, onClose }: { existing: ProfileSumma
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
           </div>
         </div>
+
+        {mongo && (
+          <div className="row">
+            <label className="field wide"><span>Options</span><input className="mono" spellCheck={false} value={p.options ?? ''} placeholder="authSource=admin&replicaSet=rs0" onChange={(e) => set({ options: e.target.value })} /></label>
+            <div className="field checks"><label className="check"><input type="checkbox" checked={p.srv === true} onChange={(e) => set({ srv: e.target.checked })} />Find the servers by DNS (mongodb+srv)</label></div>
+          </div>
+        )}
 
         <details open={p.ssh.enabled}>
           <summary>SSH tunnel</summary>

@@ -168,7 +168,7 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
     <div className="welcome">
       <header>
         <h1>{profiles.length ? 'Connections' : 'Connect to a database'}</h1>
-        <p className="muted">{profiles.length ? 'Open one to browse its tables or write a query.' : 'MySQL, MariaDB, PostgreSQL, SQL Server and SQLite files.'}</p>
+        <p className="muted">{profiles.length ? 'Open one to browse its tables or write a query.' : 'MySQL, MariaDB, PostgreSQL, SQL Server, SQLite and MongoDB.'}</p>
       </header>
       <div className="cards">
         {profiles.map((p) => (
@@ -176,7 +176,7 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
             <EngineTile profile={p} size={34} />
             <span className="card-text">
               <strong>{p.name}</strong>
-              <span className="muted">{p.engine === 'sqlite' ? p.file : <>{p.user}@{p.host}{p.database ? `/${p.database}` : ''}</>}</span>
+              <span className="muted">{p.engine === 'sqlite' ? p.file : <>{p.user && `${p.user}@`}{p.host}{p.database ? `/${p.database}` : ''}</>}</span>
             </span>
             {connecting[p.id] ? <span className="spinner" /> : <span className="card-state" data-env={p.environment}>{connected[p.id] ? 'Connected' : p.environment === 'development' ? '' : p.environment}</span>}
           </button>

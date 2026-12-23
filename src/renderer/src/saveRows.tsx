@@ -3,7 +3,7 @@ import type { ProfileSummary, RowChange, TableDetail } from '../../shared/types'
 import { ask } from './dialogs'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
-import { toast } from './state'
+import { getState, toast } from './state'
 
 /** Shows the SQL of row changes, and runs it when the person agrees. Returns whether they were saved. */
 export async function saveRows(profile: ProfileSummary, tab: string, database: string, detail: TableDetail, changes: () => RowChange[], started: (saving: boolean) => void): Promise<boolean> {
@@ -22,7 +22,7 @@ export async function saveRows(profile: ProfileSummary, tab: string, database: s
     confirm: production ? 'Save to production' : 'Save',
     body: (
       <>
-        <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}These run together. If one fails, none are saved.</p>
+        <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}{getState().connected[profile.id]?.atomic === false ? 'These run one after the other, because this MongoDB server has no replica set. If one fails, the ones before it stay.' : 'These run together. If one fails, none are saved.'}</p>
         <code className="block tall">{sql.slice(0, 200).map((s) => `${s};`).join('\n')}{sql.length > 200 ? `\n-- and ${sql.length - 200} more` : ''}</code>
       </>
     ),

@@ -19,6 +19,8 @@ export interface DbSession {
   readonly inTransaction: boolean
   /** PostgreSQL refuses everything but a rollback once a statement in a transaction fails. */
   readonly transactionFailed: boolean
+  /** False when several changes cannot be made as one, as on a MongoDB server on its own. */
+  readonly atomic?: boolean
   execute(sql: string, options: ExecuteOptions): Promise<ResultSet[]>
   /** Reads a whole result with backpressure, for exports. Values are never clipped. */
   stream(sql: string, sink: StreamSink, signal: AbortSignal): Promise<void>

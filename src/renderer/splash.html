@@ -7,18 +7,21 @@
     <link rel="stylesheet" href="./src/splash.css" />
   </head>
   <body>
-    <div class="rows" aria-hidden="true">
-      <i></i><i></i>
-      <i></i><i></i>
-      <b></b><b></b>
-      <i></i><i></i>
-      <i></i><i></i>
-    </div>
     <div class="glow" aria-hidden="true"></div>
-    <div class="lit">
-      <span></span>
-      <h1>Storelight</h1>
-    </div>
+    <svg viewBox="0 0 184 330" aria-hidden="true">
+      <defs>
+        <linearGradient id="side"><stop stop-color="#8fd8cb" /><stop offset="1" stop-color="#3f9c91" /></linearGradient>
+        <linearGradient id="beam" x1="0" y1="1" x2="0" y2="0"><stop stop-color="#ffd58a" stop-opacity=".95" /><stop offset="1" stop-color="#ffd58a" stop-opacity="0" /></linearGradient>
+        <radialGradient id="mouth"><stop stop-color="#fffdf2" /><stop offset=".6" stop-color="#ffd98c" /><stop offset="1" stop-color="#ffab38" /></radialGradient>
+      </defs>
+      <path class="light" d="M4 172L-22 0h228l-26 172z" fill="url(#beam)" />
+      <path d="M4 172v64a88 31 0 0 0 176 0v-64z" fill="url(#side)" />
+      <path d="M7 205a85 30 0 0 0 170 0" fill="none" stroke="#0a4a4c" stroke-opacity=".5" stroke-width="6" />
+      <ellipse cx="92" cy="172" rx="88" ry="34" fill="#d4f5ee" />
+      <ellipse cx="92" cy="172.5" rx="75" ry="25" fill="#0c5a58" />
+      <ellipse class="light" cx="92" cy="172.5" rx="75" ry="25" fill="url(#mouth)" />
+    </svg>
+    <h1>Storelight</h1>
     <p>Version %VITE_APP_VERSION%</p>
   </body>
 </html>
