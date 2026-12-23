@@ -67,3 +67,35 @@ export function moveCard(cards: DashboardCard[], from: string, to: string): Dash
   next.splice(b, 0, cards[a]!)
   return next
 }
+
+/** A card as the assistant describes it. */
+export interface CardIdea { title: string; show: CardShow; sql: string }
+export const MAX_IDEAS = 8
+
+export const boardQuestion = (words: string, present: string[]): string => `Make cards for a dashboard that is run again and again. Answer with only a JSON array in one code block, with 1 to ${MAX_IDEAS} objects. Each object has these keys:
+- "title": a few words, in the language of the request.
+- "show": "number", "chart" or "table".
+- "sql": one statement that only reads.
+
+A number card needs one row with one number, in a column whose name says what it counts, such as "orders this month". A chart card needs a date or a name in the first column and one number in the second, and may have a text column with up to 6 values in the third to draw one line for each. Sort dates from old to new and names by their number, and return at most 60 points for each line. A table card needs at most 100 rows and only the columns that matter.
+Put the numbers first. Use the current date of the server for words like today or this month, and never a fixed date. Leave out what the database has no data for. If nothing can be made, say why in one sentence instead of the JSON.
+${present.length ? `These cards are there already, so do not repeat them: ${JSON.stringify(present)}\n` : ''}The request: ${words}`
+
+export const repairQuestion = (failed: { title: string; error: string }[]): string => `These queries failed:\n${failed.map((f) => `- ${JSON.stringify(f.title)}: ${f.error.replace(/\s+/g, ' ').slice(0, 600)}`).join('\n')}\nAnswer in the same form with only these cards, in this order and with these titles, and with corrected queries.`
+
+/** The cards in an answer, without the ones that lack a part. */
+export function ideasFrom(answer: string): CardIdea[] {
+  const code = /```[^\n]*\n([\s\S]*?)```/.exec(answer)?.[1] ?? answer
+  const start = code.indexOf('[')
+  if (start < 0) return []
+  let raw: unknown
+  try { raw = JSON.parse(code.slice(start, code.lastIndexOf(']') + 1)) } catch { return [] }
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((item: Partial<Record<keyof CardIdea, unknown>> | null): CardIdea[] => {
+    if (!item || typeof item.sql !== 'string' || typeof item.title !== 'string') return []
+    const sql = item.sql.replace(/\s*;\s*$/, '').trim()
+    const title = item.title.trim().slice(0, 200)
+    const show = item.show === 'number' || item.show === 'chart' ? item.show : 'table'
+    return sql && title ? [{ title, show, sql }] : []
+  }).slice(0, MAX_IDEAS)
+}

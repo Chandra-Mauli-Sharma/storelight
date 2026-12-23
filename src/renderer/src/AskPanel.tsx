@@ -212,7 +212,7 @@ function inline(text: string): ReactElement[] {
   ))
 }
 
-function SetUp({ status, onSaved }: { status: AssistantStatus; onSaved: (status: AssistantStatus) => void }): ReactElement {
+export function SetUp({ status, onSaved }: { status: AssistantStatus; onSaved: (status: AssistantStatus) => void }): ReactElement {
   const [service, setService] = useState<AssistantService>(status.service)
   const [url, setUrl] = useState(status.url)
   const [model, setModel] = useState(status.model || SERVICES[status.service].model)

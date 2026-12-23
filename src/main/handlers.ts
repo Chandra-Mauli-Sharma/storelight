@@ -19,7 +19,7 @@ import { browseSql } from '../shared/rows'
 import { changeRedis, rowToKey } from '../shared/redis'
 import { redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
-import { MAX_CARDS, type Dashboard } from '../shared/dashboard'
+import { CARD_ROWS, MAX_CARDS, type Dashboard } from '../shared/dashboard'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import { Assistant } from './assistant'
 import { describeSchema, instructions, likelyTables, question, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
@@ -756,6 +756,13 @@ export class App {
       if (!name.trim()) throw new DbError('Enter a name.')
       if (cards.length > MAX_CARDS) throw new DbError(`A dashboard holds up to ${MAX_CARDS} cards.`)
       await this.dashboardsFile.set([...this.dashboardsFile.get().filter((d) => d.id !== id), { id, name: name.trim().slice(0, 200), cards, every }].sort((a, b) => a.name.localeCompare(b.name)))
+    },
+    tryCard: async (id, database, sql) => {
+      try {
+        return await this.ai.read(this.profiles.get(id), database, sql, CARD_ROWS, { client: 'Ask AI', signal: AbortSignal.timeout(35_000) })
+      } catch (error) {
+        throw error instanceof DbError && toErrorInfo(error).code === 'NOT_A_READ' ? new DbError('This is not a plain read, so it was not run.', { code: 'NOT_A_READ' }) : error
+      }
     },
     removeDashboard: (id) => this.dashboardsFile.set(this.dashboardsFile.get().filter((d) => d.id !== id)),
     savedQueries: () => this.queriesFile.get(),

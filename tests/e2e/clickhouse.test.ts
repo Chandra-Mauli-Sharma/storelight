@@ -29,6 +29,8 @@ interface Asked { path: string; key: string | undefined; body: { model: string; 
 let calls: string[] = []
 const asked: Asked[] = []
 let next: string | { status: number; message: string } = ''
+/** Answers that are given one after the other before `next`. */
+let answers: string[] = []
 let hold = false
 function startService(): Promise<Server> {
   const http = createServer((req, res) => {
@@ -40,6 +42,8 @@ function startService(): Promise<Server> {
       if (key?.includes('wrong')) return json(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })
       if (path.endsWith('/models')) return json(200, { data: [{ id: 'claude-opus-5-6', type: 'model' }, { id: 'claude-haiku-5-5', type: 'model' }], has_more: false, first_id: null, last_id: null })
       asked.push({ path, key, body: JSON.parse(text) })
+      const ready = answers.shift()
+      if (ready !== undefined) next = ready
       if (typeof next !== 'string') return json(next.status, { type: 'error', error: { type: 'x', message: next.message } })
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const call = calls.shift()
@@ -291,6 +295,58 @@ it('writes a query below the comment that asks for it, and changes one', async (
   await panel().getByRole('button', { name: /^Change it with AI/ }).dispatchEvent('pointerdown')
   await vi.waitFor(async () => expect((await editorText()).replace(/ *Change it with AI.*/, '')).toBe('-- only the ten slowest please\nSELECT * FROM visits ORDER BY ms DESC LIMIT 10;\nSELECT 2'))
   expect(asked.at(-1)!.body.tools).toBeUndefined()
+  await page.getByRole('tab', { name: /^Query 1/ }).click()
+})
+
+it('writes the cards of a dashboard, corrects one, and never runs a change', async () => {
+  await page.getByRole('button', { name: 'Dashboards' }).click()
+  await dialog('Dashboards').getByRole('button', { name: 'New dashboard' }).click()
+  await dialog('New dashboard').getByLabel('Name').fill('Visits')
+  await page.keyboard.press('Enter')
+  await panel().getByText('Nothing here yet').waitFor()
+  await shot('board-empty')
+  await panel().getByRole('button', { name: 'Write with AI' }).last().click()
+  const d = dialog('Write cards with AI')
+  await d.getByLabel('What do you want to see?').fill('Visits and where they come from')
+  await page.waitForTimeout(250)
+  await shot('board-ask')
+  const card = (title: string, show: string, sql: string): object => ({ title, show, sql })
+  const say = (cards: object[]): string => `\`\`\`json\n${JSON.stringify(cards, null, 2)}\n\`\`\``
+  answers = [
+    say([card('Visits', 'number', 'SELECT count() AS visits FROM visits;'), card('By country', 'chart', 'SELECT contry, count() AS visits FROM visits GROUP BY contry'),
+      card('Slowest', 'table', 'SELECT page, country, ms FROM visits ORDER BY ms DESC LIMIT 20'), card('Clean up', 'number', 'ALTER TABLE visits DELETE WHERE 1')]),
+    say([card('By country', 'chart', 'SELECT country, count() AS visits FROM visits GROUP BY country ORDER BY visits DESC'), card('Clean up', 'number', 'TRUNCATE TABLE visits')]),
+  ]
+  const before = asked.length
+  await d.getByRole('button', { name: 'Write cards' }).click()
+  await d.getByRole('button', { name: 'Add 3 cards' }).waitFor()
+  await d.getByText('50,000').waitFor()
+  await d.getByText('This is not a plain read, so it was not run.').waitFor()
+  expect(await d.getByLabel('Clean up').isDisabled()).toBe(true)
+  await shot('board-proposals')
+  expect(asked).toHaveLength(before + 2)
+  const sent = JSON.stringify(asked.slice(before))
+  expect(sent).toContain('visits')
+  expect(asked.at(-1)!.body.messages).toHaveLength(3)
+  expect(asked.at(-1)!.body.messages.at(-1)!.content).toMatch(/"By country": .*contry/)
+  // What the queries returned is not part of it.
+  expect(sent).not.toMatch(/50,?000/)
+  expect(asked.at(-1)!.body.tools).toBeUndefined()
+  await d.getByLabel('Slowest').uncheck()
+  await d.getByRole('button', { name: 'Add 2 cards' }).click()
+  const region = (name: string) => panel().getByRole('region', { name, exact: true })
+  await region('Visits').getByText('50,000', { exact: true }).waitFor()
+  await region('By country').locator('.chart svg').first().waitFor()
+  expect(await panel().getByRole('region').count()).toBe(2)
+  await shot('board')
+  // The next cards know what is there, and an answer without cards is shown as it is.
+  await panel().getByRole('button', { name: 'Write with AI' }).click()
+  await d.getByLabel('What do you want to see?').fill('Sales')
+  next = 'This database has no sales.'
+  await page.keyboard.press('Enter')
+  await d.getByText('This database has no sales.').waitFor()
+  expect(asked.at(-1)!.body.messages.at(-1)!.content).toContain('["Visits","By country"]')
+  await d.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('tab', { name: /^Query 1/ }).click()
 })
 

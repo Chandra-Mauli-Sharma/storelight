@@ -8,6 +8,7 @@ import type { Diagram } from './diagram'
 import type {
   AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
+  ResultSet,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
 
@@ -106,6 +107,8 @@ export interface Requests {
   dashboards(): Dashboard[]
   saveDashboard(dashboard: Dashboard): void
   removeDashboard(id: string): void
+  /** Runs a query that the assistant wrote for a card, only if it is a plain read. The rows stay in the app. */
+  tryCard(connection: string, database: string, sql: string): ResultSet
   savedQueries(): SavedQuery[]
   saveQuery(query: SavedQuery): void
   removeQuery(id: string): void

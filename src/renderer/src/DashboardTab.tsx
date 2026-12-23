@@ -3,6 +3,7 @@ import { CARD_ROWS, chartOf, mainValue, moveCard, type Dashboard, type Dashboard
 import { judge, splitStatements } from '../../shared/sql'
 import type { DbErrorInfo, ResultSet } from '../../shared/types'
 import { connect, formatCount } from './actions'
+import { BoardWriter } from './BoardWriter'
 import { ChartView } from './ChartView'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
@@ -27,6 +28,7 @@ export function DashboardTab({ tab, active }: { tab: Tab; active: boolean }): Re
   latest.current = board
   const working = useRef(false)
   const [running, setRunning] = useState(false)
+  const [writing, setWriting] = useState(false)
   const used = useRef(new Set<string>())
   const slot = `${tab.id}:cards`
 
@@ -120,11 +122,12 @@ export function DashboardTab({ tab, active }: { tab: Tab; active: boolean }): Re
         <span className="grow" />
         {at !== null && <span className="muted">Updated {new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>}
         {asleep.length > 0 && <button className="primary" onClick={() => void connectAll(asleep)}>Connect</button>}
+        <button className="quiet" onClick={() => setWriting(true)}><Icon name="spark" />Write with AI</button>
         <RepeatButton below every={every} setEvery={(next) => void change((d) => ({ ...d, every: next }))} title="Run every card again every few seconds or minutes, while this tab is in front" />
         <button className="quiet" disabled={!board.cards.length} onClick={() => void refresh()}><Icon name="refresh" />Refresh</button>
       </div>
       {!board.cards.length ? (
-        <div className="empty dashboard-empty"><Icon name="dashboard" size={30} /><p><strong>Nothing here yet</strong></p><p className="muted">Run a query, then choose Pin below its result to put it here as a number, a chart or a table.</p><p><button className="primary" onClick={() => newQuery()}><Icon name="plus" />New query</button></p></div>
+        <div className="empty dashboard-empty"><Icon name="dashboard" size={30} /><p><strong>Nothing here yet</strong></p><p className="muted">Run a query, then choose Pin below its result to put it here as a number, a chart or a table. Or say what you want to see, and let AI write the cards.</p><p className="dashboard-start"><button className="primary" onClick={() => newQuery()}><Icon name="plus" />New query</button><button onClick={() => setWriting(true)}><Icon name="spark" />Write with AI</button></p></div>
       ) : (
         <div className="cards-grid">
           {board.cards.map((card, i) => (
@@ -137,6 +140,7 @@ export function DashboardTab({ tab, active }: { tab: Tab; active: boolean }): Re
           ))}
         </div>
       )}
+      {writing && <BoardWriter board={board} onClose={() => setWriting(false)} onAdd={(cards) => change((d) => ({ ...d, cards: [...d.cards, ...cards] }))} />}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { chartOf, grouped, mainValue, moveCard, suggestShow, type DashboardCard } from '../../src/shared/dashboard'
+import { chartOf, grouped, ideasFrom, mainValue, moveCard, suggestShow, type DashboardCard } from '../../src/shared/dashboard'
 import { judge, splitStatements } from '../../src/shared/sql'
 import type { ResultColumn } from '../../src/shared/types'
 
@@ -49,4 +49,15 @@ it('knows what a card may run in every kind of database', () => {
   expect(allowed('DELETE FROM orders', 'mysql')).toBe(false)
   expect(allowed('db.orders.deleteMany({})', 'mongodb')).toBe(false)
   expect(allowed('DEL user:1', 'redis')).toBe(false)
+})
+
+it('reads the cards in an answer, and leaves out what is not one', () => {
+  const list = [{ title: ' Orders ', show: 'number', sql: 'SELECT count(*) FROM orders;\n' }, { title: 'No query', show: 'chart' }, { title: 'Newest', show: 'map', sql: 'SELECT 1' }, null, 'x']
+  const cards = [{ title: 'Orders', show: 'number', sql: 'SELECT count(*) FROM orders' }, { title: 'Newest', show: 'table', sql: 'SELECT 1' }]
+  expect(ideasFrom(`Here they are:\n\`\`\`json\n${JSON.stringify(list, null, 2)}\n\`\`\`\nEnjoy.`)).toEqual(cards)
+  expect(ideasFrom(JSON.stringify(list))).toEqual(cards)
+  // Some models wrap the list in an object.
+  expect(ideasFrom(JSON.stringify({ cards: list }))).toEqual(cards)
+  expect(ideasFrom(JSON.stringify(Array.from({ length: 20 }, () => list[0])))).toHaveLength(8)
+  for (const answer of ['', 'There are no sales here.', '```json\n[{"title": "Or', '[1, 2]']) expect(ideasFrom(answer)).toEqual([])
 })
