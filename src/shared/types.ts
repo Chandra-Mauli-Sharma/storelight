@@ -300,3 +300,20 @@ export type Outcome<T> = { ok: true; value: T } | { ok: false; error: DbErrorInf
 export function isClipped(cell: Cell | undefined): cell is ClippedCell {
   return typeof cell === 'object' && cell !== null
 }
+
+/** One connection to the server, as the server reports it. */
+export interface ServerProcess {
+  id: string
+  user: string
+  from: string
+  database: string
+  /** The program, when it gives a name. */
+  app: string
+  state: 'running' | 'transaction' | 'idle'
+  detail: string
+  /** How long it has been in this state. */
+  seconds: number
+  /** The running query, or the last one if the server remembers it. */
+  sql: string
+  blockedBy: string[]
+}

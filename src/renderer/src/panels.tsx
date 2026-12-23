@@ -5,7 +5,7 @@ import { sendCommand } from './commands'
 import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { api } from './request'
-import { attempt, newQuery, openDiagram, openTable, profileOf, setState, useApp } from './state'
+import { attempt, newQuery, openActivity, openDiagram, openTable, profileOf, setState, useApp } from './state'
 
 export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElement {
   const [search, setSearch] = useState('')
@@ -126,6 +126,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return { key: `${key}/diagram`, name: `${schema} diagram`, note: profileOf(id)?.name ?? '', icon: 'diagram', run: () => openDiagram(id, database, schema) }
     }),
+    ...profiles.filter((p) => p.engine !== 'sqlite').map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
     ...saved.map((q): PaletteItem => ({ key: q.id, name: q.name, note: 'Saved query', icon: 'saved', run: () => openSaved(q) })),
     ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),
     ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['saved-queries', 'Saved queries', 'saved'], ['history', 'History', 'history'], ['ai-access', 'AI access', 'spark'], ['settings', 'Settings', 'settings']] as const)

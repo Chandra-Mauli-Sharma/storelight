@@ -364,6 +364,18 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .share i { height: 7px; min-width: 2px; background: var(--accent); border-radius: 4px; }
 .plan tr[data-top] .share i { background: var(--staging); }
 
+/* What the server is running */
+.activity { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); }
+.activity table { width: 100%; border-collapse: collapse; }
+.activity th { position: sticky; top: 0; text-align: left; font-weight: 550; background: var(--well); }
+.activity th, .activity td { padding: 6px 12px; white-space: nowrap; border-bottom: 1px solid var(--line-soft); }
+.activity .num { text-align: right; font-variant-numeric: tabular-nums; }
+.activity .sql { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.activity tbody tr:hover:not([aria-selected='true']) { background: var(--hover); }
+.activity tr[aria-selected='true'] { background: var(--accent-wash); }
+.process { flex: none; padding-bottom: 8px; border-top: 1px solid var(--line); }
+.process code.block { margin: 0 12px; }
+
 /* Diagram of a schema */
 .diagram { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--well); border-top: 1px solid var(--line); cursor: grab; touch-action: none; }
 .diagram:active { cursor: grabbing; }

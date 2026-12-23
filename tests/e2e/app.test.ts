@@ -395,6 +395,20 @@ it('draws the tables of a database', async () => {
   await page.getByRole('tab', { name: /^orders/, selected: true }).waitFor()
 })
 
+it('shows what the server runs and stops it', async () => {
+  const slow = db.run('slow', 'SELECT SLEEP(60) AS nap', { database: 'e2e', maxRows: 1, manualCommit: false })
+  await page.getByRole('treeitem', { name: 'Shop', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Server activity' }).click()
+  const row = panel().getByRole('row', { name: /SLEEP\(60\)/ })
+  await row.click()
+  await shot('25-activity')
+  await panel().getByRole('button', { name: 'Stop query' }).click()
+  await dialog('Stop this query?').getByRole('button', { name: 'Stop query' }).click()
+  await slow
+  await expect.poll(() => row.count()).toBe(0)
+  await page.getByRole('button', { name: 'Close Shop activity' }).click()
+})
+
 it('backs up a database and restores it into another', async () => {
   const path = join(folder, 'e2e.sql')
   await db.run('seed', 'DROP DATABASE IF EXISTS e2e_copy; CREATE DATABASE e2e_copy', { database: '', maxRows: 1, manualCommit: false })

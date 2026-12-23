@@ -350,6 +350,16 @@ export class App {
     },
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
     diagram: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.diagram(schema)),
+    activity: (id, tab) => this.workspace(id).processes(tab),
+    stopProcess: async (id, tab, process, what) => {
+      const workspace = this.workspace(id)
+      const at = Date.now()
+      await workspace.stopProcess(tab, process, what)
+      await this.remember([{
+        id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database: process.database,
+        sql: redact(`-- ${what === 'query' ? 'Stopped the query of' : 'Closed'} connection ${process.id}, ${process.user} from ${process.from}\n${process.sql}`), durationMs: Date.now() - at, ok: true, rows: null,
+      }])
+    },
     applySchema: async (id, database, statements) => {
       const workspace = this.workspace(id)
       const at = Date.now()

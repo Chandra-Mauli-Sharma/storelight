@@ -4,10 +4,11 @@ import { browseSql, changeSql, chunkRows, countSql, insertSql, rowValues } from 
 import { restoreObjection, ScriptReader } from '../shared/script'
 import { literal, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
-  BrowsePage, BrowseRequest, ConnectionProfile, ResultSet, RowChange, RunReport, Secrets, ServerInfo, StatementOutcome, TableDetail,
+  BrowsePage, BrowseRequest, ConnectionProfile, ResultSet, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableDetail,
 } from '../shared/types'
 import { backupMysql, type BackupSink } from './backup'
 import type { DbSession, OpenOptions, StreamSink } from './driver'
+import { listProcesses, stopProcess } from './activity'
 import { DbError, toErrorInfo } from './errors'
 import { MysqlSession } from './mysql'
 import { pgBackup, pgRestore, type PgJob } from './pgTools'
@@ -343,6 +344,15 @@ export class Workspace {
         signal.removeEventListener('abort', stop)
       }
     }).finally(() => this.closeSlot(key))
+  }
+
+  processes(key: string): Promise<ServerProcess[]> {
+    return this.use(key, '', (session) => listProcesses(session, this.profile.engine))
+  }
+
+  stopProcess(key: string, seen: ServerProcess, what: 'query' | 'connection'): Promise<void> {
+    if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only, so it cannot stop anything.', { code: 'READ_ONLY' }))
+    return this.use(key, '', (session) => stopProcess(session, this.profile.engine, seen, what))
   }
 
   /** Runs a long job on connections of its own, with no time limit, and stops it when `signal` says so. */

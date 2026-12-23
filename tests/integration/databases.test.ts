@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Workspace } from '../../src/core/workspace'
 import { alterTableSql, blankTable, createTableSql, draftFrom, newColumn } from '../../src/shared/ddl'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../../src/shared/plan'
-import type { BrowseRequest, Cell, ConnectionProfile, Engine, ResultColumn } from '../../src/shared/types'
+import type { BrowseRequest, Cell, ConnectionProfile, Engine, ResultColumn, ServerProcess } from '../../src/shared/types'
 
 const base = (engine: Engine, port: number): ConnectionProfile => ({
   id: 'x', name: 'test', engine, host: '127.0.0.1', port, user: engine === 'mysql' ? 'root' : 'postgres', database: 'shop',
@@ -127,6 +127,34 @@ describe.each(servers)('$name', ({ name, engine, port }) => {
     expect(d.tables.find((t) => t.name === 'orders')?.columns.map((c) => [c.name, c.primaryKey])).toEqual([['id', true], ['item_id', false], ['note', false]])
     expect(d.tables.some((t) => t.name === 'v')).toBe(false)
     expect(d.keys).toContainEqual({ table: 'orders', columns: ['item_id'], refTable: 'items', refColumns: ['id'] })
+  })
+
+  it('shows who blocks whom, and stops what it is told to', async () => {
+    const find = async (sql: string) => (await ws.processes('activity')).find((p) => p.sql.includes(sql))
+    const until = async (sql: string, ready: (p: ServerProcess) => boolean = () => true): Promise<ServerProcess> => {
+      for (const end = Date.now() + 8000; Date.now() < end; await new Promise((r) => setTimeout(r, 150))) {
+        const p = await find(sql)
+        if (p && ready(p)) return p
+      }
+      throw new Error(`Never saw ${sql}`)
+    }
+    await run('DROP TABLE IF EXISTS held; CREATE TABLE held (id int PRIMARY KEY, n int); INSERT INTO held VALUES (1, 1)')
+    await run('BEGIN; UPDATE held SET n = 2 WHERE id = 1', 'holder')
+    const waiting = run('UPDATE held SET n = 3 WHERE id = 1', 'waiter')
+    const waiter = await until('n = 3', (p) => p.blockedBy.length > 0)
+    expect(waiter).toMatchObject({ state: 'running', database: 'shop', user: profile.user })
+    const holder = (await ws.processes('activity')).find((p) => p.id === waiter.blockedBy[0])!
+    expect(holder.state).toBe('transaction')
+    await expect(new Workspace({ ...profile, readOnly: true }, { password: 'testpw' }).stopProcess('a', holder, 'connection')).rejects.toThrow(/read-only/)
+    await expect(ws.stopProcess('activity', { ...waiter, sql: 'SELECT other' }, 'query')).rejects.toThrow(/already finished/)
+
+    await ws.stopProcess('activity', waiter, 'query')
+    expect((await waiting).outcomes[0]!.error).toBeDefined()
+    expect((await run('SELECT 1', 'waiter')).outcomes[0]!.error).toBeUndefined()
+    await ws.stopProcess('activity', holder, 'connection')
+    await expect.poll(async () => (await ws.processes('activity')).some((p) => p.id === holder.id)).toBe(false)
+    await expect(ws.stopProcess('activity', holder, 'connection')).rejects.toThrow(/already ended/)
+    expect((await run('SELECT n FROM held', 'fresh')).outcomes[0]!.results[0]!.rows).toEqual([['1']])
   })
 
   it('explains a query, with and without running it', async () => {

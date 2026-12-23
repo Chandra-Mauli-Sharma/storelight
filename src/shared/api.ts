@@ -1,7 +1,7 @@
 import type { Diagram } from './diagram'
 import type {
   AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CsvImport, CsvPreview, DbObject, ExportProgress, ExportRequest, HistoryEntry, Outcome, ProfileSummary,
-  RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, Settings, TableDetail,
+  RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
 } from './types'
 
 export interface RunRequest {
@@ -51,6 +51,8 @@ export interface Requests {
   previewCsv(path: string, separator: string): CsvPreview
   /** Every table of a schema with its columns and links. */
   diagram(id: string, database: string, schema: string): Diagram
+  activity(id: string, tab: string): ServerProcess[]
+  stopProcess(id: string, tab: string, process: ServerProcess, what: 'query' | 'connection'): void
   /** Changes the structure of the database. */
   applySchema(id: string, database: string, statements: string[]): void
   /** Adds every row or none, and returns how many. */
