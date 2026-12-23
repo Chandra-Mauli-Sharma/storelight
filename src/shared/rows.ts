@@ -14,18 +14,22 @@ const escapeLike = (value: string): string => value.replace(/[!%_]/g, '!$&')
 
 /** Keys are read step by step, which no single command can say. */
 const NO_SQL = 'Redis keys are not read with a statement.'
-type SqlEngine = Exclude<Engine, 'mongodb' | 'redis'>
+export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis'>
+
+/** A value as the text that people see. */
+export const asText = (name: string, engine: SqlEngine): string =>
+  ({ mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})` })[engine]
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
   const name = quoteIdent(col.name, engine)
-  const asText = { mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})` }[engine]
+  const words = asText(name, engine)
   const like = engine === 'postgres' ? 'ILIKE' : 'LIKE'
   if (engine === 'clickhouse') {
     const value = literal(filter.value, 'text', engine)
-    if (filter.op === 'contains') return `positionCaseInsensitiveUTF8(${asText}, ${value}) > 0`
-    if (filter.op === 'starts with') return `startsWith(lowerUTF8(${asText}), lowerUTF8(${value}))`
-    if (col.kind === 'json' && filter.op !== 'in' && !filter.op.startsWith('is')) return `${asText} ${filter.op === '!=' ? '<>' : filter.op} ${value}`
+    if (filter.op === 'contains') return `positionCaseInsensitiveUTF8(${words}, ${value}) > 0`
+    if (filter.op === 'starts with') return `startsWith(lowerUTF8(${words}), lowerUTF8(${value}))`
+    if (col.kind === 'json' && filter.op !== 'in' && !filter.op.startsWith('is')) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${value}`
   }
   switch (filter.op) {
     case 'is null':
@@ -33,9 +37,9 @@ function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine)
     case 'is not null':
       return `${name} IS NOT NULL`
     case 'contains':
-      return `${col.kind === 'text' ? name : asText} ${like} ${literal(`%${escapeLike(filter.value)}%`, 'text', engine)} ESCAPE '!'`
+      return `${col.kind === 'text' ? name : words} ${like} ${literal(`%${escapeLike(filter.value)}%`, 'text', engine)} ESCAPE '!'`
     case 'starts with':
-      return `${col.kind === 'text' ? name : asText} ${like} ${literal(`${escapeLike(filter.value)}%`, 'text', engine)} ESCAPE '!'`
+      return `${col.kind === 'text' ? name : words} ${like} ${literal(`${escapeLike(filter.value)}%`, 'text', engine)} ESCAPE '!'`
     case 'in': {
       const values = filter.value.split(',').map((v) => v.trim()).filter(Boolean)
       if (!values.length) throw new Error(`Enter at least one value for ${col.name}, separated by commas.`)
@@ -46,7 +50,7 @@ function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine)
   }
 }
 
-function whereSql(request: BrowseRequest, detail: TableDetail, engine: SqlEngine): string {
+export function whereSql(request: BrowseRequest, detail: TableDetail, engine: SqlEngine): string {
   const parts = request.filters.map((f) => filterSql(f, detail, engine))
   // The newline keeps a trailing comment from swallowing the bracket.
   if (request.rawWhere.trim()) parts.push(`(${request.rawWhere.trim()}\n)`)

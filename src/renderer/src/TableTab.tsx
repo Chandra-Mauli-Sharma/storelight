@@ -12,6 +12,10 @@ import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, NothingPicked, type CellRef, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import { useUndo } from './undo'
+import { ColumnPanel } from './ColumnPanel'
+import { RepeatButton, useRepeat } from './Repeat'
+import { canSummarise } from '../../shared/columnSummary'
+import { changedCells } from '../../shared/watch'
 import { optionsOf } from '../../shared/options'
 import { Icon } from './icons'
 import { ImportDialog } from './ImportDialog'
@@ -109,6 +113,9 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState<FilePreview | null>(null)
   const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
+  const [summed, setSummed] = useState<string | null>(null)
+  const [every, setEvery] = useState<number | null>(null)
+  const [changed, setChanged] = useState<ReadonlySet<string>>(new Set())
   const exporter = useExport()
   const latest = useRef(0)
 
@@ -120,7 +127,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
 
   useEffect(() => setStatus(tab.id, { edits: pending }), [pending, tab.id])
 
-  const load = useCallback(async (next: BrowseRequest) => {
+  const load = useCallback(async (next: BrowseRequest, repeated?: BrowsePage) => {
     const turn = ++latest.current
     setLoading(true)
     setStatus(tab.id, { running: true })
@@ -128,12 +135,13 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
       const result = await api.browse(tab.connectionId, tab.id, database, next)
       if (turn !== latest.current) return
       setPage(result)
+      setChanged(repeated ? changedCells(repeated.result.rows, result.result.rows) : new Set())
       setError(null)
       setRequest(next)
       setEdits({})
       setDeleted(new Set())
       setAdded([])
-      setSelection(null)
+      if (!repeated || result.result.rows.length < repeated.result.rows.length) setSelection(null)
     } catch (e) {
       if (turn === latest.current) setError(errorInfo(e))
     } finally {
@@ -144,6 +152,11 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     }
   }, [tab.connectionId, tab.id, database])
   useEffect(() => void load(request), [])
+
+  useRepeat(every, active && pending === 0 && !error && !saving, async () => { if (!loading && page) await load(request, page) })
+  const { filters: summedFilters, rawWhere: summedWhere } = request
+  const counting = useRef('')
+  const countColumn = useCallback(() => api.summarizeColumn(tab.connectionId, (counting.current = `${tab.id}:summary:${crypto.randomUUID()}`), database, { ...request, sort: null }, summed!), [summed, summedFilters, summedWhere, database])
 
   /** Every reload drops unsaved edits, so ask first when there are any. */
   const go = async (change: Partial<BrowseRequest>): Promise<void> => {
@@ -351,7 +364,8 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
           {page && !outOfDate && (
             <Grid columns={columns} rows={rows} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
               engine={profile?.engine ?? 'mysql'} table={{ schema: tab.schema, name: tab.table }} menu={menu} follow={follow}
-              sort={request.sort} setSort={(sort) => void go({ offset: 0, sort })} hidden={hiddenColumns} onHide={setHiddenColumns}
+              sort={request.sort} setSort={(sort) => void go({ offset: 0, sort })} hidden={hiddenColumns} onHide={setHiddenColumns} changed={changed}
+              {...(redis ? {} : { onSummary: (col: number) => { if (canSummarise(columns[col]!.kind, profile?.engine ?? 'mysql')) setSummed(columns[col]!.name); else toast('A column of this type cannot be summarized.') } })}
               onSort={(column) => void go({ offset: 0, sort: request.sort?.column !== column ? { column, descending: false } : request.sort.descending ? null : { column, descending: true } })}
               editing={{
                 onUndo: history.undo, onRedo: history.redo, optionsOf: (c) => optionsOf(columns[c]!.type),
@@ -359,6 +373,10 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
                 isDirty: (r, c) => (r < loaded.length ? edits[r]?.[columns[c]!.name] !== undefined : added[r - loaded.length]?.[columns[c]!.name] !== undefined),
                 rowState: (r) => (deleted.has(r) ? 'deleted' : r >= loaded.length ? 'new' : null),
               }} />
+          )}
+          {summed !== null && columns.some((c) => c.name === summed) && (
+            <ColumnPanel column={columns.find((c) => c.name === summed)!} load={countColumn} stop={() => void api.cancel(tab.connectionId, counting.current).catch(() => {})}
+              of={filters ? ' that pass the filter' : ''} onFilter={(value) => void filterBy(value === null ? 'is null' : '=', summed, value ?? '')} onClose={() => setSummed(null)} />
           )}
           {inspect && !(focus && columns[focus.col]) && <NothingPicked onClose={() => setInspect(false)} />}
           {inspect && focus && columns[focus.col] && (
@@ -385,6 +403,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         <SelectionSummary hidden={hiddenColumns} columns={columns} rows={rows} selection={selection} />
         {page?.note && <span className="muted">{page.note}</span>}
         <span className="grow" />
+        <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Read these rows again every few seconds, and mark what changed" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} />
         <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>
@@ -405,7 +424,7 @@ function FilterBar({ tab, detail, request, apply, engine }: { tab: Tab; engine: 
     setWriting(true)
     try {
       if (!(await api.assistant()).ready) return toast('Set up Ask AI first. You find it above a query.')
-      const answer = await api.askAssistant(tab.connectionId, { id: crypto.randomUUID(), database: catalogDatabase(tab.connectionId, tab.database), turns: [{ role: 'user', text: filterQuestion(raw, `${detail.schema}.${detail.name}`, engine) }], sql: '', error: '', extra: '' })
+      const answer = await api.askAssistant(tab.connectionId, { id: crypto.randomUUID(), database: catalogDatabase(tab.connectionId, tab.database), turns: [{ role: 'user', text: filterQuestion(raw, `${detail.schema}.${detail.name}`, engine) }], sql: '', error: '', extra: '', direct: true })
       const found = filterFrom(answer)
       if (found) setRaw(found)
       else toast(answer.slice(0, 300), 'bad')

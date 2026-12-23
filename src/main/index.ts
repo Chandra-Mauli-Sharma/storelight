@@ -118,6 +118,7 @@ function buildMenu(): void {
         { label: 'Run All', accelerator: 'CmdOrCtrl+Shift+Enter', click: send('run-all') },
         { label: 'Explain', accelerator: 'CmdOrCtrl+E', click: send('explain') },
         { label: 'Ask AI', accelerator: 'CmdOrCtrl+I', click: send('ask-ai') },
+        { label: 'Write Query from Comment', accelerator: 'CmdOrCtrl+Shift+I', click: send('write-query') },
         { label: 'Stop', accelerator: 'CmdOrCtrl+.', click: send('cancel') },
         { type: 'separator' },
         { label: 'Format SQL', accelerator: 'CmdOrCtrl+Shift+F', click: send('format') },

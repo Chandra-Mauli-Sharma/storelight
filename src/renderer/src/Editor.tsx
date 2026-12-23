@@ -3,9 +3,10 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState } from '@codemirror/state'
-import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
+import { Decoration, drawSelection, EditorView, WidgetType, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } from 'react'
+import { commentAt } from '../../shared/assistant'
 import type { Engine } from '../../shared/types'
 import { sendCommand } from './commands'
 import { sqlLanguage, type Known } from './dialects'
@@ -32,15 +33,39 @@ const highlight = HighlightStyle.define([
   { tag: [t.typeName, t.standard(t.name)], color: 'var(--sql-type)' },
 ])
 
+/** Offers, after a comment at the cursor, to write the query that it asks for. */
+class Offer extends WidgetType {
+  constructor(readonly change: boolean) { super() }
+  override eq(other: Offer): boolean { return other.change === this.change }
+  override ignoreEvent(): boolean { return true }
+  override toDOM(): HTMLElement {
+    const button = document.createElement('button')
+    button.className = 'offer'
+    button.tabIndex = -1
+    button.textContent = `${this.change ? 'Change it' : 'Write it'} with AI  ${window.bridge.platform === 'darwin' ? '⇧⌘I' : 'Ctrl Shift I'}`
+    button.onpointerdown = (e) => { e.preventDefault(); sendCommand('write-query') }
+    return button
+  }
+}
+const offer = (engine: Engine) => EditorView.decorations.compute(['doc', 'selection'], (state) => {
+  const { head, empty } = state.selection.main
+  const task = empty && state.doc.length < 200_000 ? commentAt(state.doc.toString(), engine, head) : null
+  // One or two words are most likely the start of a comment, or just a note.
+  if (!task || task.words.split(' ').length < 3) return Decoration.none
+  return Decoration.set([Decoration.widget({ widget: new Offer(task.old !== ''), side: 1 }).range(task.to)])
+})
+
 const language = (engine: Engine, schema: Record<string, string[]>, known: Known) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : sqlLanguage(engine, known))
 
-export function Editor({ initial, engine, schema, known, fontSize, wrap, onChange, ref }: {
+export function Editor({ initial, engine, schema, known, fontSize, wrap, offers, onChange, ref }: {
   initial: string
   engine: Engine
   schema: Record<string, string[]>
   known: Known
   fontSize: number
   wrap: boolean
+  /** Whether AI is there to write a query from a comment. */
+  offers: boolean
   onChange: (text: string) => void
   ref: Ref<EditorHandle>
 }): ReactElement {
@@ -48,6 +73,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, onChang
   const view = useRef<EditorView | null>(null)
   const lang = useRef(new Compartment())
   const wrapping = useRef(new Compartment())
+  const offering = useRef(new Compartment())
   const changed = useRef(onChange)
   changed.current = onChange
 
@@ -62,10 +88,11 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, onChang
           EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' }),
           keymap.of([
             // The menu never sees a key that the editor handles, so these are sent on by hand.
-            { key: 'Mod-i', run: () => (sendCommand('ask-ai'), true) },
+            { key: 'Mod-i', run: () => (sendCommand('ask-ai'), true), shift: () => (sendCommand('write-query'), true) },
             { key: 'Mod-Enter', run: (v) => (closeCompletion(v), sendCommand('run'), true), shift: (v) => (closeCompletion(v), sendCommand('run-all'), true) },
             ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
           ]),
+          offering.current.of(offers ? offer(engine) : []),
           lang.current.of(language(engine, schema, known)),
           wrapping.current.of(wrap ? EditorView.lineWrapping : []),
           EditorView.updateListener.of((u) => { if (u.docChanged) changed.current(u.state.doc.toString()) }),
@@ -81,6 +108,8 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, onChang
     view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, schema, known)) })
   }, [engine, schema, known])
   useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }) }, [wrap])
+
+  useEffect(() => { view.current?.dispatch({ effects: offering.current.reconfigure(offers ? offer(engine) : []) }) }, [offers, engine])
 
   useImperativeHandle(ref, () => ({
     text: () => view.current!.state.doc.toString(),

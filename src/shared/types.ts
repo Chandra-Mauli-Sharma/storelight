@@ -228,7 +228,9 @@ export type RowChange =
     }
   | { type: 'delete'; key: Record<string, string> }
 
-export type ExportFormat = 'csv' | 'json' | 'sql'
+/** Excel files are made by src/core/xlsxWrite.ts, and the others by src/shared/export.ts. */
+export type TextFormat = 'csv' | 'json' | 'sql' | 'markdown'
+export type ExportFormat = TextFormat | 'xlsx'
 export interface ExportRequest {
   jobId: string
   format: ExportFormat

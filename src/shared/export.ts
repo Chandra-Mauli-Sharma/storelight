@@ -1,6 +1,6 @@
 import { insertMongo, mongoKey, mongoLiteral } from './mongo'
 import { qualified, quoteIdent, typedLiteral } from './sql'
-import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn } from './types'
+import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn, type TextFormat } from './types'
 
 export interface RowFormatter {
   open(columns: ResultColumn[]): string
@@ -48,7 +48,9 @@ function jsonValue(value: string | null, column: ResultColumn): string {
   return JSON.stringify(value)
 }
 
-export function formatter(format: ExportFormat, engine: Engine, table: { schema: string; name: string } | null): RowFormatter {
+export const extensionOf = (format: ExportFormat): string => (format === 'markdown' ? 'md' : format)
+
+export function formatter(format: TextFormat, engine: Engine, table: { schema: string; name: string } | null): RowFormatter {
   let columns: ResultColumn[] = []
   let names: string[] = []
   let first = true
@@ -57,6 +59,14 @@ export function formatter(format: ExportFormat, engine: Engine, table: { schema:
     return {
       open: (c) => c.map((x) => csvField(x.name)).join(',') + '\r\n',
       rows: (rows) => rows.map((r) => r.map((v) => csvField(text(v))).join(',') + '\r\n').join(''),
+      close: () => '',
+    }
+  }
+  if (format === 'markdown') {
+    const line = (cells: string[]): string => `| ${cells.map((c) => c.replaceAll('\\', '\\\\').replaceAll('|', '\\|').replace(/\r?\n/g, '<br>')).join(' | ')} |\n`
+    return {
+      open: (c) => line(c.map((x) => x.name)) + line(c.map((x) => (x.kind === 'number' ? '---:' : '---'))),
+      rows: (rows) => rows.map((r) => line(r.map((v) => text(v) ?? 'NULL'))).join(''),
       close: () => '',
     }
   }

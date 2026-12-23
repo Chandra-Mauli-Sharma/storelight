@@ -635,3 +635,33 @@ code.plain { font: inherit; }
 .ask-grip { position: absolute; top: 0; bottom: 0; left: -4px; z-index: 5; width: 8px; cursor: col-resize; }
 .ask-ideas { display: grid; justify-items: start; gap: 6px; margin-top: 4px; }
 .ask-ideas button { height: auto; min-height: 30px; padding: 6px 11px; text-align: left; white-space: normal; }
+
+/* What a column holds */
+.column-panel header { min-width: 0; }
+.column-panel header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.column-facts { flex: 1; min-height: 0; padding: 0 12px 14px; overflow: auto; }
+.column-facts p { margin: 0 0 8px; font-size: 12px; }
+.column-facts h4 { margin: 16px 0 6px; font-size: 12px; font-weight: 600; }
+.fill-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.fill-bar i { display: block; height: 100%; background: var(--accent); }
+.column-facts .fill-text { display: flex; justify-content: space-between; margin-top: 6px; }
+.column-facts dl { display: grid; gap: 1px; margin: 12px 0 0; font-size: 12px; }
+.column-facts dl div { display: flex; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line-soft); }
+.column-facts dt { flex: none; color: var(--ink-soft); }
+.column-facts dd { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.column-facts ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.column-facts li > * { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 26px; padding: 0 8px; overflow: hidden; text-align: left; font: 12px var(--mono); background: var(--well); border: 0; border-radius: 4px; }
+.column-facts li i { position: absolute; inset: 0 auto 0 0; background: var(--accent-wash); }
+.column-facts li span { position: relative; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.column-facts li small { position: relative; font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.column-facts li button:hover { outline: 1px solid var(--accent); outline-offset: -1px; }
+
+/* Rows that are read again by themselves */
+.grid-td[data-changed] { animation: changed 2.5s ease-out; }
+@keyframes changed { from, 30% { background: var(--accent-wash); } }
+.repeat .turning { animation: spin 2.4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .repeat .turning { animation: none; } }
+
+.cm-content .offer { height: auto; margin-left: 14px; padding: 1px 8px; vertical-align: baseline; font: 11.5px var(--sans); color: var(--ink-soft); background: var(--well); border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
+.cm-content .offer:hover { color: var(--ink); border-color: var(--accent); }
+.column-facts .once { margin-top: 12px; }

@@ -14,6 +14,8 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **Sidebar:** right-click a table to keep it at the top of its list. Databases that belong to the server itself are in one group at the end.
 - **Autocomplete:** the editor suggests the tables, views, columns, databases and functions of your own database, going by where the cursor is. Columns come from the tables in the statement, also when you write `FROM` later, and an enum's values are offered inside quotes. Names get quotes only when they need them. Press ⌃Space to see the list at any time.
 - **Joins:** after `JOIN`, the editor suggests the tables that a foreign key links to, with the whole `ON` condition.
+- **Column summary:** right-click a column and choose *Summarize column* to see how many values are empty or different, the lowest, highest and average, and the most common ones. Click a value to show only its rows. A filter on the table counts here too. In a query result, only the rows shown are counted.
+- **Repeat:** *Repeat* below a table or result reads it again every few seconds and marks what changed, and a chart moves along. It waits while you have unsaved changes or look at another tab, and is not kept in History.
 - **Selected cells:** select numbers in any table or result to see their sum, average and range below it. The sum is left out when it would be too large to be exact.
 - **MongoDB:** servers, replica sets and Atlas (`mongodb+srv://`). Documents show as rows, with a column for every field. Filter by field or with a MongoDB filter, edit values and lists, and review the commands before they are saved. A query tab takes the commands of MongoDB's shell, such as `find`, `aggregate` and `updateMany`, and its results can be charted and exported. A value that has another type than the rest of its column is shown like `NumberInt(5)`. Import and export CSV, Excel and JSON.
 - **ClickHouse:** browse, filter, export and query tables, import files, create tables and change their columns, read query plans, and see or stop what the server is running. It is reached over HTTP, on port 8123 or 8443. Rows are changed with a query, because ClickHouse tables have no unique keys.
@@ -38,7 +40,7 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **New versions:** an Update button appears when a newer version is on npm. To find out, the app asks npm once a day and sends nothing about you or your databases. You can turn this off in Settings.
 - **Ask AI:** get a query from plain words, and have one explained, fixed or made faster, next to the editor.
 - **AI access:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose.
-- **Exports:** CSV, JSON or SQL inserts. Whole tables and query results stream to disk, so size is not limited by memory.
+- **Exports:** CSV, Excel, JSON, SQL inserts or a Markdown table. In Excel, dates are real dates, and numbers too long for it stay exact as text. Whole tables and query results stream to disk, so size is not limited by memory.
 
 ## How it protects your data
 
@@ -61,6 +63,7 @@ Press *Ask AI* above a query, or ⌘I. It suggests a few questions that fit your
 | Ollama | Ollama running on this computer, with a model. Nothing leaves the computer. |
 | Another service | An address that works like the API of OpenAI, such as OpenRouter, LM Studio or a server of your company |
 
+- Write a comment in the editor, such as `-- unpaid orders by customer`, and press ⇧⌘I. The query is put below it, for you to read and run. Above a query that is there already, the comment says how to change it.
 - *Explain with AI* under a query plan puts the plan in plain words. *Write with AI* in the filter of a table turns words into a condition, which is used after you press Apply.
 - Nothing is sent before you ask something. The service that you chose bills your own account.
 - With a question go the names, types and comments of tables and columns, the query at the cursor, and what was said before in the same panel. After an error, *Fix with AI* also sends what the server said, and that can quote a value. Rows are not part of it, unless you allow queries as described below, or tick the box that sends the rows too for the result that is shown. The next result starts without the tick.
@@ -114,6 +117,7 @@ Storelight must be open while the tool uses it.
 | ⇧⌘F | Format SQL |
 | ⌘E | Explain the statement at the cursor |
 | ⌘I | Ask AI |
+| ⇧⌘I | Write the query that a comment asks for |
 | ⌘D / ⇧⌘D | Save the query / open saved queries |
 
 On Windows and Linux, use Ctrl instead of ⌘.

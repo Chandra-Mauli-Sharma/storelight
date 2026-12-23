@@ -423,7 +423,7 @@ function filterText({ column, op, value }: ColumnFilter, detail: TableDetail): s
   }
 }
 
-function whereText(request: BrowseRequest, detail: TableDetail): string {
+export function whereText(request: BrowseRequest, detail: TableDetail): string {
   const parts = request.filters.map((f) => filterText(f, detail))
   const raw = request.rawWhere.trim()
   if (raw) {

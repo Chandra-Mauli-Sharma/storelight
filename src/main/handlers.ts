@@ -13,7 +13,8 @@ import { Workspace } from '../core/workspace'
 import type { Requests } from '../shared/api'
 import { createTableSql, draftProblem } from '../shared/ddl'
 import { TableGuess } from '../shared/guess'
-import { formatter } from '../shared/export'
+import { extensionOf, formatter } from '../shared/export'
+import { SheetWriter } from '../core/xlsxWrite'
 import { browseSql } from '../shared/rows'
 import { changeRedis, rowToKey } from '../shared/redis'
 import { redact } from '../shared/sql'
@@ -23,7 +24,7 @@ import { Assistant } from './assistant'
 import { describeSchema, instructions, likelyTables, question, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { canBeOpen, hasSchemas } from '../shared/types'
 import type { StreamSink } from '../core/driver'
-import type { ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
+import type { ExportFormat, ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail, TextFormat } from '../shared/types'
 import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -39,6 +40,9 @@ type Handlers = { [K in keyof Requests]: (...args: Parameters<Requests[K]>) => R
 
 const HISTORY_LIMIT = 2000
 const DATA_FILES: FileFilter[] = [{ name: 'CSV, Excel or JSON', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson'] }, { name: 'All files', extensions: ['*'] }]
+
+const FORMAT_NAMES: Record<ExportFormat, string> = { csv: 'CSV', json: 'JSON', sql: 'SQL', markdown: 'Markdown', xlsx: 'Excel' }
+const shortNote = (sheet: SheetWriter | null): { note?: string } => (sheet?.shortened ? { note: `${sheet.shortened.toLocaleString('en-US')} long ${sheet.shortened === 1 ? 'value was' : 'values were'} cut, because a cell in Excel holds 32,767 characters` } : {})
 
 export class App {
   private readonly workspaces = new Map<string, Workspace>()
@@ -176,7 +180,7 @@ export class App {
       const place = await this.schemaFor(id, request.database, request.turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n'), request.sql)
       const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, request.extra, engine) }]
       const tell = (piece: Omit<AssistantPiece, 'id'>): void => this.ui.notify('assistant-text', { id: request.id, ...piece } satisfies AssistantPiece)
-      const explores = this.assistant.status().explores.includes(id)
+      const explores = !request.direct && this.assistant.status().explores.includes(id)
       const read = async (sql: string, signal: AbortSignal): Promise<string> => {
         // Asked each time, because it can be withdrawn while an answer is written.
         if (!this.assistant.status().explores.includes(id)) throw new DbError('The person no longer allows queries.')
@@ -268,7 +272,7 @@ export class App {
         maxRows: Math.min(Math.max(1, request.maxRows), 100_000),
         manualCommit: request.manualCommit,
       })
-      await this.remember(
+      if (!request.repeated) await this.remember(
         report.outcomes.slice(0, 200).map((o): HistoryEntry => {
           const last = o.results.at(-1)
           const entry: HistoryEntry = {
@@ -289,6 +293,8 @@ export class App {
     },
     browse: async (id, tab, database, request) =>
       this.workspace(id).browse(tab, database, request, await this.describe(id, database, request.schema, request.table)),
+    summarizeColumn: async (id, tab, database, request, column) =>
+      this.workspace(id).summarizeColumn(tab, database, request, await this.describe(id, database, request.schema, request.table), column),
     count: async (id, tab, database, request) =>
       this.workspace(id).count(tab, database, request, await this.describe(id, database, request.schema, request.table)),
     applyChanges: async (id, tab, database, schema, table, changes) =>
@@ -303,8 +309,8 @@ export class App {
         'browse' in request.source
           ? browseSql(request.source.browse, await this.describe(id, database, table!.schema, table!.name), engine, false)
           : request.source.sql
-      const path = await this.askWhereToSave(`${request.suggestedName}.${request.format}`, [
-        { name: request.format.toUpperCase(), extensions: [request.format] },
+      const path = await this.askWhereToSave(`${request.suggestedName}.${extensionOf(request.format)}`, [
+        { name: FORMAT_NAMES[request.format], extensions: [extensionOf(request.format)] },
       ])
       if (!path) return null
 
@@ -318,11 +324,12 @@ export class App {
         fileError = error
         job.abort()
       })
-      const write = async (chunk: string): Promise<void> => {
+      const write = async (chunk: string | Buffer): Promise<void> => {
         if (fileError) throw fileError
-        if (chunk && !file.write(chunk)) await once(file, 'drain', { signal: job.signal })
+        if (chunk.length && !file.write(chunk)) await once(file, 'drain', { signal: job.signal })
       }
-      const output = formatter(request.format, engine, table)
+      const sheet = request.format === 'xlsx' ? new SheetWriter() : null
+      const output = sheet ?? formatter(request.format as TextFormat, engine, table)
       let rows = 0
       let reported = 0
       try {
@@ -342,7 +349,7 @@ export class App {
         await write(output.close())
         await new Promise<void>((resolve, reject) => file.end((error?: Error | null) => (error ? reject(error) : resolve())))
         await rename(partial, path)
-        return { path, rows }
+        return { path, rows, ...shortNote(sheet) }
       } catch (error) {
         file.destroy()
         await rm(partial, { force: true })
@@ -643,6 +650,13 @@ export class App {
       } finally {
         this.exports.delete(jobId)
       }
+    },
+    saveSheet: async (name, columns, rows) => {
+      const path = await this.askWhereToSave(`${name}.xlsx`, [{ name: FORMAT_NAMES.xlsx, extensions: ['xlsx'] }])
+      if (!path) return null
+      const sheet = new SheetWriter()
+      await writeFile(path, Buffer.concat([sheet.open(columns), sheet.rows(rows), sheet.close()]), { mode: 0o600 })
+      return { path, rows: rows.length, ...shortNote(sheet) }
     },
     saveText: async (name, content) => {
       const extension = extname(name).slice(1) || 'txt'

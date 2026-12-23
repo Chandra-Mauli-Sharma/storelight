@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { mainWindow } from './window'
+import { readWorkbook } from '../../src/core/xlsx'
 import { Workspace } from '../../src/core/workspace'
 import type { ConnectionProfile } from '../../src/shared/types'
 
@@ -685,6 +686,78 @@ it('exports a whole table to a file', async () => {
   const lines = (await readFile(path, 'utf8')).trim().split('\r\n')
   expect(lines).toHaveLength(634)
   expect(lines[0]).toBe('id,customer_id,status,total,details,placed_at')
+})
+
+it('exports to Excel and Markdown', async () => {
+  const save = async (name: string, item: string): Promise<string> => {
+    const path = join(folder, name)
+    await app.evaluate(({ dialog: d }, filePath) => { d.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath })) as never }, path)
+    await panel().getByRole('button', { name: 'Export' }).click()
+    await page.getByRole('menuitem', { name: item }).click()
+    await page.getByText(new RegExp(`Saved \\d+ rows to ${name}`)).waitFor()
+    return path
+  }
+  const sheet = readWorkbook(await readFile(await save('orders.xlsx', 'Excel'))).rows(0)
+  expect(sheet).toHaveLength(634)
+  expect(sheet[0]).toEqual(['id', 'customer_id', 'status', 'total', 'details', 'placed_at'])
+  expect(sheet[1]![5]).toMatch(/^20\d\d-\d\d-\d\d/)
+  expect((await readFile(await save('orders.md', 'Markdown table'), 'utf8')).split('\n').slice(0, 2)).toEqual(['| id | customer_id | status | total | details | placed_at |', '| ---: | ---: | --- | ---: | --- | --- |'])
+})
+
+it('shows what a column holds, and filters by a value of it', async () => {
+  await panel().getByRole('columnheader', { name: 'status' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Summarize column' }).click()
+  const side = panel().getByRole('complementary', { name: 'Summary of status' })
+  await side.getByText('633 rows').waitFor()
+  await side.getByText('None empty').waitFor()
+  await shot('17b-column')
+  const first = side.getByRole('listitem').first()
+  const [name, count] = [await first.locator('span').innerText(), await first.locator('small').innerText()]
+  expect((await db.run('check', `SELECT COUNT(*) FROM e2e.orders WHERE status = '${name}'`, { database: 'e2e', maxRows: 1, manualCommit: false })).outcomes[0]!.results[0]!.rows).toEqual([[count]])
+  await first.getByRole('button').click()
+  await side.getByText(`${count} rows that pass the filter`).waitFor()
+  await panel().getByRole('button', { name: 'Filter (1)' }).waitFor()
+  await panel().getByRole('button', { name: 'Clear' }).click()
+  await panel().getByRole('columnheader', { name: 'total' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Summarize column' }).click()
+  const total = panel().getByRole('complementary', { name: 'Summary of total' })
+  await total.getByText('Average').waitFor()
+  await shot('17c-column-number')
+  await total.getByRole('button', { name: 'Close the summary' }).click()
+  await panel().getByRole('button', { name: 'Filter', exact: true }).click()
+})
+
+it('repeats a query and marks what changed', async () => {
+  await db.run('check', 'CREATE TABLE e2e.watched (id INT PRIMARY KEY, n INT); INSERT INTO e2e.watched VALUES (1, 10), (2, 20)', { database: 'e2e', maxRows: 1, manualCommit: false })
+  await page.getByRole('button', { name: 'New query' }).click()
+  await type('SELECT * FROM e2e.watched ORDER BY id')
+  await run()
+  await panel().getByRole('gridcell', { name: '20' }).waitFor()
+  await panel().getByRole('button', { name: 'Repeat' }).click()
+  await page.waitForTimeout(150)
+  await shot('17d-repeat')
+  await page.getByRole('menuitemradio', { name: 'Every 2 seconds' }).click()
+  await panel().getByRole('button', { name: 'Every 2 s' }).waitFor()
+  await db.run('check', 'UPDATE e2e.watched SET n = 21 WHERE id = 2', { database: 'e2e', maxRows: 1, manualCommit: false })
+  await panel().getByRole('gridcell', { name: '21' }).waitFor()
+  expect(await panel().locator('[data-changed]').allInnerTexts()).toEqual(['21'])
+  await shot('17e-changed')
+  // Edits are not taken away by the next run.
+  await panel().getByRole('gridcell', { name: '10', exact: true }).dblclick()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.type('11')
+  await page.keyboard.press('Enter')
+  await panel().getByRole('button', { name: 'Paused' }).waitFor()
+  await panel().getByRole('button', { name: 'Discard' }).click()
+  await panel().getByRole('button', { name: 'Every 2 s' }).click()
+  await page.getByRole('menuitemradio', { name: 'Off' }).click()
+  await panel().getByRole('button', { name: 'Repeat' }).waitFor()
+  await page.getByRole('button', { name: 'History' }).click()
+  expect(await dialog('History').getByText('SELECT * FROM e2e.watched ORDER BY id').count()).toBe(1)
+  await page.keyboard.press('Escape')
+  await dialog('History').waitFor({ state: 'detached' })
+  await type('SELECT 1')
+  await db.run('check', 'DROP TABLE e2e.watched', { database: 'e2e', maxRows: 1, manualCommit: false })
 })
 
 it('makes production hard to change by accident', async () => {

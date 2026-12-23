@@ -273,6 +273,27 @@ it('runs queries only once that is allowed, and only ones that read', async () =
   expect((await left.text()).trim()).toBe('50000')
 })
 
+it('writes a query below the comment that asks for it, and changes one', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await write('SELECT 1;\n\n-- visits from India by page')
+  const offer = panel().getByRole('button', { name: /^Write it with AI/ })
+  await offer.waitFor()
+  await shot('ask-comment')
+  next = "```sql\nSELECT page, count() AS n FROM visits WHERE country = 'IN' GROUP BY page;\n```"
+  await page.keyboard.press('ControlOrMeta+Shift+I')
+  await vi.waitFor(async () => expect(await editorText()).toBe("SELECT 1;\n\n-- visits from India by page\nSELECT page, count() AS n FROM visits WHERE country = 'IN' GROUP BY page;"))
+  expect(asked.at(-1)!.body.messages.at(-1)!.content).toContain('visits from India by page')
+  await shot('ask-comment-done')
+  await write('-- only the ten slowest please\nSELECT * FROM visits;\nSELECT 2')
+  await page.keyboard.press('ControlOrMeta+Home')
+  await panel().getByRole('button', { name: /^Change it with AI/ }).waitFor()
+  next = '```sql\nSELECT * FROM visits ORDER BY ms DESC LIMIT 10;\n```'
+  await panel().getByRole('button', { name: /^Change it with AI/ }).dispatchEvent('pointerdown')
+  await vi.waitFor(async () => expect((await editorText()).replace(/ *Change it with AI.*/, '')).toBe('-- only the ten slowest please\nSELECT * FROM visits ORDER BY ms DESC LIMIT 10;\nSELECT 2'))
+  expect(asked.at(-1)!.body.tools).toBeUndefined()
+  await page.getByRole('tab', { name: /^Query 1/ }).click()
+})
+
 it('can be stopped, and says what went wrong', async () => {
   hold = true
   next = 'This goes on and on'

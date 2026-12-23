@@ -19,7 +19,7 @@ export function ExportMenu({ onPick, disabled, engine }: { engine: Engine | unde
       <button className="quiet" disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="download" />Export</button>
       {open && (
         <div className="menu" role="menu">
-          {([['csv', 'CSV'], ['json', 'JSON'], ['sql', 'SQL inserts']] as const).filter(([format]) => format !== 'sql' || isSql(engine)).map(([format, label]) => (
+          {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table']] as const).filter(([format]) => format !== 'sql' || isSql(engine)).map(([format, label]) => (
             <button key={format} role="menuitem" onClick={() => { setOpen(false); onPick(format) }}>{label}</button>
           ))}
         </div>
@@ -42,7 +42,7 @@ export function useExport(): { running: number | null; start: (id: string, datab
       const result = await attempt(() => api.export(id, database, { ...request, jobId: job.current! }))
       job.current = null
       setRunning(null)
-      if (result) toast(`Saved ${formatCount(result.rows)} rows to ${result.path.split(/[\\/]/).at(-1)}`, 'good')
+      if (result) toast(`Saved ${formatCount(result.rows)} rows to ${result.path.split(/[\\/]/).at(-1)}${result.note ? `. ${result.note}.` : ''}`, 'good')
     },
     stop: () => { if (job.current) void api.cancelExport(job.current) },
   }

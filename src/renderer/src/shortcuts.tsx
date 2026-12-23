@@ -11,7 +11,7 @@ const LIST: [string, [string, Shortcut, MenuCommand?][]][] = [
     ['Close tab', 'Mod W', 'close-tab'], ['Reopen closed tab', 'Mod Shift T', 'reopen-tab'], ['Refresh', 'Mod R', 'refresh'],
   ]],
   ['Queries', [
-    ['New query', 'Mod T', 'new-query'], ['Run the statement at the cursor', 'Mod Enter', 'run'], ['Run all', 'Mod Shift Enter', 'run-all'], ['Stop', 'Mod .', 'cancel'], ['Explain', 'Mod E', 'explain'], ['Ask AI', 'Mod I', 'ask-ai'],
+    ['New query', 'Mod T', 'new-query'], ['Run the statement at the cursor', 'Mod Enter', 'run'], ['Run all', 'Mod Shift Enter', 'run-all'], ['Stop', 'Mod .', 'cancel'], ['Explain', 'Mod E', 'explain'], ['Ask AI', 'Mod I', 'ask-ai'], ['Write the query that a comment asks for', 'Mod Shift I', 'write-query'],
     ['Format SQL', 'Mod Shift F', 'format'], ['Save query', 'Mod D', 'save-query'], ['Saved queries', 'Mod Shift D', 'saved-queries'],
   ]],
   ['Rows', [['Edit a cell', 'Enter'], ['Select more cells', 'Shift Arrows'], ['Select every cell', 'Mod A'], ['Copy the selection', 'Mod C'], ['Find in the rows shown', 'Mod F'], ['Undo an edit', 'Mod Z'], ['Review and save changes', 'Mod S', 'save-file']]],

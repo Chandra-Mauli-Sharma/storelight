@@ -64,7 +64,7 @@ Draw a database with its foreign keys, and copy the diagram as Mermaid.
 - Create and change tables, views, functions, procedures and triggers
 - Compare two databases, or the rows of two tables, and get the SQL that makes them alike
 - Copy tables between different kinds of database
-- Import CSV, Excel and JSON, and export CSV, JSON and SQL
+- Import CSV, Excel and JSON, and export CSV, Excel, JSON, SQL and Markdown
 - Find a value in every table at once
 - Fill tables with realistic test data
 - Connect through an SSH tunnel or TLS

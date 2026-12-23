@@ -1,10 +1,11 @@
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
+import type { ColumnSummary } from './columnSummary'
 import type { SchemaShape } from './compare'
 import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
+  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
@@ -15,10 +16,14 @@ export interface RunRequest {
   script: string
   maxRows: number
   manualCommit: boolean
+  /** Run again by a timer, so it is not kept in History. */
+  repeated?: boolean
 }
 export interface ExportResult {
   path: string
   rows: number
+  /** What the file leaves out, when it does. */
+  note?: string
 }
 export type FileKind = 'key' | 'certificate' | 'database' | 'new-database' | 'backup'
 
@@ -46,6 +51,8 @@ export interface Requests {
   endTransaction(id: string, tab: string, action: 'commit' | 'rollback'): void
   closeTab(id: string, tab: string): void
   browse(id: string, tab: string, database: string, request: BrowseRequest): BrowsePage
+  /** Counts what a column holds, in the rows that pass the filters. */
+  summarizeColumn(id: string, tab: string, database: string, request: BrowseRequest, column: string): ColumnSummary
   count(id: string, tab: string, database: string, request: BrowseRequest): string
   applyChanges(id: string, tab: string, database: string, schema: string, table: string, changes: RowChange[]): number
 
@@ -85,6 +92,8 @@ export interface Requests {
   testData(id: string, database: string, schema: string, table: string): TestDataContext
   /** Adds made-up rows, all of them or none. Returns how many. */
   fillTable(id: string, database: string, schema: string, table: string, request: { jobId: string; plan: ColumnPlan[]; count: number }): number
+  /** Saves rows that are here already as an Excel file. */
+  saveSheet(suggestedName: string, columns: ResultColumn[], rows: Cell[][]): ExportResult | null
   saveText(suggestedName: string, content: string): string | null
   openSql(): { path: string; content: string } | null
   saveSql(path: string | null, suggestedName: string, content: string): string | null
@@ -127,7 +136,7 @@ export type MenuCommand =
   | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'sidebar' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
   | 'ai-access' | 'saved-queries' | 'save-query'
-  | 'ask-ai' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
+  | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 
 export interface Bridge {
   /** The interface has something to show, so the splash screen can go. */

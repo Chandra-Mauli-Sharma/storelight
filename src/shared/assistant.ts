@@ -1,5 +1,5 @@
 /** What the AI assistant is told about a database, and how its answers are read. Rows are only part of it when the person adds them. */
-import { redact } from './sql'
+import { redact, splitStatements } from './sql'
 import { isClipped, type Engine, type ResultSet, type TableDetail } from './types'
 
 export type AssistantService = 'claude' | 'openai' | 'ollama' | 'other'
@@ -30,6 +30,8 @@ export interface AssistantRequest {
   error: string
   /** A query plan, or rows that the person chose to send. */
   extra: string
+  /** The answer goes straight into a field or the editor. Then no queries run for it, because nobody would see them. */
+  direct?: boolean
 }
 
 /** A query that the assistant ran on its own to find an answer. */
@@ -210,3 +212,42 @@ export function readAnswer(answer: string): AnswerPart[] {
   flush()
   return parts
 }
+
+export interface WritingTask {
+  /** The place of the comment in the text. */
+  from: number
+  to: number
+  words: string
+  /** The statement right below the comment, which is then changed instead of written. */
+  old: string
+}
+
+/** The comment at the cursor that says which query to write, or null. */
+export function commentAt(text: string, engine: Engine, cursor: number): WritingTask | null {
+  const mark = engine === 'mongodb' ? /^\s*\/\/+ ?/ : engine === 'mysql' ? /^\s*(?:--+|#+) ?/ : /^\s*--+ ?/
+  if (engine === 'redis') return null
+  const lines = text.split('\n')
+  const starts: number[] = []
+  let at = 0
+  for (const line of lines) { starts.push(at); at += line.length + 1 }
+  let first = starts.findLastIndex((s) => s <= cursor)
+  const isComment = (i: number): boolean => lines[i] !== undefined && mark.test(lines[i])
+  if (!isComment(first)) return null
+  let last = first
+  while (isComment(first - 1)) first--
+  while (isComment(last + 1)) last++
+  const words = lines.slice(first, last + 1).map((l) => l.replace(mark, '').trim()).filter(Boolean).join(' ')
+  if (!words) return null
+  const from = starts[first]!
+  const to = starts[last]! + lines[last]!.length
+  let old = ''
+  if (lines[last + 1]?.trim()) {
+    const below = to + 1
+    const statement = splitStatements(text, engine).find((s) => s.start + s.sql.length > below)
+    if (statement) old = text.slice(below, Math.max(statement.start, 0) + statement.sql.length)
+  }
+  return { from, to, words, old }
+}
+export const writingQuestion = (words: string, old: string): string => `${old ? 'Change the query so that it does what this comment above it says.' : 'Write the query that this comment asks for.'} Answer with only the query, in one code block, without the comment. The comment: ${words}`
+/** The query of an answer, without a semicolon at its end. */
+export const queryFrom = (answer: string): string | null => readAnswer(answer).find((p) => p.type === 'code')?.text.replace(/\s*;\s*$/, '').trim() || null

@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
-import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn } from '../../shared/types'
+import { isClipped, type Cell, type Engine, type ResultColumn, type TextFormat } from '../../shared/types'
 import { formatter } from '../../shared/export'
 import { readCsv } from '../../shared/csv'
 import { summarise } from '../../shared/summary'
@@ -46,6 +46,10 @@ interface Props {
   /** Columns that are left out of sight, by columnKey. */
   hidden: ReadonlySet<string>
   onHide: (hidden: ReadonlySet<string>) => void
+  /** Shows what a column holds. */
+  onSummary?: (col: number) => void
+  /** Cells that the last run changed, as `row:column`. */
+  changed?: ReadonlySet<string>
   selection: { anchor: CellRef; focus: CellRef } | null
   onSelect: (selection: { anchor: CellRef; focus: CellRef } | null) => void
 }
@@ -79,7 +83,7 @@ function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontS
   return clamp(Math.round(Math.max(longest * fontSize * 0.61 + 22, head)), 72, 380)
 }
 
-export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, menu, follow, selection, onSelect, hidden, onHide }: Props): ReactElement {
+export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed }: Props): ReactElement {
   const fontSize = useApp((s) => s.settings.fontSize)
   const compactRows = useApp((s) => s.settings.compactRows)
   const rowHeight = fontSize + (compactRows ? 8 : 14)
@@ -240,19 +244,13 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     }
     editing.onPaste({ row: range.top, col: range.left }, block)
   }
-  const copyAs = (format: ExportFormat | 'markdown'): void => {
+  const copyAs = (format: TextFormat): void => {
     if (!range) return
     const shown = columns.map((_, i) => i).filter((i) => i >= range.left && i <= range.right && !isHidden(i))
     const picked = shown.map((i) => columns[i]!)
     const block = rows.slice(range.top, range.bottom + 1).map((r) => shown.map((i) => r[i] ?? null))
-    let text: string
-    if (format === 'markdown') {
-      const line = (cells: string[]): string => `| ${cells.map((c) => c.replaceAll('|', '\\|').replace(/\r?\n/g, '<br>')).join(' | ')} |`
-      text = [line(picked.map((c) => c.name)), line(picked.map(() => '---')), ...block.map((r) => line(r.map((c) => (c === null ? 'NULL' : cellText(c)))))].join('\n')
-    } else {
-      const out = formatter(format, engine, table ?? null)
-      text = (out.open(picked) + out.rows(block) + out.close()).trimEnd()
-    }
+    const out = formatter(format, engine, table ?? null)
+    const text = (out.open(picked) + out.rows(block) + out.close()).trimEnd()
     void api.copy(text)
     toast(block.some((r) => r.some(isClipped)) ? 'Copied, but very large values were shortened. Export to get them in full.' : `Copied ${block.length} ${block.length === 1 ? 'row' : 'rows'}`)
   }
@@ -288,6 +286,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
         { label: 'Sort descending', disabled: now?.descending === true, run: () => setSort({ column: name, descending: true }) },
         ...(now ? [{ label: 'Remove sorting', run: () => setSort(null) }] : []), 'line' as const,
       ] : []),
+      ...(onSummary ? [{ label: 'Summarize column', run: () => onSummary(index) }, 'line' as const] : []),
       { label: 'Copy name', run: () => { void api.copy(name); toast('Copied') } },
       { label: 'Fit to its values', run: () => fit(index) },
       { label: 'Hide column', disabled: hidden.size >= columns.length - 1, run: () => { onSelect(null); onHide(new Set([...hidden, columnKey(columns[index]!, index)])) } },
@@ -346,7 +345,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
                 const go = cell !== null && cell !== undefined && !isEditing ? follow?.(at) : null
                 return (
                   <div key={v.key} role="gridcell" className="grid-td" data-kind={kind} data-selected={selected ? '' : undefined} data-focused={focused ? '' : undefined} data-found={foundSet.has(at.row * columns.length + at.col) ? '' : undefined}
-                    data-dirty={editing?.isDirty(at.row, at.col) ? '' : undefined} style={{ left: v.start, width: v.size }}
+                    data-changed={changed?.has(`${at.row}:${at.col}`) ? '' : undefined} data-dirty={editing?.isDirty(at.row, at.col) ? '' : undefined} style={{ left: v.start, width: v.size }}
                     onPointerDown={(e) => {
                       if (isEditing || e.button !== 0) return
                       e.preventDefault()
@@ -385,6 +384,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
       {context && (
         <ContextMenu x={context.x} y={context.y} close={() => setContext(null)} items={[
           ...(menu?.(context.at) ?? []),
+          ...(onSummary ? [{ label: `Summarize ${columns[context.at.col]!.name}`, run: () => onSummary(context.at.col) }, 'line' as const] : []),
           { label: 'Copy as CSV with names', run: () => copyAs('csv') },
           { label: 'Copy as JSON', run: () => copyAs('json') },
           ...(engine === 'redis' ? [] : [{ label: engine === 'mongodb' ? 'Copy as insertMany' : 'Copy as SQL inserts', run: () => copyAs('sql') }]),

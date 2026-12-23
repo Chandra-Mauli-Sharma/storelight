@@ -1,5 +1,6 @@
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
+import { columnSummarySql, readColumnSummary, type ColumnSummary } from '../shared/columnSummary'
 import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValues } from '../shared/rows'
 import type { SchemaShape } from '../shared/compare'
 import { singleTable } from '../shared/routines'
@@ -325,6 +326,20 @@ export class Workspace {
       const [result] = await session.execute(countSql(request, detail, this.profile.engine), { maxRows: 1 })
       return String(result!.rows[0]![0])
     })
+  }
+
+  summarizeColumn(key: string, database: string, request: BrowseRequest, detail: TableDetail, name: string): Promise<ColumnSummary> {
+    const [totals, top] = columnSummarySql(request, detail, name, this.profile.engine)
+    const column = detail.columns.find((c) => c.name === name)!
+    return this.use(key, database, async (session) => {
+      const results = []
+      for (const sql of [totals, top]) {
+        const [result] = await session.execute(sql, { maxRows: 20 })
+        if (result!.cancelled) throw new DbError('Stopped.', { code: 'CANCELLED' })
+        results.push(result!)
+      }
+      return readColumnSummary(results[0]!, results[1]!, column, this.profile.engine)
+    }).finally(() => this.closeSlot(key))
   }
 
   /** Finds the columns of a table that hold a value. */
