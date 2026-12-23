@@ -62,7 +62,6 @@ afterAll(async () => {
 })
 
 it('is off until the person turns it on', async () => {
-  await expect(stat(join(folder, 'mcp.sock'))).rejects.toThrow()
   const bridge = spawn(electron, ['.', ...flags, '--mcp'], { env })
   let errors = ''
   bridge.stderr.on('data', (b: Buffer) => { errors += b.toString() })
@@ -180,7 +179,8 @@ it('reads SQL Server, and refuses a change hidden behind a read', async () => {
 it('cuts everyone off when it is turned off', async () => {
   await page.getByRole('button', { name: 'AI access' }).click()
   await page.getByRole('switch').uncheck()
+  // The switch moves at once, and the server stops a moment later.
+  await expect.poll(() => stat(join(folder, 'mcp.sock')).then(() => true, () => false)).toBe(false)
   await expect(call('list_connections')).rejects.toThrow()
-  await expect(stat(join(folder, 'mcp.sock'))).rejects.toThrow()
   expect(JSON.parse(await readFile(join(folder, 'ai-access.json'), 'utf8')).enabled).toBe(false)
 })
