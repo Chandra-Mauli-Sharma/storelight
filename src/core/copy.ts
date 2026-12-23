@@ -45,7 +45,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
     // The same server on both sides can make an exact copy. Otherwise the types are translated.
     let exact: Map<string, TableDiff> | null = null
     const prepare = async (source: DbSession): Promise<void> => {
-      if (a === 'sqlite' || a === 'mssql' || !wanted.length || (await source.serverInfo()).flavor !== (await target.serverInfo()).flavor) return
+      if (a === 'sqlite' || !wanted.length || (await source.serverInfo()).flavor !== (await target.serverInfo()).flavor) return
       const shape = await readShape(source, a, from.schema)
       const goal = await readShape(target, b, to.schema)
       const chosen: SchemaShape = {
@@ -53,7 +53,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
         tables: shape.tables.filter((t) => wanted.includes(t.name)).map((t) => (a === 'postgres' ? { ...t, partition: '' } : t)),
       }
       const diffs = compareSchemas(chosen, goal).filter((d) => d.status === 'missing')
-      exact = new Map(diffs.filter((d) => d.kind === 'table').map((d) => [d.name, d]))
+      exact = new Map(diffs.filter((d) => d.kind === 'table' && d.main.length).map((d) => [d.name, d]))
       if (pgSchema) await run(pgSchema)
       const types = diffs.filter((d) => d.kind === 'type' && chosen.tables.some((t) => t.columns.some((c) => c.pg!.type.includes(d.name))))
       for (const type of types) for (const sql of type.first) await run(sql)
@@ -84,8 +84,20 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
       try {
         const detail = await source.describeTable(from.schema, table)
         if (!there.has(table)) {
-          const diff = exact?.get(table)
+          let diff = exact?.get(table)
           let statements = diff?.main
+          if (diff && a === 'mssql') {
+            // It may use a type or function that is only here, or a name that is taken there.
+            const problem = await run(statements![0]!).then(() => '', (error: unknown) => { if (!target.alive) throw error; return toErrorInfo(error).message })
+            if (problem) {
+              result.notes.push(`An exact copy was not possible. ${problem}`)
+              diff = statements = undefined
+            } else {
+              result.created = true
+              unfinished = table
+              statements = statements!.slice(1)
+            }
+          }
           if (diff) keys.push(...diff.last.map((sql) => ({ result, sql })))
           if (!statements) {
             const sql = a === 'mysql' ? await source.definition(from.schema, { name: table, kind: 'table' }) : ''
@@ -96,11 +108,11 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
             result.notes.push(...made.notes)
             statements = createTableSql(to.schema, made.draft, b)
           }
-          const [create, ...rest] = statements
-          await run(create!)
-          result.created = true
-          unfinished = table
-          for (const sql of rest) await run(sql)
+          for (const sql of statements) {
+            await run(sql)
+            result.created = true
+            unfinished = table
+          }
         }
         if (!request.structureOnly) result.rows = await copyRows(source, target, detail, await target.describeTable(to.schema, table), from, to, signal, (rows) => progress(table, rows))
         unfinished = ''
@@ -128,7 +140,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
       signal.throwIfAborted()
       await run(sql).catch((error: unknown) => {
         if (!target.alive) throw error
-        const name = /CONSTRAINT [`"]?(.+?)[`"]? FOREIGN/.exec(sql)?.[1] ?? ''
+        const name = /CONSTRAINT [`"[]?(.+?)[`"\]]? FOREIGN/.exec(sql)?.[1] ?? ''
         result.notes.push(`Foreign key ${name} is left out. ${toErrorInfo(error).message}`)
       })
     }

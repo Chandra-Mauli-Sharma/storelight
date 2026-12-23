@@ -6,6 +6,8 @@ export interface ColumnShape {
   name: string
   /** Everything that follows the name, exactly as the server would write it. */
   sql: string
+  /** SQL Server keeps the default as a thing of its own, with a name. */
+  ms?: { type: string; notNull: boolean; default: string; defaultName: string; defaultAuto: boolean; identity: string; computed: string; guid: boolean; comment: string }
   /** PostgreSQL changes each of these on its own. */
   pg?: { type: string; notNull: boolean; default: string; identity: '' | 'ALWAYS' | 'BY DEFAULT'; generated: boolean; comment: string; serial: boolean }
 }
@@ -14,6 +16,12 @@ export interface PartShape {
   name: string
   /** MySQL: the line inside CREATE TABLE. PostgreSQL: the constraint, or the whole CREATE INDEX. */
   sql: string
+  /** SQL Server: the name was made up by the server, so it says nothing. */
+  auto?: boolean
+  /** SQL Server: the SQL, cut where the name of the schema belongs. */
+  local?: [string, string]
+  /** SQL Server: the table in the same schema that a foreign key points at. */
+  to?: string
 }
 export interface TableShape {
   name: string
@@ -27,6 +35,10 @@ export interface SchemaShape {
   tables: TableShape[]
   /** PostgreSQL enums. */
   enums: { name: string; values: string[] }[]
+  /** SQL Server has no path to look names up in, so statements name the schema. */
+  schema?: string
+  /** SQL Server: `ID` and `id` are the same name. */
+  caseless?: boolean
 }
 
 export interface TableDiff {
@@ -326,8 +338,194 @@ function postgresDiff(source: SchemaShape, target: SchemaShape): TableDiff[] {
   return out
 }
 
+function mssqlDiff(source: SchemaShape, target: SchemaShape): TableDiff[] {
+  const ms = (name: string): string => quoteIdent(name, 'mssql')
+  const text = (value: string): string => literal(value, 'text', 'mssql')
+  const schema = target.schema!
+  const fold = (name: string): string => (target.caseless ? name.toLowerCase() : name)
+  const on = (table: string): string => `${ms(schema)}.${ms(table)}`
+  const mapped = <T extends { name: string }>(list: T[]): Map<string, T> => new Map(list.map((x) => [fold(x.name), x]))
+  const targets = mapped(target.tables)
+  const sources = mapped(source.tables)
+  const full = (p: PartShape): string => (p.local ? p.local.join(`${ms(schema)}.`) : p.sql)
+  const add = (table: string, p: PartShape): string => (p.kind === 'index' ? full(p) : `ALTER TABLE ${on(table)} ADD ${p.auto ? '' : `CONSTRAINT ${ms(p.name)} `}${full(p)}`)
+  const drop = (table: string, p: PartShape): string => (p.kind === 'index' ? `DROP INDEX ${ms(p.name)} ON ${on(table)}` : `ALTER TABLE ${on(table)} DROP CONSTRAINT ${ms(p.name)}`)
+  const label = (p: PartShape): string => (p.auto && p.kind !== 'primary' ? short(p.sql) : partLabel(p))
+  const mentions = (sql: string, columns: Set<string>): boolean => { const all = fold(sql); return [...columns].some((c) => all.includes(ms(c))) }
+  const defaults = (c: ColumnShape): string => (c.ms!.default ? `${c.ms!.defaultAuto ? '' : `CONSTRAINT ${ms(c.ms!.defaultName)} `}DEFAULT ${c.ms!.default}` : '')
+  const define = (c: ColumnShape): string => {
+    const x = c.ms!
+    if (x.computed) return `${ms(c.name)} AS ${x.computed}`
+    return [ms(c.name), x.type, x.identity && `IDENTITY(${x.identity})`, x.guid && 'ROWGUIDCOL', x.notNull ? 'NOT NULL' : 'NULL', defaults(c)].filter(Boolean).join(' ')
+  }
+  const comment = (table: string, column: string, old: string, value: string): string[] => {
+    if (old === value) return []
+    const place = `N'SCHEMA', ${text(schema)}, N'TABLE', ${text(table)}${column ? `, N'COLUMN', ${text(column)}` : ''}`
+    return [`EXEC sys.${!value ? 'sp_dropextendedproperty' : old ? 'sp_updateextendedproperty' : 'sp_addextendedproperty'} N'MS_Description', ${value ? `${text(value)}, ` : ''}${place}`]
+  }
+  /** Finds the same key, index or constraint on the other side. Names that the server made up are not compared. */
+  const twin = (p: PartShape, list: PartShape[]): PartShape | undefined => list.find((o) => o.kind === p.kind && (p.kind === 'primary' || (p.auto || o.auto ? o.sql === p.sql : fold(o.name) === fold(p.name))))
+  const out: TableDiff[] = []
+
+  for (const want of source.tables) {
+    const have = targets.get(fold(want.name))
+    const table = on(want.name)
+    if (!have) {
+      const rest = want.parts.filter((p) => p.kind !== 'foreign')
+      const lines = [...want.columns.map(define), ...rest.filter((p) => p.kind !== 'index').map((p) => `${p.auto ? '' : `CONSTRAINT ${ms(p.name)} `}${p.sql}`)]
+      const special = want.partition !== ''
+      out.push({
+        name: want.name, kind: 'table', status: 'missing', loses: false, first: [],
+        notes: special ? [`It is ${want.partition}, which is left for you to create`] : [],
+        main: special ? [] : [
+          `CREATE TABLE ${table} (\n  ${lines.join(',\n  ')}\n)`, ...rest.filter((p) => p.kind === 'index').map(full),
+          ...comment(want.name, '', '', want.options), ...want.columns.flatMap((c) => comment(want.name, c.name, '', c.ms!.comment)),
+        ],
+        last: special ? [] : want.parts.filter((p) => p.kind === 'foreign').map((p) => add(want.name, p)),
+      })
+      continue
+    }
+    const notes: string[] = []
+    const renames: string[] = []
+    let loses = false
+    const wanted = mapped(want.columns)
+    const now = mapped(have.columns)
+    if (want.name !== have.name) {
+      notes.push(`It is written ${have.name} there`)
+      renames.push(`EXEC sys.sp_rename ${text(`${ms(schema)}.${ms(have.name)}`)}, ${text(want.name)}, N'OBJECT'`)
+    }
+
+    const dropColumns = new Set<string>()
+    const alter: string[] = []
+    const added: ColumnShape[] = []
+    /** Columns that change, so nothing may use them meanwhile. */
+    const touched = new Set<string>()
+    const newDefault = new Set<string>()
+    const comments = comment(want.name, '', have.options, want.options)
+    if (comments.length) notes.push('The comment on the table differs')
+    for (const c of have.columns) {
+      if (wanted.has(fold(c.name))) continue
+      notes.push(`Column ${c.name} is extra`)
+      dropColumns.add(fold(c.name))
+      touched.add(fold(c.name))
+      if (!c.ms!.computed) loses = true
+    }
+    for (const c of want.columns) {
+      const old = now.get(fold(c.name))
+      if (!old) {
+        notes.push(`Column ${c.name} is missing`)
+        added.push(c)
+        comments.push(...comment(want.name, c.name, '', c.ms!.comment))
+        continue
+      }
+      const [a, b] = [old.ms!, c.ms!]
+      if (old.name !== c.name) {
+        notes.push(`Column ${c.name} is written ${old.name} there`)
+        renames.push(`EXEC sys.sp_rename ${text(`${table}.${ms(old.name)}`)}, ${text(c.name)}, N'COLUMN'`)
+      }
+      if (a.comment !== b.comment) {
+        notes.push(`The comment on ${c.name} differs`)
+        // Making a computed column again loses its comment. That is put right further down.
+        if (!a.computed) comments.push(...comment(want.name, c.name, a.comment, b.comment))
+      }
+      if (old.sql === c.sql) continue
+      notes.push(`Column ${c.name} is ${short(old.sql)}, not ${short(c.sql)}`)
+      if (a.computed) {
+        dropColumns.add(fold(c.name))
+        touched.add(fold(c.name))
+        added.push(c)
+        continue
+      }
+      if (b.computed || a.identity !== b.identity || (a.type === 'timestamp') !== (b.type === 'timestamp')) {
+        notes.push(`SQL Server cannot change ${c.name} into that, so it is left for you`)
+        continue
+      }
+      if (a.type !== b.type || a.notNull !== b.notNull) {
+        touched.add(fold(c.name))
+        alter.push(`ALTER TABLE ${table} ALTER COLUMN ${ms(c.name)} ${b.type} ${b.notNull ? 'NOT NULL' : 'NULL'}`)
+      }
+      if (a.guid !== b.guid) alter.push(`ALTER TABLE ${table} ALTER COLUMN ${ms(c.name)} ${b.guid ? 'ADD' : 'DROP'} ROWGUIDCOL`)
+      if (a.default !== b.default) newDefault.add(fold(c.name))
+    }
+    // A computed column that uses one of these has to go too. It holds nothing of its own, so it can come back.
+    for (let before = -1; before !== touched.size;) {
+      before = touched.size
+      for (const c of have.columns) {
+        if (!c.ms!.computed || touched.has(fold(c.name)) || !mentions(c.ms!.computed, touched)) continue
+        touched.add(fold(c.name))
+        dropColumns.add(fold(c.name))
+        added.push(wanted.get(fold(c.name))!)
+      }
+    }
+    for (const c of added) {
+      const old = now.get(fold(c.name))
+      if (old) comments.push(...comment(want.name, c.name, '', c.ms!.comment))
+    }
+    const dropDefaults = have.columns.filter((c) => c.ms!.default && (touched.has(fold(c.name)) || newDefault.has(fold(c.name))))
+    const addDefaults = want.columns.filter((c) => now.has(fold(c.name)) && c.ms!.default && (touched.has(fold(c.name)) || newDefault.has(fold(c.name))) && !added.includes(c) && !now.get(fold(c.name))!.ms!.identity)
+
+    const dropped = new Set<PartShape>()
+    const back = new Set<PartShape>()
+    for (const p of want.parts) {
+      const old = twin(p, have.parts)
+      if (old?.sql === p.sql) continue
+      notes.push(old ? `${label(p)} differs` : `${label(p)} is missing`)
+      if (old) dropped.add(old)
+      back.add(p)
+    }
+    for (const p of have.parts) {
+      const goal = twin(p, want.parts)
+      if (!goal) notes.push(`${label(p)} is extra`)
+      if (goal && !mentions(p.sql, touched)) continue
+      dropped.add(p)
+      if (goal) back.add(goal)
+    }
+
+    const first = [...dropped].filter((p) => p.kind === 'foreign').map((p) => drop(have.name, p))
+    const last = [...back].filter((p) => p.kind === 'foreign').map((p) => add(want.name, p))
+    // Foreign keys elsewhere hold on to the columns and the key they point at.
+    const keyGoes = [...dropped].some((p) => p.kind !== 'foreign' && /^(?:PRIMARY|UNIQUE|CREATE UNIQUE)/.test(p.sql))
+    if (keyGoes || touched.size) {
+      for (const t of target.tables) {
+        for (const k of t.parts) {
+          if (k.kind !== 'foreign' || k.to === undefined || fold(k.to) !== fold(have.name) || (t === have && dropped.has(k))) continue
+          const other = sources.get(fold(t.name))
+          const goal = other && twin(k, other.parts)
+          first.push(drop(t.name, k))
+          if (goal) last.push(add(other.name, goal))
+        }
+      }
+    }
+    const computedLast = (list: ColumnShape[]): ColumnShape[] => [...list.filter((c) => !c.ms!.computed), ...list.filter((c) => c.ms!.computed)]
+    // Computed columns go before the ones they are made from.
+    const going = [...dropColumns].map((c) => now.get(c)!).sort((x, y) => Number(Boolean(y.ms!.computed)) - Number(Boolean(x.ms!.computed)))
+    const main = [
+      ...renames, ...[...dropped].filter((p) => p.kind !== 'foreign').map((p) => drop(want.name, p)),
+      ...dropDefaults.map((c) => `ALTER TABLE ${table} DROP CONSTRAINT ${ms(c.ms!.defaultName)}`),
+      ...going.map((c) => `ALTER TABLE ${table} DROP COLUMN ${ms(c.name)}`), ...alter,
+      ...computedLast(added).map((c) => `ALTER TABLE ${table} ADD ${define(c)}`),
+      ...addDefaults.map((c) => `ALTER TABLE ${table} ADD ${defaults(c)} FOR ${ms(c.name)}`),
+      ...[...back].filter((p) => p.kind !== 'foreign').map((p) => add(want.name, p)), ...comments,
+    ]
+    const special = want.partition !== have.partition || want.partition !== ''
+    if (want.partition !== have.partition) notes.push(`It is ${have.partition || 'an ordinary table'}, not ${want.partition || 'an ordinary table'}`)
+    if (special && notes.length) notes.push('Changes to such a table are left for you')
+    if (notes.length) out.push({ name: want.name, kind: 'table', status: 'different', notes, loses: loses && !special, ...(special ? { first: [], main: [], last: [] } : { first, main, last }) })
+  }
+  for (const have of target.tables) {
+    if (sources.has(fold(have.name))) continue
+    const special = have.partition !== '' && have.partition !== 'partitioned'
+    out.push({
+      name: have.name, kind: 'table', status: 'extra', notes: special ? [`It is ${have.partition}, which is left for you to drop`] : [], loses: !special, last: [],
+      main: special ? [] : [`DROP TABLE ${on(have.name)}`], first: special ? [] : have.parts.filter((p) => p.kind === 'foreign').map((p) => drop(have.name, p)),
+    })
+  }
+  return out
+}
+
 /** What has to change in `target` to make it like `source`. Views, routines and triggers are not compared. */
 export function compareSchemas(source: SchemaShape, target: SchemaShape): TableDiff[] {
+  if (source.flavor === 'SQL Server') return mssqlDiff(source, target)
   return source.flavor === 'PostgreSQL' ? postgresDiff(source, target) : mysqlDiff(source, target)
 }
 

@@ -264,7 +264,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         { label: 'Find a value…', run: () => openFind(id, database, schema) },
         { label: 'Show diagram', run: () => openDiagram(id, database, schema) },
         ...(SYSTEM.has(schema) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
-        ...(owner.engine === 'sqlite' || owner.engine === 'mssql' || SYSTEM.has(schema) ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
+        ...(owner.engine === 'sqlite' || SYSTEM.has(schema) ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
         ...(hasSchemas(owner.engine) || SYSTEM.has(schema) ? [] : backups(id, database)),

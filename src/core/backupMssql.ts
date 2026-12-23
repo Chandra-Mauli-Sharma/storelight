@@ -6,8 +6,8 @@ import type { BackupSink } from './backup'
 import type { DbSession } from './driver'
 import { DbError } from './errors'
 import { COLUMN_TYPE } from './mssql'
+import { columnsSql, indexesSql, readIndexes, type Row } from './mssqlCatalog'
 
-type Row = (string | null)[]
 const q = (name: string): string => quoteIdent(name, 'mssql')
 const MAX_INSERT = 1_000_000
 
@@ -91,29 +91,13 @@ SET NUMERIC_ROUNDABORT OFF;`)
   }
   for (const [schema, name, target] of await rows('SELECT SCHEMA_NAME(schema_id), name, base_object_name FROM sys.synonyms ORDER BY 1, 2')) await w(`CREATE SYNONYM ${qualified(schema!, name!, 'mssql')} FOR ${target};`)
 
-  const columnsOf = await byTable(
-    `SELECT c.object_id, c.name, ${COLUMN_TYPE}, c.is_nullable, m.definition + CASE WHEN m.is_persisted = 1 THEN ' PERSISTED' + CASE WHEN c.is_nullable = 0 THEN ' NOT NULL' ELSE '' END ELSE '' END,
-       CAST(i.seed_value AS varchar(40)), CAST(i.increment_value AS varchar(40)), CAST(i.last_value AS varchar(40)), CASE WHEN c.collation_name <> CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128)) THEN c.collation_name END, c.is_rowguidcol, COALESCE(b.name, t.name)
-     FROM sys.columns c JOIN sys.tables o ON o.object_id = c.object_id JOIN sys.types t ON t.user_type_id = c.user_type_id LEFT JOIN sys.types b ON b.user_type_id = c.system_type_id
-       LEFT JOIN sys.computed_columns m ON m.object_id = c.object_id AND m.column_id = c.column_id LEFT JOIN sys.identity_columns i ON i.object_id = c.object_id AND i.column_id = c.column_id
-     ORDER BY c.object_id, c.column_id`,
-  )
-  const indexesOf = await byTable(
-    `SELECT i.object_id, i.name, i.is_primary_key, i.is_unique_constraint, i.is_unique, i.type_desc, i.filter_definition, i.is_disabled, x.is_included_column, x.is_descending_key, c.name, i.type, i.ignore_dup_key
-     FROM sys.indexes i JOIN sys.index_columns x ON x.object_id = i.object_id AND x.index_id = i.index_id JOIN sys.columns c ON c.object_id = x.object_id AND c.column_id = x.column_id
-     WHERE i.type > 0 AND i.is_hypothetical = 0 AND OBJECTPROPERTY(i.object_id, 'IsMSShipped') = 0 ORDER BY i.object_id, i.type, i.index_id, x.is_included_column, x.key_ordinal, x.index_column_id`,
-  )
+  const columnsOf = await byTable(columnsSql())
+  const indexesOf = await byTable(indexesSql())
   interface Index { constraint: string | null; sql: string; disabled: string | null }
-  const indexes = (id: string, on: string): Index[] => [...Map.groupBy(indexesOf(id), (r) => r[1]!)].map(([name, parts]) => {
-    const [, , primary, constraint, unique, method, filter, disabled, , , , type, ignore] = parts[0]!
-    const keys = parts.filter((p) => p[8] === '0').map((p) => `${q(p[10]!)}${p[9] === '1' ? ' DESC' : ''}`)
-    const included = parts.filter((p) => p[8] === '1').map((p) => q(p[10]!))
-    const columnstore = type === '5' || type === '6'
-    const options = ignore === '1' ? ' WITH (IGNORE_DUP_KEY = ON)' : ''
-    if (primary === '1' || constraint === '1') return { constraint: `CONSTRAINT ${q(name)} ${primary === '1' ? 'PRIMARY KEY' : 'UNIQUE'} ${method} (${keys.join(', ')})${options}`, sql: '', disabled: null }
-    const list = type === '5' ? '' : ` (${(columnstore ? included : keys).join(', ')})${included.length && !columnstore ? ` INCLUDE (${included.join(', ')})` : ''}`
-    return { constraint: null, sql: `CREATE ${unique === '1' ? 'UNIQUE ' : ''}${method} INDEX ${q(name)} ON ${on}${list}${filter ? ` WHERE ${filter}` : ''}${options};`, disabled: disabled === '1' ? `ALTER INDEX ${q(name)} ON ${on} DISABLE;` : null }
-  })
+  const indexes = (id: string, on: string): Index[] => readIndexes(indexesOf(id)).map((i) => ({
+    constraint: i.kind === 'index' ? null : `CONSTRAINT ${q(i.name)} ${i.head}`,
+    sql: i.kind === 'index' ? `${i.head}${on}${i.tail};` : '', disabled: i.disabled && i.kind === 'index' ? `ALTER INDEX ${q(i.name)} ON ${on} DISABLE;` : null,
+  }))
 
   const things = await rows(
     `SELECT o.object_id, SCHEMA_NAME(o.schema_id), o.name, RTRIM(o.type), m.definition, m.uses_ansi_nulls, m.uses_quoted_identifier, m.is_schema_bound, OBJECT_NAME(o.parent_object_id), g.is_disabled

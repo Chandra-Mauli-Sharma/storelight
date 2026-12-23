@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { compareSchemas, migrationScript, type TableDiff } from '../../shared/compare'
-import type { DbErrorInfo, ServerInfo } from '../../shared/types'
+import { hasSchemas, type DbErrorInfo, type ServerInfo } from '../../shared/types'
 import { connect, formatCount } from './actions'
 import { useCommands } from './commands'
 import { ErrorPanel } from './QueryTab'
@@ -93,10 +93,10 @@ export function SidePicker({ label, side, engine: only, busy, onChange }: { labe
   const info = useApp((s) => s.connected[side.connectionId])
   const [schemas, setSchemas] = useState<string[]>([])
   const engine = profiles.find((p) => p.id === side.connectionId)?.engine
-  const postgres = engine === 'postgres'
+  const schemed = Boolean(engine && hasSchemas(engine))
   useEffect(() => {
     setSchemas([])
-    if (!postgres || !side.database || !info) return
+    if (!schemed || !side.database || !info) return
     let current = true
     void attempt(() => api.info(side.connectionId, side.database)).then((i) => { if (current && i) setSchemas(i.schemas) })
     return () => { current = false }
@@ -111,8 +111,8 @@ export function SidePicker({ label, side, engine: only, busy, onChange }: { labe
     <div className="side">
       <span className="muted">{label}</span>
       {select('connection', side.connectionId, profiles.filter((p) => !only || p.engine === only).map((p) => [p.id, p.name]), (id) => void connect(id).then((ok) => { if (ok) onChange({ connectionId: id, database: '', schema: '' }) }))}
-      {select('database', side.database, (info?.databases ?? []).map((d) => [d, d]), (d) => onChange({ ...side, database: d, schema: postgres ? '' : d }))}
-      {postgres && select('schema', side.schema, schemas.map((x) => [x, x]), (x) => onChange({ ...side, schema: x }))}
+      {select('database', side.database, (info?.databases ?? []).map((d) => [d, d]), (d) => onChange({ ...side, database: d, schema: schemed ? '' : d }))}
+      {schemed && select('schema', side.schema, schemas.map((x) => [x, x]), (x) => onChange({ ...side, schema: x }))}
     </div>
   )
 }

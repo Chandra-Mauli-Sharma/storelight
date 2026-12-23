@@ -3,10 +3,10 @@ import { literal, quoteIdent, qualified } from '../shared/sql'
 import type { Engine } from '../shared/types'
 import type { DbSession } from './driver'
 import { DbError } from './errors'
+import { columnsSql, indexesSql, readIndexes } from './mssqlCatalog'
 
 /** Reads every table of a schema with all that the server knows about it, for comparing. */
 export async function readShape(session: DbSession, engine: Engine, schema: string): Promise<SchemaShape> {
-  if (engine === 'mssql') throw new DbError('SQL Server databases cannot be compared yet.')
   if (engine === 'sqlite') throw new DbError('SQLite files cannot be compared yet.')
   const { flavor } = await session.serverInfo()
   const read = async (sql: string): Promise<(string | null)[][]> => {
@@ -15,6 +15,59 @@ export async function readShape(session: DbSession, engine: Engine, schema: stri
     return set!.rows as (string | null)[][]
   }
   const s = literal(schema, 'text', engine)
+
+  if (engine === 'mssql') {
+    const inSchema = `o.schema_id = SCHEMA_ID(${s})`
+    const [folds] = await read("SELECT CASE WHEN N'a' = N'A' COLLATE DATABASE_DEFAULT THEN 1 ELSE 0 END")
+    const q = (name: string): string => quoteIdent(name, engine)
+    const tables = new Map<string, TableShape>()
+    // The table that keeps the history of another one belongs to that one.
+    for (const [id, name, special, comment] of await read(
+      `SELECT o.object_id, o.name, CASE WHEN o.is_memory_optimized = 1 THEN 'memory-optimized' WHEN o.temporal_type = 2 THEN 'temporal' WHEN o.is_node = 1 OR o.is_edge = 1 THEN 'a graph table'
+         WHEN EXISTS (SELECT 1 FROM sys.partitions p WHERE p.object_id = o.object_id AND p.partition_number > 1) THEN 'partitioned' ELSE '' END, CAST(x.value AS nvarchar(4000))
+       FROM sys.tables o LEFT JOIN sys.extended_properties x ON x.class = 1 AND x.major_id = o.object_id AND x.minor_id = 0 AND x.name = 'MS_Description'
+       WHERE o.is_ms_shipped = 0 AND o.temporal_type <> 1 AND o.is_external = 0 AND ${inSchema} ORDER BY o.name`,
+    )) tables.set(id!, { name: name!, columns: [], parts: [], options: comment ?? '', partition: special! })
+    const extras = new Map((await read(
+      `SELECT CAST(c.object_id AS varchar(20)) + '/' + c.name, d.definition, d.name, d.is_system_named, CAST(x.value AS nvarchar(4000)) FROM sys.columns c JOIN sys.tables o ON o.object_id = c.object_id
+         LEFT JOIN sys.default_constraints d ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id
+         LEFT JOIN sys.extended_properties x ON x.class = 1 AND x.major_id = c.object_id AND x.minor_id = c.column_id AND x.name = 'MS_Description'
+       WHERE ${inSchema} AND (d.name IS NOT NULL OR x.name IS NOT NULL)`,
+    )).map((r) => [r[0]!, r]))
+    for (const [id, name, base, nullable, computed, seed, step, , collation, guid] of await read(columnsSql(inSchema))) {
+      const [, value, defaultName, auto, comment] = extras.get(`${id}/${name}`) ?? []
+      const type = `${base}${collation ? ` COLLATE ${collation}` : ''}`
+      const identity = seed ? `${seed},${step}` : ''
+      tables.get(id!)?.columns.push({
+        name: name!,
+        sql: computed ? `AS ${computed}` : [type, identity && `IDENTITY(${identity})`, guid === '1' && 'ROWGUIDCOL', value && `DEFAULT ${value}`, nullable === '0' && 'NOT NULL'].filter(Boolean).join(' '),
+        ms: { type, notNull: nullable === '0', default: value ?? '', defaultName: defaultName ?? '', defaultAuto: auto === '1', identity, computed: computed ?? '', guid: guid === '1', comment: comment ?? '' },
+      })
+    }
+    for (const [id, rows] of Map.groupBy(await read(indexesSql(inSchema)), (r) => r[0]!)) {
+      const table = tables.get(id)
+      for (const i of readIndexes(rows)) {
+        if (i.kind !== 'index') table?.parts.push({ kind: i.kind === 'primary' ? 'primary' : 'constraint', name: i.name, sql: i.head, auto: i.auto })
+        else { const tail = `${q(table?.name ?? '')}${i.tail}`; table?.parts.push({ kind: 'index', name: i.name, sql: i.head + tail, local: [i.head, tail] }) }
+      }
+    }
+    for (const [id, name, definition, auto] of await read(`SELECT c.parent_object_id, c.name, c.definition, c.is_system_named FROM sys.check_constraints c JOIN sys.tables o ON o.object_id = c.parent_object_id WHERE ${inSchema} ORDER BY c.name`)) {
+      tables.get(id!)?.parts.push({ kind: 'constraint', name: name!, sql: `CHECK ${definition}`, auto: auto === '1' })
+    }
+    const keys = await read(
+      `SELECT f.object_id, f.parent_object_id, f.name, f.is_system_named, r.name, CASE WHEN r.schema_id <> o.schema_id THEN SCHEMA_NAME(r.schema_id) END, COL_NAME(k.parent_object_id, k.parent_column_id), COL_NAME(k.referenced_object_id, k.referenced_column_id),
+         REPLACE(f.update_referential_action_desc, '_', ' '), REPLACE(f.delete_referential_action_desc, '_', ' ')
+       FROM sys.foreign_keys f JOIN sys.tables o ON o.object_id = f.parent_object_id JOIN sys.tables r ON r.object_id = f.referenced_object_id JOIN sys.foreign_key_columns k ON k.constraint_object_id = f.object_id
+       WHERE ${inSchema} ORDER BY f.name, f.object_id, k.constraint_column_id`,
+    )
+    for (const parts of Map.groupBy(keys, (k) => k[0]!).values()) {
+      const [, id, name, auto, to, elsewhere, , , update, remove] = parts[0]!
+      const head = `FOREIGN KEY (${parts.map((p) => q(p[6]!)).join(', ')}) REFERENCES `
+      const tail = `${q(to!)} (${parts.map((p) => q(p[7]!)).join(', ')})${update === 'NO ACTION' ? '' : ` ON UPDATE ${update}`}${remove === 'NO ACTION' ? '' : ` ON DELETE ${remove}`}`
+      tables.get(id!)?.parts.push({ kind: 'foreign', name: name!, auto: auto === '1', ...(elsewhere ? { sql: `${head}${q(elsewhere)}.${tail}` } : { sql: head + tail, local: [head, tail] as [string, string], to: to! }) })
+    }
+    return { flavor, tables: [...tables.values()], enums: [], schema, caseless: folds?.[0] === '1' }
+  }
 
   if (engine === 'mysql') {
     const names = await read(`SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ${s} AND TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED') ORDER BY TABLE_NAME`)
