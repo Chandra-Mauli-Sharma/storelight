@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Publishes the Rowlight packages that are in the same folder as this file.
-//   node publish.mjs public         for everyone, as `npx rowlight@latest`
+//   node publish.mjs public         for everyone, as `npx rowlight@latest`. The apps go under the npm user who publishes,
+//                                   as @user/rowlight-linux-x64, because npm takes several new names without a scope for spam.
 //   node publish.mjs @my-team       only for members of that npm organization, as `npx @my-team/rowlight@latest`
 // It can be run again after a failure. What is already published is left alone.
 import { execFileSync } from 'node:child_process'
@@ -32,6 +33,10 @@ if (!launcher || !apps.length) stop(`This needs rowlight-${version}.tgz and at l
 const trusted = process.env.ACTIONS_ID_TOKEN_REQUEST_URL && !process.env.NPM_TOKEN
 const user = trusted ? 'this GitHub workflow' : quiet(['whoami'])
 if (!user) stop(process.env.NPM_TOKEN ? 'npm does not accept the token in NPM_TOKEN. Make a new one and replace the secret.' : 'You are not signed in to npm. Run this first:\n  npm login')
+// A workflow that npm recognizes by itself has no user name, so there the scope comes from APP_SCOPE.
+const scope = open ? process.env.APP_SCOPE || (trusted ? '' : `@${user}`) : where
+if (!/^@[a-z0-9][a-z0-9._-]*$/.test(scope)) stop('Set APP_SCOPE to the npm user or organization that has the app packages, such as @my-name.')
+const appName = (system) => `${scope}/rowlight-${system}`
 console.log(`Publishing ${base} ${version} as ${user}, for ${open ? 'everyone' : `members of ${where}`}: ${apps.map((a) => a.match[1]).join(', ')}\n`)
 
 const work = mkdtempSync(join(tmpdir(), 'rowlight-publish-'))
@@ -39,7 +44,7 @@ try {
   // The small package comes last, because it points at the others.
   for (const { file, match } of [...apps, launcher]) {
     const system = match[1]
-    const name = system ? `${base}-${system}` : base
+    const name = system ? appName(system) : base
     if (quiet(['view', `${name}@${version}`, 'version']) === version) { console.log(`${name} is already there`); continue }
     const folder = join(work, system ?? 'launcher')
     mkdirSync(folder)
@@ -50,7 +55,7 @@ try {
     // npm compares this with the repository that the workflow runs in.
     if (process.env.GITHUB_REPOSITORY) details.repository = { type: 'git', url: `git+https://github.com/${process.env.GITHUB_REPOSITORY}.git` }
     if (!system) {
-      details.optionalDependencies = Object.fromEntries(apps.map((a) => [`${base}-${a.match[1]}`, version]))
+      details.optionalDependencies = Object.fromEntries(apps.map((a) => [appName(a.match[1]), version]))
       const readme = join(from, 'README.md')
       if (existsSync(readme)) writeFileSync(readme, readFileSync(readme, 'utf8').replaceAll('npx rowlight@', `npx ${base}@`))
     }

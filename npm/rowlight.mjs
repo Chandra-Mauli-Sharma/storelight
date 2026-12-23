@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 const BUNDLE_ID = 'com.dbclient.desktop'
 const here = dirname(fileURLToPath(import.meta.url))
-const { version, name } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'))
+const { version, name, optionalDependencies = {} } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'))
 const { platform, arch } = process
 
 const HELP = `Rowlight ${version}, a client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.
@@ -25,8 +25,10 @@ const start = (file, cwd) => spawn(file, [], { cwd, detached: true, stdio: 'igno
 function payload() {
   const own = join(here, 'app')
   if (existsSync(own) || existsSync(`${own}.tar.xz`)) return here
-  const wanted = `${name}-${platform}-${arch}`
+  // The apps can have a scope that this package does not have, such as @someone/rowlight-linux-x64.
+  const wanted = Object.keys(optionalDependencies).find((p) => p.endsWith(`rowlight-${platform}-${arch}`))
   try {
+    if (!wanted) throw new Error()
     return dirname(fileURLToPath(import.meta.resolve(`${wanted}/package.json`)))
   } catch {
     throw new Error(`Rowlight has no version for this computer (${platform}, ${arch}).`)

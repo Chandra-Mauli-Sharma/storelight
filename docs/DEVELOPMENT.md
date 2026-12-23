@@ -42,6 +42,8 @@ Sign the two Mac apps before the second step. `npx rowlight@latest` then install
 
 To publish, set the repository variable `NPM_TARGET` to `public` or `@my-team`, and start `release.yml` by hand with **Publish to npm** ticked, or push a tag such as `v1.22.0` that matches the version in `package.json`.
 
+The small package is `rowlight`. The six apps are published under the npm user who has them, such as `@my-name/rowlight-linux-x64`. When no token is used, put that scope in the repository variable `APP_SCOPE`.
+
 npm accepts a workflow without a token only for packages that exist. The first version therefore needs an npm token as the repository secret `NPM_TOKEN`, with a short life, permission to publish, and two-factor bypass. Afterwards run `npm trust github <package> --repo <owner>/rowlight --file release.yml --allow-publish` for each of the seven packages, and delete the secret and the token.
 
 `release.yml` opens the app on Apple silicon, 64-bit Windows and 64-bit Linux. The apps for Intel Macs and for ARM versions of Windows and Linux are built, but have not been run on such a computer.
