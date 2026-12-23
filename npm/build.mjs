@@ -29,7 +29,7 @@ const missing = Object.values(SYSTEMS).filter((folder) => !existsSync(join(relea
 if (missing.length) throw new Error(`These have not been built: ${missing.join(', ')}`)
 
 begin(join(out, 'rowlight'), {
-  name, description: 'Installs and updates Rowlight, a desktop client for MySQL, MariaDB, PostgreSQL and SQLite',
+  name, description: 'Installs and updates Rowlight, a desktop client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite',
   bin: { rowlight: 'rowlight.mjs' }, files: ['rowlight.mjs'], optionalDependencies: Object.fromEntries(Object.keys(SYSTEMS).map((s) => [`${name}-${s}`, version])),
 })
 writeFileSync(join(out, 'rowlight', 'README.md'), readFileSync(join(import.meta.dirname, 'README.md'), 'utf8').replaceAll('npx rowlight@', `npx ${name}@`))

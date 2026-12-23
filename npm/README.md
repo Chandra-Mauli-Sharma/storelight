@@ -1,6 +1,6 @@
 # Rowlight
 
-A desktop client for MySQL, MariaDB, PostgreSQL and SQLite, for macOS, Windows and Linux.
+A desktop client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, for macOS, Windows and Linux.
 
 ```sh
 npx rowlight@latest

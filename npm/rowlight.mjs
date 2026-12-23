@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const { version, name } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'))
 const { platform, arch } = process
 
-const HELP = `Rowlight ${version}, a client for MySQL, MariaDB, PostgreSQL and SQLite.
+const HELP = `Rowlight ${version}, a client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.
 
   npx ${name}@latest             install or update Rowlight, and open it
   npx ${name}@latest --no-open   install or update only
@@ -99,7 +99,7 @@ const linux = {
     const menu = join(dataHome(), 'applications')
     mkdirSync(menu, { recursive: true })
     const quoted = `"${join(path, 'rowlight').replace(/["`$\\]/g, '\\$&').replaceAll('\\', '\\\\').replaceAll('%', '%%')}"`
-    writeFileSync(join(menu, 'rowlight.desktop'), `[Desktop Entry]\nType=Application\nName=Rowlight\nComment=Client for MySQL, MariaDB, PostgreSQL and SQLite\nExec=${quoted}\nIcon=${join(path, 'resources', 'icon.png')}\nCategories=Development;Database;\nStartupWMClass=DB Client\n`)
+    writeFileSync(join(menu, 'rowlight.desktop'), `[Desktop Entry]\nType=Application\nName=Rowlight\nComment=Client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite\nExec=${quoted}\nIcon=${join(path, 'resources', 'icon.png')}\nCategories=Development;Database;\nStartupWMClass=DB Client\n`)
   },
   open(path) {
     // Ubuntu lets only named programs use the sandbox that keeps the interface away from the system.

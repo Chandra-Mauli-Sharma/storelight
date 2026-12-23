@@ -395,6 +395,17 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .row-diffs del { color: var(--ink-soft); }
 .row-diffs ins { font-weight: 600; text-decoration: none; }
 
+.test-columns { max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.test-columns table { width: 100%; border-collapse: collapse; }
+.test-columns th { position: sticky; top: 0; z-index: 1; background: var(--panel); font-size: 12px; font-weight: 500; text-align: left; }
+.test-columns th, .test-columns td { padding: 7px 10px; border-bottom: 1px solid var(--line-soft); }
+.test-columns tr:last-child td { border-bottom: 0; }
+.test-columns td input { width: 180px; }
+.test-columns .range { display: flex; gap: 6px; }
+.test-columns .range input { width: 104px; }
+.test-columns .sample { max-width: 190px; color: var(--ink-soft); font-size: 12px; }
+.test-columns .sample div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Users and rights */
 .users { flex-direction: row; }
 .users aside { display: flex; flex: none; flex-direction: column; width: 240px; border-right: 1px solid var(--line); }

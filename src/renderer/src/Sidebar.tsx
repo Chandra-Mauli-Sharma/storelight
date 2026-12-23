@@ -12,7 +12,8 @@ import { ImportDialog } from './ImportDialog'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openCompare, openDiagram, openFind, openTable, openUsers, setState, useApp } from './state'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openCompare, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { TestDataDialog } from './TestDataDialog'
 
 interface Row {
   key: string
@@ -55,6 +56,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
   const [importing, setImporting] = useState<{ profile: ProfileSummary; database: string; schema: string; first: FilePreview } | null>(null)
   const [creating, setCreating] = useState<DesignTarget | null>(null)
   const [backup, setBackup] = useState<BackupTarget | null>(null)
+  const [filling, setFilling] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [copying, setCopying] = useState<CopySource | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
 
@@ -228,6 +230,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
         ...(owner.readOnly ? [] : [
           'line' as const,
           ...(relation ? [{ label: 'Rename…', run: change('rename') }] : []),
+          ...(object.kind === 'table' ? [{ label: 'Fill with test data…', run: () => setFilling({ profile: owner, database, schema, table: object.name }) }] : []),
           ...(object.kind === 'table' ? [{ label: 'Empty…', danger: true, run: change('empty') }] : []),
           { label: 'Drop…', danger: true, run: change('drop') },
         ]),
@@ -306,6 +309,7 @@ export function Sidebar({ onEdit, onNew }: { onEdit: (p: ProfileSummary) => void
       </div>
       {backup && <BackupDialog target={backup} onClose={() => setBackup(null)} />}
       {copying && <CopyDialog source={copying} onClose={() => setCopying(null)} />}
+      {filling && <TestDataDialog {...filling} onClose={() => setFilling(null)} onDone={() => { const { profile, database, schema, table } = filling; void tableChanged(profile.id, database, schema, table, table).then(() => openTable(profile.id, database, schema, table)) }} />}
       {importing && (
         <ImportDialog {...importing} table="" detail={null} onClose={() => setImporting(null)} onDone={(name) => {
           const { profile, database, schema } = importing

@@ -1,4 +1,5 @@
 import type { SchemaShape } from './compare'
+import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
@@ -75,6 +76,10 @@ export interface Requests {
   /** Adds every row or none, and returns how many. */
   /** Adds the rows of a file to a table. With `create`, it makes the table first, with columns named as in the mapping. */
   importFile(id: string, database: string, schema: string, table: string, request: FileImport, create: boolean): number
+  /** What made-up rows for this table have to fit in with. */
+  testData(id: string, database: string, schema: string, table: string): TestDataContext
+  /** Adds made-up rows, all of them or none. Returns how many. */
+  fillTable(id: string, database: string, schema: string, table: string, request: { jobId: string; plan: ColumnPlan[]; count: number }): number
   saveText(suggestedName: string, content: string): string | null
   openSql(): { path: string; content: string } | null
   saveSql(path: string | null, suggestedName: string, content: string): string | null

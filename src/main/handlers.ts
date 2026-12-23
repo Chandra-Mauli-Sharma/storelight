@@ -7,6 +7,7 @@ import { DbError, toErrorInfo } from '../core/errors'
 import { compareRows } from '../core/compareRows'
 import { copyTables } from '../core/copy'
 import { readRights, readUsers } from '../core/users'
+import { testDataContext, testRows } from '../core/testData'
 import { Workspace } from '../core/workspace'
 import type { Requests } from '../shared/api'
 import { createTableSql, draftProblem } from '../shared/ddl'
@@ -14,6 +15,7 @@ import { TableGuess } from '../shared/guess'
 import { formatter } from '../shared/export'
 import { browseSql } from '../shared/rows'
 import { qualified, redact } from '../shared/sql'
+import { MAX_TEST_ROWS } from '../shared/testData'
 import type { ExportProgress, HistoryEntry, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -457,6 +459,33 @@ export class App {
         throw error
       } finally {
         this.exports.delete(request.jobId)
+      }
+    },
+    testData: async (id, database, schema, table) => {
+      const workspace = this.workspace(id)
+      return workspace.catalog(database, async (s) => testDataContext(s, workspace.profile.engine, await s.describeTable(schema, table), false))
+    },
+    fillTable: async (id, database, schema, table, { jobId, plan, count }) => {
+      const workspace = this.workspace(id)
+      const { engine, name, readOnly } = workspace.profile
+      if (readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
+      if (!Number.isInteger(count) || count < 1 || count > MAX_TEST_ROWS) throw new DbError(`Choose from 1 to ${MAX_TEST_ROWS.toLocaleString('en')} rows.`)
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      const at = Date.now()
+      let reported = 0
+      try {
+        const context = await workspace.catalog(database, async (s) => testDataContext(s, engine, await s.describeTable(schema, table), true))
+        const { columns, batches } = testRows(context, plan, engine, count, Math.random)
+        const rows = await workspace.importRows(database, context.detail, columns, batches, job.signal, (n) => {
+          if (Date.now() - reported < 200) return
+          reported = Date.now()
+          this.progress({ jobId, rows: n })
+        })
+        await this.remember([{ id: crypto.randomUUID(), at, connectionId: id, connectionName: name, database, sql: `-- Filled ${schema}.${table} with test data`, durationMs: Date.now() - at, ok: true, rows }])
+        return rows
+      } finally {
+        this.exports.delete(jobId)
       }
     },
     saveText: async (name, content) => {
