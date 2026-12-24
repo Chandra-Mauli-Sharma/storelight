@@ -10,10 +10,12 @@ export interface BackupTarget {
   kind: 'backup' | 'restore'
   profile: ProfileSummary
   database: string
+  /** For Oracle, which has no smaller databases, one schema. */
+  schema?: string
 }
 
 /** Backs up a whole database to a file, or runs such a file into a database. */
-export function BackupDialog({ target: { kind, profile, database }, onClose }: { target: BackupTarget; onClose: () => void }): ReactElement {
+export function BackupDialog({ target: { kind, profile, database, schema }, onClose }: { target: BackupTarget; onClose: () => void }): ReactElement {
   const [file, setFile] = useState<string | null>(null)
   const [typed, setTyped] = useState('')
   const [progress, setProgress] = useState<string | null>(null)
@@ -22,7 +24,7 @@ export function BackupDialog({ target: { kind, profile, database }, onClose }: {
   const restore = kind === 'restore'
   const { engine } = profile
   const production = profile.environment === 'production'
-  const label = isFile(engine) ? profile.name : database
+  const label = isFile(engine) ? profile.name : schema ?? database
   useEffect(() => window.bridge.onExportProgress((p) => {
     if (p.jobId === job.current) setProgress(restore ? `${formatCount(p.rows)} statements` : `${formatCount(p.rows)} rows${p.note ? `, ${p.note}` : ''}`)
   }), [])
@@ -33,10 +35,10 @@ export function BackupDialog({ target: { kind, profile, database }, onClose }: {
     setProgress('')
     try {
       if (restore) {
-        const count = await api.restore(profile.id, database, file!, job.current)
+        const count = await api.restore(profile.id, database, file!, job.current, schema)
         toast(count === null ? `Restored into ${label}` : `Restored into ${label}, ${formatCount(count)} statements`, 'good')
       } else {
-        const saved = await api.backup(profile.id, database, job.current)
+        const saved = await api.backup(profile.id, database, job.current, schema)
         if (!saved) return setProgress(null)
         toast(`Backed up to ${saved.path.split(/[\\/]/).at(-1)}`, 'good')
       }
@@ -73,12 +75,12 @@ export function BackupDialog({ target: { kind, profile, database }, onClose }: {
     }>
       {restore ? (
         <>
-          <p>This runs a SQL file into <strong>{label}</strong> on <strong>{profile.name}</strong>. Use an empty database, because tables that already exist are not replaced.</p>
+          <p>This runs a SQL file into <strong>{label}</strong> on <strong>{profile.name}</strong>. Use an empty {schema ? 'schema' : 'database'}, because tables that already exist are not replaced.</p>
           <div className="with-button file-choice">
             <button disabled={busy} onClick={() => void choose()}>Choose file</button>
             <span className={file ? '' : 'muted'}>{file ? file.split(/[\\/]/).at(-1) : 'A .sql or .sql.gz file'}</span>
           </div>
-          <p className="muted small">{engine === 'mysql' ? 'MySQL cannot undo this. If a statement fails, what ran before it stays.' : 'If anything fails, nothing is changed.'} Only run files that you trust.</p>
+          <p className="muted small">{engine === 'mysql' || engine === 'oracle' ? `${engine === 'mysql' ? 'MySQL' : 'Oracle'} cannot undo this. If a statement fails, what ran before it stays.` : 'If anything fails, nothing is changed.'} Only run files that you trust.</p>
           {production && (
             <label className="field"><span>This is production. Type <strong>{profile.name}</strong> to continue</span><input value={typed} disabled={busy} onChange={(e) => setTyped(e.target.value)} /></label>
           )}
@@ -89,7 +91,7 @@ export function BackupDialog({ target: { kind, profile, database }, onClose }: {
             mysql: 'This saves the tables, rows, views, triggers, routines and events as one SQL file, all as they are at this moment.',
             postgres: 'This saves the whole database as one SQL file, with PostgreSQL’s own pg_dump program.',
             mssql: 'This saves the tables, rows, views, triggers and routines as one SQL file. Tables are read one after the other, so if others write meanwhile they may not match each other, unless the database allows snapshot isolation.',
-            mongodb: '', clickhouse: '', elastic: '', cassandra: '', dynamo: '', oracle: '',
+            mongodb: '', clickhouse: '', elastic: '', cassandra: '', dynamo: '', oracle: 'This saves the tables, rows, sequences, synonyms, views, triggers, routines and packages of this schema as one SQL file, all as they are at this moment. It can be restored into a schema with another name.',
             redis: '',
             sqlite: 'This saves a copy of the file as it is at this moment, even if a program is using it.',
             duckdb: 'This writes the tables, rows, views and macros into a new DuckDB file, as they are at this moment.',

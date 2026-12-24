@@ -123,7 +123,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
     editor.dispatch({ effects: lang.current.reconfigure(language(engine, schema, known)) })
     // The names of a large or far database can arrive after the first word was typed, which would then get no suggestions.
     const { head } = editor.state.selection.main
-    if (Date.now() - typed.current < 5000 && completionStatus(editor.state) === null && /[\w$.]/.test(editor.state.sliceDoc(head - 1, head))) startCompletion(editor)
+    if (Date.now() - typed.current < 15_000 && completionStatus(editor.state) === null && /[\w$.]/.test(editor.state.sliceDoc(head - 1, head))) startCompletion(editor)
   }, [engine, schema, known])
   useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }) }, [wrap])
 

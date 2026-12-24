@@ -35,6 +35,7 @@ it('understands the lines that end by themselves', () => {
   expect(lineCommand('exec p(1)')).toEqual({ run: 'BEGIN p(1); END;' })
   expect(lineCommand('desc shop."Mixed"')).toEqual({ describe: { schema: 'SHOP', name: 'Mixed' } })
   expect(lineCommand('set echo off')).toEqual({ ignored: true })
+  expect(lineCommand('-- a note\n/* and one */ SET DEFINE OFF')).toEqual({ ignored: true })
   expect(lineCommand('SET ROLE admin')).toBeNull()
   expect(lineCommand('SELECT 1 FROM dual')).toBeNull()
   expect(judge('EXEC p(1)', 'oracle').effect).toBe('write')

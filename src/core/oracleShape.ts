@@ -30,7 +30,8 @@ export async function oracleTables(read: Read, schema: string): Promise<TableSha
     const way = identities.get(JSON.stringify([table, name]))
     const always = onNull === 'YES' ? ' ON NULL' : ''
     const identity = way ? `${way}${way === 'ALWAYS' ? '' : always}` : ''
-    const generated = virtual === 'YES'
+    // The server says so of XML too, which only has a hidden column behind it.
+    const generated = virtual === 'YES' && text(value) !== ''
     const start = !way && !generated && text(value) && !/^null$/i.test(text(value)) ? `DEFAULT${always} ${local(text(value))}` : ''
     const about = { type: local(type!), notNull: nullable === 'N', default: start, identity, computed: generated ? local(text(value)) : '', comment: comment ?? '' }
     const column: ColumnShape = {
@@ -43,8 +44,8 @@ export async function oracleTables(read: Read, schema: string): Promise<TableSha
   const members = Map.groupBy(await read(`SELECT constraint_name, column_name FROM all_cons_columns WHERE owner = ${s} ORDER BY constraint_name, position`), (r) => r[0]!)
   const columnsOf = (name: string): string[] => (members.get(name) ?? []).map((r) => r[1]!)
   const owned = new Set<string>()
-  for (const [table, name, type, condition, made, index, rule, status, deferrable, deferred, there, points, refs] of await read(
-    `SELECT c.table_name, c.constraint_name, c.constraint_type, c.search_condition, c.generated, c.index_name, c.delete_rule, c.status, c.deferrable, c.deferred, r.owner, r.table_name,
+  for (const [table, name, type, condition, made, index, rule, status, deferrable, deferred, checked, there, points, refs] of await read(
+    `SELECT c.table_name, c.constraint_name, c.constraint_type, c.search_condition, c.generated, c.index_name, c.delete_rule, c.status, c.deferrable, c.deferred, c.validated, r.owner, r.table_name,
        (SELECT LISTAGG('"' || x.column_name || '"', ', ') WITHIN GROUP (ORDER BY x.position) FROM all_cons_columns x WHERE x.owner = r.owner AND x.constraint_name = r.constraint_name)
      FROM all_constraints c LEFT JOIN all_constraints r ON r.owner = c.r_owner AND r.constraint_name = c.r_constraint_name
      WHERE c.owner = ${s} AND c.constraint_type IN ('P', 'U', 'R', 'C') ORDER BY c.table_name, DECODE(c.constraint_type, 'P', 0, 'U', 1, 'C', 2, 3), c.constraint_name`,
@@ -54,7 +55,7 @@ export async function oracleTables(read: Read, schema: string): Promise<TableSha
     const columns = columnsOf(name!)
     // The server keeps NOT NULL as a check too.
     if (type === 'C' && columns.length === 1 && text(condition) === `${q(columns[0]!)} IS NOT NULL`) continue
-    const rest = `${deferrable === 'DEFERRABLE' ? ` DEFERRABLE${deferred === 'DEFERRED' ? ' INITIALLY DEFERRED' : ''}` : ''}${status === 'DISABLED' ? ' DISABLE' : ''}`
+    const rest = `${deferrable === 'DEFERRABLE' ? ` DEFERRABLE${deferred === 'DEFERRED' ? ' INITIALLY DEFERRED' : ''}` : ''}${status === 'DISABLED' ? ' DISABLE' : checked === 'NOT VALIDATED' ? ' ENABLE NOVALIDATE' : ''}`
     const part: PartShape = type === 'R'
       ? { kind: 'foreign', name: name!, sql: `FOREIGN KEY (${list(columns)}) REFERENCES ${there === schema ? '' : `${q(there ?? '')}.`}${q(points ?? '')} (${refs})${rule === 'NO ACTION' ? '' : ` ON DELETE ${rule}`}${rest}` }
       : { kind: type === 'P' ? 'primary' : 'constraint', name: name!, sql: `${type === 'P' ? `PRIMARY KEY (${list(columns)})` : type === 'U' ? `UNIQUE (${list(columns)})` : `CHECK (${local(text(condition))})`}${rest}` }
@@ -88,9 +89,9 @@ export async function oracleCode(read: Read, schema: string): Promise<(Omit<Code
     return [...new Set((needs.get(`${kind}/${name}`) ?? []).map((r) => codeId({ kind: r[2]!.toLowerCase(), name: r[3]! }, 'oracle')))].filter((n) => n !== id)
   }
   const columns = Map.groupBy(await read(`SELECT c.table_name, c.column_name FROM all_tab_cols c JOIN all_views v ON v.owner = c.owner AND v.view_name = c.table_name WHERE c.owner = ${s} AND c.hidden_column = 'NO' ORDER BY c.table_name, c.column_id`), (r) => r[0]!)
-  const out: (Omit<CodeShape, 'parts'> & { sql: string | null })[] = (await read(`SELECT view_name, text FROM all_views WHERE owner = ${s} AND ${OWN('view_name')} ORDER BY view_name`)).map(([name, sql]) => ({
+  const out: (Omit<CodeShape, 'parts'> & { sql: string | null })[] = (await read(`SELECT v.view_name, v.text, v.read_only, v.bequeath, (SELECT COUNT(*) FROM all_constraints c WHERE c.owner = v.owner AND c.table_name = v.view_name AND c.constraint_type = 'V') FROM all_views v WHERE v.owner = ${s} AND ${OWN('v.view_name')} ORDER BY v.view_name`)).map(([name, sql, fixed, rights, checked]) => ({
     kind: 'view', name: name!, form: '', needs: needed('view', name!),
-    sql: !sql ? null : `CREATE OR REPLACE VIEW ${qualified(schema, name!, 'oracle')} (${list((columns.get(name!) ?? []).map((c) => c[1]!))}) AS\n${sql.trim()}`,
+    sql: !sql ? null : `CREATE OR REPLACE VIEW ${qualified(schema, name!, 'oracle')} (${list((columns.get(name!) ?? []).map((c) => c[1]!))})${rights === 'CURRENT_USER' ? ' BEQUEATH CURRENT_USER' : ''} AS\n${sql.trim()}${/\bWITH\s+(?:READ\s+ONLY|CHECK\s+OPTION)\b[^()]*$/i.test(sql) ? '' : fixed === 'Y' ? '\nWITH READ ONLY' : checked === '0' ? '' : '\nWITH CHECK OPTION'}`,
   }))
   const onTable = new Map((await read(`SELECT trigger_name, table_name FROM all_triggers WHERE owner = ${s}`)).map((r) => [r[0]!, r[1] ?? '']))
   const units = Map.groupBy(await read(`SELECT type, name, text FROM all_source WHERE owner = ${s} AND type IN ${kinds} AND ${OWN('name')} ORDER BY name, type, line`), (r) => `${r[0]}/${r[1]}`)

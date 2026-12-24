@@ -394,12 +394,12 @@ export class App {
         this.exports.delete(request.jobId)
       }
     },
-    backup: async (id, database, jobId) => {
+    backup: async (id, database, jobId, schema) => {
       const workspace = this.workspace(id)
       const { engine, name } = workspace.profile
       const extension = isFile(engine) ? engine : 'sql'
       const stamp = new Date().toISOString().slice(0, 10)
-      const path = await this.askWhereToSave(`${isFile(engine) ? name.replace(/\.\w+$/, '') : database}-${stamp}.${extension}`, [{ name: { sql: 'SQL', sqlite: 'SQLite', duckdb: 'DuckDB' }[extension as 'sql' | 'sqlite' | 'duckdb'], extensions: [extension] }])
+      const path = await this.askWhereToSave(`${isFile(engine) ? name.replace(/\.\w+$/, '') : schema || database}-${stamp}.${extension}`, [{ name: { sql: 'SQL', sqlite: 'SQLite', duckdb: 'DuckDB' }[extension as 'sql' | 'sqlite' | 'duckdb'], extensions: [extension] }])
       if (!path) return null
       const job = new AbortController()
       this.exports.set(jobId, job)
@@ -422,7 +422,7 @@ export class App {
                 reported = Date.now()
                 this.progress({ jobId, rows: n, note: table })
               },
-            }, job.signal)
+            }, job.signal, schema)
             work.catch(() => {})
             rows = await Promise.race([work, failed])
             await Promise.race([new Promise<void>((resolve) => file.end(resolve)), failed])
@@ -440,7 +440,7 @@ export class App {
         this.exports.delete(jobId)
       }
     },
-    restore: async (id, database, path, jobId) => {
+    restore: async (id, database, path, jobId, schema) => {
       if (!this.pickedBackups.has(path)) throw new DbError('Choose the file again.')
       const workspace = this.workspace(id)
       const { engine } = workspace.profile
@@ -449,7 +449,7 @@ export class App {
       const at = Date.now()
       const remember = (error?: string): Promise<void> => this.remember([{
         id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
-        sql: `-- Restored ${basename(path)} into ${database}`, durationMs: Date.now() - at, ok: error === undefined, rows: null, ...(error === undefined ? {} : { error }),
+        sql: `-- Restored ${basename(path)} into ${schema || database}`, durationMs: Date.now() - at, ok: error === undefined, rows: null, ...(error === undefined ? {} : { error }),
       }])
       try {
         let done: number | null = null
@@ -460,14 +460,14 @@ export class App {
             if (Date.now() - reported < 200) return
             reported = Date.now()
             this.progress({ jobId, rows: n })
-          })
+          }, schema)
         }
         await remember()
         return done
       } catch (error) {
         const stopped = job.signal.aborted
         await remember(stopped ? 'Stopped' : toErrorInfo(error).message)
-        if (stopped) throw new DbError(engine === 'mysql' ? 'Stopped. What ran before that stays in the database.' : 'Stopped. Nothing was changed.', { code: 'STOPPED' })
+        if (stopped) throw new DbError(engine === 'mysql' || engine === 'oracle' ? 'Stopped. What ran before that stays in the database.' : 'Stopped. Nothing was changed.', { code: 'STOPPED' })
         throw error
       } finally {
         this.exports.delete(jobId)

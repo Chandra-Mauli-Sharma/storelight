@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -82,8 +82,7 @@ it('connects with the address that other programs use', async () => {
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByRole('treeitem', { name: /^E2E_ORDERS/ }).waitFor({ timeout: 20_000 })
   const menu = await menuOn('SHOP')
-  expect(menu).toEqual(expect.arrayContaining(['New table…', 'New package…', 'Show diagram', 'Check up…', 'Copy tables to…', 'Compare with…']))
-  expect(menu.join()).not.toMatch(/Back up/)
+  expect(menu).toEqual(expect.arrayContaining(['New table…', 'New package…', 'Show diagram', 'Check up…', 'Copy tables to…', 'Compare with…', 'Back up…', 'Restore from a file…']))
   await shot('menu')
   await page.keyboard.press('Escape')
 })
@@ -224,3 +223,54 @@ it('shows users and their rights to an administrator', async () => {
   await page.getByText('Removed E2E_READER').waitFor()
   expect(problems).toEqual([])
 })
+
+it('backs up a schema, restores it as another one, and compares the two', async () => {
+  const path = join(folder, 'shop.sql')
+  const admin = await OracleSession.open({ profile: {
+    id: 'y', name: 'y', engine: 'oracle', host: '127.0.0.1', port: 11521, user: 'system', database: 'FREEPDB1', environment: 'development', readOnly: false, tls: { mode: 'disable', caPath: '', certPath: '', keyPath: '' },
+    ssh: { enabled: false, host: '', port: 22, user: '', auth: 'key', keyPath: '' }, connectTimeoutMs: 15_000, statementTimeoutMs: 0 }, secrets: { password: 'testpw' }, database: '' })
+  const sql = async (text: string): Promise<unknown[][]> => (await admin.execute(text, { maxRows: 100 }))[0]!.rows
+  try {
+    await sql('DROP USER e2e_again CASCADE').catch(() => {})
+    await sql('CREATE USER e2e_again IDENTIFIED BY x QUOTA UNLIMITED ON users')
+    await app.evaluate(({ dialog: d }, p) => {
+      d.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as never
+      d.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as never
+    }, path)
+    await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
+    await page.getByRole('treeitem', { name: 'SHOP', exact: true }).last().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Back up…' }).click()
+    await shot('backup')
+    await dialog('Back up SHOP').getByRole('button', { name: 'Choose where to save' }).click()
+    await page.getByText('Backed up to shop.sql').waitFor({ timeout: 30_000 })
+    expect(await readFile(path, 'utf8')).toMatch(/-- End of backup\n$/)
+    await page.getByRole('treeitem', { name: 'E2E_AGAIN', exact: true }).last().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Restore from a file…' }).click()
+    const d = dialog('Restore into E2E_AGAIN')
+    await d.getByRole('button', { name: 'Choose file' }).click()
+    await shot('restore')
+    await d.getByRole('button', { name: 'Restore', exact: true }).click()
+    await page.getByText(/^Restored into E2E_AGAIN/).waitFor({ timeout: 30_000 })
+    expect(await sql('SELECT COUNT(*) FROM e2e_again.e2e_orders')).toEqual(await sql('SELECT COUNT(*) FROM shop.e2e_orders'))
+
+    await sql('ALTER TABLE e2e_again.e2e_orders ADD (extra NUMBER)')
+    await page.getByRole('treeitem', { name: 'SHOP', exact: true }).last().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Compare with…' }).click()
+    await panel().getByLabel('Make this: schema').selectOption('E2E_AGAIN')
+    await panel().getByRole('button', { name: 'Compare', exact: true }).click()
+    await panel().getByText('Column EXTRA is extra').waitFor()
+    await panel().getByRole('checkbox').first().check()
+    await shot('compare')
+    await panel().getByRole('button', { name: /^Write SQL for/ }).click()
+    await panel().getByText('DROP COLUMN').first().waitFor()
+    await shot('compare-sql')
+    await panel().getByRole('button', { name: 'Run all' }).click()
+    await dialog(/^Run this/).getByRole('button', { name: /^Run/ }).click()
+    await expect.poll(async () => (await sql("SELECT COUNT(*) FROM dba_tab_columns WHERE owner = 'E2E_AGAIN' AND column_name = 'EXTRA'"))[0]![0]).toBe('0')
+    expect(problems).toEqual([])
+  } finally {
+    await page.waitForTimeout(500)
+    await sql('DROP USER e2e_again CASCADE').catch(() => {})
+    await admin.close()
+  }
+}, 120_000)

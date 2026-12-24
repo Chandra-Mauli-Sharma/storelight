@@ -20,6 +20,7 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const engine = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId)?.engine)
   const targetName = useApp((s) => s.profiles.find((p) => p.id === target.connectionId)?.name)
+  const things = engine === 'oracle' ? 'schemas' : 'databases'
 
   const id = (d: TableDiff): string => `${d.kind}/${d.name}`
   const ready = source.schema !== '' && target.schema !== '' && JSON.stringify(source) !== JSON.stringify(target)
@@ -61,7 +62,7 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
         <button className="primary" disabled={!ready || busy} onClick={() => void compare()}>{busy ? 'Comparing' : 'Compare'}</button>
       </div>
       {error && <ErrorPanel error={error} />}
-      {!found ? !error && <p className="empty">{busy ? 'Reading both databases' : 'Choose two databases. Tables, views, routines and triggers are compared, not rows. Nothing changes until you run the SQL.'}</p>
+      {!found ? !error && <p className="empty">{busy ? `Reading both ${things}` : `Choose two ${things}. Tables, views, routines and triggers are compared, not rows. Nothing changes until you run the SQL.`}</p>
         : !found.diffs.length ? <p className="empty">They are the same. {counted(found.same, 'table')} and {formatCount(found.code)} views, routines and triggers compared.</p> : (
           <>
             <div className="differences">
@@ -101,6 +102,9 @@ export function SidePicker({ label, side, engine: only, busy, onChange }: { labe
     void attempt(() => api.info(side.connectionId, side.database)).then((i) => { if (current && i) setSchemas(i.schemas) })
     return () => { current = false }
   }, [side.connectionId, side.database, Boolean(info)])
+  // With only one database there is nothing to choose.
+  const single = schemed && !side.database && info?.databases.length === 1 ? info.databases[0]! : null
+  useEffect(() => { if (single !== null) onChange({ ...side, database: single }) }, [single])
   const select = (name: string, value: string, options: [string, string][], set: (v: string) => void): ReactElement => (
     <select aria-label={`${label}: ${name}`} value={value} disabled={busy} onChange={(e) => set(e.target.value)}>
       {!options.some(([v]) => v === value) && <option value={value}>{value || `Choose a ${name}`}</option>}

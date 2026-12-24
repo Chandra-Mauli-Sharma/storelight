@@ -53,7 +53,7 @@ export const isBlock = (sql: string): boolean => {
 const LINE = /^(?:set\s+(?:serverout\w*|echo|feed\w*|define|def|verify|ver|lin\w+|pages\w*|pagesize|head\w*|timing|term\w*|trims\w*|trimout|long|longchunksize|sqlbl\w*|sqlprompt|colsep|wrap|tab|autotrace|autocommit|scan|escape|numw\w*|numformat|arraysize|null|underline|space)\b|(?:prompt|rem|remark|spool|show|whenever|ttitle|btitle|col|column|clear|pause|exec|execute|desc|describe)(?=\s|$))[^\n]*/i
 /** What one of those lines asks for, or null when it is SQL. */
 export function lineCommand(sql: string): { run: string } | { describe: { schema: string | null; name: string } } | { ignored: true } | null {
-  const text = sql.trim().replace(/;$/, '').trimEnd()
+  const text = sql.replace(/^(?:\s|--[^\n]*(?:\n|$)|\/\*[^]*?\*\/)+/, '').replace(/;?\s*$/, '')
   if (text.includes('\n') || LINE.exec(text)?.[0] !== text) return null
   const [, first = '', rest = ''] = /^(\w+)\s*(.*)$/s.exec(text) ?? []
   if (/^exec(?:ute)?$/i.test(first)) return { run: `BEGIN ${rest}; END;` }

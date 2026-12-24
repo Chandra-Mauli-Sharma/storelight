@@ -438,7 +438,8 @@ export class OracleSession implements DbSession {
     const primary = all.find((i) => i.primary)
     const cols = columns.map(([name, type, nullable, value, identity, virtual, comment]): TableColumn => ({
       name: name!, type: type!, kind: oracleKind(type!), nullable: nullable === 'Y', default: identity === 'YES' ? null : (/^null$/i.test(value?.trim() ?? '') ? null : value?.trim() || null), primaryKey: primary?.columns.includes(name!) ?? false,
-      generated: virtual === 'YES', autoIncrement: identity === 'YES', comment: comment ?? '',
+      generated: virtual === 'YES' && value !== null, // XML has a hidden column behind it, and no value here.
+      autoIncrement: identity === 'YES', comment: comment ?? '',
     }))
     const required = new Set(cols.filter((c) => !c.nullable).map((c) => c.name))
     const key = primary ?? all.find((i) => i.unique && i.usable && /^normal/.test(i.method) && i.columns.every((c) => required.has(c)))

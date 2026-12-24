@@ -68,9 +68,9 @@ export interface Requests {
 
   export(id: string, database: string, request: ExportRequest): ExportResult | null
   /** Saves a whole database to a file the person picks. Null when they pick none. */
-  backup(id: string, database: string, jobId: string): ExportResult | null
+  backup(id: string, database: string, jobId: string, schema?: string): ExportResult | null
   /** Runs a backup into a database. Returns the number of statements, or null when that is not known. */
-  restore(id: string, database: string, path: string, jobId: string): number | null
+  restore(id: string, database: string, path: string, jobId: string, schema?: string): number | null
   cancelExport(jobId: string): void
   openImport(): FilePreview | null
   /** Makes a small database to try the app with, and a first query for it. */

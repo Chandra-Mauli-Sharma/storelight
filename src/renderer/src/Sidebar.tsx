@@ -234,6 +234,13 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         const info = await api.info(id, '')
         setState((s) => ({ connected: { ...s.connected, [id]: info } }))
       }
+      // Schemas can come and go as well.
+      for (const key of Object.keys(schemas)) {
+        const cut = key.indexOf('/')
+        if (!connected[key.slice(0, cut)]) continue
+        const info = await api.info(key.slice(0, cut), key.slice(cut + 1)).catch(() => null)
+        if (info) setSchemas((s) => ({ ...s, [key]: info.schemas }))
+      }
       for (const key of Object.keys(objects)) {
         const [id, database, schema] = JSON.parse(key) as [string, string, string]
         // A schema that was dropped elsewhere simply disappears.
@@ -285,12 +292,12 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ]),
       ]
     }
-    const backups = (id: string, database: string): MenuItem[] => {
+    const backups = (id: string, database: string, schema?: string): MenuItem[] => {
       const owner = profiles.find((x) => x.id === id)!
       return [
         'line',
-        { label: 'Back up…', run: () => setBackup({ kind: 'backup', profile: owner, database }) },
-        { label: 'Restore from a file…', disabled: owner.readOnly, run: () => setBackup({ kind: 'restore', profile: owner, database }) },
+        { label: 'Back up…', run: () => setBackup({ kind: 'backup', profile: owner, database, ...(schema ? { schema } : {}) }) },
+        { label: 'Restore from a file…', disabled: owner.readOnly, run: () => setBackup({ kind: 'restore', profile: owner, database, ...(schema ? { schema } : {}) }) },
       ]
     }
     if (row.catalog) {
@@ -321,7 +328,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(isFile(owner.engine) || !isRelational(owner.engine) || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
-        ...(hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),
+        ...(owner.engine === 'oracle' ? (system ? [] : backups(id, database, schema)) : hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),
       ]
     }
     return []

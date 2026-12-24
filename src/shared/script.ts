@@ -56,6 +56,10 @@ export function restoreObjection(sql: string, database: string, engine: Engine):
     if (!/^use/i.test(verb)) return `This file makes, changes or deletes the database ${plain}. Remove that part, and restore it into a database that exists.`
     return plain.toLowerCase() === database.toLowerCase() ? null : `This file is for the database ${plain}, not ${database}.`
   }
+  if (engine === 'oracle') {
+    const [, what] = /^(?:alter\s+session\s+set\s+(current_schema)|(?:create|alter|drop)\s+(user|pluggable\s+database)|(conn(?:ect)?)\b)/i.exec(sql.replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, ''))?.filter(Boolean) ?? []
+    return what ? 'This file makes accounts or goes to a schema of its own choice, so it is not for one schema. Remove that part, or run it in a query tab.' : null
+  }
   if (engine !== 'mysql') return null
   // mysqldump hides some commands in comments that MySQL runs.
   const bare = sql.replace(/^\/\*M?!\d*\s*/, '').replace(/\/\*[\s\S]*?\*\//g, ' ')
