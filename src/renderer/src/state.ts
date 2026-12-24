@@ -95,7 +95,8 @@ export interface McpTab {
   connectionId: null
   database: ''
 }
-export type Tab = McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
+export interface DescribeTab extends Omit<CheckupTab, 'type'> { type: 'describe' }
+export type Tab = DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
 
 export interface Toast {
   id: number
@@ -267,6 +268,14 @@ export function openCheckup(connectionId: string, database: string, schema: stri
   if (existing) return setState({ activeTab: existing.id })
   const profile = profileOf(connectionId)
   const tab: CheckupTab = { type: 'checkup', id: crypto.randomUUID(), title: `Check-up of ${profile?.engine === 'sqlite' ? profile.name : schema}`, connectionId, database, schema }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openDescribe(connectionId: string, database: string, schema: string): void {
+  const existing = state.tabs.find((t) => t.type === 'describe' && t.connectionId === connectionId && t.database === database && t.schema === schema)
+  if (existing) return setState({ activeTab: existing.id })
+  const profile = profileOf(connectionId)
+  const tab: DescribeTab = { type: 'describe', id: crypto.randomUUID(), title: `Descriptions of ${profile?.engine === 'sqlite' ? profile.name : schema}`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

@@ -10,7 +10,7 @@ import { Icon, type IconName } from './icons'
 import { api } from './request'
 import { Keys, type Shortcut, shortcutOf } from './shortcuts'
 import { Sql } from './Sql'
-import { attempt, newQuery, openActivity, openCheckup, openDashboard, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
+import { attempt, newQuery, openActivity, openCheckup, openDescribe, openDashboard, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
 
 const dayOf = (at: number): string => {
   const date = new Date(at).toDateString()
@@ -174,6 +174,10 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     ...Object.keys(objects).filter((key) => isRelational(profileOf((JSON.parse(key) as [string])[0])?.engine)).map((key): PaletteItem => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return { key: `${key}/checkup`, name: `${schema} check-up`, note: profileOf(id)?.name ?? '', icon: 'checkup', run: () => openCheckup(id, database, schema) }
+    }),
+    ...Object.keys(objects).filter((key) => profileOf((JSON.parse(key) as [string])[0])?.engine !== 'redis').map((key): PaletteItem => {
+      const [id, database, schema] = JSON.parse(key) as [string, string, string]
+      return { key: `${key}/describe`, name: `${schema} descriptions`, note: profileOf(id)?.name ?? '', icon: 'describe', run: () => openDescribe(id, database, schema) }
     }),
     ...profiles.filter((p) => p.engine !== 'sqlite').map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
     ...profiles.filter((p) => p.engine !== 'sqlite' && isRelational(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/users`, name: `${p.name} users`, note: 'Users and rights', icon: 'users', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) })),

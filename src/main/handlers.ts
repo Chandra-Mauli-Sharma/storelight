@@ -197,7 +197,7 @@ export class App {
         // Asked each time, because it can be withdrawn while an answer is written.
         if (!this.assistant.status().explores.includes(id)) throw new DbError('The person no longer allows queries.')
         try {
-          const set = await this.ai.read(this.profiles.get(id), request.database, sql, 100, { client: 'Ask AI', signal })
+          const set = await this.ai.readGuarded(this.profiles.get(id), request.database, sql, 100, { client: 'Ask AI', signal })
           tell({ step: { sql, rows: set.rows.length } })
           return JSON.stringify(compactResult(set))
         } catch (error) {
@@ -298,6 +298,7 @@ export class App {
       )
       return report
     },
+    affected: async (id, database, sql) => (await this.ai.preview(this.profiles.get(id), database, sql)) ?? null,
     cancel: (id, tab) => this.workspace(id).cancel(tab),
     endTransaction: (id, tab, action) => this.workspace(id).endTransaction(tab, action),
     closeTab: async (id, tab) => {

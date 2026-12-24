@@ -8,7 +8,7 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
+  Affected, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
   ResultSet,
 } from './types'
@@ -51,6 +51,8 @@ export interface Requests {
 
   resultSource(id: string, database: string, sql: string, columns: ResultColumn[]): ResultSource
   run(id: string, request: RunRequest): RunReport
+  /** The rows that an UPDATE or DELETE would change now, or null when that cannot be told. */
+  affected(id: string, database: string, sql: string): Affected | null
   cancel(id: string, tab: string): void
   endTransaction(id: string, tab: string, action: 'commit' | 'rollback'): void
   closeTab(id: string, tab: string): void

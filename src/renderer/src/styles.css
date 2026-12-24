@@ -332,15 +332,15 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .modal-body section > * { max-width: 100%; }
 .modal-body h3 { font-size: 13px; }
 .switch-row { display: flex; align-items: center; gap: 24px; padding: 4px 0 6px; }
-.switch-row > span, .share-list label > span:nth-child(2) { display: grid; flex: 1; gap: 2px; }
+.switch-row > span, .share-row > span:nth-child(2) { display: grid; flex: 1; gap: 2px; }
 input[role='switch'] { appearance: none; position: relative; width: 40px; height: 24px; flex: none; background: var(--line); border-radius: 12px; transition: background 0.15s; }
 input[role='switch']::after { content: ''; position: absolute; inset: 3px auto auto 3px; width: 18px; height: 18px; background: #fff; border-radius: 50%; box-shadow: 0 1px 2px #0004; transition: translate 0.15s; }
 input[role='switch']:checked { background: var(--accent); }
 input[role='switch']:checked::after { translate: 16px 0; }
 .share-list { display: grid; width: 100%; max-height: 210px; overflow: auto; }
-.share-list label { display: flex; align-items: center; gap: 12px; padding: 7px 2px; }
-.share-list label + label { border-top: 1px solid var(--line-soft); }
-.share-list .muted { font-size: 12px; text-transform: capitalize; }
+.share-row { display: flex; align-items: center; gap: 12px; padding: 7px 2px; }
+.share-row + .share-row { border-top: 1px solid var(--line-soft); }
+.share-row > span .muted { font-size: 12px; text-transform: capitalize; }
 .live { margin-left: 8px; font-weight: 500; color: var(--accent); }
 .snippet { position: relative; width: 100%; }
 .snippet code.block { margin: 0; padding-right: 44px; }
@@ -786,3 +786,19 @@ code.plain { font: inherit; }
 .mcp-recent code { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-recent li > .muted { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-recent li[data-bad] > .muted:nth-child(2) { color: var(--production); }
+.mcp .share-row button.quiet { flex: none; }
+.affects { display: grid; gap: 8px; }
+.affects-rows { max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.affects-rows table { border-collapse: collapse; font-size: 12px; }
+.affects-rows th, .affects-rows td { max-width: 240px; padding: 5px 10px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line-soft); }
+.affects-rows tr:last-child td { border-bottom: 0; }
+.modal-body .field textarea { height: auto; padding: 7px 9px; line-height: 1.45; }
+
+/* Descriptions */
+.describe .checkup-page .search { max-width: 320px; margin-top: 12px; }
+.describe section > textarea { width: 100%; height: auto; min-height: 32px; margin-top: 4px; padding: 6px 9px; line-height: 1.4; resize: none; field-sizing: content; }
+.describe .checkup-page li { grid-template-columns: minmax(110px, 190px) minmax(70px, 130px) minmax(0, 1fr); min-height: 34px; padding: 3px 0; }
+.describe li .muted { overflow: hidden; font: 12px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.describe li input { width: 100%; background: transparent; border-color: transparent; }
+.describe li input:hover, .describe li input:focus { background: var(--well); border-color: var(--line); }
+.describe li input[data-new] { background: var(--accent-wash); }

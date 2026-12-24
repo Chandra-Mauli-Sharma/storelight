@@ -131,7 +131,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     try {
       if (!(await leaveEdits()) || !(await connect(profile.id))) return
       const script = await withParams(target.text, engine)
-      if (script === null || !(await confirmRun(script, profile))) return
+      if (script === null || !(await confirmRun(script, profile, tab.database))) return
       setStartedAt(Date.now())
       setStatus(tab.id, { running: true })
       const report: RunReport = await api.run(profile.id, {

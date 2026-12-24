@@ -306,6 +306,13 @@ export type AiAccess = 'read' | 'approve'
 export interface AiSettings {
   enabled: boolean
   access: Record<string, AiAccess>
+  /** What AI tools may not see on a connection, by its id. */
+  hidden?: Record<string, Hidden>
+}
+/** Names of tables, and of columns in any table. */
+export interface Hidden {
+  tables: string[]
+  columns: string[]
 }
 export interface AiStatus extends AiSettings {
   /** The command that an AI tool runs to reach this app. */
@@ -324,6 +331,7 @@ export interface AiClient {
   /** Outdated means that it would start another copy of the app. */
   state: 'missing' | 'none' | 'added' | 'outdated'
 }
+export interface Affected { rows: string; columns: string[]; sample: Cell[][] }
 /** An AI tool is waiting for a person to allow a change. */
 export interface ApprovalRequest {
   id: string
@@ -334,6 +342,8 @@ export interface ApprovalRequest {
   database: string
   sql: string
   reason: string
+  /** The rows that the statement would change now, when that can be told before it runs. */
+  affects?: Affected
   dangers: string[]
 }
 

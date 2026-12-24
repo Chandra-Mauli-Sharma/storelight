@@ -168,6 +168,7 @@ it('changes data only after the person approves', async () => {
   const declined = call('execute_statement', insert)
   const d = page.getByRole('dialog', { name: /wants to change Shop/ })
   await d.getByText("INSERT INTO notes (body) VALUES ('from ai')").waitFor()
+  expect(await d.locator('.affects').count()).toBe(0)
   await page.waitForTimeout(250)
   await shot('14-approval')
   await d.getByRole('button', { name: 'Decline' }).click()
@@ -180,6 +181,15 @@ it('changes data only after the person approves', async () => {
   expect(await allowed).toMatchObject({ bad: false, text: expect.stringContaining('"rows_changed":1') as string })
   expect(JSON.parse((await call('run_query', count)).text).rows).toEqual([['3']])
 
+  // The person sees which rows a change would reach.
+  const update = call('execute_statement', { ...insert, sql: "UPDATE notes SET body = 'changed' WHERE id < 3" })
+  await d.getByText('Changes 2 rows.').waitFor()
+  await d.getByRole('cell', { name: 'one', exact: true }).waitFor()
+  await page.waitForTimeout(250)
+  await shot('14-affects')
+  await d.getByRole('button', { name: 'Decline' }).click()
+  await update
+
   // Giving up in the AI tool also closes the question in the app.
   const stop = new AbortController()
   const abandoned = client.callTool({ name: 'execute_statement', arguments: insert }, { signal: stop.signal })
@@ -187,6 +197,37 @@ it('changes data only after the person approves', async () => {
   stop.abort()
   await expect(abandoned).rejects.toThrow()
   await d.waitFor({ state: 'detached' })
+})
+
+it('keeps private columns and tables out of every answer', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e' }
+  await page.getByRole('button', { name: 'MCP', exact: true }).click()
+  await page.getByRole('button', { name: 'Keep parts of Shop private' }).click()
+  const d = page.getByRole('dialog', { name: 'Keep parts of Shop private' })
+  await d.getByLabel(/^Columns/).fill('body')
+  await page.waitForTimeout(250)
+  await shot('15-private')
+  await d.getByRole('button', { name: 'Save' }).click()
+  await page.getByText('1 private').waitFor()
+  await expect.poll(async () => (await call('get_schema', shop)).text).toContain('notes(id int key)')
+  for (const sql of ['SELECT * FROM notes', 'SELECT body FROM notes', 'SELECT id FROM notes WHERE body = 1']) expect((await call('run_query', { ...shop, sql })).bad, sql).toBe(true)
+  expect(JSON.parse((await call('run_query', { ...shop, sql: 'SELECT id FROM notes ORDER BY id LIMIT 1' })).text).rows).toEqual([['1']])
+  expect((await call('describe_table', { ...shop, table: 'notes' })).text).not.toContain('body')
+  expect((await call('summarize_column', { ...shop, table: 'notes', column: 'body' })).bad).toBe(true)
+  expect(JSON.parse((await call('find_value', { ...shop, value: 'one' })).text).found).toEqual([])
+  expect((await call('explain_query', { ...shop, sql: 'SELECT id FROM notes WHERE body = 1' })).bad).toBe(true)
+  expect((await call('execute_statement', { ...shop, sql: 'DELETE FROM notes WHERE body = 1', reason: 'x' })).bad).toBe(true)
+  expect((await call('create_dashboard', { ...shop, name: 'x', cards: [{ title: 'x', sql: 'SELECT body FROM notes' }] })).bad).toBe(true)
+  await page.getByRole('button', { name: 'Keep parts of Shop private' }).click()
+  await d.getByLabel(/^Columns/).fill('')
+  await d.getByLabel(/^Whole tables/).fill('Notes')
+  await d.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(async () => JSON.parse((await call('list_tables', shop)).text).objects).toEqual([])
+  expect((await call('describe_table', { ...shop, table: 'notes' })).bad).toBe(true)
+  await page.getByRole('button', { name: 'Keep parts of Shop private' }).click()
+  await d.getByLabel(/^Whole tables/).fill('')
+  await d.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(async () => (await call('run_query', { ...shop, sql: 'SELECT * FROM notes' })).bad).toBe(false)
 })
 
 it('opens a query in the app, and keeps everything in history', async () => {

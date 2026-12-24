@@ -1,0 +1,122 @@
+/**
+ * Keeps tables and columns that a person marked as private away from AI tools.
+ *
+ * It goes by names: a statement may not mention a private name, and may not ask for columns without
+ * naming them. That is stricter than it has to be, so that a rename or a subquery cannot get around it.
+ */
+import { splitStatements, tokenize } from './sql'
+import { isClipped, type Cell, type Engine, type Hidden, type ResultSet, type TableDetail } from './types'
+
+export const NOTHING_HIDDEN: Hidden = { tables: [], columns: [] }
+export const hidesAnything = (h: Hidden): boolean => h.tables.length + h.columns.length > 0
+const same = (list: string[], name: string): boolean => list.some((n) => n.toLowerCase() === name.toLowerCase())
+export const isHiddenTable = (h: Hidden, name: string): boolean => same(h.tables, name)
+export const isHiddenColumn = (h: Hidden, name: string): boolean => same(h.columns, name)
+
+/** Names that a person typed, separated by commas or lines. */
+export const readNames = (text: string): string[] => [...new Map(text.split(/[,\n]/).map((n) => n.trim()).filter(Boolean).map((n) => [n.toLowerCase(), n])).values()].slice(0, 500)
+
+/** What the server itself keeps about the values in columns, and functions that run a query given as text. */
+const SAMPLES = /^(?:pg_stats\w*|pg_statistic\w*|column_statistics|innodb_\w*|dm_db_stats_histogram|sqlite_stat\d|sqlite_dbpage|\w+_to_xml\w*|ts_stat|xpath_table|crosstab\w*|connectby|columns_updated)$/i
+const ALL_COLUMNS_NEXT = /^(?:from|except|exclude|replace|rename|apply|into|union|intersect|minus|where|order|limit|group|having|fetch|offset|for|window|qualify|settings|format|option)$/i
+const unquote = (text: string): string => (/^["`]/.test(text) ? text.slice(1, -1).replaceAll(text[0]!.repeat(2), text[0]!) : text.startsWith('[') ? text.slice(1, -1).replaceAll(']]', ']') : text)
+const stringText = (text: string): string => /^[eE]?(['"])([\s\S]*)\1$/.exec(text)?.[2] ?? /^\$\w*\$([\s\S]*)\$\w*\$$/.exec(text)?.[1] ?? text
+
+/** Why this statement may not be sent for an AI tool, or null when it shows nothing private. */
+export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): string | null {
+  if (!hidesAnything(hidden)) return null
+  const no = (name: string): string => `The user keeps ${name} private. Leave it out, and do not try another way to reach it.`
+  const names = [...hidden.tables, ...hidden.columns]
+  if (engine === 'redis') return null
+  if (engine === 'mongodb') {
+    const found = names.find((n) => new RegExp(`(?<![\\p{L}\\p{N}_])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu').test(sql))
+    if (found) return no(found)
+    if (/\\[ux]/i.test(sql)) return 'Escapes in names are not accepted, because the user keeps some names private.'
+    const whole = /\$\$(?:ROOT|CURRENT)|\$objectToArray|\$getField|\$function|\$accumulator|\$where/i.exec(sql)?.[0]
+    return hidden.columns.length && whole ? `${whole} is not accepted, because the user keeps some fields private. Name the fields you need.` : null
+  }
+  const tokens = tokenize(splitStatements(sql, engine)[0]?.sql ?? sql, engine).filter((t) => t.kind !== 'comment')
+  const isName = (i: number): boolean => tokens[i]?.kind === 'word' || tokens[i]?.kind === 'ident'
+  const word = (i: number): string => (tokens[i]?.kind === 'word' ? tokens[i].text.toUpperCase() : '')
+  for (const [i, t] of tokens.entries()) {
+    if (t.kind === 'hint') return 'Comments that run as SQL are not accepted, because the user keeps some names private.'
+    const text = isName(i) ? unquote(t.text) : t.kind === 'string' ? stringText(t.text) : null
+    if (text !== null && same(names, text)) return no(text)
+    if (text !== null && SAMPLES.test(text)) return `${text} is not accepted, because it could show values that the user keeps private.`
+  }
+  if (!hidden.columns.length) return null
+
+  const stars = 'Name the columns you need instead of asking for all of them, because the user keeps some columns private. describe_table shows the others.'
+  for (const [i, t] of tokens.entries()) {
+    if (word(i) === 'TABLE' && word(i - 1) !== 'CREATE') return stars
+    if (engine === 'clickhouse' && /^(?:COLUMNS|UNTUPLE)$/.test(word(i)) && tokens[i + 1]?.text === '(') return stars
+    if (t.text !== '*' || t.kind !== 'symbol') continue
+    const next = tokens[i + 1]
+    const counted = next?.text === ')' && tokens[i - 1]?.text === '(' && /^COUNT(?:_BIG)?$/.test(word(i - 2))
+    if (counted) continue
+    if (!next || /^[,);]$/.test(next.text) || ALL_COLUMNS_NEXT.test(next.text) || /^(?:SELECT|DISTINCT|ALL)$/.test(word(i - 1)) || /^[.,(]$/.test(tokens[i - 1]?.text ?? '')) return stars
+  }
+  return engine === 'postgres' ? wholeRow(tokens, word, isName) : null
+}
+
+/** In PostgreSQL the name of a table also stands for a whole row, and an alias can give its columns other names. */
+function wholeRow(tokens: ReturnType<typeof tokenize>, word: (i: number) => string, isName: (i: number) => boolean): string | null {
+  const rows = new Set<string>()
+  const places = new Set<number>()
+  const selects = new Map<number, 'list' | 'from'>()
+  const fold = (i: number): string => (tokens[i]!.kind === 'word' ? tokens[i]!.text.toLowerCase() : unquote(tokens[i]!.text))
+  let renamed = false
+  const item = (from: number): void => {
+    let i = from
+    while (/^(?:ONLY|LATERAL)$/.test(word(i))) i++
+    if (tokens[i]?.text === '(') {
+      // Joined tables can stand in brackets.
+      if (!/^(?:SELECT|WITH|VALUES)$/.test(word(i + 1)) && tokens[i + 1]?.text !== '(') { selects.set(tokens[i]!.depth + 1, 'from'); item(i + 1) }
+      return
+    }
+    if (!isName(i)) return
+    while (tokens[i + 1]?.text === '.' && isName(i + 2)) { places.add(i); i += 2 }
+    if (tokens[i + 1]?.text === '(') return // A function.
+    places.add(i)
+    rows.add(fold(i))
+    let alias = i + 1
+    if (word(alias) === 'AS') alias++
+    else if (/^(?:JOIN|LEFT|RIGHT|FULL|INNER|CROSS|NATURAL|ON|USING|WHERE|GROUP|ORDER|HAVING|LIMIT|OFFSET|FETCH|FOR|UNION|EXCEPT|INTERSECT|WINDOW|TABLESAMPLE)$/.test(word(alias))) return
+    if (!isName(alias)) return
+    places.add(alias)
+    rows.add(fold(alias))
+    if (tokens[alias + 1]?.text === '(') renamed = true
+  }
+  for (const [i, t] of tokens.entries()) {
+    const w = word(i)
+    if (t.text === '(' && t.kind === 'symbol') { if (!/^(?:FROM|JOIN)$/.test(word(i - 1)) && !(tokens[i - 1]?.text === ',' && selects.get(t.depth) === 'from')) selects.delete(t.depth + 1); continue }
+    if (w === 'SELECT') selects.set(t.depth, 'list')
+    else if (w === 'FROM' && selects.get(t.depth) === 'list' && word(i - 1) !== 'DISTINCT') { selects.set(t.depth, 'from'); item(i + 1) }
+    else if (/^(?:WHERE|GROUP|ORDER|HAVING|LIMIT|WINDOW)$/.test(w) && selects.get(t.depth) === 'from') selects.delete(t.depth)
+    else if (selects.get(t.depth) === 'from' && (w === 'JOIN' || t.text === ',')) item(i + 1)
+  }
+  if (renamed) return 'Do not give the columns of a table other names after its alias, because the user keeps some columns private.'
+  for (const [i] of tokens.entries()) {
+    if (!isName(i) || places.has(i) || !rows.has(fold(i)) || tokens[i + 1]?.text === '.' || tokens[i - 1]?.text === '.' || word(i - 1) === 'AS') continue
+    // The name of a WITH query, where it is defined.
+    if (word(i + 1) === 'AS' && (tokens[i + 2]?.text === '(' || /^(?:NOT|MATERIALIZED)$/.test(word(i + 2)))) continue
+    return `${tokens[i]!.text} stands for whole rows here, and the user keeps some columns private. Name the columns you need, with their table before them.`
+  }
+  return null
+}
+
+/** Takes private columns out of a result, in case a view or a document still brought them along. */
+export function withoutHidden(set: ResultSet, hidden: Hidden): ResultSet {
+  if (!hidden.columns.length) return set
+  const keep = set.columns.flatMap((c, i) => (isHiddenColumn(hidden, c.name) ? [] : [i]))
+  const inside = new RegExp(`"(?:${hidden.columns.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})"\\s*:`, 'i')
+  const clean = (cell: Cell): Cell => (cell !== null && inside.test(isClipped(cell) ? cell.preview : cell) ? '(kept private by the user)' : cell)
+  return { ...set, columns: keep.map((i) => set.columns[i]!), rows: set.rows.map((row) => keep.map((i) => clean(row[i] ?? null))) }
+}
+
+export const detailWithoutHidden = (d: TableDetail, hidden: Hidden): TableDetail => ({
+  ...d,
+  columns: d.columns.filter((c) => !isHiddenColumn(hidden, c.name)),
+  indexes: d.indexes.filter((i) => !i.columns.some((c) => isHiddenColumn(hidden, c))),
+  foreignKeys: d.foreignKeys.filter((f) => !isHiddenTable(hidden, f.refTable) && !f.columns.some((c) => isHiddenColumn(hidden, c))),
+})

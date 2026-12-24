@@ -14,7 +14,7 @@ import {
   UsersIcon,
   GitDiffIcon,
   PulseIcon,
-  ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, ArrowCounterClockwiseIcon, PlugsConnectedIcon, CaretRightIcon, ClockCounterClockwiseIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon,
+  ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, ArrowCounterClockwiseIcon, PlugsConnectedIcon, NotebookIcon, CaretRightIcon, ClockCounterClockwiseIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon,
   FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
@@ -40,6 +40,7 @@ const icons = {
   dashboard: [SquaresFourIcon, 'duotone', '--kind-query'],
   dashboards: [SquaresFourIcon, 'regular'],
   snippet: [LightningIcon, 'regular'],
+  describe: [NotebookIcon, 'duotone', '--kind-query'],
   mcp: [PlugsConnectedIcon, 'duotone', '--accent'],
   checkup: [StethoscopeIcon, 'duotone', '--kind-query'],
   bell: [BellIcon, 'fill'],

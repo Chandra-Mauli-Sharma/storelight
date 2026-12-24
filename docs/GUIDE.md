@@ -47,6 +47,8 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **New versions:** an Update button appears when a newer version is on npm. To find out, the app asks npm once a day and sends nothing about you or your databases. You can turn this off in Settings.
 - **Ask AI:** get a query from plain words, and have one explained, fixed or made faster, next to the editor.
 - **Undo after saving:** puts edited, deleted and new rows back as they were, from the message or with Undo save. It works for the SQL databases, for up to 20 saves of a table while the app is open. When someone changed a row after you, nothing is put back.
+- **Descriptions:** write what each table and column means, or let AI write a first version, and save them as comments in the database or as a document. AI gets names and types, and no rows.
+- **Before a risky statement runs,** you see how many rows it would change and the first of them. Ask AI can check a statement for mistakes first.
 - **MCP:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose, build dashboards and check up a database.
 - **Exports:** CSV, Excel, JSON, SQL inserts or a Markdown table. In Excel, dates are real dates, and numbers too long for it stay exact as text. Whole tables and query results stream to disk, so size is not limited by memory.
 
@@ -108,6 +110,8 @@ Storelight must be open while the tool uses it.
 
 There are four ready-made prompts, `explore`, `check-up`, `faster-query` and `dashboard`. In Claude Code they are commands such as `/mcp__storelight__explore`.
 
+- **Keep parts private** on the MCP page hides columns, such as `email` or `salary`, and whole tables from AI tools, and from the queries that Ask AI runs by itself. It goes by name: a statement that mentions a private name is refused, and so is one that asks for all columns. A view that shows the column under another name is not covered until you add that name. For the strongest protection, connect with a database account that cannot read them. Redis has no such names.
+- Before you approve a change, you see how many rows it reaches and the first of them, when that can be told from the statement.
 - A connection is hidden from AI tools until you share it, and passwords are never sent to them.
 - Reads run in a transaction that is always rolled back, and that is read-only except on SQL Server, which has no such thing. Functions known to reach files or other sessions are refused. That list cannot be complete, so share a database account with few rights when the data matters.
 - Rows that a tool reads go to the AI service behind it.

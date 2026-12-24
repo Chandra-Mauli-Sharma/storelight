@@ -12,8 +12,10 @@ import type { ColumnSummary } from '../shared/columnSummary'
 import { CARD_ROWS, suggestShow, widthFor, type Dashboard, type DashboardCard } from '../shared/dashboard'
 import type { Diagram } from '../shared/diagram'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
+import { affectedSql } from '../shared/affected'
+import { detailWithoutHidden, hidesAnything, isHiddenColumn, isHiddenTable, NOTHING_HIDDEN, privacyObjection, readNames, withoutHidden } from '../shared/privacy'
 import { aiReadObjection, judge, redact, splitStatements } from '../shared/sql'
-import { hasSchemas, isClipped, isSql, mainSchema, type AiAccess, type AiSettings, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { hasSchemas, type Affected, isClipped, isSql, mainSchema, type AiAccess, type AiSettings, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -37,7 +39,13 @@ function parseAi(raw: unknown): AiSettings {
   const r = raw as Partial<AiSettings> | null
   const access: Record<string, AiAccess> = {}
   for (const [id, value] of Object.entries(r?.access ?? {})) if (value === 'read' || value === 'approve') access[id] = value
-  return { enabled: r?.enabled === true, access }
+  const hidden: Record<string, Hidden> = {}
+  const names = (value: unknown): string[] => (Array.isArray(value) ? value.filter((n): n is string => typeof n === 'string') : [])
+  for (const [id, value] of Object.entries(r?.hidden ?? {})) {
+    const h = { tables: readNames(names(value?.tables).join('\n')), columns: readNames(names(value?.columns).join('\n')) }
+    if (hidesAnything(h)) hidden[id] = h
+  }
+  return { enabled: r?.enabled === true, access, ...(Object.keys(hidden).length ? { hidden } : {}) }
 }
 
 /** Serves MCP to local AI tools over a socket that only this user account can open. */
@@ -124,9 +132,9 @@ export class AiAccessServer implements Gateway {
       this.workspaces.delete(key)
       await workspace?.close()
     }
-    if (removed && this.file.get().access[id]) {
-      const { [id]: _gone, ...access } = this.file.get().access
-      await this.file.set({ ...this.file.get(), access })
+    if (removed && (this.file.get().access[id] || this.file.get().hidden?.[id])) {
+      const { access: { [id]: _gone, ...access }, hidden: { [id]: _too, ...hidden } = {}, ...rest } = this.file.get()
+      await this.file.set({ ...rest, access, hidden })
     }
   }
 
@@ -200,10 +208,31 @@ export class AiAccessServer implements Gateway {
     void this.host.remember([entry]).catch(() => {})
   }
 
+  hiddenOn(id: string): Hidden {
+    return this.file.get().hidden?.[id] ?? NOTHING_HIDDEN
+  }
+
+  /** Stops a statement that mentions something private, or that could show it without a mention. */
+  guard(profile: ConnectionProfile, sql: string): void {
+    const objection = privacyObjection(sql, profile.engine, this.hiddenOn(profile.id))
+    if (objection) throw new DbError(objection, { code: 'PRIVATE' })
+  }
+
+  private guardTable(profile: ConnectionProfile, table: string): void {
+    if (isHiddenTable(this.hiddenOn(profile.id), table)) throw new DbError(`The user keeps ${table} private.`, { code: 'PRIVATE' })
+  }
+
+  /** Reads for an AI tool, which must not see what is private. */
+  async readGuarded(profile: ConnectionProfile, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {
+    this.guard(profile, sql)
+    return withoutHidden(await this.read(profile, database, sql, maxRows, caller), this.hiddenOn(profile.id))
+  }
+
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
       id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
+      ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query.' } : {}),
     }))
   }
 
@@ -224,33 +253,44 @@ export class AiAccessServer implements Gateway {
   async objects(connection: string, database: string, schema: string): ReturnType<Gateway['objects']> {
     const { profile } = this.find(connection)
     const name = this.schemaFor(profile, database, schema)
-    return { schema: name, objects: (await (await this.workspace(profile, 'read')).catalog(database, (s) => s.listObjects(name))).filter((o) => o.kind !== 'trigger' && o.kind !== 'event') }
+    return { schema: name, objects: (await (await this.workspace(profile, 'read')).catalog(database, (s) => s.listObjects(name))).filter((o) => o.kind !== 'trigger' && o.kind !== 'event' && !isHiddenTable(this.hiddenOn(profile.id), o.name)) }
   }
 
   async describe(connection: string, database: string, schema: string, table: string): ReturnType<Gateway['describe']> {
     const { profile } = this.find(connection)
     const name = this.schemaFor(profile, database, schema)
-    return (await this.workspace(profile, 'read')).describe(database, name, table)
+    this.guardTable(profile, table)
+    return detailWithoutHidden(await (await this.workspace(profile, 'read')).describe(database, name, table), this.hiddenOn(profile.id))
   }
 
   async overview(connection: string, database: string, schema: string): Promise<{ schema: string; diagram: Diagram }> {
     const { profile } = this.find(connection)
     if (profile.engine === 'redis') throw new DbError('get_schema does not work for Redis. Use list_tables to see its groups of keys.')
     const name = this.schemaFor(profile, database, schema)
-    return { schema: name, diagram: await (await this.workspace(profile, 'read')).catalog(database, (s) => s.diagram(name)) }
+    const { tables, keys } = await (await this.workspace(profile, 'read')).catalog(database, (s) => s.diagram(name))
+    const hidden = this.hiddenOn(profile.id)
+    const seen = (table: string, columns: string[]): boolean => !isHiddenTable(hidden, table) && !columns.some((c) => isHiddenColumn(hidden, c))
+    return { schema: name, diagram: {
+      tables: tables.filter((t) => seen(t.name, [])).map((t) => ({ ...t, columns: t.columns.filter((c) => !isHiddenColumn(hidden, c.name)) })),
+      keys: keys.filter((k) => seen(k.table, k.columns) && seen(k.refTable, k.refColumns)),
+    } }
   }
 
   async checkUp(connection: string, database: string, schema: string): Promise<{ schema: string; engine: ConnectionProfile['engine']; report: CheckReport }> {
     const { profile } = this.find(connection)
     if (!isSql(profile.engine)) throw new DbError('check_database is only for SQL databases.')
     const name = this.schemaFor(profile, database, schema)
-    return { schema: name, engine: profile.engine, report: await (await this.workspace(profile, 'read')).catalog(database, (s) => checkUp(s, profile.engine, name)) }
+    const report = await (await this.workspace(profile, 'read')).catalog(database, (s) => checkUp(s, profile.engine, name))
+    const seen = (table: string): boolean => !isHiddenTable(this.hiddenOn(profile.id), table)
+    return { schema: name, engine: profile.engine, report: { ...report, tables: report.tables.filter((t) => seen(t.name)), indexes: report.indexes.filter((i) => seen(i.table)), keys: report.keys.filter((k) => seen(k.table) && seen(k.refTable)), counters: report.counters.filter((c) => seen(c.table)) } }
   }
 
   async summarize(connection: string, database: string, schema: string, table: string, column: string, caller: Caller): Promise<ColumnSummary> {
     const { profile } = this.find(connection)
     const workspace = await this.workspace(profile, 'read')
     const name = this.schemaFor(profile, database, schema)
+    this.guardTable(profile, table)
+    if (isHiddenColumn(this.hiddenOn(profile.id), column)) throw new DbError(`The user keeps ${column} private.`, { code: 'PRIVATE' })
     const detail = await workspace.describe(database, name, table)
     const started = performance.now()
     const cancel = (): void => void workspace.cancel('ai-summary').catch(() => {})
@@ -279,7 +319,7 @@ export class AiAccessServer implements Gateway {
     const made: DashboardCard[] = []
     for (const card of cards) {
       try {
-        const set = await this.read(profile, database, card.sql, CARD_ROWS, caller)
+        const set = await this.readGuarded(profile, database, card.sql, CARD_ROWS, caller)
         const show = card.show ?? suggestShow(set.columns, set.rows)
         made.push({ id: crypto.randomUUID(), title: card.title, connectionId: profile.id, database, sql: card.sql, show, width: widthFor(show) })
       } catch (error) {
@@ -291,7 +331,7 @@ export class AiAccessServer implements Gateway {
   }
 
   async query(connection: string, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {
-    return this.read(this.find(connection).profile, database, sql, maxRows, caller)
+    return this.readGuarded(this.find(connection).profile, database, sql, maxRows, caller)
   }
 
   /** Runs one read on a connection that the caller is allowed to use. */
@@ -322,7 +362,8 @@ export class AiAccessServer implements Gateway {
     const style = planStyle(info.flavor, info.version)
     const objection = aiReadObjection(sql, engine)
     if (objection) throw new DbError(objection, { code: 'NOT_A_READ' })
-    const set = await this.query(connection, database, explainSql(statement!.sql, style, false), 10_000, caller)
+    this.guard(profile, sql)
+    const set = await this.read(profile, database, explainSql(statement!.sql, style, false), 10_000, caller)
     if (set.rows.some((row) => row.some(isClipped))) throw new DbError('This plan is too long to be shown.')
     return readPlan(set.columns.map((c) => c.name), set.rows as (string | null)[][], style)
   }
@@ -333,7 +374,7 @@ export class AiAccessServer implements Gateway {
     const workspace = await this.workspace(profile, 'read')
     const name = this.schemaFor(profile, database, schema)
     const started = performance.now()
-    const tables = (await workspace.catalog(database, (s) => s.listObjects(name))).filter((o) => o.kind === 'table').sort((a, b) => (a.rowEstimate ?? 0) - (b.rowEstimate ?? 0))
+    const tables = (await workspace.catalog(database, (s) => s.listObjects(name))).filter((o) => o.kind === 'table' && !isHiddenTable(this.hiddenOn(profile.id), o.name)).sort((a, b) => (a.rowEstimate ?? 0) - (b.rowEstimate ?? 0))
     const result: ValueSearch = { schema: name, found: [], searched: 0, skipped: [] }
     const late = AbortSignal.timeout(SEARCH_TIMEOUT_MS)
     const cancel = (): void => void workspace.cancel('ai-find').catch(() => {})
@@ -343,7 +384,7 @@ export class AiAccessServer implements Gateway {
         caller.signal.throwIfAborted()
         if (late.aborted) { result.skipped.push({ table, reason: 'There was no time left' }); continue }
         try {
-          const found = await workspace.find('ai-find', database, await workspace.describe(database, name, table), request)
+          const found = await workspace.find('ai-find', database, detailWithoutHidden(await workspace.describe(database, name, table), this.hiddenOn(profile.id)), request)
           result.found.push(...found.map((f) => ({ ...f, table })))
           result.searched++
         } catch (error) {
@@ -368,9 +409,12 @@ export class AiAccessServer implements Gateway {
     const { effect, dangers } = judge(sql, profile.engine)
     if (effect === 'transaction' || effect === 'session') throw new DbError('Transaction and session statements are not accepted. Each statement is saved on its own.')
 
+    this.guard(profile, sql)
+
+    const affects = await this.preview(profile, database, statements[0]!.sql)
     const request: ApprovalRequest = {
       id: crypto.randomUUID(), client: caller.client, connectionId: profile.id, connectionName: profile.name, environment: profile.environment,
-      database: database || profile.database, sql: statements[0]!.sql, reason, dangers,
+      database: database || profile.database, sql: statements[0]!.sql, reason, dangers, ...(affects ? { affects } : {}),
     }
     const started = performance.now()
     if (!(await this.approve(request, caller.signal))) {
@@ -384,7 +428,25 @@ export class AiAccessServer implements Gateway {
     const outcome = report.outcomes[0]!
     this.record(profile, request.database, sql, caller, started, outcome.results.at(-1), outcome.error && new DbError(outcome.error.message))
     if (outcome.error) throw new DbError(outcome.error.message, outcome.error)
-    return outcome.results
+    return outcome.results.map((set) => withoutHidden(set, this.hiddenOn(profile.id)))
+  }
+
+  /** What the statement would change now, for the person who decides. It never holds up the question for long. */
+  async preview(profile: ConnectionProfile, database: string, sql: string): Promise<Affected | undefined> {
+    const look = affectedSql(sql, profile.engine)
+    if (!look || aiReadObjection(look.count, profile.engine)) return undefined
+    try {
+      const workspace = await this.workspace(profile, 'read')
+      const signal = AbortSignal.timeout(4000)
+      const count = await workspace.readOnce('ai-preview', database, look.count, 1, signal)
+      const rows = count.rows[0]?.[0]
+      if (typeof rows !== 'string') return undefined
+      const set = rows === '0' ? null : await workspace.readOnce('ai-preview', database, look.rows, 5, signal)
+      return { rows, columns: set?.columns.map((c) => c.name) ?? [], sample: set?.rows ?? [] }
+    } catch {
+      // The statement itself will say what is wrong with it.
+      return undefined
+    }
   }
 
   private approve(request: ApprovalRequest, signal: AbortSignal): Promise<boolean> {

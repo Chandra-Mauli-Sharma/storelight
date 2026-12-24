@@ -147,6 +147,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
           </div>
           <div className="ask-quick">
             {quick('Explain query', 'Explain what this query does.')}
+            {quick('Check it first', 'Check this statement before I run it. Say in one sentence what it does to the data, then name what could go wrong here: a condition that is missing or too wide, a join that repeats rows, empty values, locks on a large table, or something that cannot be undone. Only name what applies. If it is fine, say so.')}
             {quick('Make it faster', 'How can this query be made faster? Think of the way it is written and of the indexes there are.')}
           </div>
           {connection && <label className="check small ask-rows"><input type="checkbox" checked={explores} disabled={Boolean(writing)} onChange={(e) => void allow(e.target.checked)} />Let it run read-only queries here</label>}
