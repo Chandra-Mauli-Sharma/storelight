@@ -343,7 +343,7 @@ export class App {
           const entry: HistoryEntry = {
             id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database: request.database,
             sql: redact(o.sql, workspace.profile.engine).slice(0, 20_000), durationMs: last?.durationMs ?? 0, ok: !o.error,
-            rows: last ? (last.affected ?? last.rows.length) : null,
+            rows: last ? (last.affected ?? (last.columns.length ? last.rows.length : null)) : null,
           }
           if (o.error) entry.error = o.error.message
           return entry

@@ -391,7 +391,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             <div className="result-tabs" role="tablist">
               {results.map((r, i) => (
                 <button key={i} role="tab" aria-selected={i === shown} data-bad={r.error ? '' : undefined} title={r.sql.slice(0, 300)} onClick={() => setShown(i)}>
-                  {i + 1}. {r.error ? 'Error' : r.plan ? 'Plan' : r.set.columns.length ? `${formatCount(r.set.rows.length)} ${r.set.rows.length === 1 ? 'row' : 'rows'}` : `${formatCount(r.set.affected ?? 0)} changed`}
+                  {i + 1}. {r.error ? 'Error' : r.plan ? 'Plan' : r.set.columns.length ? `${formatCount(r.set.rows.length)} ${r.set.rows.length === 1 ? 'row' : 'rows'}` : r.set.affected === null ? 'Done' : `${formatCount(r.set.affected)} changed`}
                 </button>
               ))}
               {skipped > 0 && <span className="muted">{skipped} not run</span>}
@@ -677,7 +677,7 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
       <div className="statusbar">
         <span>{formatCount(set.rows.length)} {set.rows.length === 1 ? 'row' : 'rows'}</span>
         <span className="muted">{formatDuration(set.durationMs)}</span>
-        {set.truncated && <span className="warn hint" title="Export to get every row">Stopped at the row limit. Export to get every row.</span>}
+        {set.truncated && <span className="warn" title="There are more rows. Export to get every row, or raise the limit in Settings.">More rows not shown</span>}
         {set.cancelled && <span className="warn">Stopped early</span>}
         {set.notices.length > 0 && <span className="notice" title={set.notices.join('\n')}>{set.notices[0]}</span>}
         {!drawn && from && !locked && <button className="quiet" disabled={saving} onClick={() => { setDrafts({ ...drafts, added: [...drafts.added, {}] }); const at = { row: rows.length, col: 0 }; setSelection({ anchor: at, focus: at }) }}><Icon name="plus" />Add row</button>}

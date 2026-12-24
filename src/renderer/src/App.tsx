@@ -200,8 +200,11 @@ export function App(): ReactElement {
     if (!strip.current) return
     const watch = new ResizeObserver(() => { void strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) })
     watch.observe(strip.current)
+    // A tab also grows when its name changes or it gets the mark of a change.
+    const front = strip.current.querySelector('[aria-selected="true"]')
+    if (front) watch.observe(front)
     return () => watch.disconnect()
-  }, [ready])
+  }, [ready, activeTab])
 
   const drag = (): void => {
     const move = (e: PointerEvent): void => setSidebar(Math.max(200, Math.min(520, e.clientX)))
@@ -291,7 +294,7 @@ export function App(): ReactElement {
       {dialog?.type === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {tabMenu && <ContextMenu {...tabMenu} close={() => setTabMenu(null)} />}
       <Questions />
-      <div className="toasts" aria-live="polite">
+      <div className="toasts" aria-live="polite" style={{ width: hidden ? 300 : Math.max(240, sidebar - 24) }}>
         {toasts.map((t) => t.action ? (
           <div key={t.id} className="with-action" data-tone={t.tone}><Icon name="check" /><span>{t.text}</span><button onClick={() => { dismissToast(t.id); t.action!.run() }}>{t.action.label}</button></div>
         ) : <button key={t.id} data-tone={t.tone} title="Dismiss" onClick={() => dismissToast(t.id)}>{t.tone !== 'info' && <Icon name={t.tone === 'good' ? 'check' : 'warning'} />}<span>{t.text}</span></button>)}

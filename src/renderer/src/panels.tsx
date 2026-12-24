@@ -46,7 +46,7 @@ export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElemen
           return <Fragment key={e.id}>{(i === 0 || day !== dayOf(entries[i - 1]!.at)) && <h3>{day}</h3>}
           <button onClick={() => open(e)}>
             <code>{e.sql.replace(/\s+/g, ' ').slice(0, 240)}</code>
-            <span className="muted">{e.source && <span className="badge">{e.source}</span>}{new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} on {e.connectionName}{e.database ? `, ${e.database}` : ''}. {e.ok ? `${formatCount(e.rows ?? 0)} ${e.rows === 1 ? 'row' : 'rows'}, ${formatDuration(e.durationMs)}` : <span className="bad">{e.error}</span>}</span>
+            <span className="muted">{e.source && <span className="badge">{e.source}</span>}{new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} on {e.connectionName}{e.database ? `, ${e.database}` : ''}. {e.ok ? `${e.rows === null ? '' : `${formatCount(e.rows)} ${e.rows === 1 ? 'row' : 'rows'}, `}${formatDuration(e.durationMs)}` : <span className="bad">{e.error}</span>}</span>
           </button></Fragment>
         })}
       </div>

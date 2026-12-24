@@ -11,6 +11,9 @@ import {
 import { DbError } from './errors'
 import { tlsOptions, type TlsOptions } from './tls'
 
+/** Statements that report how many rows they changed. */
+const CHANGES_ROWS = new Set(['INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'LOAD', 'WITH'])
+
 const BINARY_CHARSET = 63
 const TYPE_NAMES: Record<number, [string, ColumnKind]> = {
   0: ['decimal', 'number'], 1: ['tinyint', 'number'], 2: ['smallint', 'number'], 3: ['int', 'number'],
@@ -232,7 +235,8 @@ export class MysqlSession implements DbSession {
           const insertId = String(header.insertId ?? '0')
           sets.push({
             ...emptyResult(sql),
-            affected: Number(header.affectedRows),
+            // The server says 0 for a statement that has nothing to do with rows, such as DROP or SET.
+            affected: Number(header.affectedRows) || (CHANGES_ROWS.has(verb) ? 0 : null),
             insertId: insertId === '0' ? null : insertId,
             notices: header.info ? [header.info.trim()] : [],
           })

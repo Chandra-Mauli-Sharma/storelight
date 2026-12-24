@@ -1,5 +1,5 @@
-import { useVirtualizer } from '@tanstack/react-virtual'
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { createDynamo } from '../../shared/dynamo'
 import { createElastic } from '../../shared/elastic'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
@@ -70,6 +70,8 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
   const [loading, setLoading] = useState<Set<string>>(new Set())
   const [schemas, setSchemas] = useState<Record<string, string[]>>({})
   const [filter, setFilter] = useState('')
+  /** The row that has the keyboard, or gets it with Tab. */
+  const [at, setAt] = useState(0)
   const [context, setContext] = useState<Context | null>(null)
   const [importing, setImporting] = useState<{ profile: ProfileSummary; database: string; schema: string; first: FilePreview } | null>(null)
   const [creating, setCreating] = useState<DesignTarget | null>(null)
@@ -211,21 +213,52 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         if (!inside.length) return
         const key = `${place}/system`
         if (!needle) out.push({ key, depth, label: `System ${what}`, expandable: true, note: String(inside.length), action: () => toggle(key), group: true })
-        if (open.has(key) || needle) for (const n of inside) add(n, depth + 1)
+        if (open.has(key) || needle) for (const n of inside) add(n, needle ? depth : depth + 1)
       }
       if (!hasSchemas(p.engine)) grouped(info.databases, p.id, 'databases', base + 1, (d, depth) => addSchema(p, d, d, depth))
       else {
         grouped(info.databases, p.id, 'databases', base + 1, (d, depth) => {
           const key = `${p.id}/${d}`
           out.push({ key, depth, label: d, icon: 'database', expandable: true, action: () => void openCatalog(p.id, d), catalog: { id: p.id, database: d } })
-          if (open.has(key)) grouped(schemas[key] ?? [], key, 'schemas', depth + 1, (s, at) => addSchema(p, d, s, at))
+          if (open.has(key) || needle) grouped(schemas[key] ?? [], key, 'schemas', depth + 1, (s, at) => addSchema(p, d, s, at))
         })
       }
     }
-    return out
+    if (!needle) return out
+    // A row stays when its own name matches, or when something inside it does.
+    let last = -1
+    return out.toReversed().filter((row) => {
+      if (row.depth >= last && !row.object && !row.label.toLowerCase().includes(needle)) return false
+      last = row.depth
+      return true
+    }).reverse()
   }, [profiles, connected, objects, open, needle, schemas, pins])
 
-  const list = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: (i) => (rows[i]?.profile ? 38 : 28), overscan: 15, getItemKey: (i) => rows[i]!.key })
+  const list = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: (i) => (rows[i]?.profile ? 38 : 28), overscan: 15, getItemKey: (i) => rows[i]!.key,
+    // The row that Tab goes to is always there, also when it is scrolled out of sight.
+    rangeExtractor: (range) => { const seen = defaultRangeExtractor(range); return at >= rows.length || seen.includes(at) ? seen : [...seen, at].sort((a, b) => a - b) } })
+  const focusRow = (index: number): void => {
+    setAt(index)
+    list.scrollToIndex(index)
+    requestAnimationFrame(() => requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.focus({ preventScroll: true })))
+  }
+  /** The keys of a tree: up and down go through the rows, left and right close and open them. */
+  const walk = (e: KeyboardEvent): void => {
+    const from = Number((e.target as HTMLElement).closest<HTMLElement>('[data-index]')?.dataset['index'] ?? -1)
+    const row = rows[from]
+    if (!row || e.ctrlKey || e.metaKey || e.altKey) return
+    const isOpen = (rows[from + 1]?.depth ?? 0) > row.depth
+    const page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 0) / 28) - 1)
+    const next = e.key === 'ArrowDown' ? from + 1 : e.key === 'ArrowUp' ? from - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1
+      : e.key === 'PageDown' ? Math.min(rows.length - 1, from + page) : e.key === 'PageUp' ? Math.max(0, from - page)
+        : e.key === 'ArrowRight' && isOpen ? from + 1 : e.key === 'ArrowLeft' && (!isOpen || needle) ? rows.findLastIndex((r, i) => i < from && r.depth < row.depth) : null
+    if (next === null) {
+      if (e.key === 'ArrowRight' && row.expandable || e.key === 'ArrowLeft' && isOpen) { e.preventDefault(); row.action() }
+      return
+    }
+    e.preventDefault()
+    if (rows[next]) focusRow(next)
+  }
   useEffect(() => list.measure(), [rows])
 
   const refresh = async (): Promise<void> => {
@@ -337,22 +370,27 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
   return (
     <nav className="sidebar" hidden={hidden} aria-label="Databases">
       <div className="sidebar-top">
-        <div className="search"><Icon name="search" size={14} /><input aria-label="Filter tables" placeholder="Filter tables" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
+        <div className="search"><Icon name="search" size={14} /><input aria-label="Filter tables" placeholder="Filter tables" value={filter} onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && filter) { e.preventDefault(); setFilter('') }
+            else if (e.key === 'ArrowDown' && rows.length) { e.preventDefault(); focusRow(0) }
+            else if (e.key === 'Enter' && needle) rows.find((r) => r.object)?.action()
+          }} />{filter && <button className="icon-button" aria-label="Clear the filter" title="Clear" onClick={() => setFilter('')}><Icon name="close" size={12} /></button>}</div>
         <button className="icon-button" aria-label="Refresh" title="Refresh" onClick={() => void refresh()}><Icon name="refresh" /></button>
         <button className="icon-button" aria-label="New connection" title="New connection" onClick={onNew}><Icon name="plus" /></button>
       </div>
-      <div className="tree" ref={scroller} role="tree">
+      <div className="tree" ref={scroller} role="tree" onKeyDown={walk}>
         {!profiles.length && <p className="tree-empty">Your connections and their tables are listed here.</p>}
         {profiles.length > 0 && !rows.length && <p className="tree-empty">Nothing matches. Only databases that are open are looked through.</p>}
         <div style={{ height: list.getTotalSize(), position: 'relative' }}>
           {list.getVirtualItems().map((v) => {
             const row = rows[v.index]!
             const p = row.profile
-            const isOpen = row.folder ? !open.has(row.key) : open.has(row.key) && (!p || Boolean(connected[p.id]))
+            const isOpen = needle ? (rows[v.index + 1]?.depth ?? 0) > row.depth : row.folder ? !open.has(row.key) : open.has(row.key) && (!p || Boolean(connected[p.id]))
             const current = row.object && activeTab?.type === 'table' && activeTab.table === row.object.object.name && activeTab.schema === row.object.schema && activeTab.database === row.object.database && row.key.includes(activeTab.connectionId)
             const busy = loading.has(row.key) || (p && connecting[p.id])
             return (
-              <button key={v.key} role="treeitem" aria-expanded={row.expandable ? isOpen : undefined} aria-level={row.depth + 1} title={row.title}
+              <button key={v.key} role="treeitem" data-index={v.index} tabIndex={v.index === (at < rows.length ? at : 0) ? 0 : -1} onFocus={() => setAt(v.index)} aria-expanded={row.expandable ? isOpen : undefined} aria-level={row.depth + 1} title={row.title}
                 className={p ? 'node connection' : 'node'} data-current={current ? '' : undefined} data-system={row.group || (row.schema && isSystem(profiles.find((x) => x.id === row.schema!.id)?.engine, row.label)) || (row.catalog && MS_SYSTEM.has(row.label)) ? '' : undefined} data-off={p && !connected[p.id] ? '' : undefined}
                 style={{ height: v.size, transform: `translateY(${v.start}px)`, paddingLeft: 8 + row.depth * 14 }}
                 onClick={row.action}

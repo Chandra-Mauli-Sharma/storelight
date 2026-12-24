@@ -78,6 +78,8 @@ const clamp = (n: number, low: number, high: number): number => Math.max(low, Ma
 function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontSize: number, key = false): number {
   let longest = column.name.length + 4
   for (let i = 0; i < Math.min(rows.length, 60); i++) longest = Math.max(longest, Math.min(cellText(rows[i]![index]).length, 60))
+  // A new row, which is the last one, says "default" where it has no value yet.
+  if (rows.length && rows.at(-1)![index] === undefined) longest = Math.max(longest, 8)
   // The type is in smaller letters below the name. A long one, such as an enum, is cut off.
   const head = Math.min(column.type?.length ?? 0, 16) * 6.4 + (key ? 40 : 24)
   return clamp(Math.round(Math.max(longest * fontSize * 0.61 + 22, head)), 72, 380)
@@ -122,16 +124,24 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   const [headMenu, setHeadMenu] = useState<{ x: number; y: number; col: number } | null>(null)
   const [find, setFind] = useState<string | null>(null)
   const [foundAt, setFoundAt] = useState(0)
+  // Millions of cells take a moment to look through, so that waits until the typing stops.
+  const [wanted, setWanted] = useState('')
+  useEffect(() => {
+    const words = find?.trim() ?? ''
+    if (!words || rows.length * columns.length < 200_000) return setWanted(words)
+    const later = setTimeout(() => setWanted(words), 180)
+    return () => clearTimeout(later)
+  }, [find])
   /** Where the words are, as one number for each cell, in reading order. */
   const found = useMemo(() => {
-    const needle = find?.trim().toLowerCase()
     const out: number[] = []
-    if (!needle) return out
+    if (!wanted) return out
+    const match = new RegExp(wanted.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'), 'i')
     for (let r = 0; r < rows.length && out.length < MOST_FOUND; r++) {
-      for (let c = 0; c < columns.length; c++) if (!isHidden(c) && cellText(rows[r]![c]).toLowerCase().includes(needle)) out.push(r * columns.length + c)
+      for (let c = 0; c < columns.length; c++) if (!isHidden(c) && match.test(cellText(rows[r]![c]))) out.push(r * columns.length + c)
     }
     return out
-  }, [find, rows, columns, hidden])
+  }, [wanted, rows, columns, hidden])
   const foundSet = useMemo(() => new Set(found), [found])
   const goTo = (i: number): void => {
     if (!found.length) return
@@ -302,7 +312,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
           if (e.key === 'Enter') { e.preventDefault(); goTo(foundAt + (e.shiftKey ? -1 : 1)) }
           if (e.key === 'Escape') { setFind(null); scroller.current?.focus({ preventScroll: true }) }
         }} />
-        <span className="muted">{!find.trim() ? '' : found.length ? `${(foundAt + 1).toLocaleString('en-US')} of ${found.length.toLocaleString('en-US')}${found.length >= MOST_FOUND ? '+' : ''}` : 'None'}</span>
+        <span className="muted">{!find.trim() || find.trim() !== wanted ? '' : found.length ? `${(foundAt + 1).toLocaleString('en-US')} of ${found.length.toLocaleString('en-US')}${found.length >= MOST_FOUND ? '+' : ''}` : 'None'}</span>
         <button className="icon-button" aria-label="Previous match" disabled={!found.length} onClick={() => goTo(foundAt - 1)}><Icon name="ascending" size={13} /></button>
         <button className="icon-button" aria-label="Next match" disabled={!found.length} onClick={() => goTo(foundAt + 1)}><Icon name="descending" size={13} /></button>
         <button className="icon-button" aria-label="Close search" onClick={() => { setFind(null); scroller.current?.focus({ preventScroll: true }) }}><Icon name="close" size={13} /></button>

@@ -55,9 +55,10 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   return (
     <div className="tab-body">
       <div className="compare-sides">
-        <SidePicker label="Make this" side={target} engine={engine} busy={busy} onChange={(s) => { setTarget(s); reset() }} />
-        <SidePicker label="like this" side={source} engine={engine} busy={busy} onChange={(s) => { setSource(s); reset() }} />
-        <span className="grow" />
+        <div className="compare-pair">
+          <SidePicker label="Make this" side={target} engine={engine} busy={busy} onChange={(s) => { setTarget(s); reset() }} />
+          <SidePicker label="like this" side={source} engine={engine} busy={busy} onChange={(s) => { setSource(s); reset() }} />
+        </div>
         <button disabled={busy} onClick={() => { setSource(target); setTarget(source); reset() }}>Swap</button>
         <button className="primary" disabled={!ready || busy} onClick={() => void compare()}>{busy ? 'Comparing' : 'Compare'}</button>
       </div>
