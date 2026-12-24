@@ -184,7 +184,7 @@ function Answer({ exchange: e, engine, onUse, onRun, onRetry, onSetUp }: { excha
       <div className="ask-answer" aria-live="polite" aria-busy={e.state === 'writing'}>
         {e.steps.length > 0 && (
           <details className="ask-steps">
-            <summary>{[ran || (!used && !failed) ? `Ran ${ran} ${ran === 1 ? 'query' : 'queries'}` : '', used ? `${ran ? 'used' : 'Used'} a tool ${used === 1 ? 'once' : `${used} times`}` : '', failed ? `${failed} refused or failed` : ''].filter(Boolean).join(', ')}</summary>
+            <summary>{[ran || (!used && !failed) ? `Ran ${ran} ${ran === 1 ? 'query' : 'queries'}` : '', used ? `${ran ? 'used' : 'Used'} a tool ${used === 1 ? 'once' : `${used} times`}` : '', failed ? `${ran || used ? 'and ' : ''}${failed} refused or failed` : ''].filter(Boolean).join(', ')}</summary>
             {e.steps.map((s, i) => <div key={i}>{s.tool && <p className="small">{s.tool}</p>}{s.sql && <code className="block">{s.sql}</code>}<p className={s.error ? 'bad small' : 'muted small'}>{s.error ?? (s.tool ? 'Done' : `${s.rows} ${s.rows === 1 ? 'row' : 'rows'} sent`)}</p></div>)}
           </details>
         )}
