@@ -74,6 +74,7 @@ export const indexNameOf = (table: string, columns: string[]): string => `${`${t
 export function dropIndexSql(schema: string, index: Pick<CheckIndex, 'table' | 'name'>, engine: Engine, partitioned: boolean): string {
   const name = quoteIdent(index.name, engine)
   if (engine === 'postgres') return `DROP INDEX ${partitioned ? '' : 'CONCURRENTLY '}${qualified(schema, index.name, engine)};`
+  if (engine === 'duckdb') return `DROP INDEX ${qualified(schema, index.name, engine)};`
   return engine === 'sqlite' ? `DROP INDEX ${name};` : `DROP INDEX ${name} ON ${qualified(schema, index.table, engine)};`
 }
 export function createIndexSql(schema: string, table: string, columns: string[], engine: Engine, partitioned: boolean): string {

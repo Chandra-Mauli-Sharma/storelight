@@ -195,7 +195,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (engine === 'mongodb' || engine === 'redis') return
     const text = editor.current?.text() ?? ''
     try {
-      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
+      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse', duckdb: 'duckdb' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
     } catch {
       toast('This SQL could not be formatted. Check it for a syntax error.', 'bad')
     }

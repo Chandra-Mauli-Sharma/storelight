@@ -12,7 +12,13 @@ const ClickHouse = SQLDialect.define({
   backslashEscapes: true, doubleQuotedStrings: false, identifierQuotes: '`"', hashComments: true, slashComments: false, doubleDollarQuotedStrings: true, caseInsensitiveIdentifiers: false,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse }
+const DuckDB = SQLDialect.define({
+  keywords: 'add all alter analyze and anti any array as asc asof attach begin between by cascade case cast check checkpoint collate column comment commit conflict constraint copy create cross cube current_date current_timestamp cte database default delete desc describe detach distinct do drop else end escape except exclude execute exists explain export extension extract false fetch filter first following for foreign from full function generated glob group grouping having if ignore ilike import in index inner insert install intersect interval into is join key lambda last lateral left like limit load macro materialized merge natural not nothing null nulls offset on or order outer over partition pivot positional pragma preceding prepare primary qualify range recursive references rename replace reset respect returning right rollback rollup row rows sample schema select semi sequence set sets show similar summarize table tablesample temp temporary then to transaction trigger true truncate type unbounded union unique unnest unpivot update use using vacuum values view when where window with within',
+  types: 'bigint bignum bit blob boolean char date decimal double enum float geometry hugeint integer int json list map numeric real smallint struct text time timestamp timestamptz tinyint ubigint uhugeint uinteger union usmallint utinyint uuid varchar',
+  doubleDollarQuotedStrings: true, doubleQuotedStrings: false, identifierQuotes: '"', slashComments: true, caseInsensitiveIdentifiers: true,
+})
+
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -36,7 +42,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'duckdb' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

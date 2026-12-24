@@ -190,7 +190,7 @@ describe('T-SQL', () => {
 })
 
 it('lets AI tools explain a plain read on every SQL database', () => {
-  for (const [engine, style] of [['mysql', 'mysql'], ['mysql', 'mariadb'], ['mysql', 'table'], ['postgres', 'postgres'], ['sqlite', 'sqlite'], ['mssql', 'mssql'], ['clickhouse', 'clickhouse']] as const) {
+  for (const [engine, style] of [['mysql', 'mysql'], ['mysql', 'mariadb'], ['mysql', 'table'], ['postgres', 'postgres'], ['sqlite', 'sqlite'], ['mssql', 'mssql'], ['clickhouse', 'clickhouse'], ['duckdb', 'duckdb']] as const) {
     expect(aiReadObjection(explainSql('WITH a AS (SELECT 1 AS n) SELECT n FROM a', style, false), engine), style).toBeNull()
   }
 })

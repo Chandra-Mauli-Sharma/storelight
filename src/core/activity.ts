@@ -1,5 +1,5 @@
 import type { Cell, Engine, ServerProcess } from '../shared/types'
-import { isClipped } from '../shared/types'
+import { isClipped, isFile } from '../shared/types'
 import type { DbSession } from './driver'
 import { DbError } from './errors'
 
@@ -14,7 +14,7 @@ async function rows(session: DbSession, sql: string): Promise<string[][]> {
 /** The connections of other programs and tabs to the server, without the server's own background work. */
 export function listProcesses(session: DbSession, engine: Engine): Promise<ServerProcess[]> {
   if (session.processes) return session.processes()
-  if (engine === 'sqlite') throw new DbError('A SQLite file has no server.')
+  if (isFile(engine)) throw new DbError('A database file has no server.')
   return engine === 'postgres' ? postgres(session) : engine === 'mssql' ? mssql(session) : mysql(session)
 }
 

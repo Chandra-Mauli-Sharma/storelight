@@ -25,8 +25,8 @@ export const WRITTEN_ROWS = 100
 
 export const newCell = (kind: NotebookCell['kind'], text = ''): NotebookCell => ({ id: crypto.randomUUID(), kind, text })
 
-const FENCE: Record<Engine, string> = { mysql: 'sql', postgres: 'sql', sqlite: 'sql', mssql: 'sql', clickhouse: 'sql', mongodb: 'js', redis: 'redis' }
-const QUERY_FENCES = new Set(['sql', 'mysql', 'mariadb', 'postgres', 'postgresql', 'pgsql', 'psql', 'plpgsql', 'sqlite', 'tsql', 'mssql', 'clickhouse', 'mongodb', 'mongo', 'mongosh', 'redis'])
+const FENCE: Record<Engine, string> = { mysql: 'sql', postgres: 'sql', sqlite: 'sql', mssql: 'sql', clickhouse: 'sql', duckdb: 'sql', mongodb: 'js', redis: 'redis' }
+const QUERY_FENCES = new Set(['sql', 'mysql', 'mariadb', 'postgres', 'postgresql', 'pgsql', 'psql', 'plpgsql', 'sqlite', 'tsql', 'mssql', 'clickhouse', 'duckdb', 'mongodb', 'mongo', 'mongosh', 'redis'])
 
 /** The notebook as Markdown, with the results that are there. */
 export function toMarkdown(notebook: Notebook, engine: Engine, results: ReadonlyMap<string, ResultSet[]>): string {

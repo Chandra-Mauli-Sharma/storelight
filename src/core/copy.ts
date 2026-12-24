@@ -4,7 +4,7 @@ import { createTableSql, draftFrom } from '../shared/ddl'
 import { isRelation } from '../shared/routines'
 import { chunkRows, insertSql, rowValues } from '../shared/rows'
 import { literal, qualified, quoteIdent } from '../shared/sql'
-import { hasSchemas, type CopyRequest, type CopyResult, type TableDetail } from '../shared/types'
+import { hasSchemas, isFile, type CopyRequest, type CopyResult, type TableDetail } from '../shared/types'
 import type { DbSession } from './driver'
 import { DbError, toErrorInfo } from './errors'
 import { readShape } from './shape'
@@ -20,7 +20,7 @@ export interface Place {
 function same(a: Place, b: Place): boolean {
   const [p, q] = [a.workspace.profile, b.workspace.profile]
   if (p.engine !== q.engine) return false
-  if (p.engine === 'sqlite') return p.file === q.file
+  if (isFile(p.engine)) return p.file === q.file && a.schema === b.schema
   return p.host === q.host && p.port === q.port && (!p.ssh.enabled ? !q.ssh.enabled : q.ssh.enabled && p.ssh.host === q.ssh.host && p.ssh.port === q.ssh.port)
     && (!hasSchemas(p.engine) || (a.database || p.database) === (b.database || q.database)) && a.schema === b.schema
 }
@@ -45,7 +45,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
     // The same server on both sides can make an exact copy. Otherwise the types are translated.
     let exact: Map<string, TableDiff> | null = null
     const prepare = async (source: DbSession): Promise<void> => {
-      if (a === 'sqlite' || !wanted.length || (await source.serverInfo()).flavor !== (await target.serverInfo()).flavor) return
+      if (isFile(a) || !wanted.length || (await source.serverInfo()).flavor !== (await target.serverInfo()).flavor) return
       const shape = await readShape(source, a, from.schema)
       const goal = await readShape(target, b, to.schema)
       const chosen: SchemaShape = {
@@ -68,7 +68,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
         const [set] = await source.execute('SELECT snapshot_isolation_state FROM sys.databases WHERE database_id = DB_ID()', { maxRows: 1 })
         if (set!.rows[0]?.[0] === '1') await source.execute('SET TRANSACTION ISOLATION LEVEL SNAPSHOT', { maxRows: 0 })
       }
-      await source.execute(a === 'sqlite' || a === 'mssql' ? 'BEGIN' : a === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', { maxRows: 0 })
+      await source.execute(a === 'sqlite' || a === 'mssql' ? 'BEGIN' : a === 'duckdb' ? 'BEGIN TRANSACTION READ ONLY' : a === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', { maxRows: 0 })
     }
     const out: CopyResult[] = []
     const keys: { result: CopyResult; sql: string }[] = []

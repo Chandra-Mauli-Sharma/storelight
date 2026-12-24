@@ -17,7 +17,7 @@ export const isHiddenColumn = (h: Hidden, name: string): boolean => same(h.colum
 export const readNames = (text: string): string[] => [...new Map(text.split(/[,\n]/).map((n) => n.trim()).filter(Boolean).map((n) => [n.toLowerCase(), n])).values()].slice(0, 500)
 
 /** What the server itself keeps about the values in columns, and functions that run a query given as text. */
-const SAMPLES = /^(?:pg_stats\w*|pg_statistic\w*|column_statistics|innodb_\w*|dm_db_stats_histogram|sqlite_stat\d|sqlite_dbpage|\w+_to_xml\w*|ts_stat|xpath_table|crosstab\w*|connectby|columns_updated)$/i
+const SAMPLES = /^(?:pg_stats\w*|pg_statistic\w*|column_statistics|innodb_\w*|dm_db_stats_histogram|sqlite_stat\d|sqlite_dbpage|\w+_to_xml\w*|ts_stat|xpath_table|crosstab\w*|connectby|columns_updated|pragma_storage_info|storage_info|duckdb_table_sample)$/i
 const ALL_COLUMNS_NEXT = /^(?:from|except|exclude|replace|rename|apply|into|union|intersect|minus|where|order|limit|group|having|fetch|offset|for|window|qualify|settings|format|option)$/i
 const unquote = (text: string): string => (/^["`]/.test(text) ? text.slice(1, -1).replaceAll(text[0]!.repeat(2), text[0]!) : text.startsWith('[') ? text.slice(1, -1).replaceAll(']]', ']') : text)
 const stringText = (text: string): string => /^[eE]?(['"])([\s\S]*)\1$/.exec(text)?.[2] ?? /^\$\w*\$([\s\S]*)\$\w*\$$/.exec(text)?.[1] ?? text
@@ -46,25 +46,37 @@ export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): s
   }
   if (!hidden.columns.length) return null
 
+  /** Whether a FROM has its SELECT before it, which it need not have in DuckDB. */
+  const selected = (from: number): boolean => {
+    const { depth } = tokens[from]!
+    for (let i = from - 1; i >= 0 && tokens[i]!.depth >= depth; i--) if (tokens[i]!.depth === depth && word(i) === 'SELECT') return true
+    return false
+  }
   const stars = 'Name the columns you need instead of asking for all of them, because the user keeps some columns private. describe_table shows the others.'
   for (const [i, t] of tokens.entries()) {
     if (word(i) === 'TABLE' && word(i - 1) !== 'CREATE') return stars
     if (engine === 'clickhouse' && /^(?:COLUMNS|UNTUPLE)$/.test(word(i)) && tokens[i + 1]?.text === '(') return stars
+    if (engine === 'duckdb') {
+      // These give every column without a star, or a column by its place.
+      if (/^(?:COLUMNS|UNPACK)$/.test(word(i)) && tokens[i + 1]?.text === '(') return stars
+      if (/^(?:SUMMARIZE|PIVOT|UNPIVOT|POSITIONAL)$/.test(word(i)) || t.text === '#') return stars
+      if (word(i) === 'FROM' && (i === 0 || tokens[i - 1]!.text === '(' || (tokens[i - 1]!.text === ')' && !selected(i)) || /^(?:UNION|ALL|EXCEPT|INTERSECT|EXPLAIN|ANALYZE|AS)$/.test(word(i - 1)) || (word(i - 1) === 'NAME' && word(i - 2) === 'BY'))) return stars
+    }
     if (t.text !== '*' || t.kind !== 'symbol') continue
     const next = tokens[i + 1]
     const counted = next?.text === ')' && tokens[i - 1]?.text === '(' && /^COUNT(?:_BIG)?$/.test(word(i - 2))
     if (counted) continue
     if (!next || /^[,);]$/.test(next.text) || ALL_COLUMNS_NEXT.test(next.text) || /^(?:SELECT|DISTINCT|ALL)$/.test(word(i - 1)) || /^[.,(]$/.test(tokens[i - 1]?.text ?? '')) return stars
   }
-  return engine === 'postgres' ? wholeRow(tokens, word, isName) : null
+  return engine === 'postgres' || engine === 'duckdb' ? wholeRow(tokens, word, isName, engine === 'duckdb') : null
 }
 
-/** In PostgreSQL the name of a table also stands for a whole row, and an alias can give its columns other names. */
-function wholeRow(tokens: ReturnType<typeof tokenize>, word: (i: number) => string, isName: (i: number) => boolean): string | null {
+/** In PostgreSQL and DuckDB the name of a table also stands for a whole row, and an alias can give its columns other names. */
+function wholeRow(tokens: ReturnType<typeof tokenize>, word: (i: number) => string, isName: (i: number) => boolean, anyCase: boolean): string | null {
   const rows = new Set<string>()
   const places = new Set<number>()
   const selects = new Map<number, 'list' | 'from'>()
-  const fold = (i: number): string => (tokens[i]!.kind === 'word' ? tokens[i]!.text.toLowerCase() : unquote(tokens[i]!.text))
+  const fold = (i: number): string => (tokens[i]!.kind === 'word' ? tokens[i]!.text.toLowerCase() : anyCase ? unquote(tokens[i]!.text).toLowerCase() : unquote(tokens[i]!.text))
   let renamed = false
   const item = (from: number): void => {
     let i = from

@@ -29,6 +29,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const sqlite = engine === 'sqlite'
   const mssql = engine === 'mssql'
   const click = engine === 'clickhouse'
+  const duck = engine === 'duckdb'
   let i = from
   let depth = 0
   const n = sql.length
@@ -73,7 +74,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
         if (sql[p] === '*' && sql[p + 1] === '/') {
           level--
           p += 2
-        } else if ((postgres || mssql) && sql[p] === '/' && sql[p + 1] === '*') {
+        } else if ((postgres || mssql || duck) && sql[p] === '/' && sql[p + 1] === '*') {
           level++
           p += 2
         } else p++
@@ -102,11 +103,11 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push('ident', i, quoted(i, ']', false))
       continue
     }
-    if (postgres && (c === 'e' || c === 'E') && next === "'") {
+    if ((postgres || duck) && (c === 'e' || c === 'E') && next === "'") {
       push('string', i, quoted(i + 1, "'", true))
       continue
     }
-    if ((postgres || click) && c === '$') {
+    if ((postgres || click || duck) && c === '$') {
       const tag = /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.exec(sql.slice(i, i + 80))?.[0]
       if (tag) {
         const close = sql.indexOf(tag, i + tag.length)
@@ -412,6 +413,16 @@ export function judge(sql: string, engine: Engine): Judgement {
     if (verb === 'ATTACH' || verb === 'DETACH') return { verb, effect: 'unknown', dangers }
   }
 
+  if (engine === 'duckdb') {
+    // A query can start with the table, and PIVOT and SUMMARIZE are queries of their own.
+    if (verb === 'FROM' || verb === 'SUMMARIZE' || verb === 'PIVOT' || verb === 'UNPIVOT') return { verb, effect: 'read', dangers }
+    if (verb === 'PRAGMA') return { verb, effect: /^(?:table_info|show_tables|show_tables_expanded|show_databases|show|database_size|version|platform|functions|collations|storage_info|user_agent)$/i.test(tokens[1]?.text ?? '') && !tokens.some((t) => t.text === '=') ? 'read' : 'session', dangers }
+    if (verb === 'EXPORT' || verb === 'CHECKPOINT') return { verb, effect: 'write', dangers }
+    // These reach other files, or bring in code.
+    if (verb === 'ATTACH' || verb === 'DETACH' || verb === 'INSTALL' || verb === 'LOAD' || verb === 'IMPORT' || verb === 'FORCE') return { verb, effect: 'unknown', dangers }
+    if (verb === 'WITH' && top.find((w) => ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'FROM', 'VALUES', 'TABLE', 'PIVOT', 'UNPIVOT'].includes(w.text))?.text === 'FROM') return { verb: 'SELECT', effect: 'read', dangers }
+  }
+
   if (verb === 'EXPLAIN' || verb === 'DESCRIBE' || verb === 'DESC') {
     // EXPLAIN ANALYZE really runs the statement.
     if (!words.slice(0, 12).some((w) => w.text === 'ANALYZE')) return { verb, effect: 'read', dangers }
@@ -485,6 +496,22 @@ const REACHES_OUT =
 /** What makes ClickHouse read files, other servers or programs, or wait. */
 const CLICKHOUSE_OUT = /^(?:file\w*|url\w*|s3\w*|gcs\w*|hdfs\w*|remote|remoteSecure|mysql|postgresql|mongodb|redis|sqlite|jdbc|odbc|executable\w*|azureBlobStorage\w*|iceberg\w*|deltaLake\w*|hudi\w*|paimon\w*|ytsaurus|arrowFlight|input|catboostEvaluate|ai\w+|sleep\w*)$/i
 
+/** What makes DuckDB read files or other servers, run text as a query, or show secrets. */
+const DUCKDB_OUT = /^(?:read_\w+|\w+_scan(?:_\w+)?|glob|sniff_\w+|parquet_\w+|query|query_table|current_setting|write_log|sleep_ms|json_execute_serialized_sql|which_secret|duckdb_(?:secrets|settings|logs\w*|external_\w+)|\w*external_resource\w*|\w+_(?:attach|query|execute)|load_\w+|st_read\w*)$/i
+/** DuckDB reads a file where its name stands in place of a table. */
+function duckdbFile(sql: string): string | null {
+  const tokens = tokenize(sql, 'duckdb').filter((t) => t.kind !== 'comment')
+  for (const [i, t] of tokens.entries()) {
+    if (t.kind !== 'string' && !(t.kind === 'ident' && /[./\\:*?]/.test(t.text))) continue
+    const before = tokens.slice(0, i).reverse()
+    if (before[0]?.text === '.') continue
+    // In a list of tables, what matters is the word that started the list.
+    const clause = before[0]?.text === ',' ? before.find((b) => b.kind === 'word' && b.depth === t.depth && /^(?:SELECT|FROM|JOIN|WHERE|GROUP|ORDER|VALUES|SET|ON|HAVING|BY|USING)$/i.test(b.text)) : before[0]
+    if (clause?.kind === 'word' && /^(?:FROM|JOIN|SUMMARIZE|DESCRIBE|DESC|TABLE|PIVOT|UNPIVOT|INTO|TO)$/i.test(clause.text)) return t.text
+  }
+  return null
+}
+
 /** Why an AI tool may not run a statement as a plain read, or null when it may. */
 export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (splitStatements(sql, engine).length !== 1) return 'Send exactly one statement at a time.'
@@ -499,8 +526,12 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
 export function outsideObjection(sql: string, engine: Engine): string | null {
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const calls = tokens.filter((t, i) => (t.kind === 'word' || t.kind === 'ident') && tokens[i + 1]?.text === '(')
-  const outside = calls.map((t) => t.text.replace(/^["`[]|["`\]]$/g, '')).find((n) => REACHES_OUT.test(n) || (engine === 'clickhouse' && CLICKHOUSE_OUT.test(n)))
+  const outside = calls.map((t) => t.text.replace(/^["`[]|["`\]]$/g, '')).find((n) => REACHES_OUT.test(n) || (engine === 'clickhouse' && CLICKHOUSE_OUT.test(n)) || (engine === 'duckdb' && DUCKDB_OUT.test(n)))
   if (outside) return `${outside} can affect more than this query.`
+  if (engine === 'duckdb') {
+    const file = duckdbFile(sql)
+    if (file) return `${file} would be read as a file, which can hold more than this database does.`
+  }
   // U&"..." can spell any name in escapes, which would hide it from the check above.
   if (engine === 'postgres' && /\bu&"/i.test(sql)) return 'Names written as U&"..." are not accepted.'
   return null
@@ -577,6 +608,19 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
       return `CONVERT(nvarchar(max), 0x${hex})`
     }
     return `N'${value.replaceAll("'", "''")}'`
+  }
+  if (engine === 'duckdb') {
+    if (kind === 'number') {
+      if (NUMBER.test(value.trim())) return value.trim()
+      if (/^[+-]?(?:nan|inf(?:inity)?)$/i.test(value.trim())) return `'${value.trim()}'::DOUBLE`
+      throw new Error(`"${value}" is not a number.`)
+    }
+    if (kind === 'binary') {
+      if (!/^0x(?:[0-9a-f]{2})*$/i.test(value)) throw new Error('Binary values must be written as 0x followed by pairs of hex digits.')
+      return `'${value.slice(2).replace(/../g, '\\x$&')}'::BLOB`
+    }
+    const text = `'${value.replaceAll("'", "''")}'`
+    return value.includes('\0') ? `(${text.split('\0').join("' || chr(0) || '")})` : text
   }
   if (value.includes('\0')) throw new Error('PostgreSQL text cannot contain a NUL character.')
   const doubled = value.replaceAll("'", "''")

@@ -1,6 +1,6 @@
 import { parseMysqlTable, type PartShape, type SchemaShape, type TableShape } from '../shared/compare'
 import { literal, quoteIdent, qualified } from '../shared/sql'
-import type { Engine } from '../shared/types'
+import { isFile, type Engine } from '../shared/types'
 import type { DbSession } from './driver'
 import { readCode } from './codeShape'
 import { DbError } from './errors'
@@ -20,7 +20,7 @@ export async function readShape(session: DbSession, engine: Engine, schema: stri
 }
 
 async function readTables(session: DbSession, engine: Engine, schema: string): Promise<SchemaShape> {
-  if (engine === 'sqlite') throw new DbError('SQLite files cannot be compared yet.')
+  if (isFile(engine)) throw new DbError('SQLite and DuckDB files cannot be compared yet.')
   const { flavor } = await session.serverInfo()
   const read = async (sql: string): Promise<(string | null)[][]> => {
     const [set] = await session.execute(sql, { maxRows: 500_000 })

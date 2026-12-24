@@ -68,6 +68,24 @@ function readType(type: string, from: Engine): Portable {
     if (t === 'uniqueidentifier') return { is: 'uuid' }
     return LONG
   }
+  if (from === 'duckdb') {
+    if (/\]$|^(?:struct|map|union|enum|variant|geometry|interval|bit|time with)/.test(t)) return LONG
+    if (/^(?:u?tinyint|smallint)$/.test(t)) return { is: 'integer', bits: 16 }
+    if (/^(?:usmallint|integer)$/.test(t)) return { is: 'integer', bits: 32 }
+    if (/^(?:uinteger|bigint)$/.test(t)) return { is: 'integer', bits: 64 }
+    if (t === 'ubigint') return { is: 'decimal', digits: 20, scale: 0 }
+    if (/^u?hugeint$/.test(t)) return { is: 'decimal', digits: 39, scale: 0 }
+    if (/^decimal/.test(t)) return { is: 'decimal', digits: size ?? 18, scale: scale ?? 3 }
+    if (t === 'float' || t === 'double') return { is: 'float', single: t === 'float' }
+    if (t === 'boolean') return { is: 'boolean' }
+    if (t === 'blob') return { is: 'binary' }
+    if (t === 'json') return { is: 'json' }
+    if (t === 'date') return { is: 'date' }
+    if (/^timestamp/.test(t)) return { is: 'moment', fraction: t === 'timestamp_s' ? 0 : t === 'timestamp_ms' ? 3 : 6 }
+    if (/^time/.test(t)) return { is: 'time' }
+    if (t === 'uuid') return { is: 'uuid' }
+    return LONG
+  }
   // SQLite does not hold a value to its type, so lengths and small sizes are not promises.
   if (t.includes('int')) return { is: 'integer', bits: 64 }
   if (/char|clob|text|uuid|json/.test(t)) return LONG
@@ -94,6 +112,22 @@ function writeType(p: Portable, to: Engine, keyed: boolean): string {
       case 'date': return 'date'
       case 'time': return 'time'
       case 'moment': return `timestamp(${Math.min(6, p.fraction)})`
+      case 'uuid': return 'uuid'
+    }
+  }
+  if (to === 'duckdb') {
+    switch (p.is) {
+      case 'integer': return { 16: 'smallint', 32: 'integer', 64: 'bigint' }[p.bits]
+      // Its decimals hold up to 38 digits, and longer ones stay exact only as text.
+      case 'decimal': return p.digits === null || p.digits > 38 || p.scale < 0 || p.scale > p.digits ? 'varchar' : `decimal(${p.digits},${p.scale})`
+      case 'float': return p.single ? 'float' : 'double'
+      case 'text': return 'varchar'
+      case 'binary': return 'blob'
+      case 'boolean': return 'boolean'
+      case 'json': return 'json'
+      case 'date': return 'date'
+      case 'time': return 'time'
+      case 'moment': return 'timestamp'
       case 'uuid': return 'uuid'
     }
   }
@@ -160,7 +194,7 @@ function writeDefault(value: string, p: Portable, type: string, to: Engine): str
   if (to === 'mysql' && /^(?:longtext|longblob|json)/.test(type)) return null
   if (p.is === 'boolean') {
     const on = /^(?:true|'t(?:rue)?'|'?1'?|b'1')$/i.test(v) ? true : /^(?:false|'f(?:alse)?'|'?0'?|b'0')$/i.test(v) ? false : null
-    return on === null ? null : to === 'postgres' ? String(on) : on ? '1' : '0'
+    return on === null ? null : to === 'postgres' || to === 'duckdb' ? String(on) : on ? '1' : '0'
   }
   const plain = /^'((?:[^'\\]|'')*)'$/.exec(v)
   if (['integer', 'decimal', 'float'].includes(p.is)) return /^[+-]?\d+(?:\.\d+)?$/.test(plain ? plain[1]! : v) ? (plain ? plain[1]! : v) : null
@@ -225,6 +259,7 @@ export function convertValue(value: string | null, source: TableColumn, target: 
     const at = Date.parse(`${moment!.replace(' ', 'T')}Z`) - Number(`${sign}1`) * (Number(hours) * 60 + Number(minutes)) * 60_000
     return new Date(at).toISOString().slice(0, 19).replace('T', ' ') + part
   }
+  if (from === 'duckdb' && source.type === 'timestamp with time zone' && target.kind === 'temporal') return value.replace(/\+00$/, '')
   if (source.kind === 'boolean') return target.kind === 'boolean' ? value : value === 'true' ? '1' : value === 'false' ? '0' : value
   if (from === 'postgres' && source.kind === 'temporal') return value.replace(/^(.*\d)[+-]\d\d(?::\d\d){0,2}$/, (all, rest: string) => (/with time zone|tz/.test(source.type) ? rest : all))
   return value

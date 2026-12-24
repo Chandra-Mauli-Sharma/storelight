@@ -73,6 +73,7 @@ export const addressOf = (s: Pick<AssistantSettings, 'service' | 'url'>): string
 
 const LANGUAGE: Record<Engine, string> = {
   mysql: 'Write MySQL or MariaDB SQL, whichever the server is.', postgres: 'Write PostgreSQL SQL.', sqlite: 'Write SQLite SQL.', mssql: 'Write T-SQL for SQL Server.',
+  duckdb: 'Write DuckDB SQL. Its functions for lists, structs, dates and PIVOT are welcome. Do not read files unless the user asks for one by name.',
   clickhouse: 'Write ClickHouse SQL. Its tables have no unique keys and no transactions. Prefer the functions of ClickHouse, and filter by the sorting key where that is possible.',
   mongodb: 'Write MongoDB shell commands such as db.orders.find({ status: "paid" }).sort({ total: -1 }) or db.orders.aggregate([...]). One command is one statement. There are no variables, loops or functions of JavaScript.',
   redis: 'Write Redis commands, one on each line, without quotes around the whole and without redis-cli. A name that ends in * is a group of keys that start in the same way.',

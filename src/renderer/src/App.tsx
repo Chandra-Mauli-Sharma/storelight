@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
-import type { AiStatus, DbObject, HistoryEntry, ProfileSummary, SavedTab } from '../../shared/types'
+import { isFile, type AiStatus, type DbObject, type HistoryEntry, type ProfileSummary, type SavedTab } from '../../shared/types'
 import { ActivityTab } from './ActivityTab'
 import { DescribeTab } from './DescribeTab'
 import { askApproval, McpTab } from './AiAccess'
@@ -258,7 +258,7 @@ export function App(): ReactElement {
             <span className="where" data-env={profile.environment} title={`${profile.name}${info ? `, ${info.flavor} ${info.version}` : ''}`}>
               {profile.environment === 'production' ? 'Production' : profile.environment === 'staging' ? 'Staging' : ''} <strong>{profile.name}</strong>
               {profile.readOnly && ' read-only'}
-              {info && <span className="muted"> {info.flavor} {info.version.split(/[-\s]/)[0]}{info.encrypted || info.flavor === 'SQLite' ? '' : ', not encrypted'}</span>}
+              {info && <span className="muted"> {info.flavor} {info.version.split(/[-\s]/)[0]}{info.encrypted || info.flavor === 'SQLite' || info.flavor === 'DuckDB' ? '' : ', not encrypted'}</span>}
             </span>
           )}
         </div>
@@ -341,7 +341,7 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
               <EngineTile profile={p} size={34} />
               <span className="card-text">
                 <strong>{p.name}</strong>
-                <span className="muted">{p.engine === 'sqlite' ? (/[\\/]opened-files[\\/]/.test(p.file ?? '') ? 'Kept in Storelight' : p.file) : <>{p.user && `${p.user}@`}{p.host}{p.database ? `/${p.database}` : ''}</>}</span>
+                <span className="muted">{isFile(p.engine) ? (/[\\/]opened-files[\\/]/.test(p.file ?? '') ? 'Kept in Storelight' : p.file) : <>{p.user && `${p.user}@`}{p.host}{p.database ? `/${p.database}` : ''}</>}</span>
               </span>
               {connecting[p.id] ? <span className="spinner" /> : <span className="card-state" data-env={p.environment}>{connected[p.id] ? 'Connected' : p.environment === 'development' ? '' : p.environment}</span>}
             </button>
@@ -349,7 +349,7 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
         </div>
       )}
       <div className="starts">
-        <button data-main={first ? '' : undefined} onClick={onNew}><Icon name="plus" size={18} /><strong>New connection</strong><span>MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB or Redis</span></button>
+        <button data-main={first ? '' : undefined} onClick={onNew}><Icon name="plus" size={18} /><strong>New connection</strong><span>MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB or Redis</span></button>
         <button onClick={() => void queryFiles()}><Icon name="table" size={18} /><strong>Query a file</strong><span>Use SQL on CSV, Excel and JSON files. The files are only read</span></button>
         <button disabled={making} onClick={() => { setMaking(true); void openSample().finally(() => setMaking(false)) }}>{making ? <span className="spinner" /> : <Icon name="spark" size={18} />}<strong>Try sample data</strong><span>A small made-up shop with 1,500 orders, kept on this computer</span></button>
       </div>

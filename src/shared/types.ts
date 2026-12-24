@@ -1,15 +1,17 @@
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb'
 /** MongoDB and Redis have commands of their own, and collections or groups of keys in place of tables. */
 export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis'> => engine !== 'mongodb' && engine !== 'redis'
 /** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse has none of those. */
 export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse'
+/** One file on this computer, without a server. */
+export const isFile = (engine: Engine | undefined): boolean => engine === 'sqlite' || engine === 'duckdb'
 /** What one row is called. */
 export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' ? 'document' : engine === 'redis' ? 'key' : 'row')
 /** Whether these servers can be used without a user name or password. */
-export const canBeOpen = (profile: { engine: Engine; user: string }): boolean => profile.engine === 'sqlite' || profile.engine === 'redis' || profile.engine === 'clickhouse' || (profile.engine === 'mongodb' && !profile.user)
+export const canBeOpen = (profile: { engine: Engine; user: string }): boolean => isFile(profile.engine) || profile.engine === 'redis' || profile.engine === 'clickhouse' || (profile.engine === 'mongodb' && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
-export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql'
-export const mainSchema = (engine: Engine): string => (engine === 'mssql' ? 'dbo' : 'public')
+export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql' || engine === 'duckdb'
+export const mainSchema = (engine: Engine): string => (engine === 'mssql' ? 'dbo' : engine === 'duckdb' ? 'main' : 'public')
 export type Environment = 'development' | 'staging' | 'production'
 export type TlsMode = 'disable' | 'prefer' | 'require' | 'verify'
 
@@ -34,7 +36,7 @@ export interface ConnectionProfile {
   database: string
   /** Groups connections in the sidebar. */
   folder?: string
-  /** The database file. Only for SQLite, which has no server. */
+  /** The database file. Only for SQLite and DuckDB, which have no server. */
   file?: string
   /** Only for MongoDB. The host is then a name whose DNS records say where the servers are, as in mongodb+srv:// */
   srv?: boolean
@@ -184,7 +186,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB'
   encrypted: boolean
   database: string
   databases: string[]

@@ -14,6 +14,9 @@ export function dropSql(engine: Engine, schema: string, object: Named): string {
   const name = object.kind === 'trigger' && engine === 'postgres' ? quoteIdent(object.name, engine) : qualified(schema, object.name, engine)
   const routine = object.kind === 'function' || object.kind === 'procedure'
   if (engine === 'clickhouse') return `DROP ${object.kind === 'table' ? 'TABLE' : 'VIEW'} ${name}`
+  // A macro that stands for a table is of a kind of its own.
+  if (engine === 'duckdb' && routine) return `DROP MACRO ${object.rows ? 'TABLE ' : ''}${name}`
+  if (engine === 'duckdb' && object.kind === 'trigger') return `DROP TRIGGER ${quoteIdent(object.name, engine)} ON ${qualified(schema, object.table ?? '', engine)}`
   const rest = engine !== 'postgres' ? '' : object.kind === 'trigger' ? ` ON ${qualified(schema, object.table ?? '', engine)}` : routine ? `(${object.signature ?? ''})` : ''
   return `DROP ${object.kind.toUpperCase()} ${name}${rest}`
 }
@@ -35,7 +38,8 @@ export function editScript(engine: Engine, schema: string, object: Named, defini
     return `-- ClickHouse cannot undo the first of these when the second fails.\n-- Rows that arrive in between are missed, and a view that keeps its own rows loses them.\n${dropSql(engine, schema, object)};\n\n${sql};\n`
   }
   if (engine === 'mssql') return `${tsqlEdit(schema, object, sql)};\n`
-  if (engine === 'postgres' && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
+  if (engine === 'duckdb' && object.kind === 'view') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
+  if ((engine === 'postgres' || engine === 'duckdb') && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
   // Both of these undo the whole script when a part of it fails.
   const note = object.kind === 'materialized view' ? '-- Its indexes and rights go with it, so add them again below.\n' : ''
   return `${note}BEGIN;\n\n${dropSql(engine, schema, object)};\n\n${sql};\n\nCOMMIT;\n`
@@ -63,6 +67,10 @@ export function newScript(engine: Engine, schema: string, kind: WrittenKind): st
     return delimited(`CREATE PROCEDURE ${name('new_procedure')}(IN some_id BIGINT)\nBEGIN\n  SELECT * FROM some_table WHERE id = some_id;\nEND`)
   }
   if (engine === 'sqlite') return `CREATE TRIGGER ${name('new_trigger')} AFTER INSERT ON some_table\nBEGIN\n  UPDATE some_table SET some_column = trim(NEW.some_column) WHERE rowid = NEW.rowid;\nEND;\n`
+  if (engine === 'duckdb') {
+    if (kind === 'trigger') return `CREATE TRIGGER new_trigger AFTER INSERT ON ${name('some_table')} FOR EACH STATEMENT\nINSERT INTO ${name('some_log')} (happened_at) VALUES (now());\n`
+    return `-- A macro gives a value, or rows when it says AS TABLE.\nCREATE MACRO ${name('new_macro')}(amount) AS amount * 2;\n\nCREATE MACRO ${name('new_table_macro')}(lowest) AS TABLE\nSELECT *\nFROM some_table\nWHERE some_column >= lowest;\n`
+  }
   if (engine === 'mssql') {
     if (kind === 'trigger') return `CREATE TRIGGER ${name('new_trigger')} ON ${name('some_table')} AFTER INSERT AS\nBEGIN\n  SET NOCOUNT ON;\n  UPDATE t SET some_column = TRIM(t.some_column)\n  FROM ${name('some_table')} AS t JOIN inserted AS i ON i.id = t.id;\nEND\n`
     if (kind === 'function') return `CREATE FUNCTION ${name('new_function')}(@amount decimal(10,2)) RETURNS decimal(10,2) AS\nBEGIN\n  RETURN @amount * 2;\nEND\n`

@@ -44,12 +44,14 @@ export interface TableDraft {
   keys: KeyDraft[]
 }
 
-export const referenceActions = (engine: Engine): string[] => ['NO ACTION', ...(engine === 'mssql' ? [] : ['RESTRICT']), 'CASCADE', 'SET NULL']
+/** DuckDB only refuses to break a link, and does nothing with the rows on the other side. */
+export const referenceActions = (engine: Engine): string[] => engine === 'duckdb' ? ['NO ACTION'] : ['NO ACTION', ...(engine === 'mssql' ? [] : ['RESTRICT']), 'CASCADE', 'SET NULL']
 export const COMMON_TYPES: Record<Engine, string[]> = {
   mysql: ['int', 'bigint', 'bigint unsigned', 'tinyint(1)', 'decimal(10,2)', 'double', 'varchar(255)', 'char(36)', 'text', 'longtext', 'date', 'datetime', 'timestamp', 'json', 'blob', "enum('a','b')"],
   postgres: ['integer', 'bigint', 'smallint', 'boolean', 'numeric(10,2)', 'double precision', 'text', 'varchar(255)', 'uuid', 'date', 'timestamp', 'timestamptz', 'jsonb', 'bytea', 'text[]'],
   mssql: ['int', 'bigint', 'smallint', 'tinyint', 'bit', 'decimal(10,2)', 'money', 'float', 'nvarchar(255)', 'nvarchar(max)', 'varchar(255)', 'uniqueidentifier', 'date', 'datetime2', 'datetimeoffset', 'varbinary(max)', 'rowversion'],
   sqlite: ['integer', 'text', 'real', 'numeric', 'blob', 'boolean', 'date', 'datetime', 'json'],
+  duckdb: ['integer', 'bigint', 'hugeint', 'smallint', 'boolean', 'decimal(10,2)', 'double', 'varchar', 'uuid', 'date', 'time', 'timestamp', 'timestamptz', 'json', 'blob', 'varchar[]', 'struct(a integer, b varchar)', 'map(varchar, integer)', "enum('a', 'b')"],
   mongodb: [],
   redis: [],
   clickhouse: ['UInt64', 'Int64', 'Int32', 'UInt8', 'Float64', 'Decimal(18, 2)', 'String', 'LowCardinality(String)', 'Bool', 'UUID', 'Date', 'Date32', 'DateTime', 'DateTime64(3)', 'Array(String)', 'Map(String, String)', 'JSON', "Enum8('a' = 1, 'b' = 2)", 'IPv4'],
@@ -58,13 +60,13 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
 let next = 0
 export const draftId = (): string => `draft-${++next}`
 export const newColumn = (engine: Engine): ColumnDraft => ({
-  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
+  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' ? 'varchar' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
   keep: { charset: '', onUpdate: '', invisible: false },
 })
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64' }[engine], nullable: false, primaryKey: true, autoIncrement: engine !== 'clickhouse' },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint' }[engine], nullable: false, primaryKey: true, autoIncrement: engine !== 'clickhouse' },
     newColumn(engine),
   ],
 })
@@ -229,6 +231,14 @@ EXEC (@sql)`
 
 export const renameSql = (name: string, next: string, column = false): string => `EXEC sys.sp_rename ${literal(name, 'text', 'mssql')}, ${literal(next, 'text', 'mssql')}${column ? `, N'COLUMN'` : ''}`
 
+/** DuckDB numbers rows with a sequence, which has to be made first. */
+const sequenceName = (table: string, column: string): string => `${table}_${column}_seq`
+const sequenceSql = (schema: string, table: string, c: ColumnDraft): string => `CREATE SEQUENCE IF NOT EXISTS ${qualified(schema, sequenceName(table, c.name.trim()), 'duckdb')}`
+function duckdbColumn(schema: string, table: string, c: ColumnDraft): string {
+  const value = c.autoIncrement ? `nextval(${literal(qualified(schema, sequenceName(table, c.name.trim()), 'duckdb'), 'text', 'duckdb')})` : c.default.trim()
+  return `${c.type.trim()}${value ? ` DEFAULT ${value}` : ''}${c.nullable && !c.primaryKey ? '' : ' NOT NULL'}`
+}
+
 /** `alone` is the one column of the primary key, which SQLite can number by itself. */
 function sqliteColumn(c: ColumnDraft, alone = false): string {
   if (alone && c.autoIncrement) return 'integer PRIMARY KEY AUTOINCREMENT'
@@ -268,20 +278,20 @@ export function createTableSql(schema: string, draft: TableDraft, engine: Engine
   const columns = draft.columns.filter((c) => c.name.trim())
   const primary = columns.filter((c) => c.primaryKey).map((c) => c.name.trim())
   const numbered = engine === 'sqlite' && primary.length === 1 && columns.some((c) => c.primaryKey && c.autoIncrement)
-  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, mssql: mssqlColumn, clickhouse: clickhouseColumn, sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
+  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, mssql: mssqlColumn, clickhouse: clickhouseColumn, duckdb: () => duckdbColumn(schema, draft.name.trim(), c), sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
   // Rows are stored in this order, which is what makes a search by it fast.
   if (engine === 'clickhouse') return [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)\nENGINE = MergeTree\nORDER BY ${primary.length > 1 ? `(${list(primary, engine)})` : primary.length ? list(primary, engine) : 'tuple()'}`]
   if (primary.length && !numbered) lines.push(`  PRIMARY KEY (${list(primary, engine)})`)
   if (engine === 'mysql') for (const i of draft.indexes) lines.push(`  ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${quoteIdent(i.name.trim(), engine)} ` : ''}(${list(i.columns, engine)})`)
   for (const k of draft.keys) lines.push(`  ${keySql(k, engine)}`)
-  const out = [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
+  const out = [...(engine === 'duckdb' ? columns.filter((c) => c.autoIncrement).map((c) => sequenceSql(schema, draft.name.trim(), c)) : []), `CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
   if (engine === 'sqlite') for (const i of draft.indexes) out.push(sqliteIndex(schema, draft.name.trim(), i))
   if (engine === 'mssql') {
     for (const i of draft.indexes) out.push(mssqlIndex(table, draft.name.trim(), i))
     for (const c of columns) if (c.comment) out.push(mssqlComment(schema, draft.name.trim(), c.name.trim(), c.comment, false))
   }
-  if (engine === 'postgres') {
-    for (const i of draft.indexes) out.push(postgresIndex(table, i))
+  if (engine === 'postgres' || engine === 'duckdb') {
+    for (const i of draft.indexes) out.push(engine === 'duckdb' ? duckdbIndex(schema, draft.name.trim(), i) : postgresIndex(table, i))
     for (const c of columns) if (c.comment) out.push(`COMMENT ON COLUMN ${table}.${quoteIdent(c.name.trim(), engine)} IS ${literal(c.comment, 'text', engine)}`)
   }
   return out
@@ -289,6 +299,9 @@ export function createTableSql(schema: string, draft: TableDraft, engine: Engine
 
 const postgresIndex = (table: string, i: IndexDraft): string =>
   `CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${quoteIdent(i.name.trim(), 'postgres')} ` : ''}ON ${table} (${list(i.columns, 'postgres')})`
+
+const duckdbIndex = (schema: string, table: string, i: IndexDraft): string =>
+  `CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${quoteIdent(i.name.trim() || `${table}_${i.columns.join('_')}`, 'duckdb')} ON ${qualified(schema, table, 'duckdb')} (${list(i.columns, 'duckdb')})`
 
 const mssqlIndex = (table: string, name: string, i: IndexDraft): string =>
   `CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${quoteIdent(i.name.trim() || `${name}_${i.columns.join('_')}`.slice(0, 128), 'mssql')} ON ${table} (${list(i.columns, 'mssql')})`
@@ -383,6 +396,41 @@ export function alterTableSql(schema: string, before: TableDraft, after: TableDr
     }
     for (const c of added) out.push(`ALTER TABLE ${table} ADD COLUMN ${q(c.name)} ${clickhouseColumn(c)}`)
     if (after.name.trim() !== before.name) out.push(`RENAME TABLE ${table} TO ${qualified(schema, after.name.trim(), engine)}`)
+    return out
+  }
+
+  if (engine === 'duckdb') {
+    const changes: string[] = []
+    for (const c of dropped) changes.push(`ALTER TABLE ${table} DROP COLUMN ${q(c.from!)}`)
+    for (const c of kept) if (c.name.trim() !== c.from) changes.push(`ALTER TABLE ${table} RENAME COLUMN ${q(c.from!)} TO ${q(c.name)}`)
+    for (const c of kept) {
+      const was = old.get(c.from!)!
+      const column = `ALTER TABLE ${table} ALTER COLUMN ${q(c.name)}`
+      if (c.type.trim() !== was.type.trim()) changes.push(`${column} TYPE ${c.type.trim()}`)
+      if (c.default.trim() !== was.default.trim()) changes.push(c.default.trim() ? `${column} SET DEFAULT ${c.default.trim()}` : `${column} DROP DEFAULT`)
+      if (c.nullable !== was.nullable) changes.push(`${column} ${c.nullable ? 'DROP' : 'SET'} NOT NULL`)
+    }
+    const renamed = after.name.trim() !== before.name
+    // A new column cannot be NOT NULL from the start.
+    for (const c of added) {
+      if (c.autoIncrement) changes.push(sequenceSql(schema, before.name, c))
+      changes.push(`ALTER TABLE ${table} ADD COLUMN ${q(c.name)} ${duckdbColumn(schema, before.name, { ...c, nullable: true, primaryKey: false })}`)
+      if (!c.nullable) changes.push(`ALTER TABLE ${table} ALTER COLUMN ${q(c.name)} SET NOT NULL`)
+    }
+    // DuckDB changes no column while the table has indexes, so those are made again afterwards.
+    const names = new Map(kept.map((c) => [c.from!, c.name.trim()]))
+    const again = changes.length || renamed ? before.indexes.filter((i) => !i.constraint && !goneIndexes.includes(i.from!) && i.columns.every((c) => names.has(c))) : []
+    for (const name of goneIndexes) out.push(before.indexes.find((i) => i.from === name)?.constraint ? `ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}` : `DROP INDEX ${qualified(schema, name, engine)}`)
+    for (const i of again) out.push(`DROP INDEX ${qualified(schema, i.from!, engine)}`)
+    out.push(...changes)
+    if (renamed) out.push(`ALTER TABLE ${table} RENAME TO ${q(after.name)}`)
+    const now = after.name.trim()
+    for (const i of again) out.push(duckdbIndex(schema, now, { ...i, columns: i.columns.map((c) => names.get(c)!) }))
+    for (const i of newIndexes) out.push(duckdbIndex(schema, now, i))
+    for (const c of [...kept, ...added]) if (c.comment !== (c.from === null ? '' : old.get(c.from)!.comment)) out.push(`COMMENT ON COLUMN ${qualified(schema, now, engine)}.${q(c.name)} IS ${c.comment ? literal(c.comment, 'text', engine) : 'NULL'}`)
+    // DuckDB says itself that it cannot add or drop a foreign key of a table that exists.
+    for (const name of goneKeys) out.push(`ALTER TABLE ${qualified(schema, now, engine)} DROP CONSTRAINT ${q(name)}`)
+    for (const k of newKeys) out.push(`ALTER TABLE ${qualified(schema, now, engine)} ADD ${keySql(k, engine)}`)
     return out
   }
 

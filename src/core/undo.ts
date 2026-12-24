@@ -57,7 +57,7 @@ export class Undo {
   withKey(change: RowChange, sql: string): string {
     const missing = this.possible ? this.missing(change) : []
     if (!missing.length) return sql
-    if (this.engine === 'postgres') return `${sql} RETURNING ${missing.map((n) => quoteIdent(n, this.engine)).join(', ')}`
+    if (this.engine === 'postgres' || this.engine === 'duckdb') return `${sql} RETURNING ${missing.map((n) => quoteIdent(n, this.engine)).join(', ')}`
     // It has to be asked in the same batch. A trigger could have changed @@IDENTITY.
     if (this.engine === 'mssql') return `${sql};\nSELECT SCOPE_IDENTITY()`
     return sql
@@ -66,7 +66,7 @@ export class Undo {
   private newKey(change: RowChange & { type: 'insert' }, sets: ResultSet[]): Record<string, string> | null {
     const missing = this.missing(change)
     let given: unknown[] = []
-    if (missing.length && this.engine === 'postgres') given = sets[0]?.rows[0] ?? []
+    if (missing.length && (this.engine === 'postgres' || this.engine === 'duckdb')) given = sets[0]?.rows[0] ?? []
     else if (missing.length) {
       if (missing.length > 1 || !this.detail.columns.some((c) => c.name === missing[0] && c.autoIncrement)) return null
       given = [this.engine === 'mssql' ? sets.at(-1)?.rows[0]?.[0] : sets[0]?.insertId]

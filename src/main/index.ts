@@ -2,6 +2,7 @@ import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, Tray, utilityProcess, type MenuItemConstructorOptions } from 'electron'
 import type { MenuCommand } from '../shared/api'
+import { setDuckdbProcess } from '../core/duckdb'
 import { setSqliteProcess } from '../core/sqlite'
 import { App } from './handlers'
 import { runBridge } from '../mcp/bridge'
@@ -29,6 +30,16 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 setSqliteProcess(() => {
   const child = utilityProcess.fork(join(import.meta.dirname, 'sqliteHost.js'), [], { serviceName: 'Storelight SQLite', stdio: 'ignore' })
+  return {
+    send: (message) => child.postMessage(message),
+    onMessage: (listener) => void child.on('message', listener),
+    onExit: (listener) => void child.on('exit', listener),
+    kill: () => void child.kill(),
+  }
+})
+
+setDuckdbProcess(() => {
+  const child = utilityProcess.fork(join(import.meta.dirname, 'duckdbHost.js'), [], { serviceName: 'Storelight DuckDB', stdio: 'ignore' })
   return {
     send: (message) => child.postMessage(message),
     onMessage: (listener) => void child.on('message', listener),

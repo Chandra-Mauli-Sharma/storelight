@@ -27,7 +27,8 @@ export function checkUp(session: DbSession, engine: Engine, schema: string): Pro
   if (engine === 'mssql') return mssql(session, schema)
   if (engine === 'mysql') return mysql(session, schema)
   if (engine === 'sqlite') return sqlite(session)
-  throw new DbError('A check-up works for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.')
+  if (engine === 'duckdb') return duckdb(session, schema)
+  throw new DbError('A check-up works for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite and DuckDB.')
 }
 
 async function mysql(session: DbSession, schema: string): Promise<CheckReport> {
@@ -141,6 +142,26 @@ async function mssql(session: DbSession, schema: string): Promise<CheckReport> {
     keys: [...Map.groupBy(keys, place).values()].map((k) => ({ table: k[0]![0]!, columns: k.map((r) => r[2]!), refTable: k[0]![3]! })),
     counters: (await rows(session, `SELECT t.name, c.name, TYPE_NAME(c.system_type_id), CAST(c.last_value AS varchar(40)) FROM sys.tables t JOIN sys.identity_columns c ON c.object_id = t.object_id WHERE c.last_value IS NOT NULL AND ${own}`)).map((c) => ({ table: c[0]!, column: c[1]!, type: c[2]!, last: c[3]! })),
     since: counted && started ? `${started.slice(0, 19)}Z` : null,
+  }
+}
+
+/** DuckDB finds rows by the lowest and highest value of each block, so it needs no index for a foreign key. */
+async function duckdb(session: DbSession, schema: string): Promise<CheckReport> {
+  const own = `database_name = current_database() AND schema_name = ${literal(schema, 'text', 'duckdb')}`
+  const tables = await rows(session, `SELECT table_name, estimated_size, has_primary_key FROM duckdb_tables() WHERE ${own} AND NOT internal`)
+  const constraints = await rows(session, `SELECT table_name, constraint_name, to_json(constraint_column_names)::VARCHAR, constraint_type FROM duckdb_constraints() WHERE ${own} AND constraint_type IN ('PRIMARY KEY', 'UNIQUE')`)
+  const indexes = await rows(session, `SELECT table_name, index_name, to_json(expressions::VARCHAR[])::VARCHAR, is_unique FROM duckdb_indexes() WHERE ${own}`)
+  return {
+    tables: tables.map((t) => ({ name: t[0]!, rows: number(t[1]), bytes: null, hasKey: yes(t[2]) })),
+    indexes: [
+      ...constraints.map((c): CheckIndex => ({ table: c[0]!, name: c[1]!, columns: names(c[2]), primary: c[3] === 'PRIMARY KEY', unique: true, needed: true, finds: true, plain: true, bytes: null, uses: null })),
+      ...indexes.map((i): CheckIndex => {
+        const columns = names(i[2]).map((c) => c.replace(/^["'](.*)["']$/, '$1'))
+        const plain = columns.every((c) => /^[\w ]+$/.test(c))
+        return { table: i[0]!, name: i[1]!, columns, primary: false, unique: yes(i[3]), needed: false, finds: plain, plain, bytes: null, uses: null }
+      }),
+    ],
+    keys: [], counters: [], since: null,
   }
 }
 

@@ -3,7 +3,7 @@ import { privacyObjection, readNames, withoutHidden } from '../../src/shared/pri
 import type { Engine, ResultSet } from '../../src/shared/types'
 
 const hidden = { tables: ['payroll'], columns: ['email', 'Phone Number'] }
-const ENGINES: Engine[] = ['mysql', 'postgres', 'sqlite', 'mssql', 'clickhouse']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'sqlite', 'mssql', 'clickhouse', 'duckdb']
 const refused = (sql: string, engine: Engine = 'postgres'): boolean => privacyObjection(sql, engine, hidden) !== null
 
 it('lets ordinary reads through', () => {

@@ -15,7 +15,7 @@ npm run test:e2e           # drives the real app
 npm run db:down
 ```
 
-`src/core` holds the database code and does not depend on Electron. SQLite runs in a process of its own (`src/core/sqliteHost.ts`), because that is the only way to stop a long query. `src/main` is the app process: storage, dialogs and the request handlers. `src/renderer` is the interface. `src/shared` is used by both sides. `src/mcp` holds the tools that AI clients see, and `src/main/ai.ts` decides what they may do. The interface has no direct access to Node, files or the network. Every request goes through `src/main/handlers.ts`.
+`src/core` holds the database code and does not depend on Electron. SQLite runs in a process of its own (`src/core/sqliteHost.ts`), because that is the only way to stop a long query. DuckDB has one process for each open file (`src/core/duckdbHost.ts`), because only one may write to it. Its library is compiled for each system: `build/duckdb.mjs` fetches the right one when the app is packed. `src/main` is the app process: storage, dialogs and the request handlers. `src/renderer` is the interface. `src/shared` is used by both sides. `src/mcp` holds the tools that AI clients see, and `src/main/ai.ts` decides what they may do. The interface has no direct access to Node, files or the network. Every request goes through `src/main/handlers.ts`.
 
 ## Package for macOS
 

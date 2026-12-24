@@ -7,7 +7,7 @@ import type { SchemaShape } from '../shared/compare'
 import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
 import { isHashTable, redisColumns, redisWord } from '../shared/redis'
-import { judge, literal, readOnlyObjection, splitStatements } from '../shared/sql'
+import { judge, literal, quoteIdent, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
   BrowsePage, BrowseRequest, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
@@ -17,6 +17,7 @@ import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
 import { emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
+import { DuckdbSession, duckdbOrigins } from './duckdb'
 import { DbError, toErrorInfo } from './errors'
 import { ClickhouseSession } from './clickhouse'
 import { MongoSession, mongoColumn } from './mongo'
@@ -99,7 +100,7 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession }[this.profile.engine]
     return session.open(options)
   }
 
@@ -275,7 +276,8 @@ export class Workspace {
         if (this.profile.engine === 'sqlite') await session.execute('PRAGMA query_only = 1', { maxRows: 0 })
         await session.execute(this.profile.engine === 'sqlite' || this.profile.engine === 'mssql' ? 'BEGIN' : 'START TRANSACTION READ ONLY', { maxRows: 0 })
         signal.throwIfAborted()
-        const results = await session.execute(sql, { maxRows })
+        // DuckDB would also read any file, even in a transaction that changes nothing.
+        const results = await session.execute(sql, { maxRows, readOnly: this.profile.engine === 'duckdb' })
         signal.throwIfAborted()
         return results[0]!
       } finally {
@@ -291,7 +293,7 @@ export class Workspace {
     return this.use(key, slot.database, async (session) => {
       if (action === 'commit' && session.transactionFailed) {
         await session.execute('ROLLBACK', { maxRows: 0 })
-        throw new DbError('A statement in this transaction failed, so PostgreSQL rolled everything back. Nothing was committed.', {
+        throw new DbError('A statement in this transaction failed, so the server rolled everything back. Nothing was committed.', {
           code: 'TRANSACTION_FAILED',
         })
       }
@@ -388,6 +390,7 @@ export class Workspace {
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
+    if (engine === 'duckdb') return this.duckdbSource(database, sql, columns)
     const origins = columns.map((c) => c.origin ?? null)
     const found = origins.filter((o) => o !== null)
     const [first] = found
@@ -422,6 +425,26 @@ export class Workspace {
       if (place.table.toLowerCase() !== table.toLowerCase() || (engine === 'sqlite' && place.schema !== 'main')) return { why: 'Views cannot be edited here' }
       const detail = await session.describeTable(place.schema, place.table)
       if (detail.kind !== 'table') return { why: 'Views cannot be edited here' }
+      if (!detail.rowKey.length) return { why: `${detail.name} has no primary key, so its rows cannot be edited safely` }
+      const missing = detail.rowKey.filter((k) => !names.includes(k))
+      if (missing.length) return { why: `Add ${missing.join(', ')} to the query to edit its rows` }
+      return { detail, columns: names }
+    })
+  }
+
+  /** DuckDB does not say where columns come from, but it can say what a query is made of. */
+  private duckdbSource(database: string, sql: string, columns: ResultColumn[]): Promise<ResultSource> {
+    return this.catalog(database, async (session) => {
+      const [set] = await session.execute(`SELECT json_serialize_sql(${literal(sql, 'text', 'duckdb')})`, { maxRows: 1 })
+      const [tree] = set!.rows[0]!
+      const from = typeof tree === 'string' ? duckdbOrigins(tree) : null
+      if (!from) return { why: 'These columns do not come straight from a table' }
+      const detail = await session.describeTable(from.schema || 'main', from.table).catch(() => null)
+      if (!detail) return { why: 'That table no longer exists' }
+      if (detail.kind !== 'table') return { why: 'Views cannot be edited here' }
+      const real = (name: string): string | null => detail.columns.find((c) => c.name.toLowerCase() === name.toLowerCase())?.name ?? null
+      const names = from.columns.flatMap((c) => (c === '*' ? detail.columns.map((x) => x.name) : [c === null ? null : real(c)]))
+      if (names.length !== columns.length) return { why: 'These columns do not come straight from a table' }
       if (!detail.rowKey.length) return { why: `${detail.name} has no primary key, so its rows cannot be edited safely` }
       const missing = detail.rowKey.filter((k) => !names.includes(k))
       if (missing.length) return { why: `Add ${missing.join(', ')} to the query to edit its rows` }
@@ -677,6 +700,19 @@ export class Workspace {
   /** Copies a SQLite file as it is at this moment, also while something is writing to it. */
   async backupSqlite(path: string, signal: AbortSignal): Promise<void> {
     await this.apart('', signal, (session) => session.execute(`VACUUM INTO ${literal(path, 'text', 'sqlite')}`, { maxRows: 0 }))
+  }
+
+  /** Writes the whole database into a new DuckDB file, while other tabs go on. */
+  async backupDuckdb(path: string, signal: AbortSignal): Promise<void> {
+    await this.apart('', signal, async (session) => {
+      const { database } = await session.serverInfo()
+      await session.execute(`ATTACH ${literal(path, 'text', 'duckdb')} AS storelight_backup`, { maxRows: 0 })
+      try {
+        await session.execute(`COPY FROM DATABASE ${quoteIdent(database, 'duckdb')} TO storelight_backup`, { maxRows: 0 })
+      } finally {
+        await session.execute('DETACH storelight_backup', { maxRows: 0 }).catch(() => {})
+      }
+    })
   }
 
   backupPostgres(database: string, output: Writable, signal: AbortSignal): Promise<void> {

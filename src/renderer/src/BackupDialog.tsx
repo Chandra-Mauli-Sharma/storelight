@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import type { DbErrorInfo, ProfileSummary } from '../../shared/types'
+import { isFile, type DbErrorInfo, type ProfileSummary } from '../../shared/types'
 import { formatCount } from './actions'
 import { Modal } from './dialogs'
 import { ErrorPanel } from './QueryTab'
@@ -22,7 +22,7 @@ export function BackupDialog({ target: { kind, profile, database }, onClose }: {
   const restore = kind === 'restore'
   const { engine } = profile
   const production = profile.environment === 'production'
-  const label = engine === 'sqlite' ? profile.name : database
+  const label = isFile(engine) ? profile.name : database
   useEffect(() => window.bridge.onExportProgress((p) => {
     if (p.jobId === job.current) setProgress(restore ? `${formatCount(p.rows)} statements` : `${formatCount(p.rows)} rows${p.note ? `, ${p.note}` : ''}`)
   }), [])
@@ -92,8 +92,9 @@ export function BackupDialog({ target: { kind, profile, database }, onClose }: {
             mongodb: '', clickhouse: '',
             redis: '',
             sqlite: 'This saves a copy of the file as it is at this moment, even if a program is using it.',
+            duckdb: 'This writes the tables, rows, views and macros into a new DuckDB file, as they are at this moment.',
           }[engine]}</p>
-          {engine !== 'sqlite' && <p className="muted small">User accounts and their rights are not part of it.</p>}
+          {!isFile(engine) && <p className="muted small">User accounts and their rights are not part of it.</p>}
         </>
       )}
       {error && <ErrorPanel error={error} />}

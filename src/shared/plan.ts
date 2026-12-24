@@ -13,12 +13,13 @@ export interface PlanNode {
   children: PlanNode[]
 }
 /** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
-export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse'
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb'
 
 export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'PostgreSQL') return 'postgres'
   if (flavor === 'SQLite') return 'sqlite'
   if (flavor === 'ClickHouse') return 'clickhouse'
+  if (flavor === 'DuckDB') return 'duckdb'
   if (flavor === 'SQL Server') return 'mssql'
   if (flavor === 'MariaDB') return 'mariadb'
   const [major = 0, minor = 0, patch = 0] = version.split(/[^\d]+/).map(Number)
@@ -27,6 +28,7 @@ export function planStyle(flavor: string, version: string): PlanStyle {
 
 export function explainSql(sql: string, style: PlanStyle, analyze: boolean): string {
   if (style === 'postgres') return `EXPLAIN (FORMAT JSON${analyze ? ', ANALYZE, BUFFERS' : ''}) ${sql}`
+  if (style === 'duckdb') return `EXPLAIN (${analyze ? 'ANALYZE, ' : ''}FORMAT json) ${sql}`
   if (style === 'clickhouse') return `EXPLAIN PLAN json = 1, indexes = 1 ${sql}`
   // Not real T-SQL. The connection turns it into the settings that show a plan.
   if (style === 'mssql') return `EXPLAIN ${analyze ? 'ANALYZE ' : ''}${sql}`
@@ -69,6 +71,25 @@ function fromClickhouse(p: ClickhousePlan): PlanNode {
     estimatedRows: null, actualRows: null, ms: null, cost: null, fullScan: p['Node Type'] === 'ReadFromMergeTree' && (all === null || (left === all && all > 1)),
     children: (p.Plans ?? []).map(fromClickhouse),
   }
+}
+
+interface DuckdbPlan { name: string; children?: DuckdbPlan[]; extra_info?: Record<string, unknown> | string; timing?: number; intermediate_rows?: number }
+const DUCKDB_FRAME = /^(?:RESULT_COLLECTOR|EXPLAIN_ANALYZE|QUERY_ROOT)$/
+function fromDuckdb(p: DuckdbPlan, measured: boolean): PlanNode[] {
+  const children = (p.children ?? []).flatMap((c) => fromDuckdb(c, measured))
+  if (DUCKDB_FRAME.test(p.name.trim())) return children
+  const extra = typeof p.extra_info === 'object' ? p.extra_info : {}
+  const text = (key: string): string => { const v = extra[key]; return v === undefined ? '' : Array.isArray(v) ? v.join(', ') : String(v) }
+  const words = p.name.trim().toLowerCase().replaceAll('_', ' ')
+  const table = text('Table').split('.').at(-1)!
+  const detail = Object.keys(extra).filter((k) => !/^(?:Table|Type|Estimated Cardinality|Projections|__.*)$/.test(k) && text(k)).map((k) => `${k}: ${text(k)}`)
+  return [{
+    title: `${words[0]!.toUpperCase()}${words.slice(1)}${table ? ` on ${table}` : ''}`, detail: detail.join('. '),
+    estimatedRows: number(String(extra['Estimated Cardinality'] ?? '').replace(/^~/, '')), actualRows: measured ? number(p.intermediate_rows) : null,
+    // DuckDB counts the seconds of each step alone, over all its threads.
+    ms: measured ? (p.timing ?? 0) * 1000 + children.reduce((sum, c) => sum + (c.ms ?? 0), 0) : null, cost: null,
+    fullScan: Boolean(table) && !text('Filters') && !/index/i.test(text('Type')), children,
+  }]
 }
 
 /** MySQL draws the tree with indented arrows. */
@@ -141,6 +162,11 @@ const ACCESS: Record<string, string> = { ALL: 'Table scan', index: 'Index scan',
 
 export function readPlan(columns: string[], rows: (string | null)[][], style: PlanStyle): PlanNode[] {
   if (style === 'postgres') return (JSON.parse(rows.map((r) => r[0]).join('')) as { Plan: PostgresPlan }[]).map((p) => fromPostgres(p.Plan))
+  if (style === 'duckdb') {
+    // The plan comes with a name for each kind before it.
+    const plan = JSON.parse(rows[0]!.at(-1)!) as DuckdbPlan[] | { operator?: DuckdbPlan[] }
+    return Array.isArray(plan) ? plan.flatMap((p) => fromDuckdb(p, false)) : (plan.operator ?? []).flatMap((p) => fromDuckdb(p, true))
+  }
   if (style === 'clickhouse') return (JSON.parse(rows.map((r) => r[0]).join('\n')) as { Plan: ClickhousePlan }[]).map((p) => fromClickhouse(p.Plan))
   if (style === 'mysql') return fromTree(rows.map((r) => r[0]).join('\n'))
   if (style === 'sqlite') return fromSqlite(rows)

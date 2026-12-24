@@ -3,7 +3,7 @@ import { loadSnippets } from './snippets'
 import type { Dashboard } from '../../shared/dashboard'
 import type { Notebook } from '../../shared/notebook'
 import { isRelation } from '../../shared/routines'
-import { isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
+import { isFile, isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
 import { sendCommand } from './commands'
 import { ask, Modal } from './dialogs'
@@ -186,8 +186,8 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return { key: `${key}/describe`, name: `${schema} descriptions`, note: profileOf(id)?.name ?? '', icon: 'describe', run: () => openDescribe(id, database, schema) }
     }),
-    ...profiles.filter((p) => p.engine !== 'sqlite').map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
-    ...profiles.filter((p) => p.engine !== 'sqlite' && isRelational(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/users`, name: `${p.name} users`, note: 'Users and rights', icon: 'users', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) })),
+    ...profiles.filter((p) => !isFile(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
+    ...profiles.filter((p) => !isFile(p.engine) && isRelational(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/users`, name: `${p.name} users`, note: 'Users and rights', icon: 'users', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) })),
     ...boards.map((d): PaletteItem => ({ key: d.id, name: d.name, note: 'Dashboard', icon: 'dashboard', run: () => openDashboard(d) })),
     ...books.map((n): PaletteItem => ({ key: n.id, name: n.name, note: 'Notebook', icon: 'notebook', run: () => openNotebook(n) })),
     ...saved.map((q): PaletteItem => ({ key: q.id, name: q.name, note: 'Saved query', icon: 'saved', run: () => openSaved(q) })),

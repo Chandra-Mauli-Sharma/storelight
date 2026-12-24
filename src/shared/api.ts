@@ -33,7 +33,7 @@ export interface ExportResult {
   /** What the file leaves out, when it does. */
   note?: string
 }
-export type FileKind = 'key' | 'certificate' | 'database' | 'new-database' | 'backup'
+export type FileKind = 'key' | 'certificate' | 'database' | 'new-database' | 'duckdb' | 'new-duckdb' | 'backup'
 
 /** Every request the interface can make. Each one is a method in src/main/handlers.ts. */
 export interface Requests {

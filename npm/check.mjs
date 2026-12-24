@@ -2,7 +2,7 @@
 //   node npm/check.mjs <folder with the .tgz files> [screenshot.png]
 // It installs for real, so it is meant for a build machine. It stops if Storelight is already there.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -49,7 +49,15 @@ try {
     await dialog.getByLabel('Database file').fill(database)
     await dialog.getByRole('button', { name: 'Save and connect' }).click()
     await page.getByRole('treeitem', { name: 'main', exact: true }).waitFor()
-    console.log(`${await page.title()} opened a database on ${platform}-${arch}`)
+    // DuckDB is compiled for each system, so this shows that the right one came along.
+    copyFileSync(join(import.meta.dirname, 'check.duckdb'), join(work, 'check.duckdb'))
+    await page.getByRole('navigation').getByRole('button', { name: 'New connection' }).click()
+    await dialog.getByRole('radio', { name: 'DuckDB', exact: true }).click()
+    await dialog.getByLabel('Database file').fill(join(work, 'check.duckdb'))
+    await dialog.getByRole('button', { name: 'Save and connect' }).click()
+    await page.getByRole('treeitem', { name: /^pets/ }).click()
+    await page.getByRole('gridcell', { name: 'Rex' }).waitFor()
+    console.log(`${await page.title()} opened both kinds of file on ${platform}-${arch}`)
   } finally {
     if (screenshot) await page.screenshot({ path: screenshot })
   }

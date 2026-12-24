@@ -3,6 +3,7 @@ import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { basename, extname } from 'node:path'
 import { app, clipboard, ClipboardItem, dialog, nativeTheme, Notification, shell, type BrowserWindow, type FileFilter } from 'electron'
+import { closeDuckdb, createDuckdb } from '../core/duckdb'
 import { DbError, toErrorInfo } from '../core/errors'
 import { compareRows } from '../core/compareRows'
 import { copyTables } from '../core/copy'
@@ -31,7 +32,7 @@ import { shortProblem } from '../shared/snippets'
 import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
 import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
-import { canBeOpen, hasSchemas } from '../shared/types'
+import { canBeOpen, hasSchemas, isFile } from '../shared/types'
 import type { Timing } from '../shared/speedup'
 import type { ExportFormat, ExportProgress, HistoryEntry, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { compactResult } from '../mcp/server'
@@ -148,6 +149,7 @@ export class App {
     await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
+    await closeDuckdb()
     await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
@@ -394,9 +396,9 @@ export class App {
     backup: async (id, database, jobId) => {
       const workspace = this.workspace(id)
       const { engine, name } = workspace.profile
-      const extension = engine === 'sqlite' ? 'sqlite' : 'sql'
+      const extension = isFile(engine) ? engine : 'sql'
       const stamp = new Date().toISOString().slice(0, 10)
-      const path = await this.askWhereToSave(`${engine === 'sqlite' ? name.replace(/\.\w+$/, '') : database}-${stamp}.${extension}`, [{ name: extension === 'sql' ? 'SQL' : 'SQLite', extensions: [extension] }])
+      const path = await this.askWhereToSave(`${isFile(engine) ? name.replace(/\.\w+$/, '') : database}-${stamp}.${extension}`, [{ name: { sql: 'SQL', sqlite: 'SQLite', duckdb: 'DuckDB' }[extension as 'sql' | 'sqlite' | 'duckdb'], extensions: [extension] }])
       if (!path) return null
       const job = new AbortController()
       this.exports.set(jobId, job)
@@ -405,6 +407,7 @@ export class App {
       let reported = 0
       try {
         if (engine === 'sqlite') await workspace.backupSqlite(partial, job.signal)
+        else if (engine === 'duckdb') await workspace.backupDuckdb(partial, job.signal)
         else {
           const file = createWriteStream(partial, { mode: 0o600 })
           if (engine === 'postgres') await workspace.backupPostgres(database, file, job.signal)
@@ -725,8 +728,14 @@ export class App {
         })
         return filePath
       }
+      if (kind === 'new-duckdb') {
+        const { canceled, filePath } = await dialog.showSaveDialog(this.window(), { message: 'Create a DuckDB database', defaultPath: 'database.duckdb' })
+        if (canceled || !filePath) return null
+        await createDuckdb(filePath)
+        return filePath
+      }
       const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
-        properties: ['openFile', 'showHiddenFiles'], message: { key: 'Choose a private key', certificate: 'Choose a certificate', database: 'Choose a SQLite database', backup: 'Choose a backup to restore' }[kind],
+        properties: ['openFile', 'showHiddenFiles'], message: { key: 'Choose a private key', certificate: 'Choose a certificate', database: 'Choose a SQLite database', duckdb: 'Choose a DuckDB database', backup: 'Choose a backup to restore' }[kind],
         ...(kind === 'backup' ? { filters: [{ name: 'SQL', extensions: ['sql', 'gz', 'txt'] }] } : {}),
       })
       if (kind === 'backup' && !canceled && filePaths[0]) this.pickedBackups.add(filePaths[0])

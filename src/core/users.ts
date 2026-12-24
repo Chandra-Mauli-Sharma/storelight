@@ -1,4 +1,4 @@
-import type { Engine } from '../shared/types'
+import { isFile, type Engine } from '../shared/types'
 import { accountSql, parseMysqlGrants, SEQUENCES, type Account, type DbUser, type Dialect, type Scope, type UserRights, type UsersInfo } from '../shared/users'
 import { literal, quoteIdent } from '../shared/sql'
 import type { DbSession } from './driver'
@@ -16,7 +16,7 @@ const maybe = (session: DbSession) => (sql: string): Promise<Rows | null> => rea
 })
 
 export async function readUsers(session: DbSession, engine: Engine): Promise<UsersInfo> {
-  if (engine === 'sqlite') throw new DbError('A SQLite file has no users.')
+  if (isFile(engine)) throw new DbError('A database file has no users.')
   if (engine === 'mssql') return mssqlUsers(session)
   const read = reader(session)
   const { flavor } = await session.serverInfo()

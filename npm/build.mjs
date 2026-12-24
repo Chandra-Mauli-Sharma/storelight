@@ -21,7 +21,7 @@ const common = { version, private: true, type: 'module', engines: { node: '>=20.
 // What people type when they look for a tool like this. Only what it does.
 const keywords = [
   'database', 'database-client', 'database-gui', 'database-management', 'db-client', 'sql', 'sql-client', 'sql-editor', 'gui', 'desktop', 'electron',
-  'mysql', 'mysql-client', 'mariadb', 'postgresql', 'postgres', 'postgres-client', 'sql-server', 'mssql', 'sqlite', 'sqlite-browser', 'clickhouse', 'mongodb', 'mongodb-gui', 'redis', 'redis-gui',
+  'mysql', 'mysql-client', 'mariadb', 'postgresql', 'postgres', 'postgres-client', 'sql-server', 'mssql', 'sqlite', 'sqlite-browser', 'duckdb', 'clickhouse', 'mongodb', 'mongodb-gui', 'redis', 'redis-gui',
   'csv', 'excel', 'json', 'er-diagram', 'query-plan', 'ai', 'text-to-sql', 'claude', 'openai', 'ollama', 'mcp', 'mcp-server', 'model-context-protocol',
 ]
 
@@ -38,7 +38,7 @@ const missing = Object.values(SYSTEMS).filter((folder) => !existsSync(join(relea
 if (missing.length && !(builtHere && missing.length < Object.keys(SYSTEMS).length)) throw new Error(`These have not been built: ${missing.join(', ')}`)
 
 begin(join(out, 'storelight'), {
-  name, description: 'Universal database client and SQL editor for MySQL, PostgreSQL, SQL Server, SQLite, MariaDB, ClickHouse, MongoDB and Redis. Desktop GUI with AI help and an MCP server, for macOS, Windows and Linux.', keywords,
+  name, description: 'Universal database client and SQL editor for MySQL, PostgreSQL, SQL Server, SQLite, DuckDB, MariaDB, ClickHouse, MongoDB and Redis. Desktop GUI with AI help and an MCP server, for macOS, Windows and Linux.', keywords,
   // The MCP Registry takes a package for the server with this name.
   mcpName: 'io.github.Chandra-Mauli-Sharma/storelight',
   bin: { storelight: 'storelight.mjs' }, files: ['storelight.mjs'], optionalDependencies: Object.fromEntries(Object.keys(SYSTEMS).map((s) => [`${name}-${s}`, version])),
@@ -51,7 +51,7 @@ for (const [system, folder] of Object.entries(SYSTEMS)) {
   const to = join(out, `storelight-${system}`)
   // Each also works alone, which is how it can be tried before it is published.
   begin(to, { name: `${name}-${system}`, description: `The Storelight database client for ${system}. Install it with: npx ${name}@latest`, bin: { [`storelight-${system}`]: 'storelight.mjs' }, files: ['storelight.mjs', 'app', 'app.tar.xz'], os: [os], cpu: [cpu] })
-  writeFileSync(join(to, 'README.md'), `# Storelight for ${system}\n\nThis is the app itself for one system. Install [Storelight](https://chandra-mauli-sharma.github.io/storelight/), a database client for MySQL, PostgreSQL, SQL Server, SQLite, MariaDB, ClickHouse, MongoDB and Redis, with:\n\n\`\`\`sh\nnpx ${name}@latest\n\`\`\`\n`)
+  writeFileSync(join(to, 'README.md'), `# Storelight for ${system}\n\nThis is the app itself for one system. Install [Storelight](https://chandra-mauli-sharma.github.io/storelight/), a database client for MySQL, PostgreSQL, SQL Server, SQLite, DuckDB, MariaDB, ClickHouse, MongoDB and Redis, with:\n\n\`\`\`sh\nnpx ${name}@latest\n\`\`\`\n`)
   // npm drops the links that a Mac app has inside, so that one travels as an archive.
   if (os === 'darwin') await run('tar', ['-C', join(release, folder), '-cJf', join(to, 'app.tar.xz'), 'Storelight.app'], { env: { ...process.env, XZ_OPT: '-T0 -3' } })
   else {

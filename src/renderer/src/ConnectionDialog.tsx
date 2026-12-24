@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
-import type { ConnectionProfile, Engine, ProfileSummary, SecretName, Secrets, ServerInfo } from '../../shared/types'
+import { isFile, type ConnectionProfile, type Engine, type ProfileSummary, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
 import { parseConnectionUrl, PORTS } from '../../shared/url'
 import { closeTabs, connect, forgetConnection } from './actions'
 import { ask, Modal } from './dialogs'
@@ -15,11 +15,11 @@ const blank = (): ConnectionProfile => ({
   connectTimeoutMs: 10_000, statementTimeoutMs: 0,
 })
 
-// Switching to a SQLite file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse' }
+// Switching to a database file and back keeps the user that MySQL usually has.
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'sqlite', 'clickhouse', 'mongodb', 'redis']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'sqlite', 'duckdb', 'clickhouse', 'mongodb', 'redis']
 
 export function ConnectionDialog({ existing, copied, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -49,7 +49,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     },
   })
   const setTls = (change: Partial<ConnectionProfile['tls']>): void => set({ tls: { ...p.tls, ...change } })
-  const sqlite = p.engine === 'sqlite'
+  const onFile = isFile(p.engine)
   const mongo = p.engine === 'mongodb'
   const redis = p.engine === 'redis'
   const click = p.engine === 'clickhouse'
@@ -66,7 +66,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     if (file !== undefined) {
       set({ engine, file })
       setUrl('')
-      setUrlNote({ good: true, text: `Filled in the SQLite file ${file}` })
+      setUrlNote({ good: true, text: `Filled in the ${NAMES[engine]} file ${file}` })
       return true
     }
     set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : DEFAULT_USER[engine]), tls: { ...p.tls, ...tls }, srv, options })
@@ -77,7 +77,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -88,7 +88,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     for (;;) {
       try {
         const info: ServerInfo = await api.testProfile(profile, secrets)
-        setOutcome({ good: true, text: info.flavor === 'SQLite' ? `The file opens with SQLite ${info.version}.` : `Connected to ${info.flavor} ${info.version}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
+        setOutcome({ good: true, text: isFile(profile.engine) ? `The file opens with ${info.flavor} ${info.version}.` : `Connected to ${info.flavor} ${info.version}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
         break
       } catch (error) {
         const info = errorInfo(error)
@@ -146,7 +146,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         <button onClick={() => void test()} disabled={busy !== null || urlNote?.good === false}>{busy === 'test' ? 'Testing' : 'Test'}</button>
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={() => void save()} disabled={busy !== null || (sqlite ? !p.file : !p.host) || urlNote?.good === false}>Save and connect</button>
+        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file : !p.host) || urlNote?.good === false}>Save and connect</button>
       </>
     }>
       <form className="connection-form" onSubmit={(e) => { e.preventDefault(); if (urlNote?.good !== false) void save() }}>
@@ -172,7 +172,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={sqlite ? p.file?.split(/[\\/]/).at(-1) : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={onFile ? p.file?.split(/[\\/]/).at(-1) : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
@@ -181,15 +181,15 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
             </select>
           </label>
         </div>
-        {sqlite && (
+        {onFile && (
           <>
             <div className="row">
-              {file('Database file', p.file ?? '', 'database', (path) => set({ file: path }), <button type="button" onClick={() => void attempt(() => api.pickFile('new-database')).then((path) => path && set({ file: path }))}>Create new</button>)}
+              {file('Database file', p.file ?? '', p.engine === 'duckdb' ? 'duckdb' : 'database', (path) => set({ file: path }), <button type="button" onClick={() => void attempt(() => api.pickFile(p.engine === 'duckdb' ? 'new-duckdb' : 'new-database')).then((path) => path && set({ file: path }))}>Create new</button>)}
             </div>
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
           </>
         )}
-        {!sqlite && (<>
+        {!onFile && (<>
         <div className="row">
           <label className="field wide"><span>Host</span>
             <input value={p.host} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) set({ host: e.target.value }) }} />

@@ -10,6 +10,11 @@ files:
   - '!**/node_modules/cpu-features/**'
   - '!**/node_modules/nan/**'
   - '!**/node_modules/ssh2/lib/protocol/crypto/build/**'
+  # Only the one for the system the app is packed for, which beforePack fetches.
+  - '!**/node_modules/@duckdb/node-bindings-*/**'
+beforePack: build/duckdb.mjs
+extraResources:
+  - { from: 'release/duckdb/${platform}-${arch}', to: node_modules }
 asar: true
 npmRebuild: false
 publish: null

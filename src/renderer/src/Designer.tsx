@@ -23,6 +23,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
   const { engine } = profile
   const sqlite = engine === 'sqlite'
   const click = engine === 'clickhouse'
+  const duck = engine === 'duckdb'
   const [before, setBefore] = useState<TableDraft | null>(null)
   const [draft, setDraft] = useState<TableDraft | null>(() => (detail ? null : blankTable(engine)))
   const [tables, setTables] = useState<Record<string, string[]>>({})
@@ -67,7 +68,9 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
   }
 
   const save = async (): Promise<void> => {
-    if (!draft || !statements.length || !(await confirmRun(statements.map((s) => `${s};`).join('\n'), profile))) return
+    // An index that DuckDB has to make again after a change is not lost.
+    const remade = (sql: string): boolean => { const name = duck && /^DROP INDEX .*\.("(?:[^"]|"")*")$/.exec(sql)?.[1]; return !!name && statements.some((s) => /^CREATE (?:UNIQUE )?INDEX /.test(s) && s.includes(`INDEX ${name} ON`)) }
+    if (!draft || !statements.length || !(await confirmRun(statements.filter((s) => !remade(s)).map((s) => `${s};`).join('\n'), profile))) return
     setSaving(true)
     setError(null)
     try {
@@ -139,7 +142,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                   )}
                 </span>
                 <label className="check"><input type="checkbox" checked={x.unique} disabled={!!x.from} onChange={(e) => set({ unique: e.target.checked })} />Unique</label>
-                <button className="icon-button" aria-label={`Remove index ${x.name || i + 1}`} disabled={sqlite && x.constraint} onClick={() => change({ indexes: draft.indexes.filter((y) => y.id !== x.id) })}><Icon name="trash" /></button>
+                <button className="icon-button" aria-label={`Remove index ${x.name || i + 1}`} disabled={(sqlite || duck) && x.constraint} onClick={() => change({ indexes: draft.indexes.filter((y) => y.id !== x.id) })}><Icon name="trash" /></button>
               </div>
             )
           })}
@@ -173,11 +176,11 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                     {[...new Set([...referenceActions(engine), k.onDelete || 'NO ACTION'])].map((a) => <option key={a} value={a}>{a.toLowerCase().replace(/^./, (x) => x.toUpperCase()).replace('null', 'NULL')}</option>)}
                   </select>
                 </label>
-                <button className="icon-button" aria-label={`Remove foreign key ${i + 1}`} disabled={sqlite && !!k.from} onClick={() => change({ keys: draft.keys.filter((y) => y.id !== k.id) })}><Icon name="trash" /></button>
+                <button className="icon-button" aria-label={`Remove foreign key ${i + 1}`} disabled={(sqlite || duck) && !!k.from} onClick={() => change({ keys: draft.keys.filter((y) => y.id !== k.id) })}><Icon name="trash" /></button>
               </div>
             )
           })}
-          <button className="quiet add" disabled={sqlite && !!detail} title={sqlite && detail ? 'SQLite only takes foreign keys when a table is created' : undefined} onClick={() => change({ keys: [...draft.keys, { id: draftId(), from: null, name: '', columns: [], refSchema: schema, refTable: '', refColumns: [], onDelete: 'NO ACTION' }] })}><Icon name="plus" size={13} />Add foreign key</button></>}
+          <button className="quiet add" disabled={(sqlite || duck) && !!detail} title={(sqlite || duck) && detail ? 'This kind of database only takes foreign keys when a table is created' : undefined} onClick={() => change({ keys: [...draft.keys, { id: draftId(), from: null, name: '', columns: [], refSchema: schema, refTable: '', refColumns: [], onDelete: 'NO ACTION' }] })}><Icon name="plus" size={13} />Add foreign key</button></>}
 
           {error && <ErrorPanel error={error} />}
           {statements.length > 0 && (

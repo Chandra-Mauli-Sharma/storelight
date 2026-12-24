@@ -18,7 +18,7 @@ export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis'>
 
 /** A value as the text that people see. */
 export const asText = (name: string, engine: SqlEngine): string =>
-  ({ mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})` })[engine]
+  ({ mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)` })[engine]
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
@@ -28,7 +28,7 @@ function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine)
 /** A condition on something that is written as `name`, such as a quoted column. */
 export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind'>, filter: Omit<ColumnFilter, 'column'>, engine: SqlEngine): string {
   const words = asText(name, engine)
-  const like = engine === 'postgres' ? 'ILIKE' : 'LIKE'
+  const like = engine === 'postgres' || engine === 'duckdb' ? 'ILIKE' : 'LIKE'
   if (engine === 'clickhouse') {
     const value = literal(filter.value, 'text', engine)
     if (filter.op === 'contains') return `positionCaseInsensitiveUTF8(${words}, ${value}) > 0`
@@ -96,9 +96,15 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
   const tests = searched.map((c): string => {
     if (!exact) return filterSql({ column: c.name, op: 'contains', value: text }, detail, engine)
     // Compared as it is stored where that is possible, because then an index can be used.
+    // DuckDB fails on a number that a column has no room for, and rounds one with more decimals.
+    if (engine === 'duckdb' && c.kind === 'number' && number) {
+      const [column, value] = [quoteIdent(c.name, engine), literal(text.trim(), 'text', engine)]
+      return `${column} = TRY_CAST(${value} AS ${c.type})${c.type === 'float' ? '' : ` AND CAST(${column} AS DOUBLE) = CAST(${value} AS DOUBLE)`}`
+    }
     if (c.kind === 'number' && number) return `${quoteIdent(c.name, engine)} = ${literal(text.trim(), 'number', engine)}`
     const name = quoteIdent(c.name, engine)
     const value = literal(text, 'text', engine)
+    if (engine === 'duckdb') return c.type === 'varchar' ? `${name} = ${value}` : `CAST(${name} AS VARCHAR) = ${value}`
     if (c.kind === 'text' && engine !== 'postgres' && !/^n?text$/.test(engine === 'mssql' ? c.type : '')) return `${name} = ${value}`
     return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : engine === 'clickhouse' ? `toString(${name})` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
   })

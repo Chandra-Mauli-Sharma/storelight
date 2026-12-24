@@ -1,8 +1,8 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.43.0",
-  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB and Redis",
+  "version": "1.44.0",
+  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB and Redis",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -60,6 +60,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
     "@codemirror/lang-javascript": "^6.2.5",
+    "@duckdb/node-api": "^2.0.1-r.2",
     "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/server": "^2.6.0",
     "@redis/client": "^6.4.0",

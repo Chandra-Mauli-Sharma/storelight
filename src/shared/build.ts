@@ -90,6 +90,7 @@ const PERIODS: Record<SqlEngine, Record<'day' | 'month' | 'year', (x: string) =>
   sqlite: { day: (x) => `date(${x})`, month: (x) => `strftime('%Y-%m', ${x})`, year: (x) => `strftime('%Y', ${x})` },
   mssql: { day: (x) => `CAST(${x} AS date)`, month: (x) => `FORMAT(${x}, 'yyyy-MM')`, year: (x) => `YEAR(${x})` },
   clickhouse: { day: (x) => `toDate(${x})`, month: (x) => `formatDateTime(${x}, '%Y-%m')`, year: (x) => `toYear(${x})` },
+  duckdb: { day: (x) => `CAST(${x} AS DATE)`, month: (x) => `strftime(${x}, '%Y-%m')`, year: (x) => `year(${x})` },
 }
 /** Numbers are written without quotes, because people read this and go on from it. */
 function condition(name: string, col: { name: string; kind: ColumnKind }, f: BuiltFilter, engine: SqlEngine): string {

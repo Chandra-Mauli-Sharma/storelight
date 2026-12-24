@@ -1,7 +1,7 @@
 import { DbError } from '../core/errors'
 import { mongoOptions } from '../core/mongo'
 import { redisDatabase } from '../core/redis'
-import type { ConnectionProfile, Secrets, Settings } from '../shared/types'
+import { isFile, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
 
 const text = (value: unknown, max = 1000): string => {
   if (typeof value !== 'string' || value.length > max || value.includes('\0')) throw new DbError('A connection setting is not valid text.')
@@ -24,7 +24,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -51,7 +51,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const folder = text(p.folder ?? '', 100).trim()
   if (folder) profile.folder = folder
   if (p.ssh?.trustedFingerprint) profile.ssh.trustedFingerprint = text(p.ssh.trustedFingerprint, 200)
-  if (profile.engine === 'sqlite') {
+  if (isFile(profile.engine)) {
     profile.file = text(p.file ?? '').trim()
     if (!profile.file) throw new DbError('Choose a database file.')
     if (!/^(?:\/|~\/|[a-z]:[\\/])/i.test(profile.file)) throw new DbError('Give the full path of the file, starting with / or ~/.')
