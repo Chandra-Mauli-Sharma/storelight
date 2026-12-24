@@ -39,6 +39,8 @@ services:
       retries: 60
   mongo:
     image: mongo:8.0
+    # Its first start opens the port twice in a row, which fails now and then.
+    restart: on-failure
     environment: { MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: testpw }
     ports: ["127.0.0.1:27018:27017"]
     tmpfs: [/data/db, /data/configdb]
