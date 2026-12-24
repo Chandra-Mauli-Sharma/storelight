@@ -1208,6 +1208,38 @@ it('suggests a join from the foreign keys', async () => {
   await shot('38-join')
 })
 
+it('builds a query by clicking', async () => {
+  await page.keyboard.press('Escape') // The list of the last test.
+  await type('')
+  await panel().getByRole('button', { name: 'Build', exact: true }).click()
+  const d = dialog('Build a query')
+  await d.getByLabel('Choose a table').selectOption({ label: 'orders' })
+  await d.getByRole('region', { name: 'orders' }).getByRole('button', { name: 'status', exact: true }).click()
+  await d.getByLabel('Add a table').selectOption({ label: 'customers, by id = orders.customer_id' })
+  await d.getByRole('region', { name: 'customers' }).getByRole('button', { name: 'id', exact: true }).click()
+  await d.getByLabel('What to show of customers.id').selectOption('Count different')
+  await d.getByLabel('Order of customers.id').selectOption('High to low')
+  await d.getByRole('button', { name: 'Add a condition' }).click()
+  await d.getByLabel('Column', { exact: true }).selectOption({ label: 'orders.status' })
+  await d.getByLabel('Condition', { exact: true }).selectOption('is not empty')
+  await d.getByText('GROUP BY').waitFor()
+  await d.getByRole('button', { name: 'Try it' }).click()
+  await d.getByText(/^\d+ rows?$/).waitFor()
+  await shot('43-build')
+  await d.getByRole('button', { name: 'Run', exact: true }).click()
+  await panel().getByRole('columnheader', { name: /different_id/ }).waitFor()
+  const text = () => panel().locator('.cm-content').innerText()
+  expect(await text()).toContain('JOIN customers ON customers.id = orders.customer_id')
+  // The next time goes on from there, and changes the same query.
+  await panel().getByRole('button', { name: 'Build', exact: true }).click()
+  await d.getByLabel('Most rows').fill('7')
+  await d.getByRole('button', { name: 'Remove customers', exact: true }).click()
+  await d.getByRole('button', { name: 'Put in editor' }).click()
+  expect((await text()).match(/SELECT/g)).toHaveLength(1)
+  expect(await text()).toContain('LIMIT 7')
+  expect(await text()).not.toContain('customers')
+})
+
 it('suggests tables, columns and values from the database', async () => {
   const offered = async (sql: string, name: string | RegExp): Promise<void> => {
     await expect.poll(async () => {

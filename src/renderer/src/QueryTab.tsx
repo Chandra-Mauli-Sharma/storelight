@@ -7,6 +7,8 @@ import { judge, splitStatements, statementAt, asScript } from '../../shared/sql'
 import { isClipped, isRelational, isSql, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { AskPanel, type AskHandle } from './AskPanel'
+import type { Built } from '../../shared/build'
+import { BuildDialog } from './BuildDialog'
 import { ChartView } from './ChartView'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
@@ -269,6 +271,13 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     opening.current = undefined
     asker.current?.ask(text, { sql, extra })
   }, [])
+  const [building, setBuilding] = useState(false)
+  /** What was built last, so that it can be changed there again. */
+  const lastBuilt = useRef<{ sql: string; built: Built } | null>(null)
+  const build = async (): Promise<void> => {
+    if (!profile) return toast('Choose a connection first.', 'bad')
+    if (await connect(profile.id)) setBuilding(true)
+  }
   const [faster, setFaster] = useState<{ sql: string; nodes: PlanNode[]; measured: boolean } | null>(null)
   const explainPlan = async (plan: { nodes: PlanNode[]; measured: boolean }, sql: string): Promise<void> => {
     setAsking(true)
@@ -313,6 +322,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const switchConnection = async (id: string): Promise<void> => {
     if (!(await leaveEdits())) return
     if (tab.connectionId) void api.closeTab(tab.connectionId, tab.id).catch(() => {})
+    lastBuilt.current = null
     updateQuery(tab.id, { connectionId: id, database: connected[id]?.database ?? '' })
     setResults([])
     void connect(id)
@@ -337,6 +347,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         {!tab.whole && <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>}
         {isSql(engine) && <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>}
         {isSql(engine) && <button className="quiet" onClick={tidy}>Format</button>}
+        {isSql(engine) && <button className="quiet" title="Make a query by clicking" onClick={() => void build()}>Build</button>}
         <button className="quiet" aria-pressed={asking} title={`Get help with a query (${window.bridge.platform === 'darwin' ? '⌘I' : 'Ctrl I'})`} onClick={() => setAsking(!asking)}><Icon name="spark" />Ask AI</button>
         {writing && <button className="quiet" role="status" title="Stop" onClick={() => void api.stopAssistant(writing)}><span className="spinner" />Writing. Stop</button>}
         <button className="quiet" onClick={() => void saveForLater()}><Icon name="saved" />Save query</button>
@@ -388,6 +399,13 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
       </div>
+      {building && profile && isSql(engine) && <BuildDialog connection={profile.id} database={catalogDatabase(profile.id, database)} slot={`${tab.id}:build`} engine={engine} known={names} start={lastBuilt.current?.built ?? null} onClose={() => setBuilding(false)}
+        onUse={(sql, built, now) => {
+          setBuilding(false)
+          useAnswer(sql, lastBuilt.current?.sql ?? '')
+          lastBuilt.current = { sql, built }
+          if (now) void run(false)
+        }} />}
       {faster && profile && <FasterDialog connection={profile.id} database={database} sql={faster.sql} plan={faster.nodes} measured={faster.measured} onUse={(code) => useAnswer(code, faster.sql)} onClose={() => setFaster(null)} />}
       {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={tab.database} current={currentSql} result={result?.set?.columns.length ? { sql: result.sql, set: result.set } : null} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))} onUse={useAnswer} tables={names.catalog.tables} keys={names.keys} onRun={(code, old) => { useAnswer(code, old); void run(false) }} onClose={() => setAsking(false)} />}
       </div>

@@ -1,6 +1,6 @@
 export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse'
 /** MongoDB and Redis have commands of their own, and collections or groups of keys in place of tables. */
-export const isSql = (engine: Engine | undefined): boolean => engine !== 'mongodb' && engine !== 'redis'
+export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis'> => engine !== 'mongodb' && engine !== 'redis'
 /** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse has none of those. */
 export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse'
 /** What one row is called. */

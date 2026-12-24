@@ -22,7 +22,11 @@ export const asText = (name: string, engine: SqlEngine): string =>
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
-  const name = quoteIdent(col.name, engine)
+  return conditionSql(quoteIdent(col.name, engine), col, filter, engine)
+}
+
+/** A condition on something that is written as `name`, such as a quoted column. */
+export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind'>, filter: Omit<ColumnFilter, 'column'>, engine: SqlEngine): string {
   const words = asText(name, engine)
   const like = engine === 'postgres' ? 'ILIKE' : 'LIKE'
   if (engine === 'clickhouse') {

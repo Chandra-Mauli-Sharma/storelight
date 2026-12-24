@@ -45,7 +45,7 @@ SQL on CSV, Excel and JSON files, several results per run, snippets, saved queri
 
 **Write SQL faster**
 
-The editor suggests your own tables, columns, functions and enum values, going by where the cursor is, and writes whole joins from your foreign keys.
+The editor suggests your own tables, columns, functions and enum values, going by where the cursor is, and writes whole joins from your foreign keys. Or build a query by clicking, and watch the SQL being written.
 
 <img src="docs/images/complete.png" alt="The editor suggesting joins and tables of the open database">
 
