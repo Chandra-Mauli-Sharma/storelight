@@ -35,7 +35,7 @@ export interface AiHost {
   remember(entries: HistoryEntry[]): Promise<void>
   savedQueries(): SavedQuery[]
   addDashboard(dashboard: Dashboard): Promise<void>
-  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard' | 'open-schedules' | 'schedules-changed', value: unknown): void
+  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard' | 'open-schedules' | 'tool-question' | 'tool-question-ended' | 'schedules-changed', value: unknown): void
   /** Brings the app to the front so that an approval is seen. */
   attention(): void
 }

@@ -1,6 +1,7 @@
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
 import type { Dashboard } from './dashboard'
+import type { ToolQuestion, ToolServer, ToolServerState } from './askTools'
 import type { Schedule, ScheduleRun } from './schedule'
 import type { CheckReport } from './checkup'
 import type { SchemaShape } from './compare'
@@ -168,6 +169,12 @@ export interface Requests {
   /** Gives the whole answer. Its pieces come through onAssistantText before that. */
   askAssistant(connection: string, request: AssistantRequest): string
   stopAssistant(id: string): void
+  /** Other MCP servers that Ask AI may use. */
+  toolServers(): ToolServerState[]
+  /** Connects to it first. Returns the names of its tools. */
+  saveToolServer(server: ToolServer, secret: string): string[]
+  removeToolServer(id: string): void
+  answerTool(id: string, allow: boolean, always: boolean): void
 }
 export type RequestName = keyof Requests
 
@@ -187,6 +194,8 @@ export interface Bridge {
   onApprovalEnded(listener: (id: string) => void): () => void
   onOpenQuery(listener: (query: { connectionId: string; database: string; sql: string; title: string }) => void): () => void
   onOpenDashboard(listener: (id: string) => void): () => void
+  onToolQuestion(listener: (question: ToolQuestion) => void): () => void
+  onToolQuestionEnded(listener: (id: string) => void): () => void
   onOpenSchedules(listener: () => void): () => void
   onSchedulesChanged(listener: () => void): () => void
   onAiChanged(listener: (status: AiStatus) => void): () => void

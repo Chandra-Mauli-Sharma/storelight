@@ -18,6 +18,8 @@ let service: Server
 /** What the stand-in for the AI service answers next, and what it was sent. */
 let answer = ''
 const asked: string[] = []
+/** Answers that come before that one, such as the call of a tool. */
+const first: object[] = []
 const problems: string[] = []
 const shot = async (name: string): Promise<void> => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `faster-${name}.png`) }) }
 const panel = () => page.locator('.tab-panel:not([hidden])')
@@ -42,7 +44,7 @@ beforeAll(async () => {
     req.on('data', (d) => { text += d }).on('end', () => {
       asked.push((JSON.parse(text) as { messages: { content: string }[] }).messages.map((m) => m.content).join('\n'))
       res.writeHead(200, { 'content-type': 'text/event-stream' })
-      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`)
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: first.shift() ?? { content: answer }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`)
     })
   })
   await new Promise<void>((done) => service.listen(0, '127.0.0.1', done))
@@ -224,5 +226,50 @@ it('runs a query on a schedule, saves its rows, and stays in the tray', async ()
   await expect.poll(seen).toEqual([false])
   await page.evaluate(() => window.bridge.request('getSettings', []).then((s) => window.bridge.request('saveSettings', [{ ...(s as { value: object }).value, keepRunning: false }])))
   await expect.poll(seen).toEqual([true])
+  expect(problems).toEqual([])
+})
+
+it('lets Ask AI use a tool of another MCP server, after a question', async () => {
+  const server = join(import.meta.dirname, '../fixtures/tickets.mjs')
+  await panel().getByRole('button', { name: 'Ask AI' }).click()
+  const side = page.getByRole('complementary', { name: 'Ask AI' })
+  await side.getByRole('button', { name: 'Connect other tools…' }).click()
+  await page.getByRole('button', { name: 'Connect an MCP server' }).click()
+  const form = dialog('Connect an MCP server')
+  await form.getByLabel('Name').fill('Tickets')
+  await form.getByLabel('Command or address').fill('no-such-command-here --x')
+  await form.getByRole('button', { name: 'Connect', exact: true }).click()
+  await form.getByText(/The command no-such-command-here was not found/).waitFor()
+  await form.getByLabel('Command or address').fill(`node "${server}"`)
+  await form.getByRole('button', { name: 'Connect', exact: true }).click()
+  await dialog('Other tools for Ask AI').getByText('Tickets', { exact: true }).waitFor()
+  await shot('tools')
+  await dialog('Other tools for Ask AI').getByRole('button', { name: 'Close', exact: true }).last().click()
+  await side.getByText('Also uses 1 other MCP server').waitFor()
+
+  const call = (title: string): object => ({ tool_calls: [{ index: 0, id: 'c1', function: { name: 'Tickets__add_ticket', arguments: JSON.stringify({ title }) } }] })
+  const question = dialog('Ask AI wants to use add_ticket')
+  const send = async (title: string): Promise<void> => {
+    first.push(call(title))
+    answer = `Done with ${title}.`
+    await side.getByLabel('Your question').fill('Make a ticket')
+    await side.getByRole('button', { name: 'Ask', exact: true }).click()
+  }
+  await send('one')
+  await question.getByText('"title": "one"').waitFor()
+  await question.getByRole('button', { name: 'Decline' }).click()
+  await side.getByText('Done with one.').waitFor()
+  expect(asked.at(-1)).toContain('did not allow this')
+  await send('two')
+  await question.getByLabel('Always allow add_ticket').check()
+  await shot('tool-question')
+  await question.getByRole('button', { name: 'Allow', exact: true }).click()
+  await side.getByText('Done with two.').waitFor()
+  expect(asked.at(-1)).toContain('Added two')
+  await send('three')
+  await side.getByText('Done with three.').waitFor()
+  expect(asked.at(-1)).toContain('Added three')
+  await side.getByText('Used a tool once').last().click()
+  await shot('tool-used')
   expect(problems).toEqual([])
 })

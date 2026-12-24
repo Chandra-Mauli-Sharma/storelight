@@ -13,6 +13,7 @@ import { CheckupTab } from './CheckupTab'
 import { loadSnippets } from './snippets'
 import { DashboardTab } from './DashboardTab'
 import { DashboardsDialog } from './Dashboards'
+import { askTool } from './AskTools'
 import { SchedulesDialog } from './Schedules'
 import { DiagramTab } from './DiagramTab'
 import { ask, Questions } from './dialogs'
@@ -67,6 +68,7 @@ export function App(): ReactElement {
     const stop = [
       window.bridge.onAiChanged(setAi),
       window.bridge.onApproval(askApproval),
+      window.bridge.onToolQuestion(askTool),
       window.bridge.onOpenSchedules(() => setDialog({ type: 'schedules' })),
       window.bridge.onOpenDashboard((id) => void attempt(() => api.dashboards()).then((all) => { const found = all?.find((d) => d.id === id); if (found) openDashboard(found) })),
       window.bridge.onOpenQuery((q) => { newQuery(q); toast('An AI tool opened a query for you to check') }),

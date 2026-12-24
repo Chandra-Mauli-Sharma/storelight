@@ -825,3 +825,4 @@ code.plain { font: inherit; }
 .mcp-limits { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .mcp-tools { display: grid; gap: 8px; margin: 6px 0 10px; padding: 0; border: 0; }
 .mcp-tools legend { margin-bottom: 8px; padding: 0; color: var(--ink-soft); }
+.tool-servers { height: 240px; }

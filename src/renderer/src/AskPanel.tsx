@@ -5,6 +5,7 @@ import type { KnownTable } from '../../shared/entities'
 import type { Engine, DbErrorInfo, ResultSet } from '../../shared/types'
 import { ask } from './dialogs'
 import { Icon } from './icons'
+import { ToolsDialog } from './AskTools'
 import { Sql } from './Sql'
 import { api, errorInfo, SAVED_IN } from './request'
 import { toast, useApp } from './state'
@@ -49,6 +50,9 @@ interface Props {
 export function AskPanel({ ref, connection, database, current, result, connect, onUse, onRun, tables, keys, onClose }: Props): ReactElement {
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [setup, setSetup] = useState(false)
+  const [tooling, setTooling] = useState(false)
+  const [servers, setServers] = useState(0)
+  useEffect(() => { if (!tooling) void api.toolServers().then((all) => setServers(all.filter((s) => s.on).length), () => {}) }, [tooling])
   const [log, setLog] = useState<Exchange[]>([])
   const [text, setText] = useState('')
   /** The result whose rows go along. The next result has to be chosen again. */
@@ -151,6 +155,8 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
             {quick('Make it faster', 'How can this query be made faster? Think of the way it is written and of the indexes there are.')}
           </div>
           {connection && <label className="check small ask-rows"><input type="checkbox" checked={explores} disabled={Boolean(writing)} onChange={(e) => void allow(e.target.checked)} />Let it run read-only queries here</label>}
+          <div className="small ask-rows"><button className="link" onClick={() => setTooling(true)}>{servers ? `Also uses ${servers} other MCP ${servers === 1 ? 'server' : 'servers'}` : 'Connect other tools…'}</button></div>
+          {tooling && <ToolsDialog service={service} onClose={() => setTooling(false)} />}
           {result && result.set.rows.length > 0 && (
             <label className="check small ask-rows"><input type="checkbox" checked={rows !== null} onChange={(e) => setChosen(e.target.checked ? result.set : null)} />
               Send {result.set.rows.length <= SENT_ROWS && !result.set.truncated ? 'the rows below the query' : `the first ${SENT_ROWS} rows`} too
@@ -169,15 +175,17 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
 
 function Answer({ exchange: e, engine, onUse, onRun, onRetry, onSetUp }: { exchange: Exchange; engine: Engine | undefined; onUse: (code: string) => void; onRun: (code: string) => void; onRetry: () => void; onSetUp: () => void }): ReactElement {
   const parts = readAnswer(e.answer)
-  const ran = e.steps.filter((s) => !s.error).length
+  const ran = e.steps.filter((s) => !s.error && !s.tool).length
+  const used = e.steps.filter((s) => !s.error && s.tool).length
+  const failed = e.steps.filter((s) => s.error).length
   return (
     <article>
       <p className="ask-question">{e.question}</p>
       <div className="ask-answer" aria-live="polite" aria-busy={e.state === 'writing'}>
         {e.steps.length > 0 && (
           <details className="ask-steps">
-            <summary>Ran {ran} {ran === 1 ? 'query' : 'queries'}{ran < e.steps.length ? `, and ${e.steps.length - ran} refused or failed` : ''}</summary>
-            {e.steps.map((s, i) => <div key={i}><code className="block">{s.sql}</code><p className={s.error ? 'bad small' : 'muted small'}>{s.error ?? `${s.rows} ${s.rows === 1 ? 'row' : 'rows'} sent`}</p></div>)}
+            <summary>{[ran || (!used && !failed) ? `Ran ${ran} ${ran === 1 ? 'query' : 'queries'}` : '', used ? `${ran ? 'used' : 'Used'} a tool ${used === 1 ? 'once' : `${used} times`}` : '', failed ? `${failed} refused or failed` : ''].filter(Boolean).join(', ')}</summary>
+            {e.steps.map((s, i) => <div key={i}>{s.tool && <p className="small">{s.tool}</p>}{s.sql && <code className="block">{s.sql}</code>}<p className={s.error ? 'bad small' : 'muted small'}>{s.error ?? (s.tool ? 'Done' : `${s.rows} ${s.rows === 1 ? 'row' : 'rows'} sent`)}</p></div>)}
           </details>
         )}
         {parts.map((part, i) => (part.type === 'text' ? <p key={i}>{inline(part.text)}</p> : (

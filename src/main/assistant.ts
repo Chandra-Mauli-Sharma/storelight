@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { app, net, safeStorage } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
-import { addressOf, MAX_STEPS, RUN_QUERY, sameService, SERVICES, urlProblem, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../shared/assistant'
+import { addressOf, MAX_STEPS, sameService, SERVICES, urlProblem, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../shared/assistant'
 import { canEncrypt } from './profiles'
 import { inFolder, JsonFile } from './store'
 
@@ -16,9 +16,12 @@ interface Stored extends AssistantSettings {
 interface Talk {
   add: (text: string) => void
   signal: AbortSignal
-  /** Runs a query that only reads. Missing when the person did not allow that. */
-  run?: (sql: unknown) => Promise<{ text: string; failed: boolean }>
+  /** What it may use. Empty when the person allowed nothing. */
+  tools: { name: string; description: string; input: Record<string, unknown> }[]
+  run: (tool: string, input: unknown) => Promise<{ text: string; failed: boolean }>
 }
+/** A tool with what it does. An error is told to the model. */
+export interface Tool { name: string; description: string; input: Record<string, unknown>; run(input: unknown, signal: AbortSignal): Promise<string> }
 
 const BLANK: Stored = { service: 'claude', url: '', model: '', explores: [] }
 const MAX_TOKENS = 16_000
@@ -142,7 +145,7 @@ export class Assistant {
   }
 
   /** Answers the last of the turns. `onText` gets each new piece. */
-  async ask(id: string, system: string, turns: AssistantTurn[], onText: (text: string) => void, read?: (sql: string, signal: AbortSignal) => Promise<string>): Promise<string> {
+  async ask(id: string, system: string, turns: AssistantTurn[], onText: (text: string) => void, tools: Tool[] = []): Promise<string> {
     const settings = this.file.get()
     if (!this.status().ready) throw new DbError('Set up the assistant first.', { code: 'AI_NOT_SET_UP' })
     const key = await this.key(settings)
@@ -151,18 +154,20 @@ export class Assistant {
     let text = ''
     const add = (piece: string): void => { if (piece) { text += piece; onText(piece) } }
     let steps = 0
-    const run: Talk['run'] = read && (async (sql) => {
-      if (typeof sql !== 'string' || !sql.trim()) return { text: 'Send the statement as sql.', failed: true }
-      if (++steps > MAX_STEPS) return { text: 'You have used every query for this question. Answer with what you know, and say what is missing.', failed: true }
+    const run: Talk['run'] = async (name, input) => {
+      const tool = tools.find((t) => t.name === name)
+      if (!tool) return { text: `There is no tool called ${name}.`, failed: true }
+      if (input === undefined) return { text: 'The input was not valid JSON. Send it again.', failed: true }
+      if (++steps > MAX_STEPS) return { text: 'You have used every step for this question. Answer with what you know, and say what is missing.', failed: true }
       try {
-        return { text: await read(sql, job.signal), failed: false }
+        return { text: await tool.run(input, job.signal), failed: false }
       } catch (error) {
         job.signal.throwIfAborted()
         const { message, hint } = toErrorInfo(error)
         return { text: [message, hint].filter(Boolean).join(' '), failed: true }
       }
-    })
-    const talk: Talk = { add, signal: job.signal, ...(run ? { run } : {}) }
+    }
+    const talk: Talk = { add, signal: job.signal, tools, run }
     try {
       if (settings.service === 'claude') await this.askClaude(settings.model, key, system, turns, talk)
       else await this.askOther(settings, key, system, turns, talk)
@@ -187,17 +192,17 @@ export class Assistant {
         model, max_tokens: MAX_TOKENS, messages,
         // The tables stay the same from one question to the next, so they are read from the cache.
         system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
-        ...(talk.run ? { tools: [{ name: RUN_QUERY.name, description: RUN_QUERY.description, input_schema: RUN_QUERY.input, eager_input_streaming: true }] } : {}),
+        ...(talk.tools.length ? { tools: talk.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input as Anthropic.Beta.BetaTool.InputSchema, eager_input_streaming: true })) } : {}),
         ...(FALLS_BACK.test(model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
       }, { signal: talk.signal })
       for await (const event of stream) if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') talk.add(event.delta.text)
       const message = await stream.finalMessage()
       ending(message.stop_reason)
       const calls = message.content.filter((b) => b.type === 'tool_use')
-      if (message.stop_reason !== 'tool_use' || !calls.length || !talk.run) return
+      if (message.stop_reason !== 'tool_use' || !calls.length) return
       const results: Anthropic.Beta.BetaToolResultBlockParam[] = []
       for (const call of calls) {
-        const { text, failed } = await talk.run((call.input as { sql?: unknown } | null)?.sql)
+        const { text, failed } = await talk.run(call.name, call.input)
         results.push({ type: 'tool_result', tool_use_id: call.id, content: text, ...(failed ? { is_error: true } : {}) })
       }
       // Everything it said goes back as it was, also the parts that are not shown.
@@ -211,14 +216,14 @@ export class Assistant {
     for (;;) {
       const { text, calls } = await this.readOther(await this.post(settings, key, '/chat/completions', talk.signal, {
         model: settings.model, stream: true, messages,
-        ...(talk.run ? { tools: [{ type: 'function', function: { name: RUN_QUERY.name, description: RUN_QUERY.description, parameters: RUN_QUERY.input } }] } : {}),
+        ...(talk.tools.length ? { tools: talk.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input } })) } : {}),
       }), talk.add)
-      if (!calls.length || !talk.run) return
+      if (!calls.length) return
       messages.push({ role: 'assistant', content: text || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.input } })) })
       for (const call of calls) {
-        let sql: unknown
-        try { sql = (JSON.parse(call.input) as { sql?: unknown } | null)?.sql } catch { /* Said to the model below. */ }
-        messages.push({ role: 'tool', tool_call_id: call.id, content: (await talk.run(sql)).text })
+        let input: unknown
+        try { input = JSON.parse(call.input || '{}') } catch { /* Said to the model below. */ }
+        messages.push({ role: 'tool', tool_call_id: call.id, content: (await talk.run(call.name, input)).text })
       }
       talk.add('\n\n')
     }

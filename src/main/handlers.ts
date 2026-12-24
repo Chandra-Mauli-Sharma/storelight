@@ -25,8 +25,9 @@ import { MAX_TEST_ROWS } from '../shared/testData'
 import { checkUp } from '../core/checkup'
 import { changeClient, clientStates, configFiles } from './aiClients'
 import { shortProblem } from '../shared/snippets'
-import { Assistant } from './assistant'
-import { describeSchema, instructions, likelyTables, question, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
+import { Assistant, type Tool } from './assistant'
+import { ToolServers } from './askTools'
+import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { canBeOpen, hasSchemas } from '../shared/types'
 import type { Timing } from '../shared/speedup'
 import type { ExportFormat, ExportProgress, HistoryEntry, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
@@ -71,6 +72,7 @@ export class App {
   private readonly pickedFolders = new Set<string>()
   private readonly notes = new Set<Notification>()
   private readonly assistant: Assistant
+  private readonly toolServers: ToolServers
 
   constructor(
     private readonly folder: string,
@@ -80,6 +82,7 @@ export class App {
     private readonly ui: Pick<AiHost, 'notify' | 'attention'>,
   ) {
     this.assistant = new Assistant(folder)
+    this.toolServers = new ToolServers(folder, (channel, value) => this.ui.notify(channel, value))
     const secrets = async (id: string): Promise<Secrets | null> => {
       const found = this.openSecrets.get(id) ?? (await this.profiles.secrets(id))
       return found.password === undefined && !canBeOpen(this.profiles.get(id)) ? null : found
@@ -131,7 +134,7 @@ export class App {
   async shutdown(): Promise<void> {
     for (const job of this.exports.values()) job.abort()
     this.assistant.stopAll()
-    await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {})])
+    await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
     await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.ai.settled(), this.assistant.settled()])
@@ -209,7 +212,9 @@ export class App {
       const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, request.extra, engine) }]
       const tell = (piece: Omit<AssistantPiece, 'id'>): void => this.ui.notify('assistant-text', { id: request.id, ...piece } satisfies AssistantPiece)
       const explores = !request.direct && this.assistant.status().explores.includes(id)
-      const read = async (sql: string, signal: AbortSignal): Promise<string> => {
+      const read = async (input: unknown, signal: AbortSignal): Promise<string> => {
+        const sql = (input as { sql?: unknown } | null)?.sql
+        if (typeof sql !== 'string' || !sql.trim()) throw new DbError('Send the statement as sql.')
         // Asked each time, because it can be withdrawn while an answer is written.
         if (!this.assistant.status().explores.includes(id)) throw new DbError('The person no longer allows queries.')
         try {
@@ -221,8 +226,26 @@ export class App {
           throw error
         }
       }
-      return this.assistant.ask(request.id, instructions(engine, place.version, place.database, place.schema, explores), turns, (text) => tell({ text }), explores ? read : undefined)
+      const others = request.direct ? [] : (await this.toolServers.tools((server, error) => tell({ step: { tool: server, sql: '', rows: 0, error: toErrorInfo(error).message } }))).map((tool): Tool => ({
+        ...tool,
+        run: async (input, signal) => {
+          const step = { tool: tool.label, sql: JSON.stringify(input, null, 2), rows: 0 }
+          try {
+            const text = await tool.run(input, signal)
+            tell({ step })
+            return text
+          } catch (error) {
+            if (!signal.aborted) tell({ step: { ...step, error: toErrorInfo(error).message } })
+            throw error
+          }
+        },
+      }))
+      return this.assistant.ask(request.id, instructions(engine, place.version, place.database, place.schema, explores, others.length > 0), turns, (text) => tell({ text }), [...(explores ? [{ ...RUN_QUERY, run: read }] : []), ...others])
     },
+    toolServers: () => this.toolServers.list(),
+    saveToolServer: (server, secret) => this.toolServers.save(server, secret),
+    removeToolServer: (id) => this.toolServers.remove(id),
+    answerTool: (id, allow, always) => this.toolServers.answer(id, allow === true, always === true),
     listProfiles: () => this.profiles.list(),
     saveProfile: async (raw, secrets, forget) => {
       const profile = parseProfile(raw)
