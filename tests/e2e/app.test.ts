@@ -1421,6 +1421,35 @@ it('keeps results from several databases on a dashboard', async () => {
   await shot('42-empty')
 })
 
+it('shows two tabs side by side', async () => {
+  const shown = page.locator('.tab-panel:not([hidden])')
+  await page.getByRole('button', { name: 'New query' }).click()
+  await type('SELECT 1 AS at_the_left')
+  await page.getByRole('button', { name: 'New query' }).click()
+  await type('SELECT 2 AS at_the_right')
+  const [a, b] = [page.locator('.tab').nth(-2), page.locator('.tab').nth(-1)]
+  await b.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Show at the side' }).click()
+  await expect.poll(() => shown.count()).toBe(2)
+  const side = page.locator('.tab-panel[data-side]')
+  await side.getByText('at_the_right').waitFor()
+  // Commands go to the side that was used last.
+  await shown.filter({ hasText: 'at_the_left' }).locator('.cm-content').click()
+  expect(await a.getAttribute('aria-selected')).toBe('true')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await shown.filter({ hasText: 'at_the_left' }).getByRole('gridcell', { name: '1', exact: true }).first().waitFor()
+  await side.locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await side.getByRole('gridcell', { name: '2', exact: true }).first().waitFor()
+  await shot('43-side-by-side')
+  // Another tab opens at the left.
+  await page.locator('.tab').first().click()
+  await side.getByText('SELECT 2 AS at_the_right').waitFor()
+  expect(await shown.count()).toBe(2)
+  await b.getByRole('button', { name: /^Close/ }).click()
+  await expect.poll(() => shown.count()).toBe(1)
+})
+
 it('restores tables after a restart, and connects only when asked', async () => {
   await page.getByRole('treeitem', { name: /^customers/ }).first().click()
   await panel().getByRole('gridcell').first().waitFor()

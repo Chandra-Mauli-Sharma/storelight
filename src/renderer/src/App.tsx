@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import type { AiStatus, DbObject, HistoryEntry, ProfileSummary, SavedTab } from '../../shared/types'
 import { ActivityTab } from './ActivityTab'
 import { DescribeTab } from './DescribeTab'
@@ -11,6 +11,7 @@ import { FindTab } from './FindTab'
 import { ConnectionDialog } from './ConnectionDialog'
 import { CheckupTab } from './CheckupTab'
 import { loadSnippets } from './snippets'
+import { Shown } from './shown'
 import { DashboardTab } from './DashboardTab'
 import { DashboardsDialog } from './Dashboards'
 import { askTool } from './AskTools'
@@ -34,6 +35,7 @@ export function App(): ReactElement {
   const [ready, setReady] = useState(false)
   const tabs = useApp((s) => s.tabs)
   const activeTab = useApp((s) => s.activeTab)
+  const beside = useApp((s) => s.beside)
   const profiles = useApp((s) => s.profiles)
   const connected = useApp((s) => s.connected)
   const objects = useApp((s) => s.objects)
@@ -56,7 +58,7 @@ export function App(): ReactElement {
         const known = list.some((p) => p.id === t.connectionId)
         return { type: 'query', id: t.id, title: t.title, sql: t.sql, connectionId: known ? t.connectionId : null, database: known ? (t.database ?? '') : '', filePath: t.filePath, ...(t.whole ? { whole: true } : {}) }
       })
-      setState({ profiles: list, settings: saved, tabs: restored, activeTab: (restored.find((t) => stored.some((s) => s.id === t.id && s.active)) ?? restored[0])?.id ?? null })
+      setState({ profiles: list, settings: saved, tabs: restored, activeTab: (restored.find((t) => stored.some((s) => s.id === t.id && s.active)) ?? restored[0])?.id ?? null, beside: restored.length > 1 ? (restored.find((t) => stored.some((s) => s.id === t.id && s.beside))?.id ?? null) : null })
     }).finally(() => setReady(true))
   }, [])
   useEffect(() => { if (ready) window.bridge.ready() }, [ready])
@@ -94,17 +96,36 @@ export function App(): ReactElement {
       const list = tabs.flatMap((t): SavedTab[] => (t.type === 'query' ? [{ id: t.id, title: t.title, sql: t.sql, connectionId: t.connectionId, filePath: t.filePath, database: t.database, ...(t.whole ? { whole: true } : {}), ...(t.id === activeTab ? { active: true } : {}) }]
         : t.type === 'table' ? [{ id: t.id, title: t.title, sql: '', connectionId: t.connectionId, filePath: null, database: t.database, table: { schema: t.schema, name: t.table, filters: t.filters ?? [] }, ...(t.id === activeTab ? { active: true } : {}) }]
         : t.type === 'dashboard' ? [{ id: t.id, title: t.title, sql: '', connectionId: null, filePath: null, dashboard: t.dashboardId, ...(t.id === activeTab ? { active: true } : {}) }] : []))
+      for (const t of list) if (t.id === beside) t.beside = true
       const text = JSON.stringify(list)
       if (text === lastSaved.current) return
       lastSaved.current = text
       void attempt(() => api.saveTabs(list))
     }, 500)
     return () => clearTimeout(timer)
-  }, [tabs, activeTab, ready])
+  }, [tabs, activeTab, beside, ready])
 
   useEffect(() => { document.documentElement.dataset['theme'] = settings.theme }, [settings.theme])
 
   const current = tabs.find((t) => t.id === activeTab)
+  // The tab at the right stays there. The one in front at the left is the last that was active and is not that one.
+  const right = tabs.length > 1 ? tabs.find((t) => t.id === beside) : undefined
+  const lastLeft = useRef<string | null>(null)
+  if (activeTab !== right?.id) lastLeft.current = activeTab
+  const left = right ? (tabs.find((t) => t.id === lastLeft.current && t !== right) ?? tabs.find((t) => t !== right)) : current
+  const openBeside = (id: string): void => setState({ beside: id, activeTab: id })
+  const focusPane = (id: string): void => { if (getState().activeTab !== id && !document.querySelector('dialog[open]')) setState({ activeTab: id }) }
+  const panes = useRef<HTMLDivElement>(null)
+  const [overSide, setOverSide] = useState(false)
+  const [share, setShare] = useState(() => Number(localStorage.getItem('panes')) || 50)
+  useEffect(() => localStorage.setItem('panes', String(share)), [share])
+  const resizePanes = (): void => {
+    const { left: from, width } = panes.current!.getBoundingClientRect()
+    const move = (e: PointerEvent): void => setShare(Math.round(Math.max(20, Math.min(80, ((e.clientX - from) / width) * 100)) * 10) / 10)
+    const up = (): void => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
   const step = (by: number): void => {
     if (dialog || !tabs.length) return
     setState({ activeTab: tabs[(tabs.findIndex((t) => t.id === activeTab) + by + tabs.length) % tabs.length]!.id })
@@ -133,17 +154,26 @@ export function App(): ReactElement {
   }
   const menuOf = (t: Tab): MenuItem[] => {
     const others = tabs.filter((x) => x.id !== t.id).map((x) => x.id)
-    const right = tabs.slice(tabs.indexOf(t) + 1).map((x) => x.id)
+    const after = tabs.slice(tabs.indexOf(t) + 1).map((x) => x.id)
     return [
       ...(t.type === 'query' ? [{ label: 'Duplicate', run: () => newQuery({ title: `${t.title} copy`, sql: t.sql, connectionId: t.connectionId, database: t.database }) }, 'line' as const] : []),
+      right?.id === t.id ? { label: 'Back to one side', run: () => setState({ beside: null }) } : { label: 'Show at the side', disabled: tabs.length < 2, run: () => openBeside(t.id) }, 'line' as const,
       { label: 'Close', run: () => void closeTabs([t.id]) },
       { label: 'Close others', disabled: !others.length, run: () => void closeTabs(others) },
-      { label: 'Close tabs to the right', disabled: !right.length, run: () => void closeTabs(right) },
+      { label: 'Close tabs to the right', disabled: !after.length, run: () => void closeTabs(after) },
       { label: 'Close all', run: () => void closeTabs(tabs.map((x) => x.id)) },
     ]
   }
   useCommands({
-    sidebar: () => setHidden(!hidden), 'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
+    sidebar: () => setHidden(!hidden),
+    beside: () => {
+      if (dialog) return
+      if (right) return setState({ beside: null })
+      if (activeTab && tabs.length === 1) newQuery(current ? { connectionId: current.connectionId, database: current.database } : undefined)
+      const id = getState().activeTab
+      if (id && getState().tabs.length > 1) openBeside(id)
+    },
+    'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
     settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), schedules: () => setDialog({ type: 'schedules' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
     'ask-ai': () => {
@@ -199,7 +229,7 @@ export function App(): ReactElement {
               const s = status[t.id]
               const p = profiles.find((x) => x.id === t.connectionId)
               return (
-                <div key={t.id} className="tab" data-env={p?.environment} role="tab" tabIndex={0} aria-selected={t.id === activeTab} title={p ? `${t.title} on ${p.name}` : t.title}
+                <div key={t.id} className="tab" data-env={p?.environment} role="tab" tabIndex={0} aria-selected={t.id === activeTab} data-shown={right && (t === left || t === right) ? '' : undefined} data-beside={t === right ? '' : undefined} title={p ? `${t.title} on ${p.name}` : t.title}
                   draggable data-dragged={dragged === t.id ? '' : undefined} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.title); setDragged(t.id) }} onDragEnd={() => setDragged(null)}
                   onDragOver={(e) => { if (dragged) { e.preventDefault(); moveTab(t.id) } }} onDrop={(e) => e.preventDefault()}
                   onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, items: menuOf(t) }) }}
@@ -225,11 +255,22 @@ export function App(): ReactElement {
             </span>
           )}
         </div>
-        {tabs.map((t) => (
-          <section key={t.id} className="tab-panel" hidden={t.id !== activeTab}>
-            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'describe' ? <DescribeTab tab={t} /> : t.type === 'mcp' ? <McpTab status={ai} onChange={setAi} active={t.id === activeTab && !dialog} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'users' ? <UsersTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'find' ? <FindTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
-          </section>
-        ))}
+        <div className="panes" ref={panes} data-two={right ? '' : undefined} style={right ? { '--left': `${share}%` } as CSSProperties : undefined}>
+          {tabs.map((t) => {
+            const shown = t.id === left?.id || t.id === right?.id
+            const active = t.id === activeTab && !dialog
+            return (
+              <section key={t.id} className="tab-panel" hidden={!shown} data-side={t.id === right?.id ? 'right' : undefined} data-active={t.id === activeTab ? '' : undefined}
+                {...(right ? { onPointerDownCapture: () => focusPane(t.id), onFocusCapture: () => focusPane(t.id) } : {})}>
+                <Shown value={shown && !dialog}>
+                  {t.type === 'query' ? <QueryTab tab={t} active={active} /> : t.type === 'describe' ? <DescribeTab tab={t} /> : t.type === 'mcp' ? <McpTab status={ai} onChange={setAi} active={active} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={active} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={active} /> : t.type === 'users' ? <UsersTab tab={t} active={active} /> : t.type === 'find' ? <FindTab tab={t} active={active} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={active} /> : t.type === 'compare' ? <CompareTab tab={t} active={active} /> : t.type === 'activity' ? <ActivityTab tab={t} active={active} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={active} /> : <TableTab tab={t} active={active} />}
+                </Shown>
+              </section>
+            )
+          })}
+          {right && <div className="pane-grip" title="Drag to resize. Double-click for equal halves." onPointerDown={resizePanes} onDoubleClick={() => setShare(50)} />}
+          {dragged && tabs.length > 1 && dragged !== right?.id && <div className="drop-side" data-over={overSide ? '' : undefined} onDragOver={(e) => { e.preventDefault(); setOverSide(true) }} onDragLeave={() => setOverSide(false)} onDrop={(e) => { e.preventDefault(); setOverSide(false); setDragged(null); openBeside(dragged) }}><span>Show it on this side</span></div>}
+        </div>
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}
       </main>
       {dialog?.type === 'connection' && <ConnectionDialog existing={dialog.profile} {...(dialog.copied ? { copied: dialog.copied } : {})} onClose={() => setDialog(null)} />}

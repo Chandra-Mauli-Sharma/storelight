@@ -11,6 +11,7 @@ import { Grid, type CellRef } from './Grid'
 import { Icon } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { RepeatButton, useRepeat } from './Repeat'
+import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { attempt, dropTabs, getState, newQuery, profileOf, renameDashboardTabs, setStatus, toast, useApp, type DashboardTab as Tab } from './state'
 
@@ -24,6 +25,7 @@ interface Shown {
 const engineOf = (id: string): Engine | undefined => profileOf(id)?.engine
 
 export function DashboardTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
+  const inSight = useShown()
   const [board, setBoard] = useState<Dashboard | null | undefined>(undefined)
   const [shown, setShown] = useState<Record<string, Shown>>({})
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
@@ -122,19 +124,19 @@ export function DashboardTab({ tab, active }: { tab: Tab; active: boolean }): Re
     return () => { for (const id of used.current) void api.closeTab(id, slot).catch(() => {}) }
   }, [])
   // Cards that were added elsewhere are there when the tab comes back to the front.
-  useEffect(() => { if (active && latest.current) void read().then(setBoard, () => {}) }, [active])
+  useEffect(() => { if (inSight && latest.current) void read().then(setBoard, () => {}) }, [inSight])
   // What can run and has nothing to show yet, runs. That is after connecting, and for a new card.
   const waiting = (board?.cards ?? []).flatMap((card) => {
     const engine = connected[card.connectionId] && engineOf(card.connectionId)
     const ready = engine ? filled(card, engine, board?.filters ?? {}) : null
     return ready && 'sql' in ready && shown[card.id]?.sql !== ready.sql ? [{ card, sql: ready.sql }] : []
   })
-  useEffect(() => { if (active && waiting.length && !running) void refresh(waiting.map((w) => w.card)) }, [active, JSON.stringify(waiting.map((w) => [w.card.id, w.sql])), running])
+  useEffect(() => { if (inSight && waiting.length && !running) void refresh(waiting.map((w) => w.card)) }, [inSight, JSON.stringify(waiting.map((w) => [w.card.id, w.sql])), running])
 
   const every = board?.every ?? null
   // Cards with an alert go on when nobody looks at the page. The others wait.
   const watched = (board?.cards ?? []).filter((c) => c.alert && c.show === 'number' && connected[c.connectionId])
-  useRepeat(every, watched.length > 0 || (active && Boolean(board?.cards.some((c) => connected[c.connectionId]))), () => refresh(active && !document.hidden ? undefined : watched), watched.length > 0)
+  useRepeat(every, watched.length > 0 || (inSight && Boolean(board?.cards.some((c) => connected[c.connectionId]))), () => refresh(inSight && !document.hidden ? undefined : watched), watched.length > 0)
   useCommands({ refresh: () => void refresh() }, active)
 
   const rename = async (): Promise<void> => {

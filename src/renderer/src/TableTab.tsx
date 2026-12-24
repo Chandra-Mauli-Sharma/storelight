@@ -21,6 +21,7 @@ import { Icon } from './icons'
 import { ImportDialog } from './ImportDialog'
 import type { MenuItem } from './menu'
 import { ErrorPanel } from './QueryTab'
+import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { putRowsBack, saveRows, useSaves } from './saveRows'
 import { attempt, catalogDatabase, openTable, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
@@ -153,7 +154,8 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   }, [tab.connectionId, tab.id, database])
   useEffect(() => void load(request), [])
 
-  useRepeat(every, active && pending === 0 && !error && !saving, async () => { if (!loading && page) await load(request, page) })
+  const shown = useShown()
+  useRepeat(every, shown && pending === 0 && !error && !saving, async () => { if (!loading && page) await load(request, page) })
   const { filters: summedFilters, rawWhere: summedWhere } = request
   const counting = useRef('')
   const countColumn = useCallback(() => api.summarizeColumn(tab.connectionId, (counting.current = `${tab.id}:summary:${crypto.randomUUID()}`), database, { ...request, sort: null }, summed!), [summed, summedFilters, summedWhere, database])

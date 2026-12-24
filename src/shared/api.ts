@@ -180,7 +180,7 @@ export type RequestName = keyof Requests
 
 export type MenuCommand =
   | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
-  | 'sidebar' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
+  | 'sidebar' | 'beside' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
   | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'schedules'
   | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 

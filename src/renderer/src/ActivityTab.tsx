@@ -5,6 +5,7 @@ import { useCommands } from './commands'
 import { ask } from './dialogs'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
+import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { attempt, newQuery, toast, useApp, type ActivityTab as Tab } from './state'
 
@@ -20,6 +21,7 @@ function since(seconds: number): string {
 
 /** What the server is doing now, who waits for whom, and a way to stop it. */
 export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
+  const inSight = useShown()
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
   const [list, setList] = useState<ServerProcess[] | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)
@@ -46,10 +48,10 @@ export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): Rea
   }
   useEffect(() => void load(), [tab.id])
   useEffect(() => {
-    if (!active || !live) return
+    if (!inSight || !live) return
     const timer = setInterval(() => { if (!document.hidden) void load() }, EVERY_MS)
     return () => clearInterval(timer)
-  }, [active, live])
+  }, [inSight, live])
   useCommands({ refresh: () => void load() }, active)
 
   const blocks = new Map<string, number>()

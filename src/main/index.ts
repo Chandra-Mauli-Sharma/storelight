@@ -181,6 +181,7 @@ function buildMenu(): void {
         { label: 'Schedules…', click: send('schedules') },
         { label: 'MCP for AI Tools', click: send('ai-access') },
         { label: 'Show or Hide Sidebar', accelerator: 'CmdOrCtrl+B', click: send('sidebar') },
+        { label: 'Two Tabs Side by Side', accelerator: 'CmdOrCtrl+\\', click: send('beside') },
         { type: 'separator' },
         { label: 'Next Tab', accelerator: 'Ctrl+Tab', click: send('next-tab') },
         { label: 'Previous Tab', accelerator: 'Ctrl+Shift+Tab', click: send('previous-tab') },

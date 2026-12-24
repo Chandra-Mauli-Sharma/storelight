@@ -403,6 +403,8 @@ export interface SavedTab {
   /** Set to its id for a tab that shows a dashboard. */
   dashboard?: string
   active?: true
+  /** It stays at the right, next to the others. */
+  beside?: true
 }
 
 export type Outcome<T> = { ok: true; value: T } | { ok: false; error: DbErrorInfo }

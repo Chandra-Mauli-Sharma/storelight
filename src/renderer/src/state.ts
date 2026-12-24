@@ -121,6 +121,8 @@ export interface AppState {
   objects: Record<string, DbObject[]>
   tabs: Tab[]
   activeTab: string | null
+  /** The tab that stays at the right, next to the others. */
+  beside: string | null
   status: Record<string, TabStatus>
   settings: Settings
   toasts: Toast[]
@@ -129,7 +131,7 @@ export interface AppState {
 }
 
 let state: AppState = {
-  profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, status: {},
+  profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, beside: null, status: {},
   settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false }, toasts: [], saves: {},
 }
 const listeners = new Set<() => void>()
@@ -296,6 +298,7 @@ export async function tableChanged(connectionId: string, database: string, schem
     setState((s) => ({
       tabs: s.tabs.map((t) => (affected(t) ? { type: 'table', id: ids.get(t.id)!, title: name, connectionId, database, schema, table: name, ...(view ? { view } : {}) } : t)),
       activeTab: s.activeTab && (ids.get(s.activeTab) ?? s.activeTab),
+      beside: s.beside && (ids.get(s.beside) ?? s.beside),
       status: Object.fromEntries(Object.entries(s.status).filter(([id]) => !ids.has(id))),
     }))
   }
@@ -328,7 +331,9 @@ export function dropTabs(ids: string[]): void {
       const before = s.tabs.slice(0, index).findLast((t) => !gone.has(t.id))
       activeTab = (s.tabs.slice(index).find((t) => !gone.has(t.id)) ?? before)?.id ?? null
     }
-    return { tabs, activeTab, status: Object.fromEntries(Object.entries(s.status).filter(([id]) => !gone.has(id))) }
+    // With nothing left to be next to, it is a tab like any other.
+    const beside = s.beside && !gone.has(s.beside) && tabs.length > 1 ? s.beside : null
+    return { tabs, activeTab, beside, status: Object.fromEntries(Object.entries(s.status).filter(([id]) => !gone.has(id))) }
   })
   void api.setUnsavedEdits(Object.values(state.status).reduce((sum, t) => sum + t.edits, 0))
 }

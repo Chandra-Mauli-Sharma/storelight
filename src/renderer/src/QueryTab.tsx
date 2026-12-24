@@ -30,6 +30,7 @@ import { Icon } from './icons'
 import { FasterDialog } from './FasterDialog'
 import { PlanView } from './PlanView'
 import { withParams } from './params'
+import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { putRowsBack, saveRows } from './saveRows'
 import { attempt, catalogDatabase, getState, objectsKey, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
@@ -415,7 +416,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} tab={tab} engine={engine} chart={chart} setChart={setChart}
-                profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} active={active} reload={(repeated) => reload(shown, result.sql, repeated)}
+                profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={(repeated) => reload(shown, result.sql, repeated)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
       </div>
@@ -470,12 +471,11 @@ interface ResultProps {
   drafts: RowDrafts
   setDrafts: (drafts: RowDrafts) => void
   reload: (repeated?: boolean) => Promise<void>
-  active: boolean
 }
 interface ChartMemory { columns: string; config: ChartConfig }
 const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c) => c.name))
 
-function ResultView({ set, sql, written, tab, engine, profile, locked, chart, setChart, drafts, setDrafts, reload, active }: ResultProps): ReactElement {
+function ResultView({ set, sql, written, tab, engine, profile, locked, chart, setChart, drafts, setDrafts, reload }: ResultProps): ReactElement {
   const drawn = chart?.columns === columnsOf(set) && set.rows.length > 0 ? chart.config : null
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
@@ -528,7 +528,8 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
   const pending = countDrafts(drafts)
   const history = useUndo(drafts, set, setDrafts)
   const repeats = judge(sql, engine).effect === 'read'
-  useRepeat(every, active && pending === 0 && !locked && !saving, async () => { before.current = { set, from: place }; await reload(true) })
+  const shown = useShown()
+  useRepeat(every, shown && pending === 0 && !locked && !saving, async () => { before.current = { set, from: place }; await reload(true) })
   /** Rows are matched in the order of the server, and then marked where they are shown. */
   const changed = useMemo(() => {
     if (!before.current || before.current.set === set || every === null) return new Set<string>()
