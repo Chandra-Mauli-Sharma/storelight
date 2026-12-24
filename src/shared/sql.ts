@@ -492,6 +492,11 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (effect !== 'read' || verb === 'FETCH') return `${verb || 'This statement'} is not a read.`
   if (engine === 'mongodb') return mongoAiObjection(sql)
   if (engine === 'redis') return redisAiObjection(sql)
+  return outsideObjection(sql, engine)
+}
+
+/** Why a statement may do more than what it says, by calling a function that reaches out of the query. */
+export function outsideObjection(sql: string, engine: Engine): string | null {
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const calls = tokens.filter((t, i) => (t.kind === 'word' || t.kind === 'ident') && tokens[i + 1]?.text === '(')
   const outside = calls.map((t) => t.text.replace(/^["`[]|["`\]]$/g, '')).find((n) => REACHES_OUT.test(n) || (engine === 'clickhouse' && CLICKHOUSE_OUT.test(n)))

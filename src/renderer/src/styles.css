@@ -782,7 +782,7 @@ code.plain { font: inherit; }
 .mcp summary { padding: 4px 0; font-weight: 550; cursor: pointer; }
 .mcp .snippet { max-width: 720px; margin-top: 8px; }
 .checkup-page .mcp-examples li { grid-template-columns: minmax(0, 1fr) auto; min-height: 36px; }
-.checkup-page .mcp-recent li { grid-template-columns: minmax(0, 1fr) minmax(70px, 220px) auto; min-height: 34px; }
+.checkup-page .mcp-recent li { grid-template-columns: minmax(0, 1fr) minmax(70px, 220px) 54px auto; min-height: 34px; }
 .mcp-recent code { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-recent li > .muted { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-recent li[data-bad] > .muted:nth-child(2) { color: var(--production); }
@@ -817,3 +817,11 @@ code.plain { font: inherit; }
 .days { display: flex; gap: 3px; }
 .days button { height: 28px; padding: 0 8px; font-size: 12px; color: var(--ink-soft); background: var(--well); border-color: transparent; }
 .days button[aria-pressed='true'] { color: var(--accent-ink); background: var(--accent); }
+
+/* MCP: limits, and changes that need no question for a while */
+.mcp-trust { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 12px; background: var(--dirty); border-radius: 8px; }
+.mcp-trust span { flex: 1; }
+.modal .affects + .check { margin-top: 10px; }
+.mcp-limits { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.mcp-tools { display: grid; gap: 8px; margin: 6px 0 10px; padding: 0; border: 0; }
+.mcp-tools legend { margin-bottom: 8px; padding: 0; color: var(--ink-soft); }

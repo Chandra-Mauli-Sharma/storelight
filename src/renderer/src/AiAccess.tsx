@@ -1,4 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
+import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../../shared/aiLimits'
+import { TRUST_MINUTES, type AiLimits } from '../../shared/types'
 import type { AiAccess, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, Hidden, HistoryEntry, ProfileSummary } from '../../shared/types'
 import { hidesAnything, NOTHING_HIDDEN, readNames } from '../../shared/privacy'
 import { Affects } from './Affects'
@@ -6,6 +8,7 @@ import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { api } from './request'
 import { EngineTile } from './Sidebar'
+import { Sql } from './Sql'
 import { attempt, newQuery, toast, useApp } from './state'
 
 /** Asks the person to allow a change that an AI tool wants to make. */
@@ -13,8 +16,9 @@ export function askApproval(request: ApprovalRequest): void {
   const ended = new AbortController()
   const stop = window.bridge.onApprovalEnded((id) => { if (id === request.id) ended.abort() })
   const production = request.environment === 'production'
+  let trust = false
   void ask({
-    title: `${request.client} wants to change ${request.connectionName}`, confirm: 'Allow once', dismiss: 'Decline', width: 620, danger: true, signal: ended.signal,
+    title: `${request.client} wants to change ${request.connectionName}`, confirm: 'Allow', dismiss: 'Decline', width: 620, danger: true, signal: ended.signal,
     ...(production ? { typeToConfirm: request.connectionName } : {}),
     body: (
       <>
@@ -23,12 +27,13 @@ export function askApproval(request: ApprovalRequest): void {
         <code className="block tall">{request.sql}</code>
         {request.affects && <Affects affected={request.affects} />}
         {request.dangers.map((d) => <p key={d} className="risk">{d}</p>)}
+        {request.canTrust && <label className="check"><input type="checkbox" onChange={(e) => { trust = e.target.checked }} />Also allow its other small changes to {request.connectionName} for {TRUST_MINUTES} minutes</label>}
         <p className="muted">{request.database ? `Runs in ${request.database}. ` : ''}Check the SQL itself, because the reason is written by the AI tool.</p>
       </>
     ),
   }).then((answer) => {
     stop()
-    if (!ended.signal.aborted) void api.answerApproval(request.id, answer !== null).catch(() => {})
+    if (!ended.signal.aborted) void api.answerApproval(request.id, answer !== null, answer !== null && trust).catch(() => {})
   })
 }
 
@@ -75,12 +80,35 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
     if (!status) return
     // Shown at once, then corrected by what was really saved.
     onChange({ ...status, ...change })
-    const next = await attempt(() => api.saveAi({ enabled: status.enabled, access: status.access, hidden: status.hidden ?? {}, ...change }))
+    const next = await attempt(() => api.saveAi({ enabled: status.enabled, access: status.access, hidden: status.hidden ?? {}, limits: status.limits ?? NO_LIMITS, ...change }))
     onChange(next ?? status)
   }
   const setAccess = (id: string, value: AiAccess | 'none'): void => {
     const { [id]: _old, ...rest } = status!.access
     void save({ access: value === 'none' ? rest : { ...rest, [id]: value } })
+  }
+  const [limiting, setLimiting] = useState(false)
+  const limited = limitsAnything(status?.limits)
+  const putBack = async (h: HistoryEntry): Promise<void> => {
+    const look = await attempt(() => api.aiUndoSql(h.id))
+    if (!look) return
+    const profile = profiles.find((p) => p.id === h.connectionId)
+    const production = profile?.environment === 'production'
+    const yes = await ask({
+      title: `Undo what ${h.source} did to ${look.table}?`, width: 680, danger: production, confirm: production ? 'Undo in production' : 'Undo the change',
+      body: (
+        <>
+          <p>{production && <><strong>{profile!.name}</strong> is marked as production. </>}This puts the rows back as they were. If someone changed one of them after that, nothing is changed.</p>
+          {look.cascades && <p className="muted">Rows of other tables that were deleted along with these do not come back.</p>}
+          <Sql className="block tall" engine={profile?.engine} text={look.sql.map((s) => `${s};`).join('\n')} />
+        </>
+      ),
+    })
+    if (!yes) return
+    const count = await attempt(() => api.undoAi(h.id))
+    if (count === undefined) return
+    toast(`Put back ${count} ${count === 1 ? 'row' : 'rows'}`, 'good')
+    void api.aiHistory().then(setRecent, () => {})
   }
   const [hiding, setHiding] = useState<ProfileSummary | null>(null)
   const hiddenOn = (id: string): Hidden => status!.hidden?.[id] ?? NOTHING_HIDDEN
@@ -107,7 +135,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
         <label className="mcp-switch"><span>Let AI tools use Storelight</span><input type="checkbox" role="switch" checked={status.enabled} onChange={(e) => void save({ enabled: e.target.checked })} /></label>
       </div>
       <div className="checkup-page">
-        <p className="mcp-intro">Ask about your data in Claude, Cursor or another AI tool. It works through Storelight, while this app is open. It sees only the connections you share, never your passwords, and it can change data only after you approve the exact statement here.</p>
+        <p className="mcp-intro">Ask about your data in Claude, Cursor or another AI tool. It works through Storelight, while this app is open. It sees only the connections you share, never your passwords, and it can change data only when you allow it here.</p>
         {status.error && <p className="outcome" role="alert">{status.error}</p>}
         {!on ? (
           <section aria-label="What AI tools can do">
@@ -133,6 +161,10 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
                   </div>
                 ))}
               </div>
+              {status.trusts.map((t) => (
+                <p key={t.id} className="mcp-trust" role="status"><Icon name="schedule" /><span>{t.client} may make small changes to {t.connectionName} until {new Date(t.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} without asking.</span><button onClick={() => void attempt(() => api.endTrust(t.id)).then((s) => s && onChange(s))}>Stop</button></p>
+              ))}
+              <div className="mcp-limits"><button className="quiet" onClick={() => setLimiting(true)}><Icon name="settings" />{limited ? 'Limits are set' : 'Set limits'}</button><span className="muted small">{limited ? limitText(status.limits!) : 'Choose which tools AI may use, and how many rows it gets at once.'}</span></div>
               <p className="muted small">Rows that a tool reads are sent to the AI service behind it. Share only what may leave this computer.</p>
             </section>
             <section aria-label="Connect an AI tool">
@@ -171,6 +203,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
                     <li key={h.id} data-bad={h.ok ? undefined : ''}>
                       <button className="link" title="Open in a query" onClick={() => newQuery({ title: 'From AI', sql: h.sql, database: h.database, connectionId: profiles.some((p) => p.id === h.connectionId) ? h.connectionId : null })}><code>{h.sql.replace(/\s+/g, ' ').slice(0, 200)}</code></button>
                       <span className="muted">{h.ok ? (h.rows === null ? 'Done' : `${h.rows} ${h.rows === 1 ? 'row' : 'rows'}`) : (h.error ?? 'Failed')}</span>
+                      {h.undo === 'possible' ? <button className="link" onClick={() => void putBack(h)}>Undo</button> : h.undo === 'done' ? <span className="muted">Undone</span> : <span />}
                       <span className="muted num">{h.source}, {new Date(h.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                     </li>
                   ))}
@@ -180,8 +213,29 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
           </>
         )}
       </div>
+      {limiting && <LimitsDialog limits={status.limits ?? NO_LIMITS} onClose={() => setLimiting(false)} onSave={(limits) => { void save({ limits }); setLimiting(false) }} />}
       {hiding && <PrivateDialog profile={hiding} hidden={hiddenOn(hiding.id)} onClose={() => setHiding(null)} onSave={(h) => { void save({ hidden: { ...status.hidden, [hiding.id]: h } }); setHiding(null) }} />}
     </div>
+  )
+}
+
+const limitText = (l: AiLimits): string => [
+  l.rows < NO_LIMITS.rows ? `Up to ${l.rows} ${l.rows === 1 ? 'row' : 'rows'} at once` : '', l.seconds < NO_LIMITS.seconds ? `up to ${l.seconds} seconds for a query` : '',
+  l.off.length ? `off: ${TOOLS_TO_CHOOSE.filter((t) => l.off.includes(t.names[0]!)).map((t) => t.label.toLowerCase()).join(', ')}` : '',
+].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())
+
+/** What all AI tools may do, whatever the connection. */
+function LimitsDialog({ limits, onSave, onClose }: { limits: AiLimits; onSave: (l: AiLimits) => void; onClose: () => void }): ReactElement {
+  const [l, setL] = useState(limits)
+  return (
+    <Modal title="Limits for AI tools" width={460} onClose={onClose} footer={<><button className="quiet" onClick={() => setL(NO_LIMITS)}>Remove all limits</button><span className="grow" /><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSave(l)}>Save</button></>}>
+      <label className="field"><span>Most rows in one answer</span><select value={l.rows} onChange={(e) => setL({ ...l, rows: Number(e.target.value) })}>{[10, 50, 100, 500, NO_LIMITS.rows].map((n) => <option key={n} value={n}>{n.toLocaleString('en-US')}</option>)}</select></label>
+      <label className="field"><span>Longest query</span><select value={l.seconds} onChange={(e) => setL({ ...l, seconds: Number(e.target.value) })}>{[2, 5, 10, NO_LIMITS.seconds].map((n) => <option key={n} value={n}>{n} seconds</option>)}</select></label>
+      <fieldset className="mcp-tools"><legend>AI tools may</legend>
+        {TOOLS_TO_CHOOSE.map((t) => <label key={t.label} className="check"><input type="checkbox" checked={!l.off.includes(t.names[0]!)} onChange={(e) => setL({ ...l, off: e.target.checked ? l.off.filter((n) => !t.names.includes(n)) : [...l.off, ...t.names] })} />{t.label}</label>)}
+      </fieldset>
+      <p className="muted small">They can always see the tables and columns of what you share. An AI tool that is connected now may have to be restarted before its list of tools changes.</p>
+    </Modal>
   )
 }
 

@@ -16,6 +16,7 @@ export class Undo {
   private readonly back: RowChange[] = []
   private readonly columns: TableColumn[]
   private old: Row | null = null
+  private many: { key: Record<string, string>; row: Row | null }[] = []
   private size = 0
   private possible: boolean
 
@@ -96,6 +97,28 @@ export class Undo {
       // Also what the server changed along with it, such as the time of the last update.
       const names = this.columns.map((c) => c.name).filter((n) => now[n] !== old[n])
       if (names.length) this.back.push({ type: 'update', key, set: Object.fromEntries(names.map((n) => [n, old[n]!])), before: Object.fromEntries(names.map((n) => [n, now[n]!])) })
+    }
+  }
+
+  /** Reads the rows that one statement is about to change. */
+  async beforeMany(keys: Record<string, string>[]): Promise<void> {
+    this.many = []
+    for (const key of keys) {
+      if (!this.possible) return
+      this.many.push({ key, row: await this.read(key) })
+    }
+  }
+
+  /** Reads them again, to learn what the statement did to each. */
+  async afterMany(verb: 'UPDATE' | 'DELETE', matched: number | null): Promise<void> {
+    if (matched !== this.many.length) this.possible = false
+    for (const { key, row } of this.many) {
+      if (!this.possible) return
+      this.old = row
+      if (verb === 'UPDATE') await this.after({ type: 'update', key, set: {}, before: {} }, [])
+      // A row that is still there was not in the table that the statement changed.
+      else if (await this.read(key)) this.possible = false
+      else await this.after({ type: 'delete', key, before: {} } as RowChange, [])
     }
   }
 

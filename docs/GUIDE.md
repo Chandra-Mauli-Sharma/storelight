@@ -112,6 +112,9 @@ Storelight must be open while the tool uses it.
 There are four ready-made prompts, `explore`, `check-up`, `faster-query` and `dashboard`. In Claude Code they are commands such as `/mcp__storelight__explore`.
 
 - **Keep parts private** on the MCP page hides columns, such as `email` or `salary`, and whole tables from AI tools, and from the queries that Ask AI runs by itself. It goes by name: a statement that mentions a private name is refused, and so is one that asks for all columns. A view that shows the column under another name is not covered until you add that name. For the strongest protection, connect with a database account that cannot read them. Redis has no such names.
+- **Set limits** on the MCP page caps the rows in one answer and the time of one query, and turns off tools that you do not want, such as looking for a value in every table.
+- When you approve a small change, you can also let the next small ones from the same AI tool through for 15 minutes. It never applies to production, to statements of more than 100 rows, or to anything that changes the structure or runs without a WHERE. The MCP page shows until when, with a button to stop it.
+- **Undo** beside a change on the MCP page puts back the rows that an UPDATE or DELETE of an AI tool changed, up to 200 rows, until you close the app. New rows and MongoDB, Redis and ClickHouse are not covered.
 - Before you approve a change, you see how many rows it reaches and the first of them, when that can be told from the statement.
 - A connection is hidden from AI tools until you share it, and passwords are never sent to them.
 - Reads run in a transaction that is always rolled back, and that is read-only except on SQL Server, which has no such thing. Functions known to reach files or other sessions are refused. That list cannot be complete, so share a database account with few rights when the data matters.

@@ -1,8 +1,27 @@
 import { quoteIdent, splitStatements, tokenize } from './sql'
 import { isSql, type Engine } from './types'
 
+/** A name as the server knows it. */
+export function plainName(text: string, quoted: boolean, engine: Engine): string {
+  if (!quoted) return engine === 'postgres' ? text.toLowerCase() : text
+  const close = text.at(-1)!
+  return text.slice(1, -1).replaceAll(close + close, close)
+}
+
 /** Queries that show which rows an UPDATE or DELETE would change. Null when that cannot be said for sure from the statement alone. */
-export function affectedSql(sql: string, engine: Engine, sample = 5): { count: string; rows: string } | null {
+export interface AffectedSql {
+  count: string
+  rows: string
+  verb: 'UPDATE' | 'DELETE'
+  /** The table as it is written in the statement, one or more names without their quotes. */
+  table: string[]
+  /** Reads these columns of the same rows. */
+  pick(columns: string[]): string
+  /** Whether an UPDATE gives a new value to this column. */
+  sets(column: string): boolean
+}
+
+export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSql | null {
   if (!isSql(engine) || engine === 'clickhouse') return null
   const [statement] = splitStatements(sql, engine)
   if (!statement) return null
@@ -18,10 +37,12 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): { count: s
   const name = (at: number): boolean => tokens[at]?.kind === 'ident' || (tokens[at]?.kind === 'word' && !/^(?:LOW_PRIORITY|QUICK|IGNORE|ONLY|OR|TOP|SET|WHERE)$/.test(word(at)))
   if (!name(i)) return null
   while (tokens[i + 1]?.text === '.' && name(i + 2)) i += 2
+  const names = tokens.slice(start, i + 1).filter((t) => t.text !== '.').map((t) => plainName(t.text, t.kind === 'ident', engine))
   if (word(i + 1) === 'AS') i++
   if (name(i + 1)) i++
   const table = text.slice(tokens[start]!.start, tokens[i]!.end)
   let where = i + 1
+  const afterTable = where
   if (!remove) {
     if (word(where) !== 'SET') return null
     while (where < tokens.length && !(tokens[where]!.depth === 0 && word(where) === 'WHERE')) {
@@ -30,6 +51,7 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): { count: s
       where++
     }
   }
+  const given = tokens.slice(afterTable, where)
   let condition = ''
   if (word(where) === 'WHERE') {
     let end = where + 1
@@ -38,6 +60,9 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): { count: s
     condition = ` WHERE ${text.slice(tokens[where + 1]!.start, tokens[end - 1]!.end)}`
   } else if (where < tokens.length && word(where) !== 'RETURNING') return null
   return {
+    verb: remove ? 'DELETE' : 'UPDATE', table: names,
+    pick: (columns) => `SELECT ${columns.map((c) => quoteIdent(c, engine)).join(', ')} FROM ${table}${condition}`,
+    sets: (column) => given.some((t) => plainName(t.text, t.kind === 'ident', engine).toLowerCase() === column.toLowerCase()),
     count: `SELECT COUNT(*) AS ${quoteIdent('rows', engine)} FROM ${table}${condition}`,
     rows: `SELECT ${engine === 'mssql' ? `TOP (${sample}) ` : ''}* FROM ${table}${condition}${engine === 'mssql' ? '' : ` LIMIT ${sample}`}`,
   }

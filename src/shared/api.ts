@@ -151,7 +151,12 @@ export interface Requests {
   addToVsCode(): void
   /** The newest statements that AI tools ran through MCP. */
   aiHistory(): HistoryEntry[]
-  answerApproval(id: string, allow: boolean): void
+  /** `trust` also lets the next small changes of this tool through for a while. */
+  answerApproval(id: string, allow: boolean, trust: boolean): void
+  endTrust(id: string): AiStatus
+  /** The statements that would put back the rows that an AI tool changed. */
+  aiUndoSql(id: string): { sql: string[]; table: string; cascades: boolean }
+  undoAi(id: string): number
 
   assistant(): AssistantStatus
   /** With an empty key, the saved one stays. */

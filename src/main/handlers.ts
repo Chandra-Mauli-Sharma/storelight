@@ -860,8 +860,11 @@ export class App {
       const { command, args } = this.ai.status()
       await shell.openExternal(`vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: 'storelight', command, args }))}`)
     },
-    aiHistory: () => this.historyFile.get().filter((h) => h.source && h.source !== 'Ask AI').slice(0, 50),
-    answerApproval: (id, allow) => this.ai.answer(id, allow === true),
+    aiHistory: () => this.historyFile.get().filter((h) => h.source && h.source !== 'Ask AI').slice(0, 50).map((h) => { const undo = this.ai.undoState(h.id); return undo ? { ...h, undo } : h }),
+    answerApproval: (id, allow, trust) => this.ai.answer(id, allow === true, trust === true),
+    endTrust: (id) => this.ai.endTrust(id),
+    aiUndoSql: (id) => this.ai.undoSql(id),
+    undoAi: (id) => this.ai.undo(id),
     setUnsavedEdits: (count) => {
       this.unsavedEdits = Number(count) || 0
     },

@@ -180,7 +180,7 @@ describe.each([['alone, with a password', 27018, false], ['a replica set', 27019
   })
 
   it('shows what is running, and stops it', async () => {
-    const slow = db.collection('people').find({ $where: 'sleep(20) || true', age: { $gte: 0 } }).sort({ _id: 1 }).limit(900).toArray().then(() => 'finished', (e: Error) => e.message)
+    const slow = db.collection('people').find({ $where: 'sleep(20) || true', age: { $gte: 0 } }).sort({ _id: 1 }).limit(900).batchSize(1000).toArray().then(() => 'finished', (e: Error) => e.message)
     const find = async () => (await ws.processes('a')).find((p) => p.sql.includes('sleep'))
     await expect.poll(find).toMatchObject({ user: port === 27018 ? 'root' : '', from: expect.stringMatching(/^\d/), database: 'shop', state: 'running', sql: 'db.people.find({ $where: "sleep(20) || true", age: { $gte: 0 } }).sort({ _id: 1 }).limit(900)' })
     const seen = (await find())!

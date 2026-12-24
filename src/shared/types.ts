@@ -299,6 +299,8 @@ export interface HistoryEntry {
   error?: string
   /** The AI tool that ran this, when a person did not. */
   source?: string
+  /** The rows that it changed can be put back. Known only until the app closes. */
+  undo?: 'possible' | 'done'
 }
 
 /** What AI tools may do with one connection. A connection that is not listed is hidden from them. */
@@ -308,6 +310,15 @@ export interface AiSettings {
   access: Record<string, AiAccess>
   /** What AI tools may not see on a connection, by its id. */
   hidden?: Record<string, Hidden>
+  limits?: AiLimits
+}
+export interface AiLimits {
+  /** The most rows that one answer holds. */
+  rows: number
+  /** The longest that one query may take. */
+  seconds: number
+  /** Tools that are turned off, by name. */
+  off: string[]
 }
 /** Names of tables, and of columns in any table. */
 export interface Hidden {
@@ -315,6 +326,8 @@ export interface Hidden {
   columns: string[]
 }
 export interface AiStatus extends AiSettings {
+  /** Tools that may make small changes without a question for now. */
+  trusts: Trust[]
   /** The command that an AI tool runs to reach this app. */
   command: string
   args: string[]
@@ -345,7 +358,21 @@ export interface ApprovalRequest {
   /** The rows that the statement would change now, when that can be told before it runs. */
   affects?: Affected
   dangers: string[]
+  /** Whether the person may let the next small changes through as well, for a while. */
+  canTrust: boolean
 }
+/** What an AI tool may change without a question until `until`. */
+export interface Trust {
+  id: string
+  client: string
+  connectionId: string
+  connectionName: string
+  until: number
+}
+/** How long a person can let changes through, in minutes. */
+export const TRUST_MINUTES = 15
+/** A change of more rows than this is always asked about. */
+export const TRUST_ROWS = 100
 
 export interface Settings {
   theme: 'system' | 'light' | 'dark'

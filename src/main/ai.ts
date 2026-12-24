@@ -14,14 +14,19 @@ import type { Diagram } from '../shared/diagram'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
 import { affectedSql } from '../shared/affected'
 import { detailWithoutHidden, hidesAnything, isHiddenColumn, isHiddenTable, NOTHING_HIDDEN, privacyObjection, readNames, withoutHidden } from '../shared/privacy'
-import { aiReadObjection, judge, redact, splitStatements } from '../shared/sql'
-import { hasSchemas, type Affected, isClipped, isSql, mainSchema, type AiAccess, type AiSettings, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
+import { changeSql } from '../shared/rows'
+import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
+import { hasSchemas, type Affected, isClipped, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type RowChange, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
 const READ_TIMEOUT_MS = 30_000
 const SEARCH_TIMEOUT_MS = 50_000
 const APPROVAL_TIMEOUT_MS = 5 * 60_000
+/** The most rows of one statement that can be put back, and how many statements are kept for that. */
+const UNDO_ROWS = 200
+const MAX_UNDOS = 30
 
 export interface AiHost {
   profiles(): ConnectionProfile[]
@@ -45,7 +50,20 @@ function parseAi(raw: unknown): AiSettings {
     const h = { tables: readNames(names(value?.tables).join('\n')), columns: readNames(names(value?.columns).join('\n')) }
     if (hidesAnything(h)) hidden[id] = h
   }
-  return { enabled: r?.enabled === true, access, ...(Object.keys(hidden).length ? { hidden } : {}) }
+  const l = r?.limits
+  const within = (value: unknown, low: number, high: number, usual: number): number => (typeof value === 'number' && Number.isInteger(value) ? Math.min(high, Math.max(low, value)) : usual)
+  const limits: AiLimits = { rows: within(l?.rows, 1, NO_LIMITS.rows, NO_LIMITS.rows), seconds: within(l?.seconds, 1, NO_LIMITS.seconds, NO_LIMITS.seconds), off: [...new Set(names(l?.off))].filter((name) => TOOLS_TO_CHOOSE.some((t) => t.names.includes(name))) }
+  return { enabled: r?.enabled === true, access, ...(Object.keys(hidden).length ? { hidden } : {}), ...(limitsAnything(limits) ? { limits } : {}) }
+}
+
+/** A change of a few rows outside production, which a person may choose not to be asked about for a while. */
+function isSmall(sql: string, profile: ConnectionProfile, dangers: string[], affects: Affected | undefined): boolean {
+  if (profile.environment === 'production' || dangers.length || !isSql(profile.engine)) return false
+  const { effect, verb } = judge(sql, profile.engine)
+  if (effect !== 'write' || outsideObjection(sql, profile.engine)) return false
+  // Only new rows that are written out, and that cannot replace others.
+  if (verb === 'INSERT') return sql.length <= 20_000 && !tokenize(sql, profile.engine).some((t) => t.kind === 'word' && /^(?:SELECT|ON|TABLE|REPLACE|EXEC|EXECUTE)$/i.test(t.text))
+  return (verb === 'UPDATE' || verb === 'DELETE') && affects !== undefined && Number(affects.rows) <= TRUST_ROWS
 }
 
 /** Serves MCP to local AI tools over a socket that only this user account can open. */
@@ -53,7 +71,10 @@ export class AiAccessServer implements Gateway {
   private readonly file: JsonFile<AiSettings>
   private readonly workspaces = new Map<string, Workspace>()
   private readonly sockets = new Map<net.Socket, string>()
-  private readonly approvals = new Map<string, (allow: boolean) => void>()
+  private readonly approvals = new Map<string, (allow: boolean, trust: boolean) => void>()
+  private readonly trusts = new Map<string, Trust & { session: string }>()
+  /** By the id in the history. They hold rows, so they are never written to disk. */
+  private readonly undos = new Map<string, { connectionId: string; database: string; detail: TableDetail; back: RowChange[]; done: boolean }>()
   private server: net.Server | null = null
   private error: string | undefined
 
@@ -67,6 +88,7 @@ export class AiAccessServer implements Gateway {
   status(): AiStatus {
     const status: AiStatus = {
       ...this.file.get(),
+      trusts: this.trustsNow().map(({ session: _session, ...t }) => t),
       command: process.execPath,
       args: app.isPackaged ? ['--mcp'] : [app.getAppPath(), '--mcp'],
       clients: [...new Set([...this.sockets.values()].filter(Boolean))],
@@ -80,6 +102,7 @@ export class AiAccessServer implements Gateway {
     const next = parseAi(raw)
     await this.file.set(next)
     // Open sessions may hold more access than is now allowed.
+    this.trusts.clear()
     await this.closeWorkspaces()
     if (next.enabled) await this.start()
     else await this.stop()
@@ -112,7 +135,7 @@ export class AiAccessServer implements Gateway {
   }
 
   async stop(): Promise<void> {
-    for (const answer of this.approvals.values()) answer(false)
+    for (const answer of this.approvals.values()) answer(false, false)
     for (const socket of this.sockets.keys()) socket.destroy()
     this.sockets.clear()
     const { server } = this
@@ -138,8 +161,49 @@ export class AiAccessServer implements Gateway {
     }
   }
 
-  answer(id: string, allow: boolean): void {
-    this.approvals.get(id)?.(allow)
+  answer(id: string, allow: boolean, trust: boolean): void {
+    this.approvals.get(id)?.(allow, trust)
+  }
+
+  isOff(tool: string): boolean {
+    return this.file.get().limits?.off.includes(tool) === true
+  }
+  allow(tool: string): void {
+    if (this.isOff(tool)) throw new DbError(`The user turned ${tool} off in Storelight.`, { code: 'TURNED_OFF' })
+  }
+  private limits(): AiLimits {
+    return this.file.get().limits ?? NO_LIMITS
+  }
+
+  private trustsNow(): (Trust & { session: string })[] {
+    for (const [id, t] of this.trusts) if (t.until <= Date.now()) this.trusts.delete(id)
+    return [...this.trusts.values()]
+  }
+  endTrust(id: string): AiStatus {
+    this.trusts.delete(id)
+    return this.status()
+  }
+
+  undoState(id: string): HistoryEntry['undo'] {
+    const found = this.undos.get(id)
+    return found && (found.done ? 'done' : 'possible')
+  }
+  /** The statements that put the rows back. */
+  undoSql(id: string): { sql: string[]; table: string; cascades: boolean } {
+    const u = this.undos.get(id)
+    if (!u || u.done) throw new DbError('This change can no longer be undone.')
+    return { sql: u.back.map((c) => changeSql(c, u.detail, this.engineOf(u.connectionId), true)), table: u.detail.name, cascades: u.back.some((c) => c.type === 'insert') && u.detail.referencedBy.length > 0 }
+  }
+  private engineOf(id: string): ConnectionProfile['engine'] {
+    return this.host.profiles().find((p) => p.id === id)?.engine ?? 'mysql'
+  }
+  async undo(id: string): Promise<number> {
+    const u = this.undos.get(id)
+    const profile = this.host.profiles().find((p) => p.id === u?.connectionId)
+    if (!u || u.done || !profile) throw new DbError('This change can no longer be undone.')
+    const count = await (await this.workspace(profile, 'write')).applyChanges('ai-undo', u.database, u.back, u.detail)
+    u.done = true
+    return count
   }
 
   private async closeWorkspaces(): Promise<void> {
@@ -150,9 +214,10 @@ export class AiAccessServer implements Gateway {
 
   private accept(socket: net.Socket): void {
     this.sockets.set(socket, '')
+    const session = crypto.randomUUID()
     socket.on('error', () => {})
     const handle = serveStdio(
-      () => createServer(this, app.getVersion(), (name) => {
+      () => createServer(this, app.getVersion(), session, (name) => {
         if (!this.sockets.has(socket) || this.sockets.get(socket) === name) return
         this.sockets.set(socket, name)
         this.host.notify('ai-changed', this.status())
@@ -161,6 +226,7 @@ export class AiAccessServer implements Gateway {
     )
     socket.on('close', () => {
       void handle.close().catch(() => {})
+      for (const [id, t] of this.trusts) if (t.session === session) this.trusts.delete(id)
       if (this.sockets.delete(socket)) this.host.notify('ai-changed', this.status())
     })
   }
@@ -199,13 +265,14 @@ export class AiAccessServer implements Gateway {
     return workspace
   }
 
-  private record(profile: ConnectionProfile, database: string, sql: string, caller: Caller, started: number, set: ResultSet | undefined, error?: unknown): void {
+  private record(profile: ConnectionProfile, database: string, sql: string, caller: Caller, started: number, set: ResultSet | undefined, error?: unknown): string {
     const entry: HistoryEntry = {
       id: crypto.randomUUID(), at: Date.now(), connectionId: profile.id, connectionName: profile.name, database, source: caller.client,
       sql: redact(sql, profile.engine).slice(0, 20_000), durationMs: performance.now() - started, ok: error === undefined, rows: set ? (set.affected ?? set.rows.length) : null,
     }
     if (error !== undefined) entry.error = toErrorInfo(error).message
     void this.host.remember([entry]).catch(() => {})
+    return entry.id
   }
 
   hiddenOn(id: string): Hidden {
@@ -331,7 +398,14 @@ export class AiAccessServer implements Gateway {
   }
 
   async query(connection: string, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {
-    return this.readGuarded(this.find(connection).profile, database, sql, maxRows, caller)
+    const limits = this.limits()
+    const late = AbortSignal.timeout(limits.seconds * 1000)
+    try {
+      return await this.readGuarded(this.find(connection).profile, database, sql, Math.min(maxRows, limits.rows), { ...caller, signal: limits.seconds < NO_LIMITS.seconds ? AbortSignal.any([caller.signal, late]) : caller.signal })
+    } catch (error) {
+      if (late.aborted && limits.seconds < NO_LIMITS.seconds && !caller.signal.aborted) throw new DbError(`It took longer than ${limits.seconds} ${limits.seconds === 1 ? 'second' : 'seconds'}, which is the limit that the user set.`, { code: 'TOO_SLOW' })
+      throw error
+    }
   }
 
   /** Runs one read on a connection that the caller is allowed to use. */
@@ -415,20 +489,52 @@ export class AiAccessServer implements Gateway {
     const request: ApprovalRequest = {
       id: crypto.randomUUID(), client: caller.client, connectionId: profile.id, connectionName: profile.name, environment: profile.environment,
       database: database || profile.database, sql: statements[0]!.sql, reason, dangers, ...(affects ? { affects } : {}),
+      canTrust: isSmall(statements[0]!.sql, profile, dangers, affects),
     }
     const started = performance.now()
-    if (!(await this.approve(request, caller.signal))) {
+    const trusted = request.canTrust && this.trustsNow().some((t) => t.session === caller.session && t.connectionId === profile.id)
+    if (!trusted && !(await this.approve(request, caller))) {
       const refusal = new DbError('The user did not approve this statement. It was not run. Do not try it again unless they ask.', { code: 'NOT_APPROVED' })
       this.record(profile, request.database, sql, caller, started, undefined, refusal)
       throw refusal
     }
     // Access can be withdrawn while the question is open.
     if (this.find(profile.id).access !== 'approve') throw new DbError('The user has withdrawn access.')
-    const report = await (await this.workspace(profile, 'write')).run('ai', request.sql, { database, maxRows: 100, manualCommit: false })
-    const outcome = report.outcomes[0]!
-    this.record(profile, request.database, sql, caller, started, outcome.results.at(-1), outcome.error && new DbError(outcome.error.message))
-    if (outcome.error) throw new DbError(outcome.error.message, outcome.error)
-    return outcome.results.map((set) => withoutHidden(set, this.hiddenOn(profile.id)))
+    const workspace = await this.workspace(profile, 'write')
+    let results: ResultSet[]
+    try {
+      const look = affectedSql(request.sql, profile.engine)
+      const detail = look && await this.tableOf(workspace, profile, database, look.table)
+      if (look && detail) {
+        const done = await workspace.runWithUndo('ai', database, request.sql, look, detail, UNDO_ROWS)
+        results = done.results
+        const id = this.record(profile, request.database, sql, caller, started, results.at(-1))
+        if (done.undo) this.undos.set(id, { connectionId: profile.id, database, detail, back: done.undo, done: false })
+        for (const old of [...this.undos.keys()].slice(0, -MAX_UNDOS)) this.undos.delete(old)
+      } else {
+        const { outcomes } = await workspace.run('ai', request.sql, { database, maxRows: 100, manualCommit: false })
+        results = outcomes[0]!.results
+        if (outcomes[0]!.error) throw new DbError(outcomes[0]!.error.message, outcomes[0]!.error)
+        this.record(profile, request.database, sql, caller, started, results.at(-1))
+      }
+    } catch (error) {
+      this.record(profile, request.database, sql, caller, started, undefined, error)
+      throw error
+    }
+    return results.map((set) => withoutHidden(set, this.hiddenOn(profile.id)))
+  }
+
+  /** The table that a statement names, or null when it is not a plain table that is known by that name. */
+  private async tableOf(workspace: Workspace, profile: ConnectionProfile, database: string, names: string[]): Promise<TableDetail | null> {
+    const table = names.at(-1)!
+    try {
+      // A name with more parts could be in another database.
+      if (names.length > 2) return null
+      const detail = await workspace.describe(database, names.length === 2 ? names[0]! : this.schemaFor(profile, database, ''), table)
+      return detail.kind === 'table' && detail.rowKey.length ? detail : null
+    } catch {
+      return null
+    }
   }
 
   /** What the statement would change now, for the person who decides. It never holds up the question for long. */
@@ -449,9 +555,14 @@ export class AiAccessServer implements Gateway {
     }
   }
 
-  private approve(request: ApprovalRequest, signal: AbortSignal): Promise<boolean> {
+  private approve(request: ApprovalRequest, { signal, session }: Caller): Promise<boolean> {
     return new Promise((resolve) => {
-      const done = (allow: boolean): void => {
+      const done = (allow: boolean, trust = false): void => {
+        if (allow && trust && request.canTrust && session) {
+          const id = crypto.randomUUID()
+          this.trusts.set(id, { id, session, client: request.client, connectionId: request.connectionId, connectionName: request.connectionName, until: Date.now() + TRUST_MINUTES * 60_000 })
+          this.host.notify('ai-changed', this.status())
+        }
         clearTimeout(timer)
         signal.removeEventListener('abort', cancel)
         this.approvals.delete(request.id)

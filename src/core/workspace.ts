@@ -2,6 +2,7 @@ import { createServer, type AddressInfo, type Server } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { columnSummarySql, readColumnSummary, type ColumnSummary } from '../shared/columnSummary'
 import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValues } from '../shared/rows'
+import type { AffectedSql } from '../shared/affected'
 import type { SchemaShape } from '../shared/compare'
 import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
@@ -476,6 +477,45 @@ export class Workspace {
       undo?.(back?.changes() ?? null)
       return statements.length
     })
+  }
+
+  /**
+   * Runs one UPDATE or DELETE like any other statement, and also gives the changes that would put its rows
+   * back, or null when that cannot be told. `look` finds the rows, of which there can be up to `limit`.
+   */
+  async runWithUndo(key: string, database: string, sql: string, look: AffectedSql, detail: TableDetail, limit: number): Promise<{ results: ResultSet[]; undo: RowChange[] | null }> {
+    const { engine } = this.profile
+    if (!isSql(engine) || engine === 'clickhouse' || !detail.rowKey.length || detail.rowKey.some((c) => look.sets(c))) return { results: await this.runOne(key, database, sql), undo: null }
+    const saved = await this.use(key, database, async (session) => {
+      await session.execute('BEGIN', { maxRows: 0 })
+      const undo = new Undo(session, detail, engine)
+      let started = false
+      try {
+        const [found] = await session.execute(look.pick(detail.rowKey), { maxRows: limit + 1 })
+        const keys = found!.rows.map((row) => Object.fromEntries(detail.rowKey.map((name, i) => [name, row[i]])))
+        if (keys.length > limit || keys.some((k) => Object.values(k).some((v) => typeof v !== 'string'))) return null
+        await undo.beforeMany(keys as Record<string, string>[])
+        started = true
+        const results = await session.execute(sql, { maxRows: 100 })
+        await undo.afterMany(look.verb, results.find((r) => r.affected !== null)?.affected ?? null)
+        await session.execute('COMMIT', { maxRows: 0 })
+        return { results, undo: undo.changes() }
+      } catch (error) {
+        if (started) throw error
+        return null
+      } finally {
+        if (session.alive && session.inTransaction) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+      }
+    })
+    // Looking at the rows did not work, or there are too many. The statement can still run, and says itself what is wrong with it.
+    return saved ?? { results: await this.runOne(key, database, sql), undo: null }
+  }
+
+  private async runOne(key: string, database: string, sql: string): Promise<ResultSet[]> {
+    const { outcomes } = await this.run(key, sql, { database, maxRows: 100, manualCommit: false })
+    const { error, results } = outcomes[0]!
+    if (error) throw new DbError(error.message, error)
+    return results
   }
 
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */

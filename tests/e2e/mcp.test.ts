@@ -137,7 +137,7 @@ it('makes a dashboard that opens in the app, and none when a query fails', async
   const made = await call('create_dashboard', { ...shop, name: 'Notes at a glance', cards: [{ title: 'How many', sql: 'SELECT COUNT(*) AS n FROM notes' }, { title: 'All', sql: 'SELECT id FROM notes', show: 'table' }] })
   expect(JSON.parse(made.text)).toEqual({ name: 'Notes at a glance', cards: [{ title: 'How many', shown_as: 'number' }, { title: 'All', shown_as: 'table' }] })
   await page.getByRole('tab', { name: /^Notes at a glance/, selected: true }).waitFor()
-  await page.getByText('How many').waitFor()
+  await page.getByText('How many', { exact: true }).waitFor()
   expect(JSON.parse(await readFile(join(folder, 'dashboards.json'), 'utf8')).map((d: { name: string }) => d.name)).toEqual(['Notes at a glance'])
 })
 
@@ -177,7 +177,7 @@ it('changes data only after the person approves', async () => {
   expect(JSON.parse((await call('run_query', count)).text).rows).toEqual([['2']])
 
   const allowed = call('execute_statement', insert)
-  await d.getByRole('button', { name: 'Allow once' }).click()
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
   expect(await allowed).toMatchObject({ bad: false, text: expect.stringContaining('"rows_changed":1') as string })
   expect(JSON.parse((await call('run_query', count)).text).rows).toEqual([['3']])
 
@@ -197,6 +197,57 @@ it('changes data only after the person approves', async () => {
   stop.abort()
   await expect(abandoned).rejects.toThrow()
   await d.waitFor({ state: 'detached' })
+})
+
+it('lets small changes through for a while when the person says so, and undoes them', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e', reason: 'Tidy up' }
+  const d = page.getByRole('dialog', { name: /wants to change Shop/ })
+  const first = call('execute_statement', { ...shop, sql: "UPDATE notes SET body = 'first' WHERE id = 1" })
+  await d.getByLabel(/Also allow its other small changes to Shop for 15 minutes/).check()
+  await shot('14-trust')
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
+  expect((await first).bad).toBe(false)
+  // No question this time.
+  expect((await call('execute_statement', { ...shop, sql: "UPDATE notes SET body = 'second' WHERE id = 1" })).bad).toBe(false)
+  expect((await call('execute_statement', { ...shop, sql: 'DELETE FROM notes WHERE id = 1' })).bad).toBe(false)
+  // What reaches further is still asked about.
+  for (const sql of ['DELETE FROM notes', 'DROP TABLE notes', 'INSERT INTO notes (body) SELECT body FROM notes', "UPDATE notes SET body = SLEEP(1) WHERE id = 2"]) {
+    const asked = call('execute_statement', { ...shop, sql })
+    await d.getByRole('button', { name: 'Decline' }).click()
+    expect((await asked).text, sql).toContain('did not approve')
+    await d.waitFor({ state: 'detached' })
+  }
+  await page.getByRole('button', { name: 'MCP', exact: true }).click()
+  const trust = page.getByText(/may make small changes to Shop until/)
+  await trust.waitFor()
+  const recent = page.getByRole('region', { name: 'Recent activity' })
+  await recent.getByRole('listitem').filter({ hasText: 'DELETE FROM notes WHERE id = 1' }).getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('dialog', { name: /^Undo what/ }).getByRole('button', { name: 'Undo the change' }).click()
+  await recent.getByText('Undone').waitFor()
+  await shot('14-trusted')
+  expect(JSON.parse((await call('run_query', { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT body FROM notes WHERE id = 1' })).text).rows).toEqual([['second']])
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await trust.waitFor({ state: 'detached' })
+  const again = call('execute_statement', { ...shop, sql: "UPDATE notes SET body = 'one' WHERE id = 1" })
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
+  expect((await again).bad).toBe(false)
+})
+
+it('keeps to the limits that the person sets', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e' }
+  await page.getByRole('button', { name: 'Set limits' }).click()
+  const d = page.getByRole('dialog', { name: 'Limits for AI tools' })
+  await d.getByLabel('Most rows in one answer').selectOption('10')
+  await d.getByLabel('Look for a value in every table').uncheck()
+  await shot('14-limits')
+  await d.getByRole('button', { name: 'Save' }).click()
+  await page.getByText('Up to 10 rows at once, off: look for a value in every table').waitFor()
+  await expect.poll(async () => (await call('find_value', { ...shop, value: 'one' })).text).toContain('turned find_value off')
+  expect(JSON.parse((await call('run_query', { ...shop, max_rows: 500, sql: 'SELECT a.id FROM notes a, notes b, notes c' })).text)).toMatchObject({ row_count: 10, more_rows: true })
+  await page.getByRole('button', { name: 'Limits are set' }).click()
+  await d.getByRole('button', { name: 'Remove all limits' }).click()
+  await d.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(async () => (await call('find_value', { ...shop, value: 'one' })).bad).toBe(false)
 })
 
 it('keeps private columns and tables out of every answer', async () => {
