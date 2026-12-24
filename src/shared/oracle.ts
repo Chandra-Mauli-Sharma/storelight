@@ -1,5 +1,5 @@
 /** What is special about Oracle's SQL and PL/SQL. */
-import { tokenize, type Judgement, type StatementEffect, type Token } from './sql'
+import { qualified, tokenize, type Judgement, type StatementEffect, type Token } from './sql'
 import type { ColumnKind } from './types'
 
 const word = (t: Token | undefined): string => (t?.kind === 'word' ? t.text.toUpperCase() : '')
@@ -33,6 +33,14 @@ export function unitOf(sql: string): { schema: string | null; name: string; type
   if (!unit || !first) return null
   const second = tokens[unit.name + 1]?.text === '.' ? tokens[unit.name + 2] : undefined
   return second ? { schema: nameOf(first), name: nameOf(second), type: unit.type } : { schema: null, name: nameOf(first), type: unit.type }
+}
+
+/** Code as the server keeps it, made into a statement that names its schema. The server puts spaces where a schema was written. */
+export function namedUnit(text: string, schema: string, name: string): string {
+  const words = code(text)
+  const first = words.findIndex((t) => t.kind === 'ident' || (t.kind === 'word' && !/^(?:EDITIONABLE|NONEDITIONABLE|PROCEDURE|FUNCTION|PACKAGE|BODY|TRIGGER)$/i.test(t.text)))
+  const last = words[first + 1]?.text === '.' ? words[first + 2]! : words[first]!
+  return `CREATE OR REPLACE ${words.slice(0, first).map((t) => `${t.text} `).join('')}${qualified(schema, name, 'oracle')}${text.slice(last.end)}`
 }
 
 /** Whether this is a block of PL/SQL that runs at once. `BEGIN` alone is how this app opens a transaction. */

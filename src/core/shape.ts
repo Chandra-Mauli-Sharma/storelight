@@ -3,6 +3,7 @@ import { literal, quoteIdent, qualified } from '../shared/sql'
 import { isFile, type Engine } from '../shared/types'
 import type { DbSession } from './driver'
 import { readCode } from './codeShape'
+import { oracleTables } from './oracleShape'
 import { DbError } from './errors'
 import { columnsSql, indexesSql, readIndexes } from './mssqlCatalog'
 
@@ -27,6 +28,7 @@ async function readTables(session: DbSession, engine: Engine, schema: string): P
     if (set!.truncated) throw new DbError('This schema is too large to compare.')
     return set!.rows as (string | null)[][]
   }
+  if (engine === 'oracle') return { flavor, enums: [], tables: await oracleTables(read, schema) }
   const s = literal(schema, 'text', engine)
 
   if (engine === 'mssql') {

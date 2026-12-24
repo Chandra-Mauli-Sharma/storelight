@@ -318,7 +318,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(isRelational(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }, { label: 'Check up…', run: () => openCheckup(id, database, schema) }] : []),
         ...(owner.engine === 'redis' || system ? [] : [{ label: owner.engine === 'mongodb' ? 'Describe collections…' : owner.engine === 'elastic' ? 'Describe indices…' : 'Describe tables…', run: () => openDescribe(id, database, schema) }]),
         ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
-        ...(isFile(owner.engine) || !isRelational(owner.engine) || owner.engine === 'oracle' || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
+        ...(isFile(owner.engine) || !isRelational(owner.engine) || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
         ...(hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),

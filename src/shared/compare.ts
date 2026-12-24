@@ -1,5 +1,7 @@
 /** Finds how the tables of two databases differ, and writes the SQL that makes the second like the first. */
 import { compareCode, type CodeKind, type CodeShape } from './compareCode'
+import { oracleDiff } from './compareOracle'
+import { unitOf } from './oracle'
 import { literal, quoteIdent } from './sql'
 import type { ServerInfo } from './types'
 
@@ -11,6 +13,8 @@ export interface ColumnShape {
   ms?: { type: string; notNull: boolean; default: string; defaultName: string; defaultAuto: boolean; identity: string; computed: string; guid: boolean; comment: string }
   /** PostgreSQL changes each of these on its own. */
   pg?: { type: string; notNull: boolean; default: string; identity: '' | 'ALWAYS' | 'BY DEFAULT'; generated: boolean; comment: string; serial: boolean }
+  /** Oracle changes each of these on its own too. The default comes with its word in front. */
+  ora?: { type: string; notNull: boolean; default: string; identity: string; computed: string; comment: string }
 }
 export interface PartShape {
   kind: 'primary' | 'index' | 'foreign' | 'constraint'
@@ -23,6 +27,8 @@ export interface PartShape {
   local?: [string, string]
   /** SQL Server: the table in the same schema that a foreign key points at. */
   to?: string
+  /** Oracle: the words before INDEX. */
+  options?: string
 }
 export interface TableShape {
   name: string
@@ -536,7 +542,7 @@ function mssqlDiff(source: SchemaShape, target: SchemaShape): TableDiff[] {
 
 /** What has to change in `target` to make it like `source`. */
 export function compareSchemas(source: SchemaShape, target: SchemaShape): TableDiff[] {
-  const tables = source.flavor === 'SQL Server' ? mssqlDiff(source, target) : source.flavor === 'PostgreSQL' ? postgresDiff(source, target) : mysqlDiff(source, target)
+  const tables = source.flavor === 'Oracle' ? oracleDiff(source, target) : source.flavor === 'SQL Server' ? mssqlDiff(source, target) : source.flavor === 'PostgreSQL' ? postgresDiff(source, target) : mysqlDiff(source, target)
   return [...tables, ...compareCode(source, target, tables)]
 }
 
@@ -560,5 +566,7 @@ export function migrationScript(diffs: TableDiff[], schema: string, flavor: Serv
   ])]
   // A view or routine must be alone in its batch, and keeps every character of it.
   if (flavor === 'SQL Server') return statements.map((s) => `${s}\nGO\n`).join('\n')
+  // Only a slash ends what has PL/SQL inside.
+  if (flavor === 'Oracle') return statements.map((s) => (unitOf(s) ? `${s}\n/\n` : `${s};\n`)).join('\n')
   return statements.map((s) => (/^DELIMITER ;$/m.test(s.slice(-12)) ? `${s}\n` : `${s};\n`)).join('\n')
 }

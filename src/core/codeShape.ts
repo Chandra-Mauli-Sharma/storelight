@@ -1,5 +1,6 @@
 /** Reads the views, routines and triggers of a schema, for comparing. */
 import { codeId, cutSchema, type CodeKind, type CodeShape } from '../shared/compareCode'
+import { oracleCode } from './oracleShape'
 import { editScript } from '../shared/routines'
 import { literal, qualified, quoteIdent } from '../shared/sql'
 import type { Engine } from '../shared/types'
@@ -9,7 +10,7 @@ type Found = Omit<CodeShape, 'parts' | 'needs'> & { sql: string | null; needs?: 
 
 /** `read` must already look in this schema first, so that names come without it. */
 export async function readCode(read: Read, engine: Engine, schema: string, tables: string[]): Promise<CodeShape[]> {
-  const found = await (engine === 'mysql' ? mysqlCode : engine === 'postgres' ? postgresCode : mssqlCode)(read, schema)
+  const found: Found[] = engine === 'oracle' ? await oracleCode(read, schema) : await (engine === 'mysql' ? mysqlCode : engine === 'postgres' ? postgresCode : mssqlCode)(read, schema)
   const names = new Set([...tables, ...found.map((f) => f.name)])
   return found.map(({ sql, needs = [], ...rest }) => ({ ...rest, needs, parts: sql === null ? null : cutSchema(sql, engine, schema, names) }))
 }

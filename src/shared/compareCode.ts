@@ -1,10 +1,10 @@
 /** Compares the views, routines and triggers of two databases. */
 import type { SchemaShape, TableDiff } from './compare'
 import { dropSql, editScript } from './routines'
-import { quoteIdent, tokenize } from './sql'
+import { quoteIdent, tokenize, type Token } from './sql'
 import type { Engine, ServerInfo } from './types'
 
-export type CodeKind = 'view' | 'materialized view' | 'function' | 'procedure' | 'trigger'
+export type CodeKind = 'view' | 'materialized view' | 'function' | 'procedure' | 'package' | 'trigger'
 export interface CodeShape {
   kind: CodeKind
   name: string
@@ -24,7 +24,7 @@ export interface CodeShape {
   mode?: string
 }
 
-export const engineOf = (flavor: ServerInfo['flavor']): Engine => (flavor === 'PostgreSQL' ? 'postgres' : flavor === 'SQL Server' ? 'mssql' : 'mysql')
+export const engineOf = (flavor: ServerInfo['flavor']): Engine => (flavor === 'Oracle' ? 'oracle' : flavor === 'PostgreSQL' ? 'postgres' : flavor === 'SQL Server' ? 'mssql' : 'mysql')
 export const codeId = (c: { kind: string; name: string; signature?: string; table?: string }, engine: Engine): string =>
   `${/view/.test(c.kind) ? 'view' : c.kind}/${c.name}${c.signature === undefined ? '' : `(${c.signature})`}${engine === 'postgres' && c.table ? ` on ${c.table}` : ''}`
 
@@ -37,6 +37,8 @@ const plainName = (text: string): string => {
 export function cutSchema(sql: string, engine: Engine, schema: string, names: Set<string>): string[] {
   const parts = ['']
   const fold = (name: string): string => (engine === 'mssql' ? name.toLowerCase() : name)
+  // A name without quotes means capitals there.
+  const read = (t: Token): string => (engine === 'oracle' && t.kind === 'word' ? t.text.toUpperCase() : fold(plainName(t.text)))
   const known = new Set([...names].map(fold))
   const put = (text: string): void => { parts[parts.length - 1] += text }
   const walk = (text: string): void => {
@@ -53,7 +55,7 @@ export function cutSchema(sql: string, engine: Engine, schema: string, names: Se
       }
       const next = tokens[i + 2]
       if ((t.kind !== 'word' && t.kind !== 'ident') || tokens[i + 1]?.text !== '.' || tokens[i - 1]?.text === '.' || !next) return
-      if (fold(plainName(t.text)) !== fold(schema) || !known.has(fold(plainName(next.text)))) return
+      if (read(t) !== fold(schema) || !known.has(read(next))) return
       put(text.slice(from, t.start))
       parts.push('')
       from = next.start
@@ -65,7 +67,7 @@ export function cutSchema(sql: string, engine: Engine, schema: string, names: Se
 }
 
 const same = (parts: string[] | null): string | null => parts && parts.join('\0').replace(/\r\n?/g, '\n').replace(/[;\s]+$/, '')
-const RANK: Record<CodeKind, number> = { function: 0, procedure: 1, view: 2, 'materialized view': 2, trigger: 3 }
+const RANK: Record<CodeKind, number> = { function: 0, procedure: 1, package: 1, view: 2, 'materialized view': 2, trigger: 3 }
 
 /** What others need comes first, and triggers come last. */
 function inOrder(list: CodeShape[], engine: Engine): CodeShape[] {
@@ -92,7 +94,7 @@ export function compareCode(source: SchemaShape, target: SchemaShape, tables: Ta
   const drop = (c: CodeShape): string => dropSql(engine, schema, c)
   const create = (c: CodeShape): string => {
     const sql = c.parts!.join(`${quoteIdent(schema, engine)}.`)
-    if (engine !== 'mysql') return engine === 'mssql' ? sql.trimEnd() : sql.trimEnd().replace(/;$/, '')
+    if (engine !== 'mysql') return engine === 'mssql' || (engine === 'oracle' && c.kind !== 'view') ? sql.trimEnd() : sql.trimEnd().replace(/;$/, '')
     if (c.kind === 'view') return sql.replace(/^CREATE\b/i, 'CREATE OR REPLACE')
     // Only the part after the notes for a person who edits it by hand.
     const script = editScript(engine, schema, c, sql).replace(/^(?:--[^\n]*\n)+USE [^\n]*\n/, '').trimEnd()
@@ -144,7 +146,7 @@ export function compareCode(source: SchemaShape, target: SchemaShape, tables: Ta
   const going = new Set(tables.filter((t) => t.status === 'extra').map((t) => t.name))
   for (const have of inOrder(target.code.filter((c) => !wanted.has(key(c))), engine)) {
     if (have.kind === 'trigger' && going.has(have.table ?? '')) continue // It goes with its table.
-    const routine = have.kind === 'function' || have.kind === 'procedure'
+    const routine = have.kind === 'function' || have.kind === 'procedure' || have.kind === 'package'
     out.push({
       name: show(have), kind: have.kind, status: 'extra', notes: [], loses: true, first: [], main: [], last: [],
       // Tables and views that are dropped too may still use a routine.

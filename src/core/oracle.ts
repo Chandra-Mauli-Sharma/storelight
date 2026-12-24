@@ -3,8 +3,8 @@ import { connect as tlsConnect } from 'node:tls'
 import type { Duplex } from 'node:stream'
 import oracledb, { type Connection, type ExecuteOptions as Settings, type Result, type ResultSet as Cursor } from 'oracledb'
 import type { Diagram } from '../shared/diagram'
-import { isBlock, lineCommand, unitOf } from '../shared/oracle'
-import { judge, literal, qualified, quoteIdent, tokenize } from '../shared/sql'
+import { isBlock, lineCommand, namedUnit, unitOf } from '../shared/oracle'
+import { judge, literal, qualified, quoteIdent } from '../shared/sql'
 import type { Cell, DbErrorInfo, DbObject, ForeignKey, ObjectKind, ResultSet, ServerInfo, ServerProcess, TableColumn, TableDetail, TableIndex } from '../shared/types'
 import { cellSize, clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
 import { DbError } from './errors'
@@ -120,7 +120,7 @@ async function dialServer({ profile, secrets, database, dial }: OpenOptions): Pr
 const FORMATS = [
   `NLS_DATE_FORMAT = 'YYYY-MM-DD HH24:MI:SS'`, `NLS_TIMESTAMP_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF'`, `NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM'`, `NLS_NUMERIC_CHARACTERS = '.,'`,
 ]
-const TYPE = `CASE WHEN c.data_type_owner IS NOT NULL AND c.data_type_owner <> 'PUBLIC' AND c.data_type <> 'XMLTYPE' THEN c.data_type_owner || '.' || c.data_type
+export const TYPE = `CASE WHEN c.data_type_owner IS NOT NULL AND c.data_type_owner <> 'PUBLIC' AND c.data_type <> 'XMLTYPE' THEN c.data_type_owner || '.' || c.data_type
   WHEN c.data_type IN ('VARCHAR2', 'CHAR') THEN LOWER(c.data_type) || '(' || c.char_length || CASE c.char_used WHEN 'C' THEN ' char' END || ')'
   WHEN c.data_type IN ('NVARCHAR2', 'NCHAR') THEN LOWER(c.data_type) || '(' || c.char_length || ')'
   WHEN c.data_type = 'RAW' THEN 'raw(' || c.data_length || ')'
@@ -129,7 +129,7 @@ const TYPE = `CASE WHEN c.data_type_owner IS NOT NULL AND c.data_type_owner <> '
   WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN 'number(' || c.data_precision || CASE WHEN c.data_scale <> 0 THEN ',' || c.data_scale END || ')'
   ELSE LOWER(c.data_type) END`
 /** Tables that the server keeps for itself, next to those of the user. */
-const OWN = (name: string): string => `${name} NOT LIKE 'BIN$%' AND ${name} NOT LIKE 'DR$%' AND ${name} NOT LIKE 'MLOG$\\_%' ESCAPE '\\' AND ${name} NOT LIKE 'RUPD$\\_%' ESCAPE '\\'`
+export const OWN = (name: string): string => `${name} NOT LIKE 'BIN$%' AND ${name} NOT LIKE 'DR$%' AND ${name} NOT LIKE 'MLOG$\\_%' ESCAPE '\\' AND ${name} NOT LIKE 'RUPD$\\_%' ESCAPE '\\'`
 
 export class OracleSession implements DbSession {
   private closed = false
@@ -475,10 +475,7 @@ export class OracleSession implements DbSession {
     if (!lines.length) return null
     const text = lines.map((l) => l[0] ?? '').join('').trim()
     if (/\bwrapped\b/i.test(text.slice(0, 300))) throw new DbError('This code is wrapped, which hides it from everyone.')
-    const words = tokenize(text, 'oracle').filter((t) => t.kind !== 'comment')
-    const first = words.findIndex((t) => t.kind === 'ident' || (t.kind === 'word' && !/^(?:EDITIONABLE|NONEDITIONABLE|PROCEDURE|FUNCTION|PACKAGE|BODY|TRIGGER)$/i.test(t.text)))
-    const last = words[first + 1]?.text === '.' ? words[first + 2]! : words[first]!
-    return `CREATE OR REPLACE ${text.slice(0, words[first]!.start)}${qualified(schema, name, 'oracle')}${text.slice(last.end)}`
+    return namedUnit(text, schema, name)
   }
 
   async definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>): Promise<string> {
