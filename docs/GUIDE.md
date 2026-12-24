@@ -46,7 +46,8 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **Imports:** CSV, Excel (.xlsx) and JSON files into a table, or into a new table whose column types are chosen from the values. Every row is added, or none, except on ClickHouse, which cannot undo. In Redis each row becomes a hash, and a file that was exported from Storelight goes back in with the same keys and types. Keys that exist already are never replaced.
 - **New versions:** an Update button appears when a newer version is on npm. To find out, the app asks npm once a day and sends nothing about you or your databases. You can turn this off in Settings.
 - **Ask AI:** get a query from plain words, and have one explained, fixed or made faster, next to the editor.
-- **AI access:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose.
+- **Undo after saving:** puts edited, deleted and new rows back as they were, from the message or with Undo save. It works for the SQL databases, for up to 20 saves of a table while the app is open. When someone changed a row after you, nothing is put back.
+- **MCP:** a built-in MCP server, so Claude, Cursor and other AI tools can use the connections you choose, build dashboards and check up a database.
 - **Exports:** CSV, Excel, JSON, SQL inserts or a Markdown table. In Excel, dates are real dates, and numbers too long for it stay exact as text. Whole tables and query results stream to disk, so size is not limited by memory.
 
 ## How it protects your data
@@ -81,9 +82,9 @@ Press *Ask AI* above a query, or ⌘I. It suggests a few questions that fit your
 - A query in an answer is only text until you put it in the editor and run it, and the usual questions for production come then too.
 - The API key is encrypted with a key in the system keychain, and forgotten when you change the service or its address.
 
-## AI access (MCP)
+## MCP for AI tools
 
-AI access is off until you turn it on with the spark button at the top of the sidebar. There you choose what each connection allows, and copy the setup for your tool. For Claude Code it is:
+MCP is off until you turn it on. Open its page with the plug button at the top of the sidebar, choose what each connection allows, and add Storelight to Claude Desktop, Cursor or VS Code with one click. The page also shows what AI tools ran. For Claude Code, run this once:
 
 ```sh
 claude mcp add --transport stdio --scope user storelight -- "/Applications/Storelight.app/Contents/MacOS/Storelight" --mcp
@@ -94,17 +95,24 @@ Storelight must be open while the tool uses it.
 | Tool | What it does |
 |---|---|
 | `list_connections`, `list_schemas`, `list_tables`, `describe_table` | Look around |
+| `get_schema` | Shows every table with its columns and links in one answer. Also offered as a resource |
+| `summarize_column` | Counts what a column holds: empty, different, lowest, highest and the most common values |
+| `check_database` | Finds missing keys, unused indexes and columns that run out of numbers |
+| `saved_queries` | Reads the queries you saved for shared connections |
+| `create_dashboard` | Makes a dashboard in the app from queries that read, and opens it |
 | `run_query` | Runs one read, with a 30 second limit |
 | `explain_query` | Shows how the server would run a query, without running it |
 | `find_value` | Looks for a value in every table, for up to 50 seconds |
 | `execute_statement` | Runs one change, after you approve the exact SQL in the app |
 | `open_query_in_app` | Puts SQL in a tab for you to check and run |
 
+There are four ready-made prompts, `explore`, `check-up`, `faster-query` and `dashboard`. In Claude Code they are commands such as `/mcp__storelight__explore`.
+
 - A connection is hidden from AI tools until you share it, and passwords are never sent to them.
 - Reads run in a transaction that is always rolled back, and that is read-only except on SQL Server, which has no such thing. Functions known to reach files or other sessions are refused. That list cannot be complete, so share a database account with few rights when the data matters.
 - Rows that a tool reads go to the AI service behind it.
 - Everything a tool runs, or was refused, appears in History under its name.
-- The app listens on a socket file that only your user account can open. It opens no network port. Any program running as you can use it while AI access is on.
+- The app listens on a socket file that only your user account can open. It opens no network port. Any program running as you can use it while MCP is on.
 
 ## Shortcuts
 
@@ -119,7 +127,7 @@ Storelight must be open while the tool uses it.
 | ⌘B | Show or hide the sidebar |
 | ⌘/ | List every shortcut |
 | ⌘F | Find in the rows shown |
-| ⌘Z / ⇧⌘Z | Undo or redo an edit to a row that is not saved yet |
+| ⌘Z / ⇧⌘Z | Undo or redo an edit to a row. In a table without new edits, undo the last save |
 | ⌘K | Search tables, connections and actions |
 | ⌘Y | History |
 | ⌘R | Refresh |

@@ -2,13 +2,18 @@ import { chmodSync, rmSync } from 'node:fs'
 import net from 'node:net'
 import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/stdio'
 import { app } from 'electron'
+import { checkUp } from '../core/checkup'
 import { DbError, toErrorInfo } from '../core/errors'
 import { Workspace } from '../core/workspace'
 import { socketPath } from '../mcp/bridge'
-import { createServer, type Caller, type Gateway, type ValueSearch } from '../mcp/server'
+import { createServer, type Caller, type Gateway, type NewCard, type ValueSearch } from '../mcp/server'
+import type { CheckReport } from '../shared/checkup'
+import type { ColumnSummary } from '../shared/columnSummary'
+import { CARD_ROWS, suggestShow, widthFor, type Dashboard, type DashboardCard } from '../shared/dashboard'
+import type { Diagram } from '../shared/diagram'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
 import { aiReadObjection, judge, redact, splitStatements } from '../shared/sql'
-import { hasSchemas, isClipped, isSql, mainSchema, type AiAccess, type AiSettings, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type HistoryEntry, type ResultSet, type Secrets } from '../shared/types'
+import { hasSchemas, isClipped, isSql, mainSchema, type AiAccess, type AiSettings, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -21,6 +26,8 @@ export interface AiHost {
   /** Secrets from the keychain, or from a connection that is open now. */
   secrets(id: string): Promise<Secrets | null>
   remember(entries: HistoryEntry[]): Promise<void>
+  savedQueries(): SavedQuery[]
+  addDashboard(dashboard: Dashboard): Promise<void>
   notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard', value: unknown): void
   /** Brings the app to the front so that an approval is seen. */
   attention(): void
@@ -89,7 +96,7 @@ export class AiAccessServer implements Gateway {
       this.error = undefined
     } catch (error) {
       server.close()
-      this.error = `AI access could not start. ${(error as Error).message}`
+      this.error = `MCP could not start. ${(error as Error).message}`
       log('error', this.error)
     } finally {
       process.umask(mask)
@@ -226,6 +233,63 @@ export class AiAccessServer implements Gateway {
     return (await this.workspace(profile, 'read')).describe(database, name, table)
   }
 
+  async overview(connection: string, database: string, schema: string): Promise<{ schema: string; diagram: Diagram }> {
+    const { profile } = this.find(connection)
+    if (profile.engine === 'redis') throw new DbError('get_schema does not work for Redis. Use list_tables to see its groups of keys.')
+    const name = this.schemaFor(profile, database, schema)
+    return { schema: name, diagram: await (await this.workspace(profile, 'read')).catalog(database, (s) => s.diagram(name)) }
+  }
+
+  async checkUp(connection: string, database: string, schema: string): Promise<{ schema: string; engine: ConnectionProfile['engine']; report: CheckReport }> {
+    const { profile } = this.find(connection)
+    if (!isSql(profile.engine)) throw new DbError('check_database is only for SQL databases.')
+    const name = this.schemaFor(profile, database, schema)
+    return { schema: name, engine: profile.engine, report: await (await this.workspace(profile, 'read')).catalog(database, (s) => checkUp(s, profile.engine, name)) }
+  }
+
+  async summarize(connection: string, database: string, schema: string, table: string, column: string, caller: Caller): Promise<ColumnSummary> {
+    const { profile } = this.find(connection)
+    const workspace = await this.workspace(profile, 'read')
+    const name = this.schemaFor(profile, database, schema)
+    const detail = await workspace.describe(database, name, table)
+    const started = performance.now()
+    const cancel = (): void => void workspace.cancel('ai-summary').catch(() => {})
+    caller.signal.addEventListener('abort', cancel, { once: true })
+    const note = `-- Counted the values of ${column} in ${name}.${table}`
+    try {
+      const summary = await workspace.summarizeColumn('ai-summary', database, { schema: name, table, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 }, detail, column)
+      this.record(profile, database || profile.database, note, caller, started, undefined)
+      return summary
+    } catch (error) {
+      this.record(profile, database || profile.database, note, caller, started, undefined, error)
+      throw error
+    } finally {
+      caller.signal.removeEventListener('abort', cancel)
+    }
+  }
+
+  /** Only the queries of shared connections, because the others would show what the person kept back. */
+  savedQueries(): ReturnType<Gateway['savedQueries']> {
+    const shared = new Map(this.shared().map(({ profile }) => [profile.id, profile.name]))
+    return this.host.savedQueries().flatMap((q) => (q.connectionId && shared.has(q.connectionId) ? [{ name: q.name, connection: shared.get(q.connectionId)!, database: q.database, sql: q.sql }] : []))
+  }
+
+  async createDashboard(connection: string, database: string, name: string, cards: NewCard[], caller: Caller): Promise<{ name: string; cards: { title: string; shown_as: string }[] }> {
+    const { profile } = this.find(connection)
+    const made: DashboardCard[] = []
+    for (const card of cards) {
+      try {
+        const set = await this.read(profile, database, card.sql, CARD_ROWS, caller)
+        const show = card.show ?? suggestShow(set.columns, set.rows)
+        made.push({ id: crypto.randomUUID(), title: card.title, connectionId: profile.id, database, sql: card.sql, show, width: widthFor(show) })
+      } catch (error) {
+        throw new DbError(`No dashboard was made, because the query of “${card.title}” did not work. ${toErrorInfo(error).message}`)
+      }
+    }
+    await this.host.addDashboard({ id: crypto.randomUUID(), name, cards: made, every: null })
+    return { name, cards: made.map((c) => ({ title: c.title, shown_as: c.show })) }
+  }
+
   async query(connection: string, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {
     return this.read(this.find(connection).profile, database, sql, maxRows, caller)
   }
@@ -297,7 +361,7 @@ export class AiAccessServer implements Gateway {
   async execute(connection: string, database: string, sql: string, reason: string, caller: Caller): Promise<ResultSet[]> {
     const { profile, access } = this.find(connection)
     if (access !== 'approve' || profile.readOnly) {
-      throw new DbError(`${profile.name} is shared for reading only. The user can change that under AI access in Storelight.`, { code: 'READ_ONLY' })
+      throw new DbError(`${profile.name} is shared for reading only. The user can change that on the MCP page of Storelight.`, { code: 'READ_ONLY' })
     }
     const statements = splitStatements(sql, profile.engine)
     if (statements.length !== 1) throw new DbError('Send exactly one statement at a time.')

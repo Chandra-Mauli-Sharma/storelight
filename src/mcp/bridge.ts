@@ -33,7 +33,7 @@ export function runBridge(folder: string): void {
     app.exit(code)
   }
   const socket = net.connect(socketPath(folder))
-  socket.on('error', () => finish(1, 'Storelight is not reachable. Open the app and turn on AI access.'))
+  socket.on('error', () => finish(1, 'Storelight is not reachable. Open the app and turn on MCP.'))
   socket.on('close', () => finish(0))
   process.stdout.on('error', () => finish(0))
   process.stdin.on('end', () => socket.end())

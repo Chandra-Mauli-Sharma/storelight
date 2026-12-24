@@ -97,6 +97,7 @@ The [guide](docs/GUIDE.md) describes each one, with its limits.
 
 - **You see the SQL first.** Row and structure edits show their SQL before anything runs.
 - **Values stay exact.** `BIGINT`, `DECIMAL` and dates are shown as the server sent them, never rounded.
+- **Undo after saving.** Edited, deleted and new rows can be put back as they were.
 - **No silent overwrites.** If someone else changed a row after you loaded it, nothing is saved and you are told.
 - **Production is marked.** Those connections ask before every write, and ask for their name before anything destructive.
 - **Passwords are encrypted** with a key in your system keychain.
@@ -107,9 +108,11 @@ The [guide](docs/GUIDE.md) describes each one, with its limits.
 
 <img src="docs/images/ask.png" alt="A question in plain words, with the query that answers it">
 
-**Let your AI tools in.** Storelight has a built-in [MCP](https://modelcontextprotocol.io) server, so Claude, Cursor and other AI tools can use the connections you choose. It is off until you turn it on. AI tools never get your passwords, and they can only change data after you approve the exact SQL in the app.
+**Let your AI tools in.** Storelight has a built-in [MCP](https://modelcontextprotocol.io) server, so Claude, Cursor and other AI tools can use the connections you choose. It is off until you turn it on. Its page adds Storelight to Claude Desktop, Cursor or VS Code with one click. Then ask Claude what is in your database, have it build a dashboard that opens in the app, or let it find what to fix. AI tools never get your passwords, and they can only change data after you approve the exact SQL in the app.
 
-The guide shows how to set up [Ask AI](docs/GUIDE.md#ask-ai) and [MCP](docs/GUIDE.md#ai-access-mcp).
+<img src="docs/images/mcp.png" alt="The MCP page, where you share a connection and add Storelight to an AI tool">
+
+The guide shows how to set up [Ask AI](docs/GUIDE.md#ask-ai) and [MCP](docs/GUIDE.md#mcp-for-ai-tools).
 
 ## Development
 

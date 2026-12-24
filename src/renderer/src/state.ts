@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { hasSchemas, type ColumnFilter, type DbObject, type ProfileSummary, type ServerInfo, type Settings } from '../../shared/types'
+import { hasSchemas, type ColumnFilter, type DbObject, type ProfileSummary, type RowChange, type ServerInfo, type Settings } from '../../shared/types'
 import { api, errorInfo } from './request'
 
 export interface QueryTab {
@@ -87,13 +87,23 @@ export interface CheckupTab {
   database: string
   schema: string
 }
-export type Tab = CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
+/** There is one of these at most. */
+export interface McpTab {
+  type: 'mcp'
+  id: string
+  title: string
+  connectionId: null
+  database: ''
+}
+export type Tab = McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
 
 export interface Toast {
   id: number
   text: string
   tone: 'info' | 'good' | 'bad'
+  action?: ToastAction
 }
+export interface ToastAction { label: string; run: () => void }
 
 /** Work a tab would lose if it closed. */
 export interface TabStatus {
@@ -113,11 +123,13 @@ export interface AppState {
   status: Record<string, TabStatus>
   settings: Settings
   toasts: Toast[]
+  /** Changes that put rows back, newest last, by the table they belong to. */
+  saves: Record<string, RowChange[][]>
 }
 
 let state: AppState = {
   profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, status: {},
-  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true }, toasts: [],
+  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true }, toasts: [], saves: {},
 }
 const listeners = new Set<() => void>()
 
@@ -138,11 +150,11 @@ export function useApp<T>(select: (s: AppState) => T): T {
 }
 
 let toastId = 0
-export function toast(text: string, tone: Toast['tone'] = 'info'): void {
+export function toast(text: string, tone: Toast['tone'] = 'info', action?: ToastAction): void {
   const id = ++toastId
   // The same words again take the place of the first, and only the newest few stay, so that they never pile up over the work.
-  setState((s) => ({ toasts: [...s.toasts.filter((t) => t.text !== text).slice(-2), { id, text, tone }] }))
-  setTimeout(() => dismissToast(id), tone === 'bad' ? 9000 : 3200)
+  setState((s) => ({ toasts: [...s.toasts.filter((t) => t.text !== text).slice(-2), { id, text, tone, ...(action ? { action } : {}) }] }))
+  setTimeout(() => dismissToast(id), tone === 'bad' || action ? 9000 : 3200)
 }
 export const dismissToast = (id: number): void => setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
 
@@ -222,6 +234,13 @@ export function openDashboard(board: { id: string; name: string }): void {
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 export const renameDashboardTabs = (id: string, title: string): void => setState((s) => ({ tabs: s.tabs.map((t) => (t.type === 'dashboard' && t.dashboardId === id ? { ...t, title } : t)) }))
+
+export function openMcp(): void {
+  const existing = state.tabs.find((t) => t.type === 'mcp')
+  if (existing) return setState({ activeTab: existing.id })
+  const tab: McpTab = { type: 'mcp', id: crypto.randomUUID(), title: 'MCP', connectionId: null, database: '' }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
 
 export function openActivity(connectionId: string): void {
   const existing = state.tabs.find((t) => t.type === 'activity' && t.connectionId === connectionId)

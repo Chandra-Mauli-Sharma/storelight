@@ -8,8 +8,8 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
-  ResultColumn, ResultSource, RowChange, RunReport, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
+  AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
+  ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
   ResultSet,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
@@ -58,7 +58,7 @@ export interface Requests {
   /** Counts what a column holds, in the rows that pass the filters. */
   summarizeColumn(id: string, tab: string, database: string, request: BrowseRequest, column: string): ColumnSummary
   count(id: string, tab: string, database: string, request: BrowseRequest): string
-  applyChanges(id: string, tab: string, database: string, schema: string, table: string, changes: RowChange[]): number
+  applyChanges(id: string, tab: string, database: string, schema: string, table: string, changes: RowChange[]): SavedRows
 
   export(id: string, database: string, request: ExportRequest): ExportResult | null
   /** Saves a whole database to a file the person picks. Null when they pick none. */
@@ -133,6 +133,13 @@ export interface Requests {
 
   aiStatus(): AiStatus
   saveAi(settings: AiSettings): AiStatus
+  aiClients(): AiClient[]
+  /** Adds the app to the settings of an AI tool, or takes it out. */
+  changeAiClient(id: AiClientId, add: boolean): AiClient[]
+  /** Asks VS Code to add the app, which shows what it is first. */
+  addToVsCode(): void
+  /** The newest statements that AI tools ran through MCP. */
+  aiHistory(): HistoryEntry[]
   answerApproval(id: string, allow: boolean): void
 
   assistant(): AssistantStatus

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { AiStatus, DbObject, HistoryEntry, ProfileSummary, SavedTab } from '../../shared/types'
 import { ActivityTab } from './ActivityTab'
-import { AiAccessDialog, askApproval } from './AiAccess'
+import { askApproval, McpTab } from './AiAccess'
 import { closeTabs, connect, openFile, openSample, queryFiles, reopenTab } from './actions'
 import { sendCommand, useCommands } from './commands'
 import { CompareRowsTab } from './CompareRowsTab'
@@ -21,11 +21,11 @@ import { QueryTab } from './QueryTab'
 import { api } from './request'
 import { Keys, ShortcutsDialog } from './shortcuts'
 import { EngineTile, Sidebar } from './Sidebar'
-import { attempt, dismissToast, getState, newQuery, objectsKey, openDashboard, setState, toast, useApp, type Tab } from './state'
+import { attempt, dismissToast, getState, newQuery, openMcp, objectsKey, openDashboard, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
 import { UsersTab } from './UsersTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'ai-access' | 'shortcuts' | 'dashboards' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -140,7 +140,7 @@ export function App(): ReactElement {
   useCommands({
     sidebar: () => setHidden(!hidden), 'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
-    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': () => setDialog({ type: 'ai-access' }),
+    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
     'ask-ai': () => {
       // A query tab opens the panel on its own.
       if (dialog || current?.type === 'query') return
@@ -177,7 +177,7 @@ export function App(): ReactElement {
       <div className="titlebar" hidden={hidden}>
         <span className="grow" />
         {newer && <button className="newer" title={`Storelight ${newer} is out`} onClick={() => void explainUpdate(newer)}>Update</button>}
-        <button className="icon-button" aria-label="AI access" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'AI access is on') : 'AI access'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={() => setDialog({ type: 'ai-access' })}><Icon name="spark" /></button>
+        <button className="icon-button" aria-label="MCP" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'MCP is on') : 'MCP, for Claude and other AI tools'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={openMcp}><Icon name="mcp" /></button>
         <button className="icon-button" aria-label="Dashboards" title="Dashboards" onClick={() => setDialog({ type: 'dashboards' })}><Icon name="dashboards" /></button>
         <button className="icon-button" aria-label="Saved queries" title="Saved queries" onClick={() => setDialog({ type: 'saved-queries' })}><Icon name="saved" /></button>
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
@@ -221,7 +221,7 @@ export function App(): ReactElement {
         </div>
         {tabs.map((t) => (
           <section key={t.id} className="tab-panel" hidden={t.id !== activeTab}>
-            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'users' ? <UsersTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'find' ? <FindTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
+            {t.type === 'query' ? <QueryTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'mcp' ? <McpTab status={ai} onChange={setAi} active={t.id === activeTab && !dialog} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'users' ? <UsersTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'find' ? <FindTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={t.id === activeTab && !dialog} /> : t.type === 'compare' ? <CompareTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'activity' ? <ActivityTab tab={t} active={t.id === activeTab && !dialog} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={t.id === activeTab && !dialog} /> : <TableTab tab={t} active={t.id === activeTab && !dialog} />}
           </section>
         ))}
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}
@@ -234,10 +234,11 @@ export function App(): ReactElement {
       {dialog?.type === 'go-to' && <Palette onClose={() => setDialog(null)} />}
       {dialog?.type === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {tabMenu && <ContextMenu {...tabMenu} close={() => setTabMenu(null)} />}
-      {dialog?.type === 'ai-access' && <AiAccessDialog status={ai} onChange={setAi} onClose={() => setDialog(null)} />}
       <Questions />
       <div className="toasts" aria-live="polite">
-        {toasts.map((t) => <button key={t.id} data-tone={t.tone} title="Dismiss" onClick={() => dismissToast(t.id)}>{t.tone !== 'info' && <Icon name={t.tone === 'good' ? 'check' : 'warning'} />}<span>{t.text}</span></button>)}
+        {toasts.map((t) => t.action ? (
+          <div key={t.id} className="with-action" data-tone={t.tone}><Icon name="check" /><span>{t.text}</span><button onClick={() => { dismissToast(t.id); t.action!.run() }}>{t.action.label}</button></div>
+        ) : <button key={t.id} data-tone={t.tone} title="Dismiss" onClick={() => dismissToast(t.id)}>{t.tone !== 'info' && <Icon name={t.tone === 'good' ? 'check' : 'warning'} />}<span>{t.text}</span></button>)}
       </div>
     </div>
   )

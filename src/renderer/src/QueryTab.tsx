@@ -30,7 +30,7 @@ import { FasterDialog } from './FasterDialog'
 import { PlanView } from './PlanView'
 import { withParams } from './params'
 import { api, errorInfo } from './request'
-import { saveRows } from './saveRows'
+import { putRowsBack, saveRows } from './saveRows'
 import { attempt, catalogDatabase, getState, objectsKey, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
 type Result =
@@ -602,8 +602,16 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
     if (!from || !profile || !pending || saving) return
     // A connection of its own, so that nothing the query left behind is touched.
     const slot = `${tab.id}:edit`
-    if (!(await saveRows(profile, slot, catalogDatabase(profile.id, tab.database) || (engine === 'mysql' ? from.detail.schema : ''), from.detail, changes, setSaving))) return
-    void api.closeTab(profile.id, slot).catch(() => {})
+    const place = catalogDatabase(profile.id, tab.database) || (engine === 'mysql' ? from.detail.schema : '')
+    const done = async (work: Promise<boolean>): Promise<boolean> => {
+      if (!(await work)) return false
+      void api.closeTab(profile.id, slot).catch(() => {})
+      return true
+    }
+    const undo = async (): Promise<void> => {
+      if (await done(putRowsBack(profile, slot, place, from.detail, setSaving))) await reload()
+    }
+    if (!(await done(saveRows(profile, slot, place, from.detail, changes, setSaving, () => void undo())))) return
     setDrafts(NO_DRAFTS)
     before.current = null
     await reload()

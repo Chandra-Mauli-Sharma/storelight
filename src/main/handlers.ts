@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { basename, extname } from 'node:path'
-import { app, clipboard, ClipboardItem, dialog, nativeTheme, Notification, type BrowserWindow, type FileFilter } from 'electron'
+import { app, clipboard, ClipboardItem, dialog, nativeTheme, Notification, shell, type BrowserWindow, type FileFilter } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
 import { compareRows } from '../core/compareRows'
 import { copyTables } from '../core/copy'
@@ -23,13 +23,14 @@ import { createHash } from 'node:crypto'
 import { CARD_ROWS, MAX_CARDS, type Dashboard } from '../shared/dashboard'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import { checkUp } from '../core/checkup'
+import { changeClient, clientStates, configFiles } from './aiClients'
 import { shortProblem } from '../shared/snippets'
 import { Assistant } from './assistant'
 import { describeSchema, instructions, likelyTables, question, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { canBeOpen, hasSchemas } from '../shared/types'
 import type { StreamSink } from '../core/driver'
 import type { Timing } from '../shared/speedup'
-import type { ExportFormat, ExportProgress, HistoryEntry, ResultSet, SavedQuery, SavedTab, Secrets, Settings, TableDetail, TextFormat } from '../shared/types'
+import type { ExportFormat, ExportProgress, HistoryEntry, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail, TextFormat } from '../shared/types'
 import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -84,6 +85,8 @@ export class App {
         return secrets.password === undefined && !canBeOpen(this.profiles.get(id)) ? null : secrets
       },
       remember: (entries) => this.remember(entries),
+      savedQueries: () => this.queriesFile.get(),
+      addDashboard: async (dashboard) => { await this.handlers.saveDashboard(dashboard); this.ui.notify('open-dashboard', dashboard.id) },
     })
     const list = <T>(raw: unknown): T[] => {
       if (!Array.isArray(raw)) throw new Error('Expected a list')
@@ -306,8 +309,11 @@ export class App {
       this.workspace(id).summarizeColumn(tab, database, request, await this.describe(id, database, request.schema, request.table), column),
     count: async (id, tab, database, request) =>
       this.workspace(id).count(tab, database, request, await this.describe(id, database, request.schema, request.table)),
-    applyChanges: async (id, tab, database, schema, table, changes) =>
-      this.workspace(id).applyChanges(tab, database, changes, await this.describe(id, database, schema, table)),
+    applyChanges: async (id, tab, database, schema, table, changes) => {
+      let undo: RowChange[] | null = null
+      const count = await this.workspace(id).applyChanges(tab, database, changes, await this.describe(id, database, schema, table), (back) => { undo = back })
+      return { count, undo }
+    },
 
     export: async (id, database, request) => {
       const workspace = this.workspace(id)
@@ -848,10 +854,28 @@ export class App {
     saveTabs: (tabs) => this.tabsFile.set({ ...this.tabsFile.get(), tabs: tabs.map((t) => ({ ...t, title: t.title || basename(t.filePath ?? 'Query') })) }),
     aiStatus: () => this.ai.status(),
     saveAi: (settings) => this.ai.save(settings),
+    aiClients: () => clientStates(this.clientFiles(), this.ai.status()),
+    changeAiClient: async (id, add) => {
+      const files = this.clientFiles()
+      if (!Object.hasOwn(files, id)) throw new DbError('Unknown AI tool.')
+      const { command, args, temporaryLocation } = this.ai.status()
+      if (add && temporaryLocation) throw new DbError('Move Storelight to your Applications folder first.')
+      await changeClient(files[id], add ? { command, args } : null)
+      return clientStates(files, { command, args })
+    },
+    addToVsCode: async () => {
+      const { command, args } = this.ai.status()
+      await shell.openExternal(`vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: 'storelight', command, args }))}`)
+    },
+    aiHistory: () => this.historyFile.get().filter((h) => h.source && h.source !== 'Ask AI').slice(0, 50),
     answerApproval: (id, allow) => this.ai.answer(id, allow === true),
     setUnsavedEdits: (count) => {
       this.unsavedEdits = Number(count) || 0
     },
+  }
+
+  private clientFiles(): ReturnType<typeof configFiles> {
+    return configFiles(app.getPath('home'), app.getPath('appData'))
   }
 
   async handle(name: string, args: unknown[]): Promise<{ ok: true; value: unknown } | { ok: false; error: ReturnType<typeof toErrorInfo> }> {

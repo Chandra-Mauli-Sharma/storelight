@@ -133,7 +133,7 @@ function buildMenu(): void {
         { label: 'Search…', accelerator: 'CmdOrCtrl+K', click: send('go-to') },
         { label: 'History', accelerator: mac ? 'Cmd+Y' : 'Ctrl+H', click: send('history') },
         { label: 'Dashboards…', click: send('dashboards') },
-        { label: 'AI Access…', click: send('ai-access') },
+        { label: 'MCP for AI Tools', click: send('ai-access') },
         { label: 'Show or Hide Sidebar', accelerator: 'CmdOrCtrl+B', click: send('sidebar') },
         { type: 'separator' },
         { label: 'Next Tab', accelerator: 'Ctrl+Tab', click: send('next-tab') },

@@ -10,7 +10,8 @@ import { judge, literal, readOnlyObjection, splitStatements } from '../shared/sq
 import type {
   BrowsePage, BrowseRequest, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
-import { FIND_LIMIT, hasSchemas, isClipped, isRelational, rowNoun } from '../shared/types'
+import { FIND_LIMIT, hasSchemas, isClipped, isRelational, isSql, rowNoun } from '../shared/types'
+import { MAX_UNDO, Undo } from './undo'
 import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
 import { emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
@@ -427,8 +428,8 @@ export class Workspace {
     })
   }
 
-  /** Applies every change or none of them. */
-  applyChanges(key: string, database: string, changes: RowChange[], detail: TableDetail): Promise<number> {
+  /** Applies every change or none of them. `undo` gets the changes that would put the rows back, or null when that cannot be done. */
+  applyChanges(key: string, database: string, changes: RowChange[], detail: TableDetail, undo?: (back: RowChange[] | null) => void): Promise<number> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
     const { engine } = this.profile
     const statements = changes.map((change) => ({ change, sql: changeSql(change, detail, engine) }))
@@ -436,18 +437,24 @@ export class Workspace {
     return this.use(key, database, async (session) => {
       await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
+      const back = undo && isSql(engine) && session.atomic !== false && changes.length <= MAX_UNDO ? new Undo(session, detail, engine) : null
       const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because a MongoDB server without a replica set cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
       try {
         for (const { change, sql } of statements) {
-          const [result] = await session.execute(sql, { maxRows: 0 })
-          if (result!.affected !== 1) {
+          await back?.before(change)
+          const sets = await session.execute(back?.withKey(change, sql) ?? sql, { maxRows: back ? 1 : 0 })
+          const [result] = sets
+          // A new row that says its key comes as a row.
+          const matched = result!.affected ?? (back && result!.columns.length ? result!.rows.length : 0)
+          if (matched !== 1) {
             throw new DbError(
               change.type === 'insert'
                 ? `A new row was not saved. ${kept()}`
-                : `A row was changed or deleted by someone else since you loaded it (${result!.affected ?? 0} rows matched). ${kept()} Refresh and try again.`,
+                : `A row was changed or deleted by someone else since you loaded it (${matched} rows matched). ${kept()} Refresh and try again.`,
               { code: 'ROW_CONFLICT', detail: sql },
             )
           }
+          await back?.after(change, sets)
           done++
         }
       } catch (error) {
@@ -466,6 +473,7 @@ export class Workspace {
           code: 'COMMIT_UNKNOWN',
         })
       }
+      undo?.(back?.changes() ?? null)
       return statements.length
     })
   }

@@ -169,6 +169,37 @@ it('edits, adds and deletes rows after a review', async () => {
   expect(await value('SELECT GROUP_CONCAT(name ORDER BY id) FROM customers')).toBe("Asha Rao,Ben O'Kafor \\ 😀,Noor")
 })
 
+it('undoes a save, from the message and from the toolbar', async () => {
+  await page.waitForTimeout(250)
+  await shot('6-undo')
+  await page.locator('.toasts').getByRole('button', { name: 'Undo' }).click()
+  await dialog(/^Undo your last save/).getByText(/INSERT INTO.*Mei Lin/).waitFor()
+  await shot('6-undo-review')
+  await dialog(/^Undo your last save/).getByRole('button', { name: 'Undo the save' }).click()
+  await page.getByText('Put back 3 changes').waitFor()
+  await panel().getByRole('gridcell', { name: 'Mei Lin' }).waitFor()
+  expect(await value('SELECT GROUP_CONCAT(name ORDER BY id) FROM customers')).toBe('Asha Rao,Ben Okafor,Mei Lin')
+  expect(await panel().getByRole('button', { name: 'Undo save' }).count()).toBe(0)
+
+  // The same changes again, for the tests that follow, with one more that is undone in between.
+  const edit = async (from: string, to: string): Promise<void> => {
+    await panel().getByRole('gridcell', { name: from }).dblclick()
+    await panel().locator('.grid-input').fill(to)
+    await page.keyboard.press('Enter')
+    await panel().getByRole('button', { name: 'Review and save' }).click()
+    await dialog(/^Save 1/).getByRole('button', { name: 'Save', exact: true }).click()
+    await panel().getByText('1 unsaved').waitFor({ state: 'detached' })
+  }
+  await edit('Ben Okafor', "Ben O'Kafor \\ 😀")
+  await edit('Mei Lin', 'Wrong')
+  await panel().getByRole('button', { name: 'Undo save' }).click()
+  await dialog(/^Undo your last save/).getByRole('button', { name: 'Undo the save' }).click()
+  await panel().getByRole('gridcell', { name: 'Mei Lin' }).waitFor()
+  await panel().getByRole('button', { name: 'Undo save' }).waitFor()
+  await edit('Mei Lin', 'Noor')
+  expect(await value('SELECT GROUP_CONCAT(name ORDER BY id) FROM customers')).toBe("Asha Rao,Ben O'Kafor \\ 😀,Noor")
+})
+
 it('explains a conflict and keeps the edit', async () => {
   await panel().getByRole('gridcell', { name: 'Noor' }).dblclick()
   await panel().locator('.grid-input').fill('Nora')

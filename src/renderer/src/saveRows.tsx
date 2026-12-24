@@ -4,40 +4,72 @@ import { ask } from './dialogs'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
 import { Sql } from './Sql'
-import { getState, toast } from './state'
+import { getState, setState, toast, useApp } from './state'
+
+/** How many saves of one table can be put back. They are kept only while the app is open, because they hold rows. */
+const MAX_SAVES = 20
+const placeOf = (connection: string, database: string, detail: TableDetail): string => JSON.stringify([connection, database, detail.schema, detail.name])
+
+/** How many saves of this table can be put back. */
+export const useSaves = (connection: string, database: string, detail: TableDetail): number =>
+  useApp((s) => s.saves[placeOf(connection, database, detail)]?.length ?? 0)
+
+const countOf = (n: number): string => `${n} ${n === 1 ? 'change' : 'changes'}`
 
 /** Shows the SQL of row changes, and runs it when the person agrees. Returns whether they were saved. */
-export async function saveRows(profile: ProfileSummary, tab: string, database: string, detail: TableDetail, changes: () => RowChange[], started: (saving: boolean) => void): Promise<boolean> {
+export async function saveRows(profile: ProfileSummary, tab: string, database: string, detail: TableDetail, changes: () => RowChange[], started: (saving: boolean) => void, onUndo: () => void): Promise<boolean> {
   let list: RowChange[]
+  try { list = changes() } catch (e) { toast(errorInfo(e).message, 'bad'); return false }
+  const saved = await run(profile, tab, database, detail, list, started, false)
+  if (!saved) return false
+  const place = placeOf(profile.id, database, detail)
+  // An older save cannot be put back over one that cannot.
+  setState((s) => ({ saves: { ...s.saves, [place]: saved.undo ? [...(s.saves[place] ?? []), saved.undo].slice(-MAX_SAVES) : [] } }))
+  toast(`Saved ${countOf(saved.count)}`, 'good', saved.undo ? { label: 'Undo', run: onUndo } : undefined)
+  return true
+}
+
+/** Puts back the rows as they were before the last save of this table. */
+export async function putRowsBack(profile: ProfileSummary, tab: string, database: string, detail: TableDetail, started: (saving: boolean) => void): Promise<boolean> {
+  const place = placeOf(profile.id, database, detail)
+  const back = getState().saves[place]?.at(-1)
+  if (!back) { toast('There is nothing left to put back'); return false }
+  const done = await run(profile, tab, database, detail, back, started, true)
+  if (!done) return false
+  setState((s) => ({ saves: { ...s.saves, [place]: (s.saves[place] ?? []).filter((b) => b !== back) } }))
+  toast(`Put back ${countOf(done.count)}`, 'good')
+  return true
+}
+
+async function run(profile: ProfileSummary, tab: string, database: string, detail: TableDetail, list: RowChange[], started: (saving: boolean) => void, back: boolean): Promise<{ count: number; undo: RowChange[] | null } | null> {
   let sql: string[]
   try {
-    list = changes()
     sql = list.map((c) => changeSql(c, detail, profile.engine, true))
   } catch (e) {
     toast(errorInfo(e).message, 'bad')
-    return false
+    return null
   }
   const production = profile.environment === 'production'
+  const cascades = back && list.some((c) => c.type === 'insert') && detail.referencedBy.length > 0
   const yes = await ask({
-    title: `Save ${list.length} ${list.length === 1 ? 'change' : 'changes'}?`, width: 680, danger: production,
-    confirm: production ? 'Save to production' : 'Save',
+    title: back ? `Undo your last save of ${detail.name}?` : `Save ${countOf(list.length)}?`, width: 680, danger: production,
+    confirm: back ? (production ? 'Undo in production' : 'Undo the save') : production ? 'Save to production' : 'Save',
     body: (
       <>
-        <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}{getState().connected[profile.id]?.atomic === false ? 'These run one after the other, because this MongoDB server has no replica set. If one fails, the ones before it stay.' : 'These run together. If one fails, none are saved.'}</p>
+        <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}{back && 'This puts the rows back as they were. '}{getState().connected[profile.id]?.atomic === false ? 'These run one after the other, because this MongoDB server has no replica set. If one fails, the ones before it stay.' : `These run together. If one fails, none are saved${back ? ', and that happens when someone changed a row after you' : ''}.`}</p>
+        {cascades && <p className="muted">Rows of other tables that were deleted along with these do not come back.</p>}
         <Sql className="block tall" engine={profile.engine} text={sql.slice(0, 200).map((s) => (profile.engine === 'redis' ? s : `${s};`)).join('\n') + (sql.length > 200 ? `\n${profile.engine === 'redis' ? '#' : '--'} and ${sql.length - 200} more` : '')} />
       </>
     ),
   })
-  if (!yes) return false
+  if (!yes) return null
   started(true)
   try {
-    const count = await api.applyChanges(profile.id, tab, database, detail.schema, detail.name, list)
-    toast(`Saved ${count} ${count === 1 ? 'change' : 'changes'}`, 'good')
-    return true
+    return await api.applyChanges(profile.id, tab, database, detail.schema, detail.name, list)
   } catch (e) {
     const info = errorInfo(e)
-    await ask({ title: 'Your changes were not saved', width: 560, confirm: 'OK', body: <ErrorPanel error={info} /> })
-    return false
+    await ask({ title: back ? 'The rows were not put back' : 'Your changes were not saved', width: 560, confirm: 'OK', body: <ErrorPanel error={info} /> })
+    return null
   } finally {
     started(false)
   }

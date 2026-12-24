@@ -228,6 +228,12 @@ export type RowChange =
     }
   | { type: 'delete'; key: Record<string, string> }
 
+export interface SavedRows {
+  count: number
+  /** Changes that put the rows back as they were. Null when that cannot be done. */
+  undo: RowChange[] | null
+}
+
 /** Excel files are made by src/core/xlsxWrite.ts, and the others by src/shared/export.ts. */
 export type TextFormat = 'csv' | 'json' | 'sql' | 'markdown'
 export type ExportFormat = TextFormat | 'xlsx'
@@ -309,6 +315,14 @@ export interface AiStatus extends AiSettings {
   /** macOS is running the app from a temporary place, so the command would stop working. */
   temporaryLocation: boolean
   error?: string
+}
+/** An AI tool whose settings the app can change. */
+export type AiClientId = 'claude-desktop' | 'cursor'
+export interface AiClient {
+  id: AiClientId
+  file: string
+  /** Outdated means that it would start another copy of the app. */
+  state: 'missing' | 'none' | 'added' | 'outdated'
 }
 /** An AI tool is waiting for a person to allow a change. */
 export interface ApprovalRequest {

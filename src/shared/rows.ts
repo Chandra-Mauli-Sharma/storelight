@@ -116,7 +116,7 @@ function comparable(col: TableColumn, value: Cell, engine: Engine): value is str
   return value.length <= 1000
 }
 
-function keySql(key: Record<string, string>, detail: TableDetail, engine: Engine, readable: boolean): string[] {
+export function keySql(key: Record<string, string>, detail: TableDetail, engine: Engine, readable: boolean): string[] {
   if (!detail.rowKey.length) throw new Error(`${detail.name} has no primary key, so its rows cannot be edited safely.`)
   return detail.rowKey.map((name) => {
     const value = key[name]
@@ -136,7 +136,9 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
     const names = Object.keys(change.values)
     if (!names.length) return engine === 'mysql' ? `INSERT INTO ${table} () VALUES ()` : `INSERT INTO ${table} DEFAULT VALUES`
     const values = names.map((n) => literal(change.values[n]!, column(detail, n).kind, engine, readable))
-    return numbered(names, detail, engine, `INSERT INTO ${table} (${names.map((n) => quoteIdent(n, engine)).join(', ')}) VALUES (${values.join(', ')})`)
+    // An identity column of PostgreSQL may refuse a number that it did not give out itself.
+    const given = engine === 'postgres' && names.some((n) => column(detail, n).autoIncrement) ? ' OVERRIDING SYSTEM VALUE' : ''
+    return numbered(names, detail, engine, `INSERT INTO ${table} (${names.map((n) => quoteIdent(n, engine)).join(', ')})${given} VALUES (${values.join(', ')})`)
   }
   const names = Object.keys(change.set)
   if (!names.length) throw new Error('There is nothing to update.')

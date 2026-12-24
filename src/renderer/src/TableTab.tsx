@@ -22,7 +22,7 @@ import { ImportDialog } from './ImportDialog'
 import type { MenuItem } from './menu'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
-import { saveRows } from './saveRows'
+import { putRowsBack, saveRows, useSaves } from './saveRows'
 import { attempt, catalogDatabase, openTable, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
 
 type Draft = Record<string, string | null>
@@ -317,10 +317,21 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   }
   const save = async (): Promise<void> => {
     if (!pending || !profile || saving) return
-    if (!(await saveRows(profile, tab.id, database, detail, changes, setSaving))) return
+    if (!(await saveRows(profile, tab.id, database, detail, changes, setSaving, () => putBackNow.current()))) return
     setTotal(null)
     await load(request)
   }
+  const saves = useSaves(tab.connectionId, database, detail)
+  const putBack = async (): Promise<void> => {
+    if (!profile || saving || !saves) return
+    if (pending) return toast('Save or discard your new changes first')
+    if (!(await putRowsBack(profile, tab.id, database, detail, setSaving))) return
+    setTotal(null)
+    await load(request)
+  }
+  // The message with Undo stays while the tab goes on, so it asks for what is true then.
+  const putBackNow = useRef(putBack)
+  putBackNow.current = putBack
   useCommands({
     refresh: () => void go({}), 'save-file': () => void save(),
     cancel: () => { if (loading) void attempt(() => api.cancel(tab.connectionId, tab.id)) },
@@ -351,6 +362,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
               setSelection({ anchor: { row: rows.length, col: 0 }, focus: { row: rows.length, col: 0 } })
             }}><Icon name="plus" />Add {noun}</button>
             <button className="quiet" disabled={!selection} onClick={removeSelected}><Icon name="trash" />{selection && deleted.has(selection.focus.row) ? `Keep ${noun}` : `Delete ${noun}`}</button>
+            {saves > 0 && <button className="quiet" disabled={pending > 0 || saving} title="Put back what you last saved in this table" onClick={() => void putBack()}><Icon name="undo" />Undo save</button>}
           </>
         ) : <span className="muted"><Icon name="lock" size={13} /> {why}</span>}
         <span className="grow" />
@@ -368,7 +380,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
               {...(redis ? {} : { onSummary: (col: number) => { if (canSummarise(columns[col]!.kind, profile?.engine ?? 'mysql')) setSummed(columns[col]!.name); else toast('A column of this type cannot be summarized.') } })}
               onSort={(column) => void go({ offset: 0, sort: request.sort?.column !== column ? { column, descending: false } : request.sort.descending ? null : { column, descending: true } })}
               editing={{
-                onUndo: history.undo, onRedo: history.redo, optionsOf: (c) => optionsOf(columns[c]!.type),
+                onUndo: () => { if (history.undo()) return true; if (saves && !pending) void putBack(); return saves > 0 }, onRedo: history.redo, optionsOf: (c) => optionsOf(columns[c]!.type),
                 canEdit, onEdit: edit, onPaste: (at, block) => (editable ? pasteAt(at, block) : toast(why, 'bad')),
                 isDirty: (r, c) => (r < loaded.length ? edits[r]?.[columns[c]!.name] !== undefined : added[r - loaded.length]?.[columns[c]!.name] !== undefined),
                 rowState: (r) => (deleted.has(r) ? 'deleted' : r >= loaded.length ? 'new' : null),

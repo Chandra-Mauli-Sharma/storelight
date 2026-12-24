@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
@@ -25,15 +25,13 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<{
   return { bad: result.isError === true, text: (result.content as { text: string }[])[0]!.text }
 }
 const share = async (access: string, name = 'Shop'): Promise<void> => {
-  await page.getByRole('button', { name: 'AI access' }).click()
-  const d = page.getByRole('dialog', { name: 'AI access' })
-  await d.getByLabel(`Access to ${name}`).selectOption(access)
-  await d.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'MCP', exact: true }).click()
+  await page.getByLabel(`Access to ${name}`).selectOption(access)
 }
 
 beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), 'db-client-mcp-e2e-'))
-  env = { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder }
+  env = { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder, HOME: folder, XDG_CONFIG_HOME: join(folder, 'config') }
   app = await _electron.launch({ args: ['.', ...flags, '--password-store=basic'], env })
   page = await mainWindow(app)
   page.setDefaultTimeout(10_000)
@@ -66,21 +64,21 @@ it('is off until the person turns it on', async () => {
   let errors = ''
   bridge.stderr.on('data', (b: Buffer) => { errors += b.toString() })
   expect(await new Promise((r) => bridge.on('exit', r))).toBe(1)
-  expect(errors).toContain('turn on AI access')
+  expect(errors).toContain('turn on MCP')
 })
 
 it('connects a real MCP client through the command shown in the app', async () => {
-  await page.getByRole('button', { name: 'AI access' }).click()
-  const d = page.getByRole('dialog', { name: 'AI access' })
-  await d.getByRole('switch').check()
-  await d.getByText(/claude mcp add/).waitFor()
-  await d.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'MCP', exact: true }).click()
+  await page.waitForTimeout(250)
+  await shot('12-mcp-off')
+  await page.getByRole('button', { name: 'Turn on MCP' }).click()
+  await page.getByText(/claude mcp add/).waitFor()
   expect((await stat(join(folder, 'mcp.sock'))).mode & 0o777).toBe(0o600)
 
   client = new Client({ name: 'test-client', version: '1.0.0' })
   await client.connect(new StdioClientTransport({ command: electron, args: ['.', ...flags, '--mcp'], env, stderr: 'ignore' }))
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
-    'describe_table', 'execute_statement', 'explain_query', 'find_value', 'list_connections', 'list_schemas', 'list_tables', 'open_query_in_app', 'run_query',
+    'check_database', 'create_dashboard', 'describe_table', 'execute_statement', 'explain_query', 'find_value', 'get_schema', 'list_connections', 'list_schemas', 'list_tables', 'open_query_in_app', 'run_query', 'saved_queries', 'summarize_column',
   ])
   expect(JSON.parse((await call('list_connections')).text)).toEqual([])
   expect((await call('run_query', { connection: 'Shop', sql: 'SELECT 1' })).bad).toBe(true)
@@ -114,6 +112,56 @@ it('explains a query without running it, and finds a value in every table', asyn
   expect(JSON.parse((await call('find_value', { ...shop, value: 'xxx', contains: true })).text).found).toMatchObject([{ column: 'body', rows: 1 }])
 })
 
+it('shows the whole database, sums up a column and checks up', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e' }
+  expect(JSON.parse((await call('get_schema', shop)).text)).toEqual({ schema: 'mcp_e2e', tables: 1, text: 'notes(id int key, body text)' })
+  expect(JSON.parse((await call('summarize_column', { ...shop, table: 'notes', column: 'id' })).text)).toMatchObject({ rows: 2, empty: 0, different: 2, lowest: '1', highest: '2' })
+  expect((await call('summarize_column', { ...shop, table: 'notes', column: 'nope' })).bad).toBe(true)
+  expect(JSON.parse((await call('check_database', shop)).text)).toMatchObject({ schema: 'mcp_e2e', tables: 1, findings: [] })
+  expect(JSON.parse((await call('saved_queries')).text)).toEqual({ queries: [] })
+})
+
+it('offers ready-made prompts, and the schema as a resource', async () => {
+  expect((await client.listPrompts()).prompts.map((p) => p.name).sort()).toEqual(['check-up', 'dashboard', 'explore', 'faster-query'])
+  expect(JSON.stringify((await client.getPrompt({ name: 'explore', arguments: { connection: 'Shop' } })).messages)).toContain('get_schema')
+  const { resources } = await client.listResources()
+  expect(resources.map((r) => r.name)).toEqual(['Shop schema'])
+  // This connection has no default database, and the answer says what is missing.
+  await expect(client.readResource({ uri: resources[0]!.uri })).rejects.toThrow(/Name a database/)
+})
+
+it('makes a dashboard that opens in the app, and none when a query fails', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e' }
+  const bad = await call('create_dashboard', { ...shop, name: 'Broken', cards: [{ title: 'Fine', sql: 'SELECT 1' }, { title: 'Wipe', sql: 'DELETE FROM notes' }] })
+  expect(bad).toMatchObject({ bad: true, text: expect.stringContaining('Wipe') as string })
+  const made = await call('create_dashboard', { ...shop, name: 'Notes at a glance', cards: [{ title: 'How many', sql: 'SELECT COUNT(*) AS n FROM notes' }, { title: 'All', sql: 'SELECT id FROM notes', show: 'table' }] })
+  expect(JSON.parse(made.text)).toEqual({ name: 'Notes at a glance', cards: [{ title: 'How many', shown_as: 'number' }, { title: 'All', shown_as: 'table' }] })
+  await page.getByRole('tab', { name: /^Notes at a glance/, selected: true }).waitFor()
+  await page.getByText('How many').waitFor()
+  expect(JSON.parse(await readFile(join(folder, 'dashboards.json'), 'utf8')).map((d: { name: string }) => d.name)).toEqual(['Notes at a glance'])
+})
+
+it('adds itself to the settings of other apps, and leaves the rest of them alone', async () => {
+  const claude = join(folder, 'config', 'Claude', 'claude_desktop_config.json')
+  await mkdir(join(folder, 'config', 'Claude'), { recursive: true })
+  await writeFile(claude, JSON.stringify({ theme: 'dark', mcpServers: { files: { command: 'x' } } }))
+  await page.getByRole('button', { name: 'MCP', exact: true }).click()
+  const item = page.getByRole('listitem', { name: 'Claude Desktop' })
+  await item.getByRole('button', { name: 'Add' }).click()
+  await item.getByText(/^Added/).waitFor()
+  const added = JSON.parse(await readFile(claude, 'utf8'))
+  expect(added).toMatchObject({ theme: 'dark', mcpServers: { files: { command: 'x' }, storelight: { args: expect.arrayContaining(['--mcp']) as unknown } } })
+  await item.getByRole('button', { name: 'Remove' }).click()
+  await item.getByRole('button', { name: 'Add' }).waitFor()
+  expect(JSON.parse(await readFile(claude, 'utf8'))).toEqual({ theme: 'dark', mcpServers: { files: { command: 'x' } } })
+  await page.getByRole('listitem', { name: 'Cursor' }).getByText('Not found on this computer').waitFor()
+
+  await writeFile(claude, '{ // mine\n}')
+  await item.getByRole('button', { name: 'Add' }).click()
+  await page.getByText(/could not be read as JSON/).waitFor()
+  expect(await readFile(claude, 'utf8')).toBe('{ // mine\n}')
+})
+
 it('changes data only after the person approves', async () => {
   await share('approve')
   const insert = { connection: 'Shop', database: 'mcp_e2e', sql: "INSERT INTO notes (body) VALUES ('from ai')", reason: 'Add the note you asked for' }
@@ -144,11 +192,11 @@ it('changes data only after the person approves', async () => {
 it('opens a query in the app, and keeps everything in history', async () => {
   await call('open_query_in_app', { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT body FROM notes -- check me', title: 'Notes check' })
   await page.getByRole('tab', { name: /^Notes check/, selected: true }).waitFor()
-  await page.getByRole('button', { name: 'AI access' }).click()
+  await page.getByRole('button', { name: 'MCP', exact: true }).click()
   await page.getByText('test-client connected').waitFor()
+  await page.getByRole('region', { name: 'Recent activity' }).getByText('SELECT COUNT(*) FROM notes').first().waitFor()
   await page.waitForTimeout(250)
-  await shot('13-ai-access')
-  await page.keyboard.press('Escape')
+  await shot('13-mcp')
   await page.getByRole('button', { name: 'History' }).click()
   await page.getByRole('dialog', { name: 'History' }).getByText('test-client').first().waitFor()
   await page.keyboard.press('Escape')
@@ -194,7 +242,7 @@ it('reads SQL Server, and refuses a change hidden behind a read', async () => {
 })
 
 it('cuts everyone off when it is turned off', async () => {
-  await page.getByRole('button', { name: 'AI access' }).click()
+  await page.getByRole('button', { name: 'MCP', exact: true }).click()
   await page.getByRole('switch').uncheck()
   // The switch moves at once, and the server stops a moment later.
   await expect.poll(() => stat(join(folder, 'mcp.sock')).then(() => true, () => false)).toBe(false)
