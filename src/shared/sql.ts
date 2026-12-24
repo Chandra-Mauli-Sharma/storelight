@@ -9,6 +9,7 @@ import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
 import { dynamoLiteral, judgeDynamo, splitDynamo } from './dynamo'
 import { elasticAiObjection, elasticLiteral, judgeElastic, redactElastic, splitElastic } from './elastic'
 import { judgeMongo, mongoAiObjection, mongoLiteral, splitMongo } from './mongo'
+import { judgeOracle, oracleLiteral, oracleOutside, splitOracle } from './oracle'
 import { judgeRedis, redactRedis, redisAiObjection, redisWord, splitRedis } from './redis'
 import { isSql, type ColumnKind, type Engine } from './types'
 
@@ -24,6 +25,10 @@ export interface Token {
 
 const WORD_START = /[\p{L}_$@]/u
 const WORD = /[\p{L}\p{N}_$@]/u
+/** In Oracle an @ comes before the name of another database, and a name can have a #. */
+const ORACLE_START = /\p{L}/u
+const ORACLE_WORD = /[\p{L}\p{N}_$#]/u
+const ORACLE_QUOTE: Record<string, string> = { '[': ']', '{': '}', '(': ')', '<': '>' }
 
 export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const tokens: Token[] = []
@@ -34,6 +39,9 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const click = engine === 'clickhouse'
   const duck = engine === 'duckdb'
   const cql = engine === 'cassandra'
+  const oracle = engine === 'oracle'
+  const starts = oracle ? ORACLE_START : WORD_START
+  const inside = oracle ? ORACLE_WORD : WORD
   let i = from
   let depth = 0
   const n = sql.length
@@ -95,7 +103,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql || click))
       continue
     }
-    if (c === '`' && !postgres && !mssql && !cql) {
+    if (c === '`' && !postgres && !mssql && !cql && !oracle) {
       push('ident', i, quoted(i, '`', click))
       continue
     }
@@ -120,13 +128,22 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
         continue
       }
     }
+    if (oracle && /[nq]/i.test(c)) {
+      // q'[it's]' ends where its own bracket does.
+      const own = /^n?q'([^\s])/i.exec(sql.slice(i, i + 4))
+      if (own) {
+        const close = sql.indexOf(`${ORACLE_QUOTE[own[1]!] ?? own[1]!}'`, i + own[0].length)
+        push('string', i, close < 0 ? n : close + 2)
+        continue
+      }
+    }
     if (c === ';') {
       push('semicolon', i, i + 1)
       continue
     }
-    if (WORD_START.test(c)) {
+    if (starts.test(c)) {
       let p = i + 1
-      while (p < n && WORD.test(sql[p]!)) p++
+      while (p < n && inside.test(sql[p]!)) p++
       push('word', i, p)
       continue
     }
@@ -180,6 +197,11 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
 
   if (engine === 'mssql') {
     splitBatches(script, add)
+    return out
+  }
+
+  if (engine === 'oracle') {
+    splitOracle(script, add)
     return out
   }
 
@@ -404,6 +426,8 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'elastic') return judgeElastic(sql)
   if (engine === 'cassandra') return judgeCql(sql)
   if (engine === 'dynamo') return judgeDynamo(sql)
+  const special = engine === 'oracle' ? judgeOracle(sql) : null
+  if (special) return special
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const words = tokens.filter((t) => t.kind === 'word').map((t) => ({ text: t.text.toUpperCase(), depth: t.depth }))
   const dangers: string[] = []
@@ -542,6 +566,7 @@ export function outsideObjection(sql: string, engine: Engine): string | null {
   const calls = tokens.filter((t, i) => (t.kind === 'word' || t.kind === 'ident') && tokens[i + 1]?.text === '(')
   const outside = calls.map((t) => t.text.replace(/^["`[]|["`\]]$/g, '')).find((n) => REACHES_OUT.test(n) || (engine === 'clickhouse' && CLICKHOUSE_OUT.test(n)) || (engine === 'duckdb' && DUCKDB_OUT.test(n)))
   if (outside) return `${outside} can affect more than this query.`
+  if (engine === 'oracle') return oracleOutside(sql)
   if (engine === 'duckdb') {
     const file = duckdbFile(sql)
     if (file) return `${file} would be read as a file, which can hold more than this database does.`
@@ -567,6 +592,9 @@ export function qualified(schema: string, name: string, engine: Engine): string 
   return `${quoteIdent(schema, engine)}.${quoteIdent(name, engine)}`
 }
 
+/** The end of a query that wants no more than so many rows. */
+export const firstRows = (count: number, engine: Engine): string => (engine === 'oracle' ? ` FETCH FIRST ${count} ROWS ONLY` : ` LIMIT ${count}`)
+
 /**
  * Writes a value as a SQL literal that is safe whatever the server's escaping mode.
  * With `readable`, text that would run as hex is shown as an ordinary string. Only for display.
@@ -576,6 +604,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'elastic') return elasticLiteral(value, kind)
   if (engine === 'cassandra') return cqlLiteral(value, kind)
   if (engine === 'dynamo') return dynamoLiteral(value, kind)
+  if (engine === 'oracle') return oracleLiteral(value, kind, readable)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {

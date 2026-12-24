@@ -1,5 +1,6 @@
 import { dropSql, isRelation } from '../../shared/routines'
 import { definitionPath } from '../../shared/elastic'
+import { oracleWord } from '../../shared/oracle'
 import { mongoCollection } from '../../shared/mongo'
 import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
@@ -198,6 +199,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   const kind = object.kind.toUpperCase()
   if (action === 'rename' && engine === 'mssql' && object.kind !== 'table') return toast('SQL Server keeps the old name in the text of a renamed view. Create it again with the new name.', 'bad')
   if (action === 'rename' && engine === 'sqlite' && object.kind !== 'table') return toast('SQLite cannot rename a view. Create it again with the new name.', 'bad')
+  if (action === 'rename' && engine === 'oracle' && object.kind !== 'table') return toast('Oracle cannot rename a view of any schema. Create it again with the new name.', 'bad')
   const mongo = engine === 'mongodb'
   if (action === 'rename' && mongo && object.kind !== 'table') return toast('MongoDB cannot rename a view. Create it again with the new name.', 'bad')
   const elastic = engine === 'elastic'
@@ -208,6 +210,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   if (action === 'rename') {
     const answer = await ask({ title: `Rename ${object.name}`, confirm: 'Rename', input: { label: 'New name', value: object.name }, body: <p className="muted">Queries and apps that use the old name will stop working.</p> })
     next = answer?.text.trim() ?? ''
+    if (engine === 'oracle') next = oracleWord(next)
     if (!next || next === object.name) return
     sql = mongo ? `${mongoCollection(object.name)}.renameCollection(${JSON.stringify(next)})` : engine === 'mysql' || engine === 'clickhouse' ? `RENAME TABLE ${name} TO ${qualified(schema, next, engine)}` : engine === 'mssql' ? renameSql(name, next) : `ALTER ${kind} ${name} RENAME TO ${quoteIdent(next, engine)}`
   } else {

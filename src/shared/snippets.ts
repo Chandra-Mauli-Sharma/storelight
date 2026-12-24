@@ -35,8 +35,12 @@ const CASSANDRA: Snippet[] = [
   { short: 'bat', name: 'Changes that belong together', text: 'BEGIN BATCH\n  ${statement};\nAPPLY BATCH;' },
   { short: 'tab', name: 'New table', text: 'CREATE TABLE ${name} (\n  ${key} uuid,\n  ${sorted} timestamp,\n  ${column} text,\n  PRIMARY KEY (${key}, ${sorted})\n) WITH CLUSTERING ORDER BY (${sorted} DESC);' },
 ]
+const ORACLE: Snippet[] = [
+  ...SQL.map((s) => ({ ...s, text: s.text.replace('LIMIT 100', 'FETCH FIRST 100 ROWS ONLY') })),
+  { short: 'blk', name: 'Block of PL/SQL', text: "BEGIN\n  ${statement};\n  DBMS_OUTPUT.PUT_LINE('${done}');\nEND;\n/" },
+]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

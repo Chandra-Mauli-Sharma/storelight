@@ -122,3 +122,9 @@ services:
       test: ["CMD", "clickhouse-client", "-u", "root", "--password", "testpw", "-q", "SELECT 1"]
       interval: 2s
       retries: 60
+
+  oracle:
+    image: gvenzl/oracle-free:slim-faststart
+    environment: { ORACLE_PASSWORD: testpw, APP_USER: shop, APP_USER_PASSWORD: testpw }
+    ports: ['127.0.0.1:11521:1521']
+    healthcheck: { test: ['CMD', 'healthcheck.sh'], interval: 3s, timeout: 5s, retries: 60 }

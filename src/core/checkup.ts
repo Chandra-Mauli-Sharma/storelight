@@ -28,6 +28,7 @@ export function checkUp(session: DbSession, engine: Engine, schema: string): Pro
   if (engine === 'mysql') return mysql(session, schema)
   if (engine === 'sqlite') return sqlite(session)
   if (engine === 'duckdb') return duckdb(session, schema)
+  if (engine === 'oracle') return oracle(session, schema)
   throw new DbError('A check-up works for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite and DuckDB.')
 }
 
@@ -142,6 +143,36 @@ async function mssql(session: DbSession, schema: string): Promise<CheckReport> {
     keys: [...Map.groupBy(keys, place).values()].map((k) => ({ table: k[0]![0]!, columns: k.map((r) => r[2]!), refTable: k[0]![3]! })),
     counters: (await rows(session, `SELECT t.name, c.name, TYPE_NAME(c.system_type_id), CAST(c.last_value AS varchar(40)) FROM sys.tables t JOIN sys.identity_columns c ON c.object_id = t.object_id WHERE c.last_value IS NOT NULL AND ${own}`)).map((c) => ({ table: c[0]!, column: c[1]!, type: c[2]!, last: c[3]! })),
     since: counted && started ? `${started.slice(0, 19)}Z` : null,
+  }
+}
+
+/** Who looked for rows through which index is only shown to those who manage the server, so that is not asked. */
+async function oracle(session: DbSession, schema: string): Promise<CheckReport> {
+  const owner = literal(schema, 'text', 'oracle')
+  const own = (name: string): string => `${name} NOT LIKE 'BIN$%' AND ${name} NOT LIKE 'DR$%' AND ${name} NOT LIKE 'MLOG$%' AND ${name} NOT LIKE 'RUPD$%'`
+  const tables = await rows(session,
+    `SELECT t.table_name, t.num_rows, t.blocks * 8192, CASE WHEN EXISTS (SELECT 1 FROM all_constraints k WHERE k.owner = t.owner AND k.table_name = t.table_name AND k.constraint_type = 'P') THEN 1 ELSE 0 END, t.partitioned
+     FROM all_tables t WHERE t.owner = ${owner} AND t.secondary = 'N' AND t.nested = 'NO' AND t.temporary = 'N' AND NOT EXISTS (SELECT 1 FROM all_mviews m WHERE m.owner = t.owner AND m.mview_name = t.table_name) AND ${own('t.table_name')} ORDER BY t.table_name`)
+  const parts = await rows(session,
+    `SELECT i.table_name, i.index_name, c.column_name, i.uniqueness, i.index_type, i.status, c.descend, i.leaf_blocks * 8192, (SELECT MIN(k.constraint_type) FROM all_constraints k WHERE k.owner = i.table_owner AND k.table_name = i.table_name AND k.index_name = i.index_name AND k.constraint_type IN ('P', 'U'))
+     FROM all_indexes i JOIN all_ind_columns c ON c.index_owner = i.owner AND c.index_name = i.index_name WHERE i.table_owner = ${owner} AND i.index_type NOT IN ('LOB', 'IOT - TOP', 'DOMAIN') AND ${own('i.table_name')} ORDER BY i.table_name, i.index_name, c.column_position`)
+  const keys = await rows(session,
+    `SELECT k.table_name, k.constraint_name, a.column_name, r.table_name FROM all_constraints k JOIN all_constraints r ON r.owner = k.r_owner AND r.constraint_name = k.r_constraint_name
+     JOIN all_cons_columns a ON a.owner = k.owner AND a.constraint_name = k.constraint_name WHERE k.owner = ${owner} AND k.constraint_type = 'R' ORDER BY k.table_name, k.constraint_name, a.position`)
+  const known = new Set(tables.map((t) => t[0]))
+  const place = (r: Row): string => JSON.stringify([r[0], r[1]])
+  return {
+    tables: tables.map((t) => ({ name: t[0]!, rows: number(t[1]), bytes: number(t[2]), hasKey: t[3] === '1', ...(t[4] === 'YES' ? { partitioned: true } : {}) })),
+    indexes: [...Map.groupBy(parts, place).values()].filter((all) => known.has(all[0]![0])).map((all): CheckIndex => {
+      const i = all[0]!
+      const plain = i[4] === 'NORMAL' && all.every((r) => r[6] === 'ASC')
+      return {
+        table: i[0]!, name: i[1]!, columns: all.map((r) => r[2]!), primary: i[8] === 'P', unique: i[3] === 'UNIQUE', needed: i[8] !== null, finds: /^(?:NORMAL|FUNCTION)/.test(i[4]!), plain,
+        bytes: number(i[7]), uses: null, ...(i[5] === 'UNUSABLE' ? { broken: true } : {}),
+      }
+    }),
+    keys: [...Map.groupBy(keys, place).values()].map((all) => ({ table: all[0]![0]!, columns: all.map((r) => r[2]!), refTable: all[0]![3]! })),
+    counters: [], since: null,
   }
 }
 

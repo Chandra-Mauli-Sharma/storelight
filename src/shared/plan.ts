@@ -13,7 +13,7 @@ export interface PlanNode {
   children: PlanNode[]
 }
 /** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
-export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb'
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle'
 
 export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'PostgreSQL') return 'postgres'
@@ -21,6 +21,7 @@ export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'ClickHouse') return 'clickhouse'
   if (flavor === 'DuckDB') return 'duckdb'
   if (flavor === 'SQL Server') return 'mssql'
+  if (flavor === 'Oracle') return 'oracle'
   if (flavor === 'MariaDB') return 'mariadb'
   const [major = 0, minor = 0, patch = 0] = version.split(/[^\d]+/).map(Number)
   return major > 8 || (major === 8 && (minor > 0 || patch >= 18)) ? 'mysql' : 'table'
@@ -32,6 +33,8 @@ export function explainSql(sql: string, style: PlanStyle, analyze: boolean): str
   if (style === 'clickhouse') return `EXPLAIN PLAN json = 1, indexes = 1 ${sql}`
   // Not real T-SQL. The connection turns it into the settings that show a plan.
   if (style === 'mssql') return `EXPLAIN ${analyze ? 'ANALYZE ' : ''}${sql}`
+  // The connection has the plan written to a table and reads it from there.
+  if (style === 'oracle') return `EXPLAIN ${sql}`
   if (style === 'sqlite') return `EXPLAIN QUERY PLAN ${sql}`
   if (style === 'mysql') return analyze ? `EXPLAIN ANALYZE ${sql}` : `EXPLAIN FORMAT=TREE ${sql}`
   return analyze && style === 'mariadb' ? `ANALYZE ${sql}` : `EXPLAIN ${sql}`
@@ -158,6 +161,25 @@ function fromMssql(columns: string[], rows: (string | null)[][]): PlanNode[] {
   return roots
 }
 
+/** Oracle writes each step as a row, with the number of the step above it. */
+function fromOracle(columns: string[], rows: (string | null)[][]): PlanNode[] {
+  const nodes = new Map<string, PlanNode>()
+  const roots: PlanNode[] = []
+  for (const row of rows) {
+    const at = (name: string): string => row[columns.findIndex((c) => c.toLowerCase() === name)] ?? ''
+    const words = `${at('operation')} ${at('options')}`.trim().toLowerCase()
+    const plain = (text: string): string => text.replaceAll('"', '')
+    const node: PlanNode = {
+      title: `${words[0]?.toUpperCase() ?? 'Step'}${words.slice(1)}${at('object_name') ? ` on ${at('object_name')}` : ''}`,
+      detail: [at('access_predicates') && `Finds by ${plain(at('access_predicates'))}`, at('filter_predicates') && `Filter: ${plain(at('filter_predicates'))}`].filter(Boolean).join('. '),
+      estimatedRows: number(at('cardinality')), actualRows: null, ms: null, cost: number(at('cost')), fullScan: /^(?:table access|mat_view access) .*full$/.test(words), children: [],
+    }
+    nodes.set(at('id'), node)
+    ;(nodes.get(at('parent_id'))?.children ?? roots).push(node)
+  }
+  return roots
+}
+
 const ACCESS: Record<string, string> = { ALL: 'Table scan', index: 'Index scan', range: 'Index range', ref: 'Index lookup', eq_ref: 'Unique index lookup', const: 'One row', system: 'One row' }
 
 export function readPlan(columns: string[], rows: (string | null)[][], style: PlanStyle): PlanNode[] {
@@ -171,6 +193,7 @@ export function readPlan(columns: string[], rows: (string | null)[][], style: Pl
   if (style === 'mysql') return fromTree(rows.map((r) => r[0]).join('\n'))
   if (style === 'sqlite') return fromSqlite(rows)
   if (style === 'mssql') return fromMssql(columns, rows)
+  if (style === 'oracle') return fromOracle(columns, rows)
   return rows.map((row) => {
     const at = (name: string): string | null => row[columns.findIndex((c) => c.toLowerCase() === name)] ?? null
     const type = at('type') ?? ''

@@ -5,7 +5,7 @@ import { mongoCollection } from './mongo'
 import { freeDelimiter, literal, qualified, quoteIdent, tokenize } from './sql'
 import type { DbObject, Engine, ObjectKind } from './types'
 
-export type WrittenKind = 'view' | 'function' | 'procedure' | 'trigger' | 'event'
+export type WrittenKind = 'view' | 'function' | 'procedure' | 'trigger' | 'event' | 'package'
 type Named = Pick<DbObject, 'name' | 'kind' | 'signature' | 'table' | 'rows'>
 
 /** Has rows that can be read. */
@@ -30,8 +30,12 @@ function delimited(sql: string): string {
   return `DELIMITER ${end}\n${sql.trim()}${end}\nDELIMITER ;\n`
 }
 
+/** Code that ends with a semicolon of its own, and a slash that says where it ends. */
+const slashed = (sql: string): string => `${sql.trim().replace(/\n\/$/, '')}\n/\n`
+
 /** A script that replaces an object with an edited version of itself. */
 export function editScript(engine: Engine, schema: string, object: Named, definition: string): string {
+  if (engine === 'oracle' && !object.kind.includes('view')) return slashed(definition)
   const sql = definition.trim().replace(/;$/, '')
   if (engine === 'mysql') {
     if (object.kind === 'view') return `${sql.replace(/^CREATE\b/i, 'CREATE OR REPLACE')};\n`
@@ -43,9 +47,10 @@ export function editScript(engine: Engine, schema: string, object: Named, defini
   }
   if (engine === 'mssql') return `${tsqlEdit(schema, object, sql)};\n`
   if (engine === 'duckdb' && object.kind === 'view') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
-  if ((engine === 'postgres' || engine === 'duckdb') && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
+  if ((engine === 'postgres' || engine === 'duckdb' || engine === 'oracle') && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
   // Both of these undo the whole script when a part of it fails.
   const note = object.kind === 'materialized view' ? '-- Its indexes and rights go with it, so add them again below.\n' : ''
+  if (engine === 'oracle') return `-- Oracle cannot undo the first of these when the second fails.\n${note}${dropSql(engine, schema, object)};\n\n${sql};\n`
   return `${note}BEGIN;\n\n${dropSql(engine, schema, object)};\n\n${sql};\n\nCOMMIT;\n`
 }
 
@@ -63,7 +68,7 @@ function tsqlEdit(schema: string, object: Named, sql: string): string {
 
 export function newScript(engine: Engine, schema: string, kind: WrittenKind): string {
   const name = (n: string): string => qualified(schema, n, engine)
-  if (kind === 'view') return `CREATE VIEW ${name('new_view')} AS\nSELECT *\nFROM some_table\nWHERE some_column > 0;\n`
+  if (kind === 'view') return `CREATE VIEW ${name(engine === 'oracle' ? 'NEW_VIEW' : 'new_view')} AS\nSELECT *\nFROM some_table\nWHERE some_column > 0;\n`
   if (engine === 'mysql') {
     if (kind === 'trigger') return delimited(`CREATE TRIGGER ${name('new_trigger')} BEFORE INSERT ON some_table FOR EACH ROW\nBEGIN\n  SET NEW.some_column = TRIM(NEW.some_column);\nEND`)
     if (kind === 'event') return `-- Events only run while SHOW VARIABLES LIKE 'event_scheduler' says ON.\n${delimited(`CREATE EVENT ${name('new_event')} ON SCHEDULE EVERY 1 DAY\nDO BEGIN\n  DELETE FROM some_table WHERE some_column < NOW() - INTERVAL 90 DAY;\nEND`)}`
@@ -74,6 +79,12 @@ export function newScript(engine: Engine, schema: string, kind: WrittenKind): st
   if (engine === 'duckdb') {
     if (kind === 'trigger') return `CREATE TRIGGER new_trigger AFTER INSERT ON ${name('some_table')} FOR EACH STATEMENT\nINSERT INTO ${name('some_log')} (happened_at) VALUES (now());\n`
     return `-- A macro gives a value, or rows when it says AS TABLE.\nCREATE MACRO ${name('new_macro')}(amount) AS amount * 2;\n\nCREATE MACRO ${name('new_table_macro')}(lowest) AS TABLE\nSELECT *\nFROM some_table\nWHERE some_column >= lowest;\n`
+  }
+  if (engine === 'oracle') {
+    if (kind === 'trigger') return slashed(`CREATE OR REPLACE TRIGGER ${name('NEW_TRIGGER')} BEFORE INSERT ON some_table FOR EACH ROW\nBEGIN\n  :new.some_column := TRIM(:new.some_column);\nEND;`)
+    if (kind === 'function') return slashed(`CREATE OR REPLACE FUNCTION ${name('NEW_FUNCTION')}(amount IN NUMBER) RETURN NUMBER IS\nBEGIN\n  RETURN amount * 2;\nEND;`)
+    if (kind === 'package') return `${slashed(`CREATE OR REPLACE PACKAGE ${name('NEW_PACKAGE')} IS\n  FUNCTION twice(amount IN NUMBER) RETURN NUMBER;\nEND;`)}\n${slashed(`CREATE OR REPLACE PACKAGE BODY ${name('NEW_PACKAGE')} IS\n  FUNCTION twice(amount IN NUMBER) RETURN NUMBER IS\n  BEGIN\n    RETURN amount * 2;\n  END;\nEND;`)}`
+    return slashed(`CREATE OR REPLACE PROCEDURE ${name('NEW_PROCEDURE')}(some_id IN NUMBER) IS\nBEGIN\n  UPDATE some_table SET some_column = 0 WHERE id = some_id;\nEND;`)
   }
   if (engine === 'mssql') {
     if (kind === 'trigger') return `CREATE TRIGGER ${name('new_trigger')} ON ${name('some_table')} AFTER INSERT AS\nBEGIN\n  SET NOCOUNT ON;\n  UPDATE t SET some_column = TRIM(t.some_column)\n  FROM ${name('some_table')} AS t JOIN inserted AS i ON i.id = t.id;\nEND\n`
@@ -111,6 +122,19 @@ export function callScript(engine: Engine, schema: string, object: Named): strin
     const names = outs.map((o) => o.split(' ')[0]!)
     return `${outs.length ? `DECLARE ${outs.join(', ')};\n` : ''}EXEC ${target}${args.length ? ` ${args.join(', ')}` : ''};\n${outs.length ? `SELECT ${names.map((n) => `${n} AS ${quoteIdent(n.slice(1), engine)}`).join(', ')};\n` : ''}`
   }
+  if (engine === 'oracle') {
+    const target = qualified(schema, object.name, engine)
+    const all = parts.map((p) => /^(\S+)\s+((?:IN )?OUT )?(.*)$/s.exec(p.trim())).filter((p) => p !== null).map(([, name, out, type]) => ({ name: name!, out: out?.trim(), type: type! }))
+    if (object.kind === 'function') return `SELECT ${target}${all.length ? `(${all.map((p) => `:${p.name}`).join(', ')})` : ''} AS RESULT FROM DUAL;\n`
+    const back = all.filter((p) => p.out)
+    const typed = (type: string): string => (type === 'REF CURSOR' ? 'SYS_REFCURSOR' : /^N?(?:VARCHAR2|CHAR)$|^RAW$/.test(type) ? `${type}(${type.endsWith('CHAR') ? 2000 : 4000})` : type)
+    const lines = [
+      ...(back.length ? ['DECLARE', ...back.map((p) => `  ${p.name} ${typed(p.type)}${p.out === 'IN OUT' ? ` := :${p.name}` : ''};`)] : []),
+      'BEGIN', `  ${target}${all.length ? `(${all.map((p) => (p.out ? p.name : `:${p.name}`)).join(', ')})` : ''};`,
+      ...back.map((p) => (p.type === 'REF CURSOR' ? `  DBMS_SQL.RETURN_RESULT(${p.name});` : `  DBMS_OUTPUT.PUT_LINE('${p.name}: ' || ${p.name});`)), 'END;',
+    ]
+    return slashed(lines.join('\n'))
+  }
   const args = parts.map((p) => p.trim()).filter(Boolean).map((part, i): string => {
     const mode = /^(INOUT|IN|OUT|VARIADIC)\s+/i.exec(part)
     const rest = part.slice(mode?.[0].length ?? 0)
@@ -139,6 +163,7 @@ export function singleTable(sql: string, engine: Engine): string | null {
   const top = tokens.map((t, i) => (t.depth === 0 ? word(i) : ''))
   if (top.some((w) => ['JOIN', 'UNION', 'INTERSECT', 'EXCEPT', 'GROUP', 'HAVING', 'DISTINCT', 'DISTINCTROW', 'INTO', 'STRAIGHT_JOIN'].includes(w))) return null
   const from = top.indexOf('FROM')
+  if (engine === 'oracle' && top.some((w) => /^(?:MINUS|APPLY|PIVOT|UNPIVOT|MODEL|CONNECT|START|SAMPLE|PARTITION|MATCH_RECOGNIZE|RETURNING)$/.test(w))) return null
   // T-SQL needs nothing between two statements, and APPLY and PIVOT change the rows.
   if (engine === 'mssql' && (top.filter((w) => w === 'SELECT').length > 1 || top.some((w) => /^(?:APPLY|PIVOT|UNPIVOT)$/.test(w)))) return null
   if (from < 0 || tokens.slice(1, from).some((t) => t.kind === 'word' && t.text.toUpperCase() === 'SELECT')) return null
@@ -151,7 +176,7 @@ export function singleTable(sql: string, engine: Engine): string | null {
   // What is left between the name and the next clause can only be another name for it.
   const alias = tokens.slice(at + 1, end < 0 ? undefined : end)
   if (alias.length > 2 || alias.some((t) => t.kind !== 'word' && t.kind !== 'ident') || (alias.length === 2 && alias[0]!.text.toUpperCase() !== 'AS')) return null
-  if (name.kind === 'word') return name.text
+  if (name.kind === 'word') return engine === 'oracle' ? name.text.toUpperCase() : name.text
   const q = name.text[0] === '[' ? ']' : name.text[0]!
   return name.text.slice(1, -1).replaceAll(q + q, q)
 }

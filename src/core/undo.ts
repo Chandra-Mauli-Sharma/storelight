@@ -63,10 +63,11 @@ export class Undo {
     return sql
   }
 
-  private newKey(change: RowChange & { type: 'insert' }, sets: ResultSet[]): Record<string, string> | null {
+  private async newKey(change: RowChange & { type: 'insert' }, sets: ResultSet[]): Promise<Record<string, string> | null> {
     const missing = this.missing(change)
     let given: unknown[] = []
     if (missing.length && (this.engine === 'postgres' || this.engine === 'duckdb')) given = sets[0]?.rows[0] ?? []
+    else if (missing.length && this.engine === 'oracle') given = (sets[0]?.rowid && (await this.session.keyAt?.(sets[0].rowid, this.detail, missing))) || []
     else if (missing.length) {
       if (missing.length > 1 || !this.detail.columns.some((c) => c.name === missing[0] && c.autoIncrement)) return null
       given = [this.engine === 'mssql' ? sets.at(-1)?.rows[0]?.[0] : sets[0]?.insertId]
@@ -84,7 +85,7 @@ export class Undo {
     if (!this.possible) return
     const { old } = this
     if (change.type === 'insert') {
-      const key = this.newKey(change, sets)
+      const key = await this.newKey(change, sets)
       if (key) this.back.push({ type: 'delete', key })
       else this.possible = false
     } else if (!old) this.possible = false

@@ -32,7 +32,7 @@ async function begin(session: DbSession, engine: Engine): Promise<void> {
     const [set] = await session.execute('SELECT snapshot_isolation_state FROM sys.databases WHERE database_id = DB_ID()', { maxRows: 1 })
     if (set!.rows[0]?.[0] === '1') await run('SET TRANSACTION ISOLATION LEVEL SNAPSHOT')
   }
-  await run(engine === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : engine === 'postgres' ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
+  await run(engine === 'oracle' ? 'START TRANSACTION READ ONLY' : engine === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : engine === 'postgres' ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
 }
 
 /** Finds the rows of `target` that are not as in `source`. Servers sort text in ways of their own, so the order of rows is never relied on. */

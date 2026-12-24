@@ -1,4 +1,4 @@
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'oracle'
 /** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. The languages of Cassandra and DynamoDB look like SQL and lack most of it. */
 export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo'
 /** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse has none of those. */
@@ -10,8 +10,9 @@ export const rowNoun = (engine: Engine | undefined): string => (engine === 'mong
 /** Whether these servers can be used without a user name or password. */
 export const canBeOpen = (profile: { engine: Engine; user: string }): boolean => isFile(profile.engine) || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'elastic' || profile.engine === 'dynamo' || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
-export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql' || engine === 'duckdb'
-export const mainSchema = (engine: Engine): string => (engine === 'mssql' ? 'dbo' : engine === 'duckdb' ? 'main' : 'public')
+export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql' || engine === 'duckdb' || engine === 'oracle'
+/** In Oracle each user has a schema of their own, which is the first in the list. */
+export const mainSchema = (engine: Engine, schemas: string[]): string => (engine === 'oracle' ? (schemas[0] ?? '') : engine === 'mssql' ? 'dbo' : engine === 'duckdb' ? 'main' : 'public')
 export type Environment = 'development' | 'staging' | 'production'
 export type TlsMode = 'disable' | 'prefer' | 'require' | 'verify'
 
@@ -88,6 +89,8 @@ export interface ResultSet {
   /** Rows changed, for statements that return no columns. */
   affected: number | null
   insertId: string | null
+  /** Where Oracle put a new row, from which its key can be read. */
+  rowid?: string
   truncated: boolean
   cancelled: boolean
   durationMs: number
@@ -119,7 +122,7 @@ export interface RunReport {
   inTransaction: boolean
 }
 
-export type ObjectKind = 'table' | 'view' | 'materialized view' | 'procedure' | 'function' | 'trigger' | 'event'
+export type ObjectKind = 'table' | 'view' | 'materialized view' | 'procedure' | 'function' | 'package' | 'trigger' | 'event'
 export interface DbObject {
   name: string
   kind: ObjectKind
@@ -186,7 +189,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle'
   encrypted: boolean
   database: string
   databases: string[]

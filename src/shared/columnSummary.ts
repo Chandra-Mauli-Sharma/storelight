@@ -2,7 +2,7 @@
 import { summaryElastic } from './elastic'
 import { mongoCollection, whereText } from './mongo'
 import { asText, whereSql, type SqlEngine } from './rows'
-import { qualified, quoteIdent } from './sql'
+import { firstRows, qualified, quoteIdent } from './sql'
 import { isClipped, type BrowseRequest, type Cell, type ColumnKind, type Engine, type ResultColumn, type TableDetail } from './types'
 
 export interface ColumnSummary {
@@ -19,9 +19,9 @@ export interface ColumnSummary {
 }
 export const TOP_VALUES = 10
 
-export const canSummarise = (kind: ColumnKind, engine: Engine): boolean => engine !== 'redis' && engine !== 'cassandra' && engine !== 'dynamo' && kind !== 'binary' && !(engine === 'elastic' && kind === 'json') && !(engine === 'mysql' && kind === 'other')
+export const canSummarise = (kind: ColumnKind, engine: Engine): boolean => engine !== 'redis' && engine !== 'cassandra' && engine !== 'dynamo' && kind !== 'binary' && !(engine === 'elastic' && kind === 'json') && !((engine === 'mysql' || engine === 'oracle') && kind === 'other')
 /** Some types cannot be compared or sorted, so their text is. */
-const plainKind = (kind: ColumnKind, type: string, engine: Engine): boolean => (kind === 'number' || kind === 'temporal' || kind === 'boolean' || kind === 'text') && !(engine === 'mssql' ? /^(?:n?text|xml)$/ : /^xml$/).test(type)
+const plainKind = (kind: ColumnKind, type: string, engine: Engine): boolean => (kind === 'number' || kind === 'temporal' || kind === 'boolean' || kind === 'text') && !(engine === 'mssql' ? /^(?:n?text|xml)$/ : engine === 'oracle' ? /^(?:n?clob|long|xmltype)$/ : /^xml$/).test(type)
 const ranged = (kind: ColumnKind, type: string): boolean => (kind === 'number' && type !== 'bit') || kind === 'temporal'
 
 /** Two statements, whose names start with s_ because ClickHouse would mistake a name for a column. The first gives total, filled, different, low, high and average, and the second gives each common value with its count. */
@@ -41,24 +41,24 @@ export function columnSummarySql(request: BrowseRequest, detail: TableDetail, na
   if (engine === 'elastic') return summaryElastic(request, detail, column, ranged(column.kind, column.type), TOP_VALUES)
   const sql = engine as SqlEngine
   const raw = quoteIdent(name, engine)
-  const value = plainKind(column.kind, column.type, engine) ? raw : asText(raw, sql)
+  const value = plainKind(column.kind, column.type, engine) ? raw : asText(raw, sql, column.type)
   const count = engine === 'mssql' ? 'COUNT_BIG' : 'COUNT'
   const from = `FROM ${qualified(detail.schema, detail.name, engine)}`
   const where = whereSql(request, detail, sql)
   const number = engine === 'mssql' ? `CAST(${raw} AS float)` : column.type === 'money' ? `${raw}::numeric` : raw
   return [
     `SELECT ${count}(*) AS s_total, ${count}(${value}) AS s_filled, ${engine === 'clickhouse' ? 'uniqExact(' : `${count}(DISTINCT `}${value}) AS s_different, ${ranged(column.kind, column.type) ? `MIN(${raw}) AS s_low, MAX(${raw}) AS s_high` : 'NULL AS s_low, NULL AS s_high'}, ${column.kind === 'number' && column.type !== 'bit' ? `AVG(${number})` : 'NULL'} AS s_average ${from}${where}`,
-    `SELECT ${engine === 'mssql' ? `TOP (${TOP_VALUES}) ` : ''}${value} AS s_value, ${count}(*) AS s_n ${from}${where}${where ? ' AND' : ' WHERE'} ${raw} IS NOT NULL GROUP BY ${value} ORDER BY 2 DESC${engine === 'mssql' ? '' : ` LIMIT ${TOP_VALUES}`}`,
+    `SELECT ${engine === 'mssql' ? `TOP (${TOP_VALUES}) ` : ''}${value} AS s_value, ${count}(*) AS s_n ${from}${where}${where ? ' AND' : ' WHERE'} ${raw} IS NOT NULL GROUP BY ${value} ORDER BY 2 DESC${engine === 'mssql' ? '' : firstRows(TOP_VALUES, engine)}`,
   ]
 }
 
 const textOf = (cell: Cell | undefined): string | null => (isClipped(cell) ? cell.preview : (cell ?? null))
 
 export function readColumnSummary(totals: { columns: ResultColumn[]; rows: Cell[][] }, top: { columns: ResultColumn[]; rows: Cell[][] }, { kind, type }: Pick<ResultColumn, 'kind' | 'type'>, engine: Engine): ColumnSummary {
-  // MongoDB returns no row for no documents, and names its columns in an order of its own.
-  const get = (name: string): string | null => textOf(totals.rows[0]?.[totals.columns.findIndex((c) => c.name === `s_${name}`)])
+  // MongoDB returns no row for no documents, and names its columns in an order of its own. Oracle writes the names in capitals.
+  const get = (name: string): string | null => textOf(totals.rows[0]?.[totals.columns.findIndex((c) => c.name.toLowerCase() === `s_${name}`)])
   // Elasticsearch counts under a name of its own.
-  const [value, n] = ['s_value', engine === 'elastic' ? 'count' : 's_n'].map((name) => top.columns.findIndex((c) => c.name === name)) as [number, number]
+  const [value, n] = ['s_value', engine === 'elastic' ? 'count' : 's_n'].map((name) => top.columns.findIndex((c) => c.name.toLowerCase() === name)) as [number, number]
   const total = Number(get('total') ?? 0)
   const filled = Number(get('filled') ?? 0)
   return {

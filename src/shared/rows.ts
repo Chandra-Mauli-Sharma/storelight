@@ -4,7 +4,8 @@ import { browseDynamo, changeDynamo, countDynamo, rowDynamo } from './dynamo'
 import { browseElastic, changeElastic, countElastic, elasticLines, findElastic, insertElastic } from './elastic'
 import { browseMongo, changeMongo, countMongo, documentText, findMongo, insertMongo } from './mongo'
 import { changeRedis } from './redis'
-import { literal, qualified, quoteIdent, typedLiteral } from './sql'
+import { oracleValue } from './oracle'
+import { firstRows, literal, qualified, quoteIdent, typedLiteral } from './sql'
 import { FIND_LIMIT, isClipped, type BrowseRequest, type Cell, type ColumnFilter, type Engine, type FindRequest, type RowChange, type TableColumn, type TableDetail } from './types'
 
 function column(detail: TableDetail, name: string): TableColumn {
@@ -19,9 +20,9 @@ const escapeLike = (value: string): string => value.replace(/[!%_]/g, '!$&')
 const NO_SQL = 'Redis keys are not read with a statement.'
 export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo'>
 
-/** A value as the text that people see. */
-export const asText = (name: string, engine: SqlEngine): string =>
-  ({ mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)` })[engine]
+/** A value as the text that people see. In Oracle, large text is cut, because it cannot be compared otherwise. */
+export const asText = (name: string, engine: SqlEngine, type = ''): string =>
+  ({ oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)` })[engine]
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
@@ -29,7 +30,7 @@ function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine)
 }
 
 /** A condition on something that is written as `name`, such as a quoted column. */
-export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind'>, filter: Omit<ColumnFilter, 'column'>, engine: SqlEngine): string {
+export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind'> & { type?: string }, filter: Omit<ColumnFilter, 'column'>, engine: SqlEngine): string {
   const words = asText(name, engine)
   const like = engine === 'postgres' || engine === 'duckdb' ? 'ILIKE' : 'LIKE'
   if (engine === 'clickhouse') {
@@ -37,6 +38,16 @@ export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind
     if (filter.op === 'contains') return `positionCaseInsensitiveUTF8(${words}, ${value}) > 0`
     if (filter.op === 'starts with') return `startsWith(lowerUTF8(${words}), lowerUTF8(${value}))`
     if (col.kind === 'json' && filter.op !== 'in' && !filter.op.startsWith('is')) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${value}`
+  }
+  if (engine === 'oracle') {
+    const whole = oracleValue(name, col.type ?? '', true)
+    const like = (pattern: string): string => `UPPER(${col.kind === 'text' ? name : whole}) LIKE UPPER(${literal(pattern, 'text', engine)}) ESCAPE '!'`
+    if (filter.op === 'contains') return like(`%${escapeLike(filter.value)}%`)
+    if (filter.op === 'starts with') return like(`${escapeLike(filter.value)}%`)
+    // It keeps an empty text as no value at all.
+    if (filter.value === '' && (filter.op === '=' || filter.op === '!=')) return `${name} IS ${filter.op === '=' ? '' : 'NOT '}NULL`
+    if (whole !== name && col.kind === 'json') return `${asText(name, engine, col.type)} ${filter.op === '!=' ? '<>' : filter.op} ${literal(filter.value, 'text', engine)}`
+    if (/clob$/.test(col.type ?? '') && /^[<>=!]/.test(filter.op)) return `DBMS_LOB.COMPARE(${name}, ${literal(filter.value, 'text', engine)}) ${filter.op === '!=' ? '<>' : filter.op} 0`
   }
   switch (filter.op) {
     case 'is null':
@@ -79,6 +90,7 @@ export function browseSql(request: BrowseRequest, detail: TableDetail, engine: E
   let sql = `SELECT * FROM ${qualified(detail.schema, detail.name, engine)}${whereSql(request, detail, engine)}`
   if (order.length) sql += ` ORDER BY ${order.join(', ')}`
   if (paged && engine === 'mssql') return `${sql}${order.length ? '' : ' ORDER BY (SELECT NULL)'} OFFSET ${Math.trunc(request.offset)} ROWS FETCH NEXT ${Math.trunc(request.limit)} ROWS ONLY`
+  if (paged && engine === 'oracle') return `${sql} OFFSET ${Math.trunc(request.offset)} ROWS FETCH NEXT ${Math.trunc(request.limit)} ROWS ONLY`
   if (paged) sql += ` LIMIT ${Math.trunc(request.limit)} OFFSET ${Math.trunc(request.offset)}`
   return sql
 }
@@ -102,7 +114,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
   // Redis and Cassandra cannot look inside every value, and AWS charges for each item that DynamoDB looks at.
   if (engine === 'redis' || engine === 'cassandra' || engine === 'dynamo') return null
   const number = /^[+-]?\d+(?:\.\d+)?$/.test(text.trim())
-  const searched = detail.columns.filter((c) => c.kind !== 'binary' && !(exact && c.kind === 'json') && !(engine === 'mysql' && c.kind === 'other') && (c.kind !== 'number' || /^[+-]?[\d.]+$/.test(text.trim())))
+  const searched = detail.columns.filter((c) => c.kind !== 'binary' && !(exact && c.kind === 'json') && !(engine === 'mysql' && c.kind === 'other') && !(engine === 'oracle' && c.kind === 'other' && !c.type.startsWith('interval')) && (c.kind !== 'number' || /^[+-]?[\d.]+$/.test(text.trim())))
   if (!searched.length) return null
   const tests = searched.map((c): string => {
     if (!exact) return filterSql({ column: c.name, op: 'contains', value: text }, detail, engine)
@@ -115,13 +127,14 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
     if (c.kind === 'number' && number) return `${quoteIdent(c.name, engine)} = ${literal(text.trim(), 'number', engine)}`
     const name = quoteIdent(c.name, engine)
     const value = literal(text, 'text', engine)
+    if (engine === 'oracle') return c.kind === 'text' ? filterSql({ column: c.name, op: '=', value: text }, detail, engine) : `${asText(name, engine, c.type)} = ${value}`
     if (engine === 'duckdb') return c.type === 'varchar' ? `${name} = ${value}` : `CAST(${name} AS VARCHAR) = ${value}`
     if (c.kind === 'text' && engine !== 'postgres' && !/^n?text$/.test(engine === 'mssql' ? c.type : '')) return `${name} = ${value}`
     return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : engine === 'clickhouse' ? `toString(${name})` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
   })
-  const test = (sql: string): string => (engine === 'mssql' ? `CASE WHEN ${sql} THEN 1 ELSE 0 END` : `(${sql})`)
+  const test = (sql: string): string => (engine === 'mssql' || engine === 'oracle' ? `CASE WHEN ${sql} THEN 1 ELSE 0 END` : `(${sql})`)
   const pairs = searched.map((c, i) => `${test(tests[i]!)} AS ${quoteIdent(`m${i}`, engine)}, ${quoteIdent(c.name, engine)} AS ${quoteIdent(`v${i}`, engine)}`)
-  return { sql: `SELECT ${engine === 'mssql' ? `TOP (${FIND_LIMIT + 1}) ` : ''}${pairs.join(', ')} FROM ${qualified(detail.schema, detail.name, engine)} WHERE ${tests.map((t) => `(${t})`).join(' OR ')}${engine === 'mssql' ? '' : ` LIMIT ${FIND_LIMIT + 1}`}`, columns: searched.map((c) => c.name) }
+  return { sql: `SELECT ${engine === 'mssql' ? `TOP (${FIND_LIMIT + 1}) ` : ''}${pairs.join(', ')} FROM ${qualified(detail.schema, detail.name, engine)} WHERE ${tests.map((t) => `(${t})`).join(' OR ')}${engine === 'mssql' ? '' : firstRows(FIND_LIMIT + 1, engine)}`, columns: searched.map((c) => c.name) }
 }
 
 /** Can the value the user saw be compared reliably with what is stored now? */
@@ -131,6 +144,7 @@ function comparable(col: TableColumn, value: Cell, engine: Engine): value is str
   // These cannot be compared at all.
   if (engine === 'mssql' && (/^(?:n?text|image|geography|geometry)$/.test(col.type) || (col.kind === 'other' && col.type !== 'uniqueidentifier'))) return false
   if (engine === 'mssql' && col.type === 'uniqueidentifier') return true
+  if (engine === 'oracle' && (col.kind === 'other' || /^(?:n?clob|long|binary_)/.test(col.type))) return false
   if (/^(?:float|double|real|jsonb?$|xml|point|polygon|box|path|line|lseg|circle|bit|money)/i.test(col.type)) return false
   if (col.kind === 'other' && !/^(?:uuid|inet|cidr|interval)/.test(col.type)) return false
   if (col.kind === 'temporal' && value.startsWith('0000-')) return false
@@ -158,6 +172,7 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   }
   if (change.type === 'insert') {
     const names = Object.keys(change.values)
+    if (!names.length && engine === 'oracle') return `INSERT INTO ${table} (${quoteIdent(detail.columns.find((c) => !c.generated)!.name, engine)}) VALUES (DEFAULT)`
     if (!names.length) return engine === 'mysql' ? `INSERT INTO ${table} () VALUES ()` : `INSERT INTO ${table} DEFAULT VALUES`
     const values = names.map((n) => literal(change.values[n]!, column(detail, n).kind, engine, readable))
     // An identity column of PostgreSQL may refuse a number that it did not give out itself.
@@ -191,7 +206,10 @@ export function rowValues(row: (string | null)[], columns: string[], detail: Tab
   if (engine === 'cassandra') return rowCql(row, columns, detail)
   if (engine === 'dynamo') return rowDynamo(row, columns, detail)
   return `(${columns.map((name, i) => {
-    return typedLiteral(row[i] ?? null, column(detail, name), engine)
+    const col = column(detail, name)
+    const value = typedLiteral(row[i] ?? null, col, engine)
+    // Every row of one statement has to say the same type.
+    return engine === 'oracle' && /clob$/.test(col.type) && !value.startsWith('TO_CLOB(') ? `TO_CLOB(${value})` : value
   }).join(', ')})`
 }
 
@@ -200,6 +218,8 @@ export function insertSql(columns: string[], values: string[], detail: TableDeta
   if (engine === 'mongodb') return insertMongo(values, detail)
   if (engine === 'elastic') return insertElastic(values, detail)
   if (engine === 'cassandra' || engine === 'dynamo') return values.map((v) => `${v};`).join('\n')
+  // Oracle takes a list of rows only since 23ai.
+  if (engine === 'oracle' && values.length > 1) return `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})\n${values.map((v) => `SELECT ${v.slice(1, -1)} FROM DUAL`).join(' UNION ALL\n')}`
   return numbered(columns, detail, engine, `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})${given && engine === 'postgres' ? ' OVERRIDING SYSTEM VALUE' : ''} VALUES\n${values.join(',\n')}`)
 }
 

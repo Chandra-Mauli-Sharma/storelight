@@ -12,14 +12,14 @@ export function useKnown(connectionId: string | null, chosen: string, engine: En
   const [schema, setSchema] = useState<Record<string, string[]>>({})
   const [names, setNames] = useState<Known>(NOTHING_KNOWN)
   // A new or changed table in the sidebar is worth completing too.
-  const known = useApp((s) => (connectionId ? s.objects[objectsKey(connectionId, database, hasSchemas(engine) ? mainSchema(engine) : database)] : undefined))
+  const known = useApp((s) => (connectionId ? s.objects[objectsKey(connectionId, database, hasSchemas(engine) ? mainSchema(engine, info?.schemas ?? []) : database)] : undefined))
   useEffect(() => {
     if (!info || !connectionId) return
     let stale = false
     const id = connectionId
     const at = catalogDatabase(id, database)
-    const main = hasSchemas(engine) ? mainSchema(engine) : database
-    const places = !hasSchemas(engine) ? (database ? [database] : []) : info.schemas.filter((s) => !['pg_catalog', 'information_schema', 'sys', 'INFORMATION_SCHEMA'].includes(s)).slice(0, 5)
+    const main = hasSchemas(engine) ? mainSchema(engine, info.schemas) : database
+    const places = !hasSchemas(engine) ? (database ? [database] : []) : info.schemas.filter((s) => !['pg_catalog', 'information_schema', 'sys', 'INFORMATION_SCHEMA', 'SYS', 'SYSTEM'].includes(s)).slice(0, 5)
     const read = async (place: string): Promise<KnownTable[]> => {
       // The columns come from both, because only the first knows the views and only the second knows the types.
       const [columns, drawn] = await Promise.all([api.columns(id, at, place), isRelational(engine) ? api.diagram(id, at, place).catch(() => null) : null])

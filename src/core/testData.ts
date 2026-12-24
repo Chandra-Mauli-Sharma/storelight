@@ -1,4 +1,4 @@
-import { literal, qualified, quoteIdent } from '../shared/sql'
+import { firstRows, literal, qualified, quoteIdent } from '../shared/sql'
 import { rowMaker, type ColumnPlan, type TestDataContext } from '../shared/testData'
 import type { Engine, TableDetail } from '../shared/types'
 import type { DbSession } from './driver'
@@ -15,7 +15,7 @@ export async function testDataContext(session: DbSession, engine: Engine, detail
     return set!.rows.map((r) => r.map((v) => (v === null || typeof v === 'string' ? v : v.preview)))
   }
   const some = (columns: string[], schema: string, table: string, where: string, limit: number): string =>
-    `SELECT ${engine === 'mssql' ? `TOP (${limit}) ` : ''}${columns.map(q).join(', ')} FROM ${qualified(schema, table, engine)}${where}${engine === 'mssql' ? '' : ` LIMIT ${limit}`}`
+    `SELECT ${engine === 'mssql' ? `TOP (${limit}) ` : ''}${columns.map(q).join(', ')} FROM ${qualified(schema, table, engine)}${where}${engine === 'mssql' ? '' : firstRows(limit, engine)}`
 
   const links: string[][][] = []
   for (const key of detail.foreignKeys) {

@@ -49,7 +49,7 @@ describe.each([
   { name: 'SQLite', engine: 'sqlite', profile: { ...at('sqlite', 1, '', ''), file: join(folder, 'undo.db') }, password: '' },
 ] as const)('undo after saving on $name', ({ engine, profile, password }) => {
   let ws: Workspace
-  const schema = engine === 'mysql' ? 'shop' : engine === 'sqlite' ? 'main' : mainSchema(engine)
+  const schema = engine === 'mysql' ? 'shop' : engine === 'sqlite' ? 'main' : mainSchema(engine, [])
   const all = async (): Promise<Cell[][]> => {
     const report = await ws.run('look', `SELECT ${engine === 'mssql' ? 'id, name, note, price, data, twice, at, code' : '*'} FROM undo_me ORDER BY id`, { database: '', maxRows: 100, manualCommit: false })
     if (report.outcomes[0]!.error) throw new Error(report.outcomes[0]!.error.message)

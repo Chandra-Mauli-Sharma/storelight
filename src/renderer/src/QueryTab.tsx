@@ -198,7 +198,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!isSql(engine)) return
     const text = editor.current?.text() ?? ''
     try {
-      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse', duckdb: 'duckdb' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
+      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse', duckdb: 'duckdb', oracle: 'plsql' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
     } catch {
       toast('This SQL could not be formatted. Check it for a syntax error.', 'bad')
     }
@@ -400,7 +400,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><Keys keys="Mod Enter" /> runs {tab.whole ? 'everything' : 'the statement at the cursor'}</p><p><Keys keys="Mod I" /> asks AI to write it</p></div>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
-                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse'].includes(planStyle(info.flavor, info.version)))} />
+                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} tab={tab} engine={engine} chart={chart} setChart={setChart}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={(repeated) => reload(shown, result.sql, repeated)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}

@@ -1,5 +1,6 @@
 /** Carries tables and their values from one kind of database to another. */
 import { newColumn, type TableDraft } from './ddl'
+import { oracleWord } from './oracle'
 import type { Engine, TableColumn, TableDetail } from './types'
 
 /** What a type can hold, apart from how each server names it. */
@@ -86,6 +87,20 @@ function readType(type: string, from: Engine): Portable {
     if (t === 'uuid') return { is: 'uuid' }
     return LONG
   }
+  if (from === 'oracle') {
+    if (/^number\(/.test(t)) return !scale && size! <= 18 ? { is: 'integer', bits: size! <= 4 ? 16 : size! <= 9 ? 32 : 64 } : { is: 'decimal', digits: size!, scale: scale ?? 0 }
+    if (t === 'integer') return { is: 'decimal', digits: 38, scale: 0 }
+    if (t === 'number') return { is: 'decimal', digits: null, scale: 0 }
+    if (/^(?:binary_|float)/.test(t)) return { is: 'float', single: t === 'binary_float' }
+    if (/^n?(?:var)?char2?\(/.test(t)) return { is: 'text', length: size ?? null, fixed: /^n?char/.test(t) }
+    if (/^(?:raw|blob|long raw)/.test(t)) return { is: 'binary' }
+    if (t === 'boolean') return { is: 'boolean' }
+    if (t === 'json') return { is: 'json' }
+    // It always has a time.
+    if (t === 'date') return { is: 'moment', fraction: 0 }
+    if (/^timestamp/.test(t)) return { is: 'moment', fraction: size ?? 6 }
+    return LONG
+  }
   // SQLite does not hold a value to its type, so lengths and small sizes are not promises.
   if (t.includes('int')) return { is: 'integer', bits: 64 }
   if (/char|clob|text|uuid|json/.test(t)) return LONG
@@ -146,6 +161,22 @@ function writeType(p: Portable, to: Engine, keyed: boolean): string {
       case 'uuid': return 'char(36)'
     }
   }
+  if (to === 'oracle') {
+    switch (p.is) {
+      case 'integer': return { 16: 'number(5)', 32: 'number(10)', 64: 'number(19)' }[p.bits]
+      case 'decimal': return p.digits === null || p.digits > 38 || p.scale > p.digits || p.scale < 0 ? 'number' : `number(${p.digits},${p.scale})`
+      case 'float': return p.single ? 'binary_float' : 'binary_double'
+      // A character can take four of the 4000 bytes that such a column has.
+      case 'text': return p.length !== null && p.length <= 1000 ? `${p.fixed && p.length <= 500 ? 'char' : 'varchar2'}(${p.length} char)` : keyed ? 'varchar2(1000 char)' : 'clob'
+      case 'binary': return keyed ? 'raw(1000)' : 'blob'
+      case 'boolean': return 'number(1)'
+      case 'json': return 'clob'
+      case 'date': return 'date'
+      case 'time': return 'varchar2(20)'
+      case 'moment': return `timestamp(${Math.min(9, p.fraction)})`
+      case 'uuid': return 'varchar2(36)'
+    }
+  }
   if (to === 'mssql') {
     switch (p.is) {
       case 'integer': return { 16: 'smallint', 32: 'int', 64: 'bigint' }[p.bits]
@@ -187,7 +218,7 @@ function bare(value: string): string {
 /** A default that means the same everywhere, or null. */
 function writeDefault(value: string, p: Portable, type: string, to: Engine): string | null {
   const v = bare(value).replace(/::[\w\s"[\]().]+$/, '').trim()
-  if (/^(?:current_timestamp(?:\(\d*\))?|now\(\)|localtimestamp|(?:getdate|sysdatetime|getutcdate|sysutcdatetime)\(\))$/i.test(v)) {
+  if (/^(?:current_timestamp(?:\(\d*\))?|now\(\)|localtimestamp|(?:getdate|sysdatetime|getutcdate|sysutcdatetime)\(\)|sysdate|systimestamp)$/i.test(v)) {
     if (p.is !== 'moment') return null
     return to === 'mysql' ? `CURRENT_TIMESTAMP${p.fraction ? `(${Math.min(6, p.fraction)})` : ''}` : 'CURRENT_TIMESTAMP'
   }
@@ -201,6 +232,10 @@ function writeDefault(value: string, p: Portable, type: string, to: Engine): str
   return p.is === 'text' && plain ? (to === 'mssql' ? `N${v}` : v) : null
 }
 
+/** A name as people write it on the other server. Oracle has its plain names in capitals, where others have small letters. */
+export const carryName = (name: string, from: Engine, to: Engine): string =>
+  from === to ? name : to === 'oracle' ? oracleWord(name) : from === 'oracle' && /^[A-Z][A-Z0-9_$#]*$/.test(name) ? name.toLowerCase() : name
+
 /** The same table for another kind of database, with what had to be left out. */
 export function convertTable(detail: TableDetail, draft: TableDraft, from: Engine, to: Engine, special: string[] = []): { draft: TableDraft; notes: string[] } {
   const notes: string[] = []
@@ -212,6 +247,8 @@ export function convertTable(detail: TableDetail, draft: TableDraft, from: Engin
   const odd = draft.indexes.filter((i) => !plain.includes(i)).map((i) => i.name)
   const keyed = new Set([...primary.map((c) => c.name), ...plain.flatMap((i) => i.columns)])
   const lost: string[] = []
+  const loose: string[] = []
+  const carry = (name: string): string => carryName(name, from, to)
   const columns = detail.columns.map((c, n) => {
     const old = draft.columns[n]!
     const portable = readType(old.type || c.type, from)
@@ -225,16 +262,20 @@ export function convertTable(detail: TableDetail, draft: TableDraft, from: Engin
       if (next === null) lost.push(c.name)
       else value = next
     }
-    return { ...newColumn(to), name: c.name, type: autoIncrement && to !== 'sqlite' && portable.is === 'decimal' ? 'bigint' : type, nullable: c.nullable, primaryKey: c.primaryKey, autoIncrement, default: value, comment: old.comment }
+    // Oracle keeps an empty text as no value, which such a column would refuse.
+    const free = to === 'oracle' && !alike && !c.nullable && !c.primaryKey && portable.is === 'text'
+    if (free) loose.push(carry(c.name))
+    return { ...newColumn(to), name: carry(c.name), type: autoIncrement && to !== 'sqlite' && portable.is === 'decimal' ? (to === 'oracle' ? 'number(19)' : 'bigint') : type, nullable: c.nullable || free, primaryKey: c.primaryKey, autoIncrement, default: value, comment: old.comment }
   })
   const computed = detail.columns.filter((c) => c.generated && !c.autoIncrement).map((c) => c.name)
+  if (loose.length) notes.push(`${loose.join(', ')}: can be empty there, because Oracle keeps an empty text as NULL`)
   if (computed.length) notes.push(`${computed.join(', ')}: computed columns become plain ones`)
   if (lost.length) notes.push(`${lost.join(', ')}: the default is left out`)
   if (odd.length) notes.push(`${odd.join(', ')}: this kind of index is left out`)
   if (draft.keys.length) notes.push('Foreign keys are left out')
   // Index names are shared by a whole schema everywhere but in MySQL.
-  const indexes = plain.map((i) => ({ ...i, from: null, name: to === 'mysql' ? i.name.slice(0, 64) : `${detail.name}_${i.name}`.slice(0, 63) }))
-  return { draft: { name: detail.name, columns, indexes, keys: [] }, notes }
+  const indexes = plain.map((i) => ({ ...i, from: null, columns: i.columns.map(carry), name: to === 'mysql' ? i.name.slice(0, 64) : `${carry(detail.name)}_${carry(i.name)}`.slice(0, 63) }))
+  return { draft: { name: carry(detail.name), columns, indexes, keys: [] }, notes }
 }
 
 /** Rewrites one value of a column. Throws when the other database cannot hold it. */
@@ -248,13 +289,14 @@ export function convertValue(value: string | null, source: TableColumn, target: 
     const bytes = Array.from(new TextEncoder().encode(value), (b) => b.toString(16).padStart(2, '0')).join('')
     return to === 'postgres' ? `\\x${bytes}` : `0x${bytes}`
   }
-  if (to === 'mssql') {
+  if (to === 'oracle' && target.kind === 'number' && target.type.startsWith('number') && /^[+-]?[\d.]+$/.test(value) && value.replace(/^[+-]?0*|\./g, '').length > 38) throw new Error(`${source.name}: ${value} has more digits than Oracle can hold.`)
+  if (to === 'mssql' || to === 'oracle') {
     // It would round quietly.
-    const scale = /^decimal\(\d+,(\d+)\)$/.exec(target.type)?.[1]
+    const scale = /^(?:decimal|number)\(\d+,(\d+)\)$/.exec(target.type)?.[1]
     const decimals = /\.(\d*?)0*$/.exec(value)?.[1]?.length ?? 0
     if (scale !== undefined && decimals > Number(scale)) throw new Error(`${source.name}: ${value} has more decimals than ${target.type} can hold.`)
   }
-  if (from === 'mssql' && source.type.startsWith('datetimeoffset') && target.kind === 'temporal') {
+  if (((from === 'mssql' && source.type.startsWith('datetimeoffset')) || (from === 'oracle' && /with (?:local )?time zone$/.test(source.type))) && target.kind === 'temporal') {
     const [, moment, part = '', sign, hours, minutes] = /^(\S+ \d\d:\d\d:\d\d)(\.\d+)? ([+-])(\d\d):(\d\d)$/.exec(value)!
     const at = Date.parse(`${moment!.replace(' ', 'T')}Z`) - Number(`${sign}1`) * (Number(hours) * 60 + Number(minutes)) * 60_000
     return new Date(at).toISOString().slice(0, 19).replace('T', ' ') + part

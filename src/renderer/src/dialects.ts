@@ -1,4 +1,4 @@
-import { keywordCompletionSource, MSSQL, MySQL, PostgreSQL, SQLDialect, SQLite } from '@codemirror/lang-sql'
+import { keywordCompletionSource, MSSQL, MySQL, PLSQL, PostgreSQL, SQLDialect, SQLite } from '@codemirror/lang-sql'
 import type { CompletionContext, CompletionSource } from '@codemirror/autocomplete'
 import { LanguageSupport } from '@codemirror/language'
 import type { DiagramKey } from '../../shared/diagram'
@@ -30,7 +30,13 @@ const DynamoDB = SQLDialect.define({
   doubleQuotedStrings: false, identifierQuotes: '"', caseInsensitiveIdentifiers: true,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB }
+/** The words of PL/SQL next to those of queries. Without them, a block would be hard to read. */
+const Oracle = SQLDialect.define({
+  keywords: `${PLSQL.spec.keywords ?? ''} fetch offset only first next rows identity generated always json json_value json_query json_table returning purge dual sysdate systimestamp rownum rowid listagg within over partition nvl nvl2 decode`,
+  types: PLSQL.spec.types ?? '', builtin: PLSQL.spec.builtin ?? '', doubleDollarQuotedStrings: false, doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~:', caseInsensitiveIdentifiers: true, plsqlQuotingMechanism: true, unquotedBitLiterals: false,
+})
+
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint

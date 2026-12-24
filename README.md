@@ -6,7 +6,7 @@
 
 **A fast, careful desktop client for your databases.**
 
-MySQL · MariaDB · PostgreSQL · SQL Server · SQLite · DuckDB · ClickHouse · MongoDB · Cassandra · ScyllaDB · DynamoDB · Elasticsearch · OpenSearch · Redis<br>
+MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite · DuckDB · ClickHouse · MongoDB · Cassandra · ScyllaDB · DynamoDB · Elasticsearch · OpenSearch · Redis<br>
 macOS · Windows · Linux
 
 [Install](#install) · [Features](#features) · [AI](#ai) · [Guide](docs/GUIDE.md) · [Development](docs/DEVELOPMENT.md)
@@ -126,7 +126,7 @@ Built with Electron, React and TypeScript. See [how to test, package and publish
 
 ## Credits
 
-Interface icons are from [Phosphor](https://phosphoricons.com) (MIT). Database logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. Microsoft does not allow its own to be used, so SQL Server has a plain picture.
+Interface icons are from [Phosphor](https://phosphoricons.com) (MIT). Database logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. Microsoft does not allow its own to be used, so SQL Server has a plain picture, and so has Oracle.
 
 ## License
 

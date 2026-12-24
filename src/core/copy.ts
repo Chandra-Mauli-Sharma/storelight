@@ -1,5 +1,5 @@
 import { compareSchemas, parseMysqlTable, type SchemaShape, type TableDiff } from '../shared/compare'
-import { convertTable, convertValue } from '../shared/convert'
+import { carryName, convertTable, convertValue } from '../shared/convert'
 import { createTableSql, draftFrom } from '../shared/ddl'
 import { isRelation } from '../shared/routines'
 import { chunkRows, insertSql, rowValues } from '../shared/rows'
@@ -35,17 +35,19 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
   const [a, b] = [from.workspace.profile.engine, to.workspace.profile.engine]
   const pgSchema = b === 'postgres' ? `SET search_path TO ${quoteIdent(to.schema, 'postgres')}` : null
 
+  const named = (table: string): string => carryName(table, a, b)
+
   /** The table that was just made and is not filled yet. */
   let unfinished = ''
   return to.workspace.apart(to.database, signal, async (target) => {
     const run = async (sql: string): Promise<void> => void (await target.execute(sql, { maxRows: 0 }))
     const there = new Set((await target.listObjects(to.schema)).filter((o) => isRelation(o.kind)).map((o) => o.name))
-    const wanted = request.tables.filter((t) => !there.has(t))
+    const wanted = request.tables.filter((t) => !there.has(named(t)))
 
     // The same server on both sides can make an exact copy. Otherwise the types are translated.
     let exact: Map<string, TableDiff> | null = null
     const prepare = async (source: DbSession): Promise<void> => {
-      if (isFile(a) || !wanted.length || (await source.serverInfo()).flavor !== (await target.serverInfo()).flavor) return
+      if (isFile(a) || a === 'oracle' || !wanted.length || (await source.serverInfo()).flavor !== (await target.serverInfo()).flavor) return
       const shape = await readShape(source, a, from.schema)
       const goal = await readShape(target, b, to.schema)
       const chosen: SchemaShape = {
@@ -68,7 +70,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
         const [set] = await source.execute('SELECT snapshot_isolation_state FROM sys.databases WHERE database_id = DB_ID()', { maxRows: 1 })
         if (set!.rows[0]?.[0] === '1') await source.execute('SET TRANSACTION ISOLATION LEVEL SNAPSHOT', { maxRows: 0 })
       }
-      await source.execute(a === 'sqlite' || a === 'mssql' ? 'BEGIN' : a === 'duckdb' ? 'BEGIN TRANSACTION READ ONLY' : a === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', { maxRows: 0 })
+      await source.execute(a === 'sqlite' || a === 'mssql' ? 'BEGIN' : a === 'duckdb' ? 'BEGIN TRANSACTION READ ONLY' : a === 'oracle' ? 'START TRANSACTION READ ONLY' : a === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', { maxRows: 0 })
     }
     const out: CopyResult[] = []
     const keys: { result: CopyResult; sql: string }[] = []
@@ -76,14 +78,14 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
       signal.throwIfAborted()
       const result: CopyResult = { table, status: 'copied', rows: 0, created: false, notes: [] }
       out.push(result)
-      if (there.has(table) && request.existing === 'skip') {
+      if (there.has(named(table)) && request.existing === 'skip') {
         result.status = 'skipped'
         result.notes.push('It is already there')
         return
       }
       try {
         const detail = await source.describeTable(from.schema, table)
-        if (!there.has(table)) {
+        if (!there.has(named(table))) {
           let diff = exact?.get(table)
           let statements = diff?.main
           if (diff && a === 'mssql') {
@@ -94,7 +96,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
               diff = statements = undefined
             } else {
               result.created = true
-              unfinished = table
+              unfinished = named(table)
               statements = statements!.slice(1)
             }
           }
@@ -103,7 +105,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
             const sql = a === 'mysql' ? await source.definition(from.schema, { name: table, kind: 'table' }) : ''
             // An index on the start of a value, or on its words, cannot be made elsewhere.
             const special = sql ? parseMysqlTable(table, sql).parts.filter((p) => p.kind === 'index' && (/^(?:FULLTEXT|SPATIAL)/.test(p.sql) || /`\(\d+\)/.test(p.sql))).map((p) => p.name)
-              : a === 'mssql' ? detail.indexes.filter((i) => !/^(?:non)?clustered$/.test(i.method)).map((i) => i.name) : []
+              : a === 'mssql' ? detail.indexes.filter((i) => !/^(?:non)?clustered$/.test(i.method)).map((i) => i.name) : a === 'oracle' ? detail.indexes.filter((i) => !/^normal$/.test(i.method)).map((i) => i.name) : []
             const made = convertTable(detail, draftFrom(detail, a, sql), a, b, special)
             result.notes.push(...made.notes)
             statements = createTableSql(to.schema, made.draft, b)
@@ -111,10 +113,10 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
           for (const sql of statements) {
             await run(sql)
             result.created = true
-            unfinished = table
+            unfinished = named(table)
           }
         }
-        if (!request.structureOnly) result.rows = await copyRows(source, target, detail, await target.describeTable(to.schema, table), from, to, signal, (rows) => progress(table, rows))
+        if (!request.structureOnly) result.rows = await copyRows(source, target, detail, await target.describeTable(to.schema, named(table)), from, to, signal, (rows) => progress(table, rows))
         unfinished = ''
       } catch (error) {
         signal.throwIfAborted()
@@ -123,7 +125,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
         result.status = 'failed'
         result.rows = 0
         result.error = [info.message, info.detail].filter(Boolean).join(' ')
-        if (result.created) await run(`DROP TABLE ${qualified(to.schema, table, b)}`).then(() => { result.created = false; unfinished = '' }, () => { unfinished = ''; result.notes.push('An empty table is left behind') })
+        if (result.created) await run(`DROP TABLE ${qualified(to.schema, named(table), b)}`).then(() => { result.created = false; unfinished = '' }, () => { unfinished = ''; result.notes.push('An empty table is left behind') })
       }
     }
     const waiting = [...request.tables]
@@ -178,7 +180,7 @@ async function copyRows(
       columns: () => {},
       rows: async (rows) => {
         const plain = (rows as (string | null)[][]).map((row) => row.map((v, i) => convertValue(v, pairs[i]!.from, pairs[i]!.to, a, b)))
-        for (const part of chunkRows(plain)) {
+        for (const part of chunkRows(plain, b === 'oracle' ? 100 : undefined)) {
           signal.throwIfAborted()
           try {
             const [set] = await target.execute(insertSql(names, part.map((r) => rowValues(r, names, goal, b)), goal, b, true), { maxRows: 0 })

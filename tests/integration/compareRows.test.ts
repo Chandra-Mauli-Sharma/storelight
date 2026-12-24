@@ -18,13 +18,13 @@ setSqliteProcess(() => {
   }
 })
 
-const TABLE: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'clickhouse' | 'duckdb'>, string> = {
+const TABLE: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'clickhouse' | 'duckdb' | 'oracle'>, string> = {
   mysql: "a varchar(20) NOT NULL, b int NOT NULL, big bigint unsigned, d decimal(30,10), f double, t text, j json, bin blob, at timestamp(6) NULL, day date, bits bit(9), g geometry, twice int AS (b * 2), PRIMARY KEY (a, b)",
   postgres: 'a varchar(20) NOT NULL, b int NOT NULL, big numeric, d numeric(30,10), f float8, t text, j jsonb, bin bytea, at timestamptz, day date, bits text[], g uuid, twice int GENERATED ALWAYS AS (b * 2) STORED, PRIMARY KEY (a, b)',
   mssql: 'a nvarchar(20) NOT NULL, b int NOT NULL, big bigint, d decimal(30,10), f float, t nvarchar(max), j xml, bin varbinary(max), at datetimeoffset(7), day date, bits uniqueidentifier, g geography, twice AS b * 2, v rowversion, PRIMARY KEY (a, b)',
   sqlite: 'a text NOT NULL, b integer NOT NULL, big integer, d numeric, f real, t text, j text, bin blob, at text, day text, bits text, g blob, twice integer AS (b * 2), PRIMARY KEY (a, b)',
 }
-const FULL: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'clickhouse' | 'duckdb'>, string> = {
+const FULL: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'clickhouse' | 'duckdb' | 'oracle'>, string> = {
   mysql: `18446744073709551615, 12345678901234567890.0123456789, 0.1, 'it''s; \\\\ --\n🎉', '{"a": [1, null]}', x'00ff10', '2024-05-06 07:08:09.123456', '2024-02-29', b'100000001', ST_GeomFromText('POINT(1.5 2)')`,
   postgres: `123456789012345678901234567890.5, 12345678901234567890.0123456789, 0.1, E'it''s; \\\\ --\\n🎉', '{"a": [1, null]}', '\\x00ff10', '2024-05-06 07:08:09.123456+05:30', '2024-02-29', ARRAY['x"y', NULL], '5b0c0f5e-0000-4000-8000-000000000001'`,
   mssql: `9223372036854775807, 12345678901234567890.0123456789, 0.1, N'it''s; \\\n🎉', N'<a b="1">x</a>', 0x00ff10, '2024-05-06T07:08:09.1234567+05:30', '2024-02-29', '5b0c0f5e-0000-4000-8000-000000000001', geography::Point(1.5, 2, 4326)`,

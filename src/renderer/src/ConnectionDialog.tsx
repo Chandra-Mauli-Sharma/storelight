@@ -17,10 +17,10 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a database file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'sqlite', 'duckdb', 'clickhouse', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo']
 
 export function ConnectionDialog({ existing, copied, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -57,6 +57,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   const elastic = p.engine === 'elastic'
   const cassandra = p.engine === 'cassandra'
   const dynamo = p.engine === 'dynamo'
+  const oracle = p.engine === 'oracle'
   const region = dynamo ? regionOf(p.host) : null
   const aws = new URLSearchParams(dynamo ? p.options ?? '' : '')
   const setHost = (host: string): void => {
@@ -89,7 +90,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not an Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -218,7 +219,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         <div className="row">
           {dynamo && region && <label className="field"><span>AWS profile</span><input value={p.user ? '' : aws.get('profile') ?? ''} disabled={p.user !== ''} placeholder={p.user ? 'Not used with a key' : 'default'} title="The name of a profile of the AWS command line tool, also one that signs in through a browser" onChange={(e) => setAws({ profile: e.target.value })} /></label>}
           {dynamo && !region && <label className="field"><span>Region it stands for</span><input value={aws.get('region') ?? ''} placeholder="us-east-1" onChange={(e) => setAws({ region: e.target.value })} /></label>}
-          {!elastic && !dynamo && <label className="field"><span>{cassandra ? 'Keyspace' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
+          {!elastic && !dynamo && <label className="field"><span>{cassandra ? 'Keyspace' : oracle ? 'Service name or SID' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : oracle ? 'FREEPDB1' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
           <div className="field checks">
             <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {dynamo ? 'secret key' : 'password'} {SAVED_IN}</label>
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>

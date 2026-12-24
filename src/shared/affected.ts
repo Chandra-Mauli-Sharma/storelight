@@ -1,9 +1,9 @@
-import { quoteIdent, splitStatements, tokenize } from './sql'
+import { firstRows, quoteIdent, splitStatements, tokenize } from './sql'
 import { isSql, type Engine } from './types'
 
 /** A name as the server knows it. */
 export function plainName(text: string, quoted: boolean, engine: Engine): string {
-  if (!quoted) return engine === 'postgres' ? text.toLowerCase() : text
+  if (!quoted) return engine === 'postgres' ? text.toLowerCase() : engine === 'oracle' ? text.toUpperCase() : text
   const close = text.at(-1)!
   return text.slice(1, -1).replaceAll(close + close, close)
 }
@@ -31,8 +31,10 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSq
   if (tokens.some((t) => t.kind === 'hint' || t.kind === 'semicolon')) return null
   const remove = word(0) === 'DELETE'
   if (!remove && word(0) !== 'UPDATE') return null
-  if (remove && word(1) !== 'FROM') return null
-  let i = remove ? 2 : 1
+  // Oracle can do without the FROM.
+  const from = word(1) === 'FROM'
+  if (remove && !from && engine !== 'oracle') return null
+  let i = remove && from ? 2 : 1
   const start = i
   const name = (at: number): boolean => tokens[at]?.kind === 'ident' || (tokens[at]?.kind === 'word' && !/^(?:LOW_PRIORITY|QUICK|IGNORE|ONLY|OR|TOP|SET|WHERE)$/.test(word(at)))
   if (!name(i)) return null
@@ -64,6 +66,6 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSq
     pick: (columns) => `SELECT ${columns.map((c) => quoteIdent(c, engine)).join(', ')} FROM ${table}${condition}`,
     sets: (column) => given.some((t) => plainName(t.text, t.kind === 'ident', engine).toLowerCase() === column.toLowerCase()),
     count: `SELECT COUNT(*) AS ${quoteIdent('rows', engine)} FROM ${table}${condition}`,
-    rows: `SELECT ${engine === 'mssql' ? `TOP (${sample}) ` : ''}* FROM ${table}${condition}${engine === 'mssql' ? '' : ` LIMIT ${sample}`}`,
+    rows: `SELECT ${engine === 'mssql' ? `TOP (${sample}) ` : ''}* FROM ${table}${condition}${engine === 'mssql' ? '' : firstRows(sample, engine)}`,
   }
 }

@@ -30,7 +30,7 @@ function time(ticks: bigint, scale: number): string {
 }
 
 /** The shortest number that is stored as the same four bytes. */
-function single(value: number): string {
+export function single(value: number): string {
   if (!Number.isFinite(value)) return String(value)
   for (let digits = 1; digits < 9; digits++) {
     const short = Number(value.toPrecision(digits))

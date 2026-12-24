@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { alterTableSql, blankTable, COMMON_TYPES, createTableSql, draftFrom, draftId, draftProblem, newColumn, referenceActions, type ColumnDraft, type TableDraft } from '../../shared/ddl'
+import { oracleWord } from '../../shared/oracle'
 import { hasSchemas, type DbErrorInfo, type ProfileSummary, type TableDetail } from '../../shared/types'
 import { confirmRun } from './actions'
 import { ask, Modal } from './dialogs'
@@ -76,7 +77,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
     try {
       await api.applySchema(profile.id, database, statements)
       toast(detail ? 'Table changed' : 'Table created', 'good')
-      onDone(draft.name.trim())
+      onDone(engine === 'oracle' && draft.name.trim() !== detail?.name ? oracleWord(draft.name.trim()) : draft.name.trim())
     } catch (e) {
       setError(errorInfo(e))
       setSaving(false)

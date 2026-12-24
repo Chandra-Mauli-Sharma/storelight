@@ -35,6 +35,8 @@ export interface DbSession {
   describeTable(schema: string, table: string): Promise<TableDetail>
   diagram(schema: string): Promise<Diagram>
   columnNames(schema: string): Promise<Record<string, string[]>>
+  /** Oracle only: values of the row at an address, such as the one a new row got. */
+  keyAt?(rowid: string, detail: TableDetail, columns: string[]): Promise<(string | null)[] | null>
   definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>): Promise<string>
   /** For servers that are not asked with SQL. The others are in activity.ts. */
   processes?(): Promise<ServerProcess[]>

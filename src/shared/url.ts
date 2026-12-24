@@ -1,7 +1,7 @@
 import { regionOf, writeDynamoOptions } from './dynamo'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -218,13 +218,47 @@ function cassandraUrl(url: string): ParsedUrl | null {
 }
 
 /**
- * Reads a DynamoDB, Cassandra, DuckDB, Elasticsearch, OpenSearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
+ * The address of an Oracle database: a URL, the way JDBC writes it, the short form of SQL*Plus, or the long one of tnsnames.ora.
+ * A colon before the last part means a SID, and both are tried when connecting.
+ */
+function oracleUrl(text: string): ParsedUrl | null {
+  const jdbc = /^jdbc:oracle:(?:thin|oci):(.*)$/is.exec(text)?.[1]
+  const url = /^oracle(?:\+\w+)?:\/\/(.+)$/is.exec(text)?.[1]
+  const rest = jdbc ?? url ?? text
+  // A password may hold an @, but what comes after it cannot.
+  const [, before = '', after = ''] = /^(?:(.*?)@)?(\(\s*DESCRIPTION.*)$/is.exec(rest) ?? /^(?:(.*)@)?([^@]*)$/s.exec(rest) ?? []
+  const [, user = '', password = ''] = (url === undefined ? /^([^/]*)(?:\/(.*))?$/s : /^([^:]*)(?::(.*))?$/s).exec(before) ?? []
+  const account = { user: url === undefined ? user : decode(user), ...(password ? { password: url === undefined ? password : decode(password) } : {}) }
+  if (after.startsWith('(')) {
+    const at = (name: string): string | undefined => new RegExp(`\\(\\s*${name}\\s*=\\s*([^()\\s]+)\\s*\\)`, 'i').exec(after)?.[1]
+    const host = at('HOST')
+    if (!host) return null
+    const tls = /^tcps$/i.test(at('PROTOCOL') ?? '')
+    return { engine: 'oracle', host, port: Number(at('PORT') ?? 1521), database: at('SERVICE_NAME') ?? at('SID') ?? '', ...account, tls: tls ? { mode: /^(?:no|off|false)$/i.test(at('SSL_SERVER_DN_MATCH') ?? '') ? 'require' : 'verify' } : {} }
+  }
+  const parts = /^(?:(tcps?):)?(?:\/\/)?(\[[0-9a-f:.%]+\]|[^\s:/?#,[\]]+)(?::(\d+))?(?:([/:])([^/:?#\s]*))?(?::\w+)?(?:\/\w*)?(?:\?(.*))?$/i.exec(after)
+  if (!parts) return null
+  const [, protocol, host, port, , service, query] = parts
+  const options = new Map([...new URLSearchParams(query ?? '')].map(([k, v]) => [k.toLowerCase(), v]))
+  const number = Number(port ?? 1521)
+  if (number < 1 || number > 65535) return null
+  const named = options.get('user')
+  const secret = options.get('password')
+  return {
+    engine: 'oracle', host: host!.replace(/^\[|\]$/g, ''), port: number, database: decode(service ?? '') || (options.get('service_name') ?? options.get('sid') ?? ''), ...account, ...(named ? { user: named } : {}), ...(secret ? { password: secret } : {}),
+    tls: protocol?.toLowerCase() === 'tcps' ? { mode: /^(?:no|off|false)$/i.test(options.get('ssl_server_dn_match') ?? '') ? 'require' : 'verify' } : {},
+  }
+}
+
+/**
+ * Reads an Oracle, DynamoDB, Cassandra, DuckDB, Elasticsearch, OpenSearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
   const settings = sqlServerSettings(text)
   if (settings) return settings
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
+  if (/^(?:jdbc:oracle:(?:thin|oci):|oracle(?:\+\w+)?:\/\/)|^(?:[^\s@]+@)?\(\s*DESCRIPTION\s*=|^[^\s/@:]+\/[^\s]*@(?:\/\/)?[^\s/@:]+:\d+\/[\w.$#]+$/i.test(bare)) return oracleUrl(bare)
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
   if (/^(?:jdbc:)?(?:clickhouses?|ch|clickhouse\+\w+)(?::https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:8123|8443)(?:[/?]|$)|\.clickhouse\.cloud(?:[:/?]|$))/i.test(bare)) return clickhouseUrl(bare)
   if (/^(?:jdbc:)?(?:cassandra|scylla(?:db)?|cql):\/\//i.test(bare)) return cassandraUrl(bare)

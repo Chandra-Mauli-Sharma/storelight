@@ -31,6 +31,8 @@ import { cellOf, gatherFields, mainType, namesOf, rowOf } from './mongoValues'
 import { MssqlSession } from './mssql'
 import { MysqlSession } from './mysql'
 import { pgBackup, pgRestore, type PgJob } from './pgTools'
+import { OracleSession } from './oracle'
+import { plainColumns, schemaRead } from '../shared/oracle'
 import { PostgresSession } from './postgres'
 import { readShape } from './shape'
 import { SqliteSession } from './sqlite'
@@ -79,6 +81,7 @@ async function* together(batches: AsyncIterable<(string | null)[][]>): AsyncGene
 
 /** Whether a statement is one that a transaction should be opened for. */
 function needsTransaction(sql: string, engine: Engine): boolean {
+  if (engine === 'oracle') return !/^\s*(?:begin\s*$|start\b|commit|rollback|set\s+transaction|alter\s+session|explain)/i.test(sql)
   if (engine !== 'mssql') return !/^\s*(?:begin|start|commit|rollback|end|abort|set|use|pragma|vacuum|attach|detach)\b/i.test(sql)
   // A block starts with BEGIN too, and more statements can follow a SET without a semicolon.
   return !/^\s*(?:begin\s+(?:distributed\s+)?tran|commit|rollback|use)/i.test(sql) && !(/^\s*set\b/i.test(sql) && judge(sql, engine).effect === 'session')
@@ -105,7 +108,7 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession }[this.profile.engine]
     return session.open(options)
   }
 
@@ -445,6 +448,7 @@ export class Workspace {
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
     if (engine === 'duckdb') return this.duckdbSource(database, sql, columns)
+    if (engine === 'oracle') return this.oracleSource(database, sql, table, columns)
     const origins = columns.map((c) => c.origin ?? null)
     const found = origins.filter((o) => o !== null)
     const [first] = found
@@ -503,6 +507,21 @@ export class Workspace {
       const missing = detail.rowKey.filter((k) => !names.includes(k))
       if (missing.length) return { why: `Add ${missing.join(', ')} to the query to edit its rows` }
       return { detail, columns: names }
+    })
+  }
+
+  /** Oracle does not say where columns come from either, so this reads the query itself. */
+  private oracleSource(database: string, sql: string, table: string, columns: ResultColumn[]): Promise<ResultSource> {
+    return this.catalog(database, async (session) => {
+      const schema = schemaRead(sql) ?? (await session.serverInfo()).schemas[0]!
+      const detail = await session.describeTable(schema, table).catch(() => null)
+      if (!detail) return { why: `There is no table ${table} in the schema ${schema}` }
+      if (detail.kind !== 'table') return { why: 'Views cannot be edited here' }
+      const names = plainColumns(sql, detail.columns.map((c) => c.name))
+      if (!names || names.length !== columns.length) return { why: 'These columns do not come straight from a table' }
+      if (!detail.rowKey.length) return { why: `${detail.name} has no primary key, so its rows cannot be edited safely` }
+      const missing = detail.rowKey.filter((k) => !names.includes(k))
+      return missing.length ? { why: `Add ${missing.join(', ')} to the query to edit its rows` } : { detail, columns: names }
     })
   }
 
@@ -642,7 +661,7 @@ export class Workspace {
         const whole = !click && engine !== 'dynamo'
         if (whole) await session.execute('BEGIN', { maxRows: 0 })
         for await (const rows of click ? together(batches) : batches) {
-          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows)) {
+          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : undefined)) {
             if (signal.aborted) fail(null, 0, 0)
             const values: string[] = []
             for (const [i, row] of part.entries()) {

@@ -139,6 +139,20 @@ class Column {
         default: return 'text'
       }
     }
+    if (engine === 'oracle') {
+      const words = this.longest <= 255 ? 'varchar2(255 char)' : this.longest <= 1000 ? 'varchar2(1000 char)' : 'clob'
+      switch (this.kind) {
+        case 'whole': return 'number(19)'
+        case 'decimal': return this.digits + this.scale > 38 ? words : `number(${Math.min(38, this.digits + this.scale + 4)},${this.scale})`
+        case 'float': return 'binary_double'
+        case 'bool': return 'number(1)'
+        case 'day': return 'date'
+        case 'moment': return this.fraction ? 'timestamp(6)' : 'date'
+        case 'zoned': return 'timestamp(6) with time zone'
+        case 'json': return 'clob'
+        default: return words
+      }
+    }
     if (engine === 'mssql') {
       switch (this.kind) {
         case 'whole': return 'bigint'
@@ -190,7 +204,7 @@ export class TableGuess {
       const taken = new Set(this.names.map((n) => n.toLowerCase()))
       let key = 'id'
       while (taken.has(key)) key = `row_${key}`
-      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : this.engine === 'cassandra' ? 'uuid' : this.engine === 'dynamo' ? 'string' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
+      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : this.engine === 'cassandra' ? 'uuid' : this.engine === 'dynamo' ? 'string' : this.engine === 'oracle' ? 'number(19)' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
     }
     return { name, columns, indexes: [], keys: [] }
   }

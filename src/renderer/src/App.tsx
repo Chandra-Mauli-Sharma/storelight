@@ -262,7 +262,7 @@ export function App(): ReactElement {
             </span>
           )}
         </div>
-        <div className="panes" ref={panes} data-two={right ? '' : undefined} style={right ? { '--left': `${share}%` } as CSSProperties : undefined}>
+        <div className="panes" ref={panes} hidden={!tabs.length} data-two={right ? '' : undefined} style={right ? { '--left': `${share}%` } as CSSProperties : undefined}>
           {tabs.map((t) => {
             const shown = t.id === left?.id || t.id === right?.id
             const active = t.id === activeTab && !dialog
@@ -349,7 +349,7 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
         </div>
       )}
       <div className="starts">
-        <button data-main={first ? '' : undefined} onClick={onNew}><Icon name="plus" size={18} /><strong>New connection</strong><span>MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB or Redis</span></button>
+        <button data-main={first ? '' : undefined} onClick={onNew}><Icon name="plus" size={18} /><strong>New connection</strong><span>MySQL, PostgreSQL, SQL Server, Oracle, SQLite, MongoDB, Redis and more</span></button>
         <button onClick={() => void queryFiles()}><Icon name="table" size={18} /><strong>Query a file</strong><span>Use SQL on CSV, Excel and JSON files. The files are only read</span></button>
         <button disabled={making} onClick={() => { setMaking(true); void openSample().finally(() => setMaking(false)) }}>{making ? <span className="spinner" /> : <Icon name="spark" size={18} />}<strong>Try sample data</strong><span>A small made-up shop with 1,500 orders, kept on this computer</span></button>
       </div>

@@ -36,7 +36,7 @@ describe.each([
   { name: 'SQLite', engine: 'sqlite', profile: { ...at('sqlite', 1, '', ''), file: join(folder, 'build.db') }, password: '' },
 ] as const)('built queries on $name', ({ engine, profile, password }) => {
   let ws: Workspace
-  const schema = engine === 'mysql' ? 'shop' : engine === 'clickhouse' ? 'default' : engine === 'sqlite' ? 'main' : mainSchema(engine)
+  const schema = engine === 'mysql' ? 'shop' : engine === 'clickhouse' ? 'default' : engine === 'sqlite' ? 'main' : mainSchema(engine, [])
   const details = new Map<string, TableDetail>()
   const drop = 'DROP TABLE IF EXISTS build_orders; DROP TABLE IF EXISTS build_people;'
   const run = async (sql: string): Promise<Cell[][]> => {

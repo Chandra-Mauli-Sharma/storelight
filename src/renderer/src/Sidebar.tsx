@@ -54,6 +54,7 @@ const SYSTEM: Partial<Record<Engine, Set<string>>> = {
   postgres: new Set(['information_schema', 'pg_catalog']),
   mssql: new Set(['INFORMATION_SCHEMA', 'sys', ...MS_SYSTEM]),
   clickhouse: new Set(['information_schema', 'INFORMATION_SCHEMA', 'system']),
+  oracle: new Set(['SYS', 'SYSTEM']),
   mongodb: MONGO_SYSTEM,
   cassandra: new Set(['system', 'system_schema', 'system_auth', 'system_distributed', 'system_traces', 'system_views', 'system_virtual_schema', 'system_distributed_everywhere', 'system_replicated_keys']),
 }
@@ -100,7 +101,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
     if (await withSpinner(key, async () => {
       const info = await api.info(id, database)
       setSchemas((s) => ({ ...s, [key]: info.schemas }))
-      const main = mainSchema(profiles.find((p) => p.id === id)!.engine)
+      const main = mainSchema(profiles.find((p) => p.id === id)!.engine, info.schemas)
       if (info.schemas.includes(main)) {
         await loadObjects(id, database, main, force)
         toggle(objectsKey(id, database, main), true)
@@ -253,7 +254,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
         ...(isFile(p.engine) ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
-        ...(isFile(p.engine) || !isRelational(p.engine) ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
+        ...(isFile(p.engine) || !isRelational(p.engine) || p.engine === 'oracle' ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         { label: 'Edit', run: () => onEdit(p) },
         // Removing a connection to opened files deletes them, so there is only one for each.
         ...(/[\\/]opened-files[\\/]/.test(p.file ?? '') ? [] : [{ label: 'Duplicate…', run: () => onCopy(p) }]),
@@ -298,7 +299,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
         { label: 'Copy name', run: () => void api.copy(database) },
         { label: 'Refresh', run: () => void openCatalog(id, database, true) },
-        ...(profiles.find((x) => x.id === id)!.engine === 'mssql' && MS_SYSTEM.has(database) ? [] : backups(id, database)),
+        ...(profiles.find((x) => x.id === id)!.engine === 'oracle' || (profiles.find((x) => x.id === id)!.engine === 'mssql' && MS_SYSTEM.has(database)) ? [] : backups(id, database)),
       ]
     }
     if (row.schema) {
@@ -308,7 +309,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
       return [
         ...(owner.engine === 'redis' ? [{ label: 'New keys from a file…', disabled: owner.readOnly, run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }] : [owner.engine === 'mongodb' ? { label: 'New collection…', disabled: owner.readOnly || MONGO_SYSTEM.has(schema), run: () => void newCollection(id, schema) } : owner.engine === 'elastic' ? { label: 'New index…', disabled: owner.readOnly, run: () => newQuery({ title: 'New index', connectionId: id, database, sql: createElastic('new-index', [{ name: 'name', type: 'text, keyword' }, { name: 'status', type: 'keyword' }, { name: 'total', type: 'double' }, { name: 'created', type: 'date' }]) }) } : owner.engine === 'dynamo' ? { label: 'New table…', disabled: owner.readOnly, run: () => newQuery({ title: 'New table', connectionId: id, database, sql: `-- Items with the same customer are kept together, sorted by when they were made. Only the key is declared.\n${createDynamo('new-table', [{ name: 'customer', type: 'string' }, { name: 'created', type: 'string' }])}` }) } : owner.engine === 'cassandra' ? { label: 'New table…', disabled: owner.readOnly || system, run: () => newQuery({ title: 'New table', connectionId: id, database, sql: `-- Rows with the same customer are kept together, newest first.\nCREATE TABLE ${qualified(schema, 'new_table', 'cassandra')} (\n  customer uuid,\n  created timestamp,\n  status text,\n  total decimal,\n  PRIMARY KEY (customer, created)\n) WITH CLUSTERING ORDER BY (created DESC);` }) } : { label: 'New table…', disabled: owner.readOnly || system, run: () => setCreating({ profile: owner, database, schema }) },
         { label: owner.engine === 'mongodb' ? 'New collection from a file…' : owner.engine === 'elastic' ? 'New index from a file…' : 'New table from a file…', disabled: owner.readOnly || system || (owner.engine === 'mongodb' && MONGO_SYSTEM.has(schema)), run: () => void attempt(() => api.openImport()).then((first) => first && setImporting({ profile: owner, database, schema, first })) }]),
-        ...(owner.readOnly || system ? [] : ({ sqlite: ['view', 'trigger'], duckdb: ['view', 'function', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mssql: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'], mongodb: [], redis: [], clickhouse: ['view'], elastic: [], cassandra: [], dynamo: [] } as const)[owner.engine].map((kind) => ({
+        ...(owner.readOnly || system ? [] : ({ sqlite: ['view', 'trigger'], duckdb: ['view', 'function', 'trigger'], postgres: ['view', 'function', 'procedure', 'trigger'], mssql: ['view', 'function', 'procedure', 'trigger'], mysql: ['view', 'function', 'procedure', 'trigger', 'event'], oracle: ['view', 'function', 'procedure', 'package', 'trigger'], mongodb: [], redis: [], clickhouse: ['view'], elastic: [], cassandra: [], dynamo: [] } as const)[owner.engine].map((kind) => ({
           label: `New ${kind}…`, run: () => newQuery({ title: `New ${kind}`, connectionId: id, database, whole: true, sql: newScript(owner.engine, schema, kind) }),
         }))),
         ...(owner.engine === 'redis' ? [] : ['line' as const]),
@@ -317,7 +318,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(isRelational(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }, { label: 'Check up…', run: () => openCheckup(id, database, schema) }] : []),
         ...(owner.engine === 'redis' || system ? [] : [{ label: owner.engine === 'mongodb' ? 'Describe collections…' : owner.engine === 'elastic' ? 'Describe indices…' : 'Describe tables…', run: () => openDescribe(id, database, schema) }]),
         ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
-        ...(isFile(owner.engine) || !isRelational(owner.engine) || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
+        ...(isFile(owner.engine) || !isRelational(owner.engine) || owner.engine === 'oracle' || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
         ...(hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),

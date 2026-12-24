@@ -523,7 +523,7 @@ export class MysqlSession implements DbSession {
   }
 
   async definition(schema: string, object: { name: string; kind: ObjectKind }): Promise<string> {
-    const what = { table: 'TABLE', view: 'VIEW', 'materialized view': 'VIEW', procedure: 'PROCEDURE', function: 'FUNCTION', trigger: 'TRIGGER', event: 'EVENT' }[object.kind]
+    const what = { table: 'TABLE', view: 'VIEW', 'materialized view': 'VIEW', procedure: 'PROCEDURE', function: 'FUNCTION', trigger: 'TRIGGER', event: 'EVENT', package: 'PACKAGE' }[object.kind]
     const [row] = await this.read(`SHOW CREATE ${what} ${qualified(schema, object.name, 'mysql')}`)
     const text = row?.[what === 'TABLE' || what === 'VIEW' ? 1 : what === 'EVENT' ? 3 : 2]
     if (!text) throw new DbError('Your account is not allowed to see this definition.')

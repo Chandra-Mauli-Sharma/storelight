@@ -52,11 +52,13 @@ export function random(seed: number): Random {
   }
 }
 
-const isWhole = (type: string): boolean => /^(?:tiny|small|medium|big)?int|^integer|^year/i.test(type)
+const isWhole = (type: string): boolean => /^(?:tiny|small|medium|big)?int|^integer|^year|^number\(\d+\)$/i.test(type)
 /** What fits in a column of whole numbers. */
 function wholeRange(type: string, engine: Engine): [bigint, bigint] {
   const t = type.toLowerCase()
   if (t.startsWith('year')) return [1990n, 2030n]
+  const digits = /^number\((\d+)\)/.exec(t)?.[1]
+  if (digits) return [-(10n ** BigInt(digits)) + 1n, 10n ** BigInt(digits) - 1n]
   const bits = t.startsWith('tinyint') ? 8n : t.startsWith('smallint') ? 16n : t.startsWith('mediumint') ? 24n : t.startsWith('bigint') || engine === 'sqlite' ? 63n : 32n
   if (bits === 63n) return [-(2n ** 63n), 2n ** 63n - 1n]
   // SQL Server has no negative tinyint.
@@ -64,7 +66,7 @@ function wholeRange(type: string, engine: Engine): [bigint, bigint] {
   return [-(2n ** (bits - 1n)), 2n ** (bits - 1n) - 1n]
 }
 const textLimit = (type: string): number => {
-  const n = /char(?:acter)?(?: varying)?\((\d+)\)|binary\((\d+)\)/i.exec(type)
+  const n = /char(?:acter|2)?(?: varying)?\((\d+)(?: char)?\)|(?:binary|raw)\((\d+)\)/i.exec(type)
   // The size of a type that someone named is not known here.
   return n ? Number(n[1] ?? n[2]) : type.startsWith('[') ? 10 : /^"?char(?:acter)?"?$/i.test(type) ? 1 : /^tinytext/i.test(type) ? 60 : 4000
 }

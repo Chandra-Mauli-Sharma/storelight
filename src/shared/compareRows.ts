@@ -50,7 +50,7 @@ export function rowsScript(report: RowsReport, statuses: Set<RowStatus>, engine:
       const changed = columns.flatMap((name, i) => (r.want![i] === r.have![i] ? [] : [[name, i] as const]))
       return change({ type: 'update', key: key(r.have!), before: Object.fromEntries(changed.filter(([name]) => kept.has(name)).map(([name, i]) => [name, r.have![i]!])), set: Object.fromEntries(changed.map(([name, i]) => [name, r.want![i]!])) })
     }),
-    ...[...chunkRows(of('missing').map((r) => r.want!))].map((part) => insertSql(columns, part.map((r) => rowValues(r, columns, detail, engine)), detail, engine, true)),
+    ...[...chunkRows(of('missing').map((r) => r.want!), engine === 'oracle' ? 100 : undefined)].map((part) => insertSql(columns, part.map((r) => rowValues(r, columns, detail, engine)), detail, engine, true)),
   ]
   const counter = detail.columns.find((c) => c.autoIncrement && columns.includes(c.name))
   if (engine === 'postgres' && counter && of('missing').length) {
@@ -58,6 +58,6 @@ export function rowsScript(report: RowsReport, statuses: Set<RowStatus>, engine:
     // New rows must go on after the highest number.
     statements.push(`SELECT pg_catalog.setval(s, greatest((SELECT max(${quoteIdent(counter.name, engine)}) FROM ${table}), 1)) FROM pg_catalog.pg_get_serial_sequence(${literal(table, 'text', engine)}, ${literal(counter.name, 'text', engine)}) AS s WHERE s IS NOT NULL`)
   }
-  const begin = engine === 'mysql' ? 'START TRANSACTION' : engine === 'mssql' ? 'BEGIN TRANSACTION' : 'BEGIN'
+  const begin = engine === 'mysql' ? 'START TRANSACTION' : engine === 'mssql' ? 'BEGIN TRANSACTION' : engine === 'oracle' ? 'SET TRANSACTION READ WRITE' : 'BEGIN'
   return `${[...(time ? ["SET time_zone = '+00:00'"] : []), begin, ...statements, 'COMMIT', ...(time ? ['SET time_zone = DEFAULT'] : [])].join(';\n')};\n`
 }

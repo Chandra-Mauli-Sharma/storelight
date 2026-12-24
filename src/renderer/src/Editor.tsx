@@ -1,4 +1,4 @@
-import { autocompletion, closeCompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
+import { autocompletion, closeCompletion, closeBrackets, closeBracketsKeymap, completionKeymap, completionStatus, startCompletion } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
@@ -78,6 +78,8 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
   const lang = useRef(new Compartment())
   const wrapping = useRef(new Compartment())
   const offering = useRef(new Compartment())
+  /** When the last letter was typed, or 0 once something else happened. */
+  const typed = useRef(0)
   const changed = useRef(onChange)
   changed.current = onChange
 
@@ -102,7 +104,11 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
           offering.current.of(offers ? offer(engine) : []),
           lang.current.of(language(engine, schema, known)),
           wrapping.current.of(wrap ? EditorView.lineWrapping : []),
-          EditorView.updateListener.of((u) => { if (u.docChanged) changed.current(u.state.doc.toString()) }),
+          EditorView.domEventHandlers({ keydown: (e) => { if (e.key === 'Escape') typed.current = 0 } }),
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged) changed.current(u.state.doc.toString())
+            if (u.docChanged || u.selectionSet) typed.current = u.transactions.some((t) => t.isUserEvent('input.type')) ? Date.now() : 0
+          }),
         ],
       }),
     })
@@ -112,7 +118,12 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
   }, [])
 
   useEffect(() => {
-    view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, schema, known)) })
+    const editor = view.current
+    if (!editor) return
+    editor.dispatch({ effects: lang.current.reconfigure(language(engine, schema, known)) })
+    // The names of a large or far database can arrive after the first word was typed, which would then get no suggestions.
+    const { head } = editor.state.selection.main
+    if (Date.now() - typed.current < 5000 && completionStatus(editor.state) === null && /[\w$.]/.test(editor.state.sliceDoc(head - 1, head))) startCompletion(editor)
   }, [engine, schema, known])
   useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }) }, [wrap])
 

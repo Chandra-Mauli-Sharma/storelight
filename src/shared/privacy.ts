@@ -19,7 +19,7 @@ export const isHiddenColumn = (h: Hidden, name: string): boolean => same(h.colum
 export const readNames = (text: string): string[] => [...new Map(text.split(/[,\n]/).map((n) => n.trim()).filter(Boolean).map((n) => [n.toLowerCase(), n])).values()].slice(0, 500)
 
 /** What the server itself keeps about the values in columns, and functions that run a query given as text. */
-const SAMPLES = /^(?:pg_stats\w*|pg_statistic\w*|column_statistics|innodb_\w*|dm_db_stats_histogram|sqlite_stat\d|sqlite_dbpage|\w+_to_xml\w*|ts_stat|xpath_table|crosstab\w*|connectby|columns_updated|pragma_storage_info|storage_info|duckdb_table_sample)$/i
+const SAMPLES = /^(?:pg_stats\w*|pg_statistic\w*|column_statistics|innodb_\w*|dm_db_stats_histogram|sqlite_stat\d|sqlite_dbpage|\w+_to_xml\w*|ts_stat|xpath_table|crosstab\w*|connectby|columns_updated|pragma_storage_info|storage_info|duckdb_table_sample|(?:low|high|endpoint|endpoint_actual|raw_bucket)_value|g?v\$sql_(?:bind|monitor|plan_monitor)\w*|dba_hist_sqlbind)$/i
 const ALL_COLUMNS_NEXT = /^(?:from|except|exclude|replace|rename|apply|into|union|intersect|minus|where|order|limit|group|having|fetch|offset|for|window|qualify|settings|format|option)$/i
 const unquote = (text: string): string => (/^["`]/.test(text) ? text.slice(1, -1).replaceAll(text[0]!.repeat(2), text[0]!) : text.startsWith('[') ? text.slice(1, -1).replaceAll(']]', ']') : text)
 const stringText = (text: string): string => /^[eE]?(['"])([\s\S]*)\1$/.exec(text)?.[2] ?? /^\$\w*\$([\s\S]*)\$\w*\$$/.exec(text)?.[1] ?? text

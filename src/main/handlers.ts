@@ -190,7 +190,7 @@ export class App {
     const { engine } = workspace.profile
     const info = await workspace.info(hasSchemas(engine) ? database : '')
     const name = database || info.database
-    const system = /^(?:pg_catalog|pg_toast|information_schema|sys|INFORMATION_SCHEMA)$/
+    const system = /^(?:pg_catalog|pg_toast|information_schema|sys|INFORMATION_SCHEMA|SYS|SYSTEM)$/
     const schemas = hasSchemas(engine) ? info.schemas.filter((s) => !system.test(s)).slice(0, 8) : name || engine === 'sqlite' ? [engine === 'sqlite' ? 'main' : name] : []
     const all: Record<string, string[]> = {}
     const places = new Map<string, { schema: string; table: string }>()

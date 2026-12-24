@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { matchColumns } from '../../shared/csv'
 import { holdsWholeKeys } from '../../shared/redis'
 import { columnNames } from '../../shared/guess'
+import { oracleWord } from '../../shared/oracle'
 import type { DbErrorInfo, FilePreview, ImportSource, ProfileSummary, TableDetail } from '../../shared/types'
 import { formatCount } from './actions'
 import { Modal } from './dialogs'
@@ -24,6 +25,8 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
   onClose: () => void
 }): ReactElement {
   const redis = profile.engine === 'redis'
+  // A name in capitals needs no quotes in Oracle.
+  const plainly = (name: string): string => (profile.engine === 'oracle' ? oracleWord(name) : name)
   const elastic = profile.engine === 'elastic'
   const cassandra = profile.engine === 'cassandra'
   const dynamo = profile.engine === 'dynamo'
@@ -34,11 +37,11 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
     if (redis && first.rows[0]?.includes('key')) return ''
     return given || `${first.path.split(/[\\/]/).at(-1)!.replace(/\.\w+$/, '').replace(/[^\p{L}\p{N}_]+/gu, '_').slice(0, 60).toLowerCase()}${redis ? ':' : ''}`
   })
-  const table = redis ? name.trim() : given || name.trim()
+  const table = redis ? name.trim() : given || plainly(name.trim())
   const targets = useMemo(() => (detail?.columns ?? []).filter((c) => !c.generated).map((c) => c.name), [detail])
   const width = Math.max(0, ...preview.rows.map((r) => r.length))
   const names = Array.from({ length: width }, (_, i) => (header ? preview.rows[0]?.[i] : null) || `Column ${i + 1}`)
-  const guess = (): (string | null)[] => (redis ? names.map((n) => n.trim()) : !detail ? columnNames(names) : header ? matchColumns(names, targets) : names.map((_, i) => targets[i] ?? null))
+  const guess = (): (string | null)[] => (redis ? names.map((n) => n.trim()) : !detail ? columnNames(names).map(plainly) : header ? matchColumns(names, targets) : names.map((_, i) => targets[i] ?? null))
   const [mapping, setMapping] = useState<(string | null)[]>(guess)
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const [rows, setRows] = useState<number | null>(null)

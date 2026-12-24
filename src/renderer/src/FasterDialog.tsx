@@ -9,7 +9,7 @@ import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
 import { api, errorInfo } from './request'
 import { Sql } from './Sql'
-import { refreshObjects, useApp } from './state'
+import { refreshObjects, getState, useApp } from './state'
 
 type Tried = FasterIdea & { id: string; timing?: Timing; error?: string; /** The index is there now. */ made?: boolean }
 const shortTime = (ms: number): string => (ms < 10 ? `${ms.toFixed(1)} ms` : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`)
@@ -69,7 +69,7 @@ export function FasterDialog({ connection, database, sql, plan, measured, onUse,
       extra: `Its plan, ${measured ? 'measured by running it' : 'as the server estimates it'}:\n${JSON.stringify(compactPlan(plan)).slice(0, 60_000)}`,
     })
     if (!current()) return
-    const found: Tried[] = fasterIdeas(answer, engine, engine === 'mysql' ? database : engine === 'sqlite' ? 'main' : mainSchema(engine), indexes).map((i) => ({ ...i, id: crypto.randomUUID() }))
+    const found: Tried[] = fasterIdeas(answer, engine, engine === 'mysql' ? database : engine === 'sqlite' ? 'main' : mainSchema(engine, getState().connected[connection]?.schemas ?? []), indexes).map((i) => ({ ...i, id: crypto.randomUUID() }))
     if (!found.length) return setProblem(answer.trim() && !answer.includes('```') ? answer.trim().slice(0, 600) : 'The answer had nothing in it that can be tried.')
     setIdeas(found)
     for (const idea of found) {

@@ -300,7 +300,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', oracle: 'Oracle Database' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
       ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query.' } : {}),
     }))
@@ -312,8 +312,8 @@ export class AiAccessServer implements Gateway {
     return { databases: info.databases, schemas: hasSchemas(profile.engine) ? info.schemas : [] }
   }
 
-  private schemaFor(profile: ConnectionProfile, database: string, schema: string): string {
-    if (hasSchemas(profile.engine)) return schema || mainSchema(profile.engine)
+  private async schemaFor(profile: ConnectionProfile, database: string, schema: string): Promise<string> {
+    if (hasSchemas(profile.engine)) return schema || mainSchema(profile.engine, profile.engine === 'oracle' ? (await (await this.workspace(profile, 'read')).info(database)).schemas : [])
     if (profile.engine === 'sqlite') return 'main'
     if (profile.engine === 'elastic') return schema || database || 'cluster'
     if (profile.engine === 'dynamo') return dynamoPlace(profile.host)
@@ -324,13 +324,13 @@ export class AiAccessServer implements Gateway {
 
   async objects(connection: string, database: string, schema: string): ReturnType<Gateway['objects']> {
     const { profile } = this.find(connection)
-    const name = this.schemaFor(profile, database, schema)
+    const name = await this.schemaFor(profile, database, schema)
     return { schema: name, objects: (await (await this.workspace(profile, 'read')).catalog(database, (s) => s.listObjects(name))).filter((o) => o.kind !== 'trigger' && o.kind !== 'event' && !isHiddenTable(this.hiddenOn(profile.id), o.name)) }
   }
 
   async describe(connection: string, database: string, schema: string, table: string): ReturnType<Gateway['describe']> {
     const { profile } = this.find(connection)
-    const name = this.schemaFor(profile, database, schema)
+    const name = await this.schemaFor(profile, database, schema)
     this.guardTable(profile, table)
     return detailWithoutHidden(await (await this.workspace(profile, 'read')).describe(database, name, table), this.hiddenOn(profile.id))
   }
@@ -339,7 +339,7 @@ export class AiAccessServer implements Gateway {
     const { profile } = this.find(connection)
     if (profile.engine === 'redis') throw new DbError('get_schema does not work for Redis. Use list_tables to see its groups of keys.')
     if (profile.engine === 'elastic') throw new DbError('get_schema does not work for Elasticsearch, whose indices have no links. Use list_tables and describe_table.')
-    const name = this.schemaFor(profile, database, schema)
+    const name = await this.schemaFor(profile, database, schema)
     const { tables, keys } = await (await this.workspace(profile, 'read')).catalog(database, (s) => s.diagram(name))
     const hidden = this.hiddenOn(profile.id)
     const seen = (table: string, columns: string[]): boolean => !isHiddenTable(hidden, table) && !columns.some((c) => isHiddenColumn(hidden, c))
@@ -352,7 +352,7 @@ export class AiAccessServer implements Gateway {
   async checkUp(connection: string, database: string, schema: string): Promise<{ schema: string; engine: ConnectionProfile['engine']; report: CheckReport }> {
     const { profile } = this.find(connection)
     if (!isSql(profile.engine)) throw new DbError('check_database is only for SQL databases.')
-    const name = this.schemaFor(profile, database, schema)
+    const name = await this.schemaFor(profile, database, schema)
     const report = await (await this.workspace(profile, 'read')).catalog(database, (s) => checkUp(s, profile.engine, name))
     const seen = (table: string): boolean => !isHiddenTable(this.hiddenOn(profile.id), table)
     return { schema: name, engine: profile.engine, report: { ...report, tables: report.tables.filter((t) => seen(t.name)), indexes: report.indexes.filter((i) => seen(i.table)), keys: report.keys.filter((k) => seen(k.table) && seen(k.refTable)), counters: report.counters.filter((c) => seen(c.table)) } }
@@ -361,7 +361,7 @@ export class AiAccessServer implements Gateway {
   async summarize(connection: string, database: string, schema: string, table: string, column: string, caller: Caller): Promise<ColumnSummary> {
     const { profile } = this.find(connection)
     const workspace = await this.workspace(profile, 'read')
-    const name = this.schemaFor(profile, database, schema)
+    const name = await this.schemaFor(profile, database, schema)
     this.guardTable(profile, table)
     if (isHiddenColumn(this.hiddenOn(profile.id), column)) throw new DbError(`The user keeps ${column} private.`, { code: 'PRIVATE' })
     const detail = await workspace.describe(database, name, table)
@@ -466,7 +466,7 @@ export class AiAccessServer implements Gateway {
     if (profile.engine === 'dynamo') throw new DbError('find_value does not work for DynamoDB, because AWS charges for every item it looks at. Use run_query with the column you expect.')
     if (profile.engine === 'cassandra') throw new DbError('find_value does not work for Cassandra, which cannot look inside every column. Use run_query with the column you expect, and ALLOW FILTERING if the table is small.')
     const workspace = await this.workspace(profile, 'read')
-    const name = this.schemaFor(profile, database, schema)
+    const name = await this.schemaFor(profile, database, schema)
     const started = performance.now()
     const tables = (await workspace.catalog(database, (s) => s.listObjects(name))).filter((o) => o.kind === 'table' && !isHiddenTable(this.hiddenOn(profile.id), o.name)).sort((a, b) => (a.rowEstimate ?? 0) - (b.rowEstimate ?? 0))
     const result: ValueSearch = { schema: name, found: [], searched: 0, skipped: [] }
@@ -550,7 +550,7 @@ export class AiAccessServer implements Gateway {
     try {
       // A name with more parts could be in another database.
       if (names.length > 2) return null
-      const detail = await workspace.describe(database, names.length === 2 ? names[0]! : this.schemaFor(profile, database, ''), table)
+      const detail = await workspace.describe(database, names.length === 2 ? names[0]! : await this.schemaFor(profile, database, ''), table)
       return detail.kind === 'table' && detail.rowKey.length ? detail : null
     } catch {
       return null

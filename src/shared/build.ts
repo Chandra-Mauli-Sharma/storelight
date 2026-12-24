@@ -2,6 +2,7 @@
 import type { DiagramKey } from './diagram'
 import { sqlName } from './entities'
 import { conditionSql, type SqlEngine } from './rows'
+import { firstRows } from './sql'
 import type { ColumnFilter, ColumnKind } from './types'
 
 export type How = 'value' | 'count' | 'different' | 'sum' | 'avg' | 'min' | 'max' | 'day' | 'month' | 'year'
@@ -90,6 +91,7 @@ const PERIODS: Record<SqlEngine, Record<'day' | 'month' | 'year', (x: string) =>
   sqlite: { day: (x) => `date(${x})`, month: (x) => `strftime('%Y-%m', ${x})`, year: (x) => `strftime('%Y', ${x})` },
   mssql: { day: (x) => `CAST(${x} AS date)`, month: (x) => `FORMAT(${x}, 'yyyy-MM')`, year: (x) => `YEAR(${x})` },
   clickhouse: { day: (x) => `toDate(${x})`, month: (x) => `formatDateTime(${x}, '%Y-%m')`, year: (x) => `toYear(${x})` },
+  oracle: { day: (x) => `TO_CHAR(${x}, 'YYYY-MM-DD')`, month: (x) => `TO_CHAR(${x}, 'YYYY-MM')`, year: (x) => `EXTRACT(YEAR FROM ${x})` },
   duckdb: { day: (x) => `CAST(${x} AS DATE)`, month: (x) => `strftime(${x}, '%Y-%m')`, year: (x) => `year(${x})` },
 }
 /** Numbers are written without quotes, because people read this and go on from it. */
@@ -108,7 +110,7 @@ export function buildSql(built: Built, engine: SqlEngine, main: string, kindOf: 
   const id = (name: string): string => sqlName(name, engine)
   const several = built.tables.length > 1
   const place = (as: string, column: string): string => (several ? `${id(as)}.${id(column)}` : id(column))
-  const source = (t: BuiltTable): string => `${t.schema && t.schema !== main ? `${id(t.schema)}.` : ''}${id(t.name)}${t.as === t.name ? '' : ` AS ${id(t.as)}`}`
+  const source = (t: BuiltTable): string => `${t.schema && t.schema !== main ? `${id(t.schema)}.` : ''}${id(t.name)}${t.as === t.name ? '' : `${engine === 'oracle' ? '' : ' AS'} ${id(t.as)}`}`
   const value = (c: BuiltColumn): string => {
     if (!c.column) return 'COUNT(*)'
     const x = place(c.table, c.column)
@@ -123,7 +125,9 @@ export function buildSql(built: Built, engine: SqlEngine, main: string, kindOf: 
   const taken = new Set<string>()
   const named = built.columns.map((c) => {
     const plain = c.how === 'value' && c.column !== ''
-    const wish = !c.column ? 'rows_count' : plain ? c.column : `${c.how === 'different' ? 'different' : c.how}_${c.column}`
+    const own = !c.column ? 'rows_count' : plain ? c.column : `${c.how === 'different' ? 'different' : c.how}_${c.column}`
+    // Without quotes, Oracle writes every name in capitals.
+    const wish = engine === 'oracle' && !plain ? own.toUpperCase() : own
     let name = wish
     if (taken.has(name.toLowerCase())) name = `${c.table}_${wish}`
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${wish}_${n}`
@@ -156,6 +160,6 @@ export function buildSql(built: Built, engine: SqlEngine, main: string, kindOf: 
   if (having.length) lines.push(`HAVING ${joined(having)}`)
   const order = named.filter((n) => n.c.sort).map((n) => `${n.name ?? n.sql}${n.c.sort === 'down' ? ' DESC' : ''}`)
   if (order.length) lines.push(`ORDER BY ${order.join(', ')}`)
-  if (built.limit !== null && engine !== 'mssql') lines.push(`LIMIT ${Math.trunc(built.limit)}`)
+  if (built.limit !== null && engine !== 'mssql') lines.push(firstRows(Math.trunc(built.limit), engine).trim())
   return lines.join('\n')
 }

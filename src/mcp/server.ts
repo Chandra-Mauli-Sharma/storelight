@@ -144,7 +144,7 @@ export function createServer(gateway: Gateway, version: string, session: string,
 
   const connection = z.string().describe('The connection name or id from list_connections')
   const database = z.string().optional().describe('The database to use. Leave out for the default one')
-  const schema = z.string().optional().describe('Schema in PostgreSQL ("public" when left out) or SQL Server ("dbo"). Not used for the others, where a schema is a database')
+  const schema = z.string().optional().describe('Schema in PostgreSQL ("public" when left out), SQL Server ("dbo") or Oracle (that of its user). Not used for the others, where a schema is a database')
   const reads = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const
 
   registerTool('list_connections', {

@@ -45,7 +45,7 @@ it('connects with a pasted URL', async () => {
   await d.getByLabel('Paste a connection URL').fill('http://elastic:testpw@127.0.0.1:19200')
   await d.getByLabel('Paste a connection URL').press('Enter')
   // Nothing in this address says that it is Elasticsearch.
-  await d.getByText(/This is not a DynamoDB, Cassandra, Elasticsearch/).waitFor()
+  await d.getByText(/This is not an Oracle, DynamoDB, Cassandra, Elasticsearch/).waitFor()
   await d.getByLabel('Paste a connection URL').fill('elasticsearch://elastic:testpw@127.0.0.1:19200')
   await d.getByLabel('Paste a connection URL').press('Enter')
   await d.getByText('Filled in Elasticsearch at 127.0.0.1').waitFor()

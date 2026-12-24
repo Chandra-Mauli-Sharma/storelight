@@ -4,7 +4,7 @@
 
 # Storelight, a universal database client
 
-**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis.**<br>
+**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis.**<br>
 SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, Windows and Linux.
 
 [Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions)
@@ -30,6 +30,7 @@ No database at hand? Choose **Try sample data** when it opens, or **Query a file
 | **MySQL and MariaDB** | Query, edit, design tables, routines and triggers, manage users, back up |
 | **PostgreSQL** | Query, edit, design tables, routines and triggers, manage users, back up |
 | **SQL Server** | Query, edit, design tables, routines and triggers, manage users, back up |
+| **Oracle** | Query, edit, design tables, run and edit PL/SQL with packages and triggers, read query plans |
 | **SQLite** | Query, edit, design tables, views and triggers, back up |
 | **DuckDB** | Query, edit, design tables, macros, query plans, back up |
 | **ClickHouse** | Query, browse, chart, explain, import and export |

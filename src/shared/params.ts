@@ -1,5 +1,6 @@
 /** Named values such as :id in a query, which are asked for each time it runs. */
-import { literal, tokenize } from './sql'
+import { unitOf } from './oracle'
+import { literal, splitStatements, tokenize } from './sql'
 import type { Engine } from './types'
 
 export type ParamKind = 'text' | 'number' | 'sql' | 'null'
@@ -17,14 +18,17 @@ function places(sql: string, engine: Engine): Place[] {
   // Every field of a filter has a colon.
   if (engine === 'mongodb' || engine === 'elastic') return []
   const tokens = tokenize(sql, engine)
+  // The code of an Oracle trigger has :new and :old.
+  const code = engine === 'oracle' ? splitStatements(sql, engine).filter((s) => unitOf(s.sql)) : []
   return tokens.flatMap((t, i): Place[] => {
     const word = tokens[i + 1]
     const before = sql[t.start - 1] ?? ' '
     // Not ::casts, := assignments or a[1:n] slices.
     // ClickHouse writes the type of a part of JSON as a.:Int64.
     // DuckDB, Cassandra and DynamoDB write the parts of a value as {'name': value}.
+    if (code.some((s) => t.start >= s.start && t.start < s.end)) return []
     if ((engine === 'clickhouse' && before === '.') || ((engine === 'duckdb' || engine === 'cassandra' || engine === 'dynamo') && /['"]/.test(before)) || t.text !== ':' || word?.kind !== 'word' || word.start !== t.end || /[\p{L}\p{N}_:[\])]/u.test(before) || !/^[\p{L}_]/u.test(word.text)) return []
-    return [{ name: word.text, start: t.start, end: word.end, counts: /^(?:limit|offset)$/i.test(tokens[i - 1]?.text ?? '') }]
+    return [{ name: word.text, start: t.start, end: word.end, counts: /^(?:limit|offset|first|next)$/i.test(tokens[i - 1]?.text ?? '') }]
   })
 }
 
