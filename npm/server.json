@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Chandra-Mauli-Sharma/storelight",
+  "title": "Storelight",
+  "description": "Query SQL databases, MongoDB and Redis through a desktop app where you control access.",
+  "websiteUrl": "https://chandra-mauli-sharma.github.io/storelight/mcp/",
+  "repository": { "url": "https://github.com/Chandra-Mauli-Sharma/storelight", "source": "github" },
+  "version": "0.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@cmsdev/storelight",
+      "version": "0.0.0",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "named", "name": "--mcp" }]
+    }
+  ]
+}

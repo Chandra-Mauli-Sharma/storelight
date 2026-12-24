@@ -15,6 +15,7 @@ const HELP = `Storelight ${version}, a client for MySQL, MariaDB, PostgreSQL, SQ
 
   npx ${name}@latest             install or update Storelight, and open it
   npx ${name}@latest --no-open   install or update only
+  npx ${name}@latest --mcp       for an AI tool: install Storelight if needed, and connect to its MCP server
 `
 
 const run = (file, args) => execFileSync(file, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }).trim()
@@ -152,10 +153,19 @@ function install(system, from, path) {
   system.finish(path)
 }
 
+/** The program itself, which with --mcp only passes messages between an AI tool and the open app. */
+function serve(path) {
+  const program = platform === 'darwin' ? join(path, 'Contents', 'MacOS', 'Storelight') : join(path, platform === 'win32' ? 'Storelight.exe' : 'storelight')
+  const child = spawn(program, ['--mcp'], { stdio: 'inherit' })
+  child.on('error', (error) => { console.error(error.message); process.exitCode = 1 })
+  child.on('exit', (code) => process.exit(code ?? 1))
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
+}
+
 function main() {
   const args = process.argv.slice(2)
   if (args.includes('--help') || args.includes('-h')) return console.log(HELP)
-  const unknown = args.find((a) => a !== '--no-open')
+  const unknown = args.find((a) => a !== '--no-open' && a !== '--mcp')
   if (unknown) throw new Error(`There is no option ${unknown}.\n\n${HELP}`)
   const system = { darwin: mac, win32: windows, linux }[platform]
   if (!system) throw new Error(`Storelight has no version for this computer (${platform}, ${arch}).`)
@@ -166,6 +176,15 @@ function main() {
   const formerly = system.former().filter((p) => system.installed(p)?.id === BUNDLE_ID)
   if (formerly.some((p) => system.isRunning(p))) throw new Error(`Rowlight is open${platform === 'win32' ? ', or an AI tool is using it' : ''}. It is called Storelight now. Quit it, then run this again.`)
   if (now && now.id !== BUNDLE_ID) throw new Error(`${path} is something else, so it was left alone.`)
+  if (args.includes('--mcp')) {
+    // An AI tool reads what is written here, so only its messages may go there. It also starts this often, which is no time for an update.
+    if (!now) {
+      console.error(`Installing Storelight ${version}`)
+      install(system, from, path)
+      console.error('Open Storelight, and turn on MCP there.')
+    }
+    return serve(path)
+  }
   if (!now || older(now.version, version)) {
     if (now && system.isRunning(path)) throw new Error(`Storelight ${now.version} is open${platform === 'win32' ? ', or an AI tool is using it' : ''}. Quit it, then run this again to update to ${version}.`)
     console.log(now ? `Updating Storelight from ${now.version} to ${version}` : `Installing Storelight ${version}`)

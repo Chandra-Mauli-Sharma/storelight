@@ -100,6 +100,12 @@ MCP is off until you turn it on. Open its page with the plug button at the top o
 claude mcp add --transport stdio --scope user storelight -- "/Applications/Storelight.app/Contents/MacOS/Storelight" --mcp
 ```
 
+This one works on every system, and installs Storelight first if it is not there yet:
+
+```sh
+claude mcp add --transport stdio --scope user storelight -- npx -y @cmsdev/storelight@latest --mcp
+```
+
 Storelight must be open while the tool uses it.
 
 | Tool | What it does |

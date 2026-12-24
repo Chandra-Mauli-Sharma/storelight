@@ -39,6 +39,8 @@ if (missing.length && !(builtHere && missing.length < Object.keys(SYSTEMS).lengt
 
 begin(join(out, 'storelight'), {
   name, description: 'Universal database client and SQL editor for MySQL, PostgreSQL, SQL Server, SQLite, MariaDB, ClickHouse, MongoDB and Redis. Desktop GUI with AI help and an MCP server, for macOS, Windows and Linux.', keywords,
+  // The MCP Registry takes a package for the server with this name.
+  mcpName: 'io.github.Chandra-Mauli-Sharma/storelight',
   bin: { storelight: 'storelight.mjs' }, files: ['storelight.mjs'], optionalDependencies: Object.fromEntries(Object.keys(SYSTEMS).map((s) => [`${name}-${s}`, version])),
 })
 writeFileSync(join(out, 'storelight', 'README.md'), readFileSync(join(import.meta.dirname, 'README.md'), 'utf8').replaceAll('npx storelight@', `npx ${name}@`))

@@ -81,6 +81,22 @@ it('keeps the old app when the new one is damaged, and never replaces another ap
   expect(version(own())).toBe('1.0.0')
 })
 
+it('starts the MCP server for an AI tool, and keeps its output clean', () => {
+  split('linux-x64', 'storelight')
+  const place = join(root, 'da ta/storelight')
+  const program = join(root, 'package/node_modules/@owner/storelight-linux-x64/app/storelight')
+  writeFileSync(program, '#!/bin/sh\necho "got $1"\ncat\nexit 3\n', { mode: 0o755 })
+  const serve = () => spawnSync(process.execPath, ['--import', "data:text/javascript,Object.defineProperty(process,'platform',{value:'linux'});Object.defineProperty(process,'arch',{value:'x64'})", join(root, 'package/storelight.mjs'), '--mcp'], {
+    encoding: 'utf8', input: '{"id":1}\n', env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env['PATH']}`, XDG_DATA_HOME: join(root, 'da ta') },
+  })
+  expect(serve()).toMatchObject({ status: 3, stdout: 'got --mcp\n{"id":1}\n', stderr: expect.stringMatching(/Installing.*\n.*turn on MCP/) })
+  // An older app that is there is used as it is, also while it is open.
+  writeFileSync(join(place, 'storelight.json'), '{"id":"com.dbclient.desktop","version":"2.9.0"}')
+  fake('ps', `echo "${join(place, 'storelight')}"`)
+  expect(serve()).toMatchObject({ status: 3, stdout: 'got --mcp\n{"id":1}\n', stderr: '' })
+  expect(readFileSync(join(place, 'storelight.json'), 'utf8')).toContain('2.9.0')
+})
+
 it('says which computers it is for', () => {
   expect(launchOn('darwin', 'x64')).toMatchObject({ code: 1, text: expect.stringMatching(/Install Node\.js for Apple silicon/) })
   fake('sysctl', 'echo 0')

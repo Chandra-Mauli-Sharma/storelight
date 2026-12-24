@@ -1,0 +1,33 @@
+name: MCP Registry
+# Lists a version that is already on npm at registry.modelcontextprotocol.io. Started by hand, after a release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: 'A version on npm, such as 1.43.0', type: string, required: true }
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: read, id-token: write }
+    env: { PUBLISHER: v1.8.28, VERSION: '${{ inputs.version }}' }
+    steps:
+      - uses: actions/checkout@v7
+        with: { sparse-checkout: npm }
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Get the publisher, and check who made it
+        run: |
+          base="https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER"
+          file=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSL -O "$base/$file" -O "$base/$file.sigstore.json"
+          cosign verify-blob --bundle "$file.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$PUBLISHER" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
+          tar xzf "$file" mcp-publisher
+      - name: Publish
+        run: |
+          npm view "@cmsdev/storelight@$VERSION" mcpName | grep -qx "$(jq -r .name npm/server.json)"
+          jq --arg v "$VERSION" '.version = $v | .packages[].version = $v' npm/server.json > server.json
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
