@@ -93,3 +93,5 @@ Draw a database with its foreign keys, and copy the diagram as Mermaid.
 **Does it send my data anywhere?** Storelight talks to your databases, and once a day asks npm for the newest version, which you can turn off. Ask AI sends what you ask, and only to the service you chose.
 
 **Is it a library?** No. It is a desktop app that npm installs. There is nothing to import in your code.
+
+**Is it free?** Yes. It is [open source](https://github.com/Chandra-Mauli-Sharma/storelight) under the MIT License.

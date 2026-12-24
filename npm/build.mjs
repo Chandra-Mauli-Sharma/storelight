@@ -17,7 +17,7 @@ const SYSTEMS = {
   'darwin-arm64': 'mac-arm64', 'darwin-x64': 'mac', 'win32-x64': 'win-unpacked', 'win32-arm64': 'win-arm64-unpacked', 'linux-x64': 'linux-unpacked', 'linux-arm64': 'linux-arm64-unpacked',
 }
 // Taken out by hand when it is decided where the packages go.
-const common = { version, private: true, type: 'module', engines: { node: '>=20.6' }, license: 'UNLICENSED', author: 'Chandra Mauli Sharma', homepage: 'https://chandra-mauli-sharma.github.io/storelight/' }
+const common = { version, private: true, type: 'module', engines: { node: '>=20.6' }, license: 'MIT', author: 'Chandra Mauli Sharma', homepage: 'https://chandra-mauli-sharma.github.io/storelight/' }
 // What people type when they look for a tool like this. Only what it does.
 const keywords = [
   'database', 'database-client', 'database-gui', 'database-management', 'db-client', 'sql', 'sql-client', 'sql-editor', 'gui', 'desktop', 'electron',
@@ -29,6 +29,7 @@ function begin(folder, details) {
   mkdirSync(folder, { recursive: true })
   copyFileSync(join(import.meta.dirname, 'storelight.mjs'), join(folder, 'storelight.mjs'))
   chmodSync(join(folder, 'storelight.mjs'), 0o755)
+  copyFileSync(join(root, 'LICENSE'), join(folder, 'LICENSE'))
   writeFileSync(join(folder, 'package.json'), `${JSON.stringify({ ...details, ...common }, null, 2)}\n`)
 }
 

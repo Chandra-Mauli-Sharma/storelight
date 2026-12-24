@@ -127,3 +127,7 @@ Built with Electron, React and TypeScript. See [how to test, package and publish
 ## Credits
 
 Interface icons are from [Phosphor](https://phosphoricons.com) (MIT). Database logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. Microsoft does not allow its own to be used, so SQL Server has a plain picture.
+
+## License
+
+Storelight is open source under the [MIT License](LICENSE).
