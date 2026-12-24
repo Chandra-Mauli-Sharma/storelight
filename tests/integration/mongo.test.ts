@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MongoClient, type Db } from 'mongodb'
 import { Workspace } from '../../src/core/workspace'
 import { formatter } from '../../src/shared/export'
@@ -183,7 +183,8 @@ describe.each([['alone, with a password', 27018, false], ['a replica set', 27019
     const slow = db.collection('people').find({ $where: 'sleep(20) || true', age: { $gte: 0 } }).sort({ _id: 1 }).limit(900).batchSize(1000).toArray().then(() => 'finished', (e: Error) => e.message)
     const find = async () => (await ws.processes('a')).find((p) => p.sql.includes('sleep'))
     await expect.poll(find).toMatchObject({ user: port === 27018 ? 'root' : '', from: expect.stringMatching(/^\d/), database: 'shop', state: 'running', sql: 'db.people.find({ $where: "sleep(20) || true", age: { $gte: 0 } }).sort({ _id: 1 }).limit(900)' })
-    const seen = (await find())!
+    // The server leaves it out of a list now and then, while it starts its next batch of work.
+    const seen = await vi.waitFor(async () => { const now = await find(); expect(now).toBeDefined(); return now! })
     await expect(ws.stopProcess('a', seen, 'connection')).rejects.toThrow(/cannot close/)
     await ws.stopProcess('a', seen, 'query')
     expect(await slow).toMatch(/interrupted/i)
