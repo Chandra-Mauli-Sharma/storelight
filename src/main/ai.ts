@@ -299,7 +299,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
       ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query.' } : {}),
     }))
@@ -406,7 +406,7 @@ export class AiAccessServer implements Gateway {
     const { profile } = this.find(connection)
     const { cells } = fromMarkdown(markdown, profile.engine)
     const queries = cells.filter((c) => c.kind === 'query').length
-    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : profile.engine === 'elastic' ? 'es' : 'sql'}.`)
+    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : profile.engine === 'elastic' ? 'es' : profile.engine === 'cassandra' ? 'cql' : 'sql'}.`)
     await this.host.addNotebook({ id: crypto.randomUUID(), name, connectionId: profile.id, database, cells })
     return { name, queries }
   }
@@ -442,6 +442,7 @@ export class AiAccessServer implements Gateway {
   async explain(connection: string, database: string, sql: string, caller: Caller): Promise<PlanNode[]> {
     const { profile } = this.find(connection)
     const { engine } = profile
+    if (engine === 'cassandra') throw new DbError('explain_query does not work for Cassandra. A query is fast when it names the whole partition key.')
     if (!isSql(engine)) throw new DbError('explain_query is only for SQL databases. For MongoDB, add .explain() to the command and use run_query.')
     const [statement] = splitStatements(sql, engine)
     // Whatever stands first would otherwise become an option of EXPLAIN, and ANALYZE runs the query.
@@ -459,6 +460,7 @@ export class AiAccessServer implements Gateway {
   async findValue(connection: string, database: string, schema: string, request: FindRequest, caller: Caller): Promise<ValueSearch> {
     const { profile } = this.find(connection)
     if (profile.engine === 'redis') throw new DbError('find_value does not work for Redis. Use run_query with SCAN.')
+    if (profile.engine === 'cassandra') throw new DbError('find_value does not work for Cassandra, which cannot look inside every column. Use run_query with the column you expect, and ALLOW FILTERING if the table is small.')
     const workspace = await this.workspace(profile, 'read')
     const name = this.schemaFor(profile, database, schema)
     const started = performance.now()

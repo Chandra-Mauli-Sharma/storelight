@@ -5,6 +5,7 @@
  * It does not validate SQL. It only has to be right about where strings, comments
  * and statements begin and end.
  */
+import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
 import { elasticAiObjection, elasticLiteral, judgeElastic, redactElastic, splitElastic } from './elastic'
 import { judgeMongo, mongoAiObjection, mongoLiteral, splitMongo } from './mongo'
 import { judgeRedis, redactRedis, redisAiObjection, redisWord, splitRedis } from './redis'
@@ -31,6 +32,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const mssql = engine === 'mssql'
   const click = engine === 'clickhouse'
   const duck = engine === 'duckdb'
+  const cql = engine === 'cassandra'
   let i = from
   let depth = 0
   const n = sql.length
@@ -59,6 +61,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (
+      (c === '/' && next === '/' && cql) ||
       (c === '#' && (mysql || (click && (next === ' ' || next === '!')))) ||
       (c === '-' && next === '-' && (!mysql || sql[i + 2] === undefined || /[\s\x00-\x1f]/.test(sql[i + 2]!)))
     ) {
@@ -91,7 +94,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql || click))
       continue
     }
-    if (c === '`' && !postgres && !mssql) {
+    if (c === '`' && !postgres && !mssql && !cql) {
       push('ident', i, quoted(i, '`', click))
       continue
     }
@@ -108,7 +111,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push('string', i, quoted(i + 1, "'", true))
       continue
     }
-    if ((postgres || click || duck) && c === '$') {
+    if ((postgres || click || duck || cql) && c === '$') {
       const tag = /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.exec(sql.slice(i, i + 80))?.[0]
       if (tag) {
         const close = sql.indexOf(tag, i + tag.length)
@@ -158,6 +161,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'mongodb') return splitMongo(script)
   if (engine === 'redis') return splitRedis(script)
   if (engine === 'elastic') return splitElastic(script)
+  if (engine === 'cassandra') return splitCql(script)
   const out: Statement[] = []
   const add = (start: number, end: number): void => {
     const raw = script.slice(start, end)
@@ -396,6 +400,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'mongodb') return judgeMongo(sql)
   if (engine === 'redis') return judgeRedis(sql)
   if (engine === 'elastic') return judgeElastic(sql)
+  if (engine === 'cassandra') return judgeCql(sql)
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const words = tokens.filter((t) => t.kind === 'word').map((t) => ({ text: t.text.toUpperCase(), depth: t.depth }))
   const dangers: string[] = []
@@ -523,6 +528,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (engine === 'mongodb') return mongoAiObjection(sql)
   if (engine === 'redis') return redisAiObjection(sql)
   if (engine === 'elastic') return elasticAiObjection(sql)
+  if (engine === 'cassandra') return cqlAiObjection(sql)
   return outsideObjection(sql, engine)
 }
 
@@ -562,6 +568,7 @@ export function qualified(schema: string, name: string, engine: Engine): string 
 export function literal(value: string | null, kind: ColumnKind, engine: Engine, readable = false): string {
   if (engine === 'redis') return redisWord(value ?? '')
   if (engine === 'elastic') return elasticLiteral(value, kind)
+  if (engine === 'cassandra') return cqlLiteral(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {

@@ -22,6 +22,8 @@ class Column {
   private scale = 0
   private longest = 0
   private fraction = false
+  /** Has more than thousandths of a second. */
+  private exact = false
   private objects = false
   missing = false
   /** ClickHouse turns dates outside of these years into other ones. */
@@ -51,6 +53,7 @@ class Column {
     const moment = MOMENT.exec(value)
     if (moment && isDay(moment[1]!)) {
       if (moment[2]) this.fraction = true
+      if (/\.\d{3}\d*[1-9]/.test(value)) this.exact = true
       return moment[3] ? 'zoned' : 'moment'
     }
     if (/^[[{]/.test(value)) {
@@ -124,6 +127,17 @@ class Column {
         default: return 'varchar'
       }
     }
+    if (engine === 'cassandra') {
+      switch (this.kind) {
+        case 'whole': return 'bigint'
+        case 'decimal': return 'decimal'
+        case 'float': return 'double'
+        case 'bool': return 'boolean'
+        case 'day': return 'date'
+        case 'moment': case 'zoned': return this.exact ? 'text' : 'timestamp'
+        default: return 'text'
+      }
+    }
     if (engine === 'mssql') {
       switch (this.kind) {
         case 'whole': return 'bigint'
@@ -161,7 +175,7 @@ export class TableGuess {
   }
   /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic'].includes(this.engine))
+    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra'].includes(this.engine))
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {
@@ -175,7 +189,7 @@ export class TableGuess {
       const taken = new Set(this.names.map((n) => n.toLowerCase()))
       let key = 'id'
       while (taken.has(key)) key = `row_${key}`
-      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
+      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : this.engine === 'cassandra' ? 'uuid' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
     }
     return { name, columns, indexes: [], keys: [] }
   }

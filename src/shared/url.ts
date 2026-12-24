@@ -1,6 +1,6 @@
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -181,8 +181,26 @@ function elasticUrl(url: string): ParsedUrl | null {
   }
 }
 
+/** The address of a Cassandra or ScyllaDB server. Drivers for Java also name the data centre, which one server does not need. */
+function cassandraUrl(url: string): ParsedUrl | null {
+  const rest = url.replace(/^[^/]*\/\//, '').replace(/,[^/?@]*(?=[/?]|$)/, '')
+  const parts = STANDARD.exec(rest) ?? UNESCAPED.exec(rest)
+  if (!parts) return null
+  const [, account, secret, host, given, path, query] = parts
+  const options = new Map([...new URLSearchParams(query ?? '')].map(([k, v]) => [k.toLowerCase(), v]))
+  const amazon = /^cassandra\..*\.amazonaws\.com/i.test(host!)
+  const port = Number(given ?? (amazon ? 9142 : PORTS.cassandra))
+  if (port < 1 || port > 65535) return null
+  const user = account ? decode(account) : options.get('user') ?? options.get('username')
+  const password = secret ? decode(secret) : options.get('password')
+  return {
+    engine: 'cassandra', host: host!.replace(/^\[|\]$/g, ''), port, database: decode(path ?? '').replace(/\/$/, '') || (options.get('keyspace') ?? ''), user: user ?? '', ...(password ? { password } : {}),
+    tls: { mode: tlsMode(options) ?? (amazon ? 'verify' : 'prefer') },
+  }
+}
+
 /**
- * Reads a DuckDB, Elasticsearch, OpenSearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
+ * Reads a Cassandra, DuckDB, Elasticsearch, OpenSearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
@@ -191,6 +209,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
   if (/^(?:jdbc:)?(?:clickhouses?|ch|clickhouse\+\w+)(?::https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:8123|8443)(?:[/?]|$)|\.clickhouse\.cloud(?:[:/?]|$))/i.test(bare)) return clickhouseUrl(bare)
+  if (/^(?:jdbc:)?(?:cassandra|scylla(?:db)?|cql):\/\//i.test(bare)) return cassandraUrl(bare)
   if (/^(?:elastic(?:search)?|opensearch|es)(?:\+https?|s)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:9200|9243)(?:[/?]|$)|\.es\.[^/]+|\.(?:elastic-cloud\.com|elastic\.cloud|found\.io)(?:[:/?]|$))/i.test(bare)) return elasticUrl(bare)
   if (/^(?:redis|valkey)s?:\/\//i.test(bare)) return redisUrl(bare)
   const file = /^(?:jdbc:)?sqlite3?:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:sqlite3?|db3?)$/i.exec(bare)?.[0]

@@ -18,7 +18,13 @@ const DuckDB = SQLDialect.define({
   doubleDollarQuotedStrings: true, doubleQuotedStrings: false, identifierQuotes: '"', slashComments: true, caseInsensitiveIdentifiers: true,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB }
+const Cassandra = SQLDialect.define({
+  keywords: 'add aggregate all allow alter and any apply as asc ascii authorize batch begin by called clustering columnfamily compact contains consistency counter create cast custom default delete desc describe distinct drop each_quorum entries execute exists filtering finalfunc from frozen full function functions grant group if in index inet infinity initcond input insert into is json key keys keyspace keyspaces language like limit list local_one local_quorum login materialized modify nan nologin norecursive nosuperuser not null of on one options or order partition password per permission permissions primary quorum rename replace returns revoke role roles schema select set sfunc static storage stype superuser table three to token truncate ttl two type unlogged unset update use user users using values view where with writetime ann false true',
+  types: 'ascii bigint blob boolean counter date decimal double duration float frozen inet int list map set smallint text time timestamp timeuuid tinyint tuple uuid varchar varint vector',
+  doubleDollarQuotedStrings: true, doubleQuotedStrings: false, identifierQuotes: '"', slashComments: true, caseInsensitiveIdentifiers: true,
+})
+
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -42,7 +48,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'duckdb' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'duckdb' && engine !== 'cassandra' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

@@ -1,6 +1,6 @@
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic'
-/** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. */
-export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra'
+/** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. The language of Cassandra looks like SQL and lacks most of it. */
+export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra'
 /** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse has none of those. */
 export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse'
 /** One file on this computer, without a server. */
@@ -8,7 +8,7 @@ export const isFile = (engine: Engine | undefined): boolean => engine === 'sqlit
 /** What one row is called. */
 export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' || engine === 'elastic' ? 'document' : engine === 'redis' ? 'key' : 'row')
 /** Whether these servers can be used without a user name or password. */
-export const canBeOpen = (profile: { engine: Engine; user: string }): boolean => isFile(profile.engine) || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'elastic' || (profile.engine === 'mongodb' && !profile.user)
+export const canBeOpen = (profile: { engine: Engine; user: string }): boolean => isFile(profile.engine) || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'elastic' || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
 export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql' || engine === 'duckdb'
 export const mainSchema = (engine: Engine): string => (engine === 'mssql' ? 'dbo' : engine === 'duckdb' ? 'main' : 'public')
@@ -186,7 +186,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB'
   encrypted: boolean
   database: string
   databases: string[]

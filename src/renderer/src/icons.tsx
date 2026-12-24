@@ -18,7 +18,7 @@ import {
   FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PauseIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
-import { siClickhouse, siDuckdb, siElasticsearch, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
+import { siClickhouse, siDuckdb, siApachecassandra, siElasticsearch, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
 
 // Things in a database are two-tone and coloured by kind. Actions are plain lines in the text colour.
 const icons = {
@@ -97,6 +97,7 @@ const logos = {
   mongodb: { path: siMongodb.path, box: '0 0 24 24', outline: 0 },
   clickhouse: { path: siClickhouse.path, box: '0 0 24 24', outline: 0 },
   duckdb: { path: siDuckdb.path, box: '0 0 24 24', outline: 0 },
+  cassandra: { path: siApachecassandra.path, box: '0 0 24 24', outline: 0 },
   elastic: { path: siElasticsearch.path, box: '0 0 24 24', outline: 0 },
   redis: { path: siRedis.path, box: '0 0 24 24', outline: 0 },
   sqlite: { path: siSqlite.path, box: '0 0 24 24', outline: 0 },

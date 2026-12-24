@@ -90,6 +90,21 @@ services:
       test: ["CMD", "curl", "-sf", "http://127.0.0.1:9200"]
       interval: 2s
       retries: 90
+  cassandra:
+    image: cassandra:5.0
+    environment: { MAX_HEAP_SIZE: 768M, HEAP_NEWSIZE: 128M, CASSANDRA_NUM_TOKENS: "1" }
+    ports: ["127.0.0.1:19042:9042"]
+    entrypoint: ["bash", "-c"]
+    command:
+      - >-
+        sed -i -e 's/AllowAllAuthenticator/PasswordAuthenticator/' -e 's/AllowAllAuthorizer/CassandraAuthorizer/'
+        -e 's/^materialized_views_enabled: false/materialized_views_enabled: true/' -e 's/^user_defined_functions_enabled: false/user_defined_functions_enabled: true/' /etc/cassandra/cassandra.yaml
+        && exec docker-entrypoint.sh cassandra -f
+    healthcheck:
+      test: ["CMD", "cqlsh", "-u", "cassandra", "-p", "cassandra", "-e", "SELECT release_version FROM system.local"]
+      interval: 5s
+      timeout: 20s
+      retries: 60
   clickhouse:
     image: clickhouse/clickhouse-server:latest
     environment: { CLICKHOUSE_USER: root, CLICKHOUSE_PASSWORD: testpw, CLICKHOUSE_DB: shop, CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1" }

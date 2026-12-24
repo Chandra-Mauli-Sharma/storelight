@@ -9,6 +9,11 @@ export class DbError extends Error {
   }
 }
 
+/** Some rows of a request were saved and others were not, because each is on its own. */
+export class PartlySaved extends DbError {
+  constructor(message: string, info: Omit<DbErrorInfo, 'message'>, readonly saved: number) { super(message, info) }
+}
+
 const FRIENDLY: Record<string, string> = {
   ECONNREFUSED: 'The server refused the connection. Check the host and port, and that the database is running.',
   ENOTFOUND: 'That host name could not be found. Check the spelling, or connect to your VPN first.',

@@ -19,8 +19,9 @@ import { backupMssql } from './backupMssql'
 import { clip, emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
-import { columnsIn, ElasticSession, PartlySaved } from './elastic'
-import { DbError, toErrorInfo } from './errors'
+import { CassandraSession } from './cassandra'
+import { columnsIn, ElasticSession } from './elastic'
+import { DbError, PartlySaved, toErrorInfo } from './errors'
 import { ClickhouseSession } from './clickhouse'
 import { MongoSession, mongoColumn } from './mongo'
 import { RedisSession } from './redis'
@@ -102,7 +103,7 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession }[this.profile.engine]
     return session.open(options)
   }
 
@@ -330,6 +331,10 @@ export class Workspace {
     if (engine === 'redis') return this.browseKeys(key, database, request, detail)
     if (engine === 'elastic') return this.browseHits(key, database, request, detail)
     if (engine === 'mongodb') return this.browseDocuments(key, database, request, detail)
+    if (engine === 'cassandra') {
+      const all = browseSql(request, detail, engine, false)
+      return this.use(key, database, async (session) => ({ ...(await (session as CassandraSession).browse(all, request.offset, request.limit)), sql: browseSql(request, detail, engine) }))
+    }
     const sql = browseSql({ ...request, limit: request.limit + 1 }, detail, engine)
     return this.use(key, database, async (session) => {
       const [result] = await session.execute(sql, { maxRows: request.limit + 1 })
@@ -363,7 +368,7 @@ export class Workspace {
 
   /** Finds the columns of a table that hold a value. */
   find(key: string, database: string, detail: TableDetail, request: FindRequest): Promise<Found[]> {
-    if (this.profile.engine === 'redis') return Promise.resolve([])
+    if (this.profile.engine === 'redis' || this.profile.engine === 'cassandra') return Promise.resolve([])
     const search = request.text === '' ? null : findSql(detail, request, this.profile.engine)
     if (!search) return Promise.resolve([])
     if (this.profile.engine === 'mongodb' || this.profile.engine === 'elastic') return this.findInDocuments(key, database, detail, request, search)
@@ -408,6 +413,7 @@ export class Workspace {
     if (engine === 'redis') return { why: 'Open the group of keys to edit them' }
     if (engine === 'elastic') return { why: 'Open the index itself to edit its documents' }
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
+    if (engine === 'cassandra') return { why: 'Open the table itself to edit its rows' }
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
     if (engine === 'duckdb') return this.duckdbSource(database, sql, columns)
@@ -482,7 +488,7 @@ export class Workspace {
       await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
       const back = undo && isSql(engine) && session.atomic !== false && changes.length <= MAX_UNDO ? new Undo(session, detail, engine) : null
-      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
+      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : engine === 'cassandra' ? 'Cassandra' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
       try {
         for (const { change, sql } of statements) {
           await back?.before(change)
@@ -564,7 +570,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'mongodb', 'clickhouse', 'elastic'].includes(this.profile.engine)
+    const together = !['mysql', 'mongodb', 'clickhouse', 'elastic', 'cassandra'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })
@@ -593,7 +599,7 @@ export class Workspace {
     const key = `import:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       let done = 0
-      const kept = (what: string): string => (session.atomic === false && done ? `${engine === 'elastic' ? '' : 'The first '}${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
+      const kept = (what: string): string => (session.atomic === false && done ? `${engine === 'elastic' || engine === 'cassandra' ? '' : 'The first '}${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
       const stop = (): void => void session.cancel()
       signal.addEventListener('abort', stop, { once: true })
       const fail = (error: unknown, from: number, to: number): never => {
@@ -618,6 +624,7 @@ export class Workspace {
               }
             }
             try {
+              if (session instanceof CassandraSession) { await session.insertAll(values); done += part.length; progress(done); continue }
               const [result] = await session.execute(insertSql(columns, values, detail, engine), { maxRows: 0 })
               if (result!.cancelled) fail(null, 0, 0)
               // ClickHouse also counts the rows that its views make of them.

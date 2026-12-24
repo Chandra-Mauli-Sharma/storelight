@@ -52,7 +52,7 @@ export async function connect(id: string): Promise<boolean> {
       } catch (error) {
         const info = errorInfo(error)
         // Some servers have no password, so it is asked for once the server wants one.
-        const wanted = info.code === 'NOAUTH' || ((profile.engine === 'clickhouse' || profile.engine === 'elastic') && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
+        const wanted = info.code === 'NOAUTH' || ((['clickhouse', 'elastic', 'cassandra'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
         if (wanted && secrets.password === undefined) {
           if (!(await askPassword())) return false
           continue

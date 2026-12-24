@@ -19,8 +19,15 @@ const ELASTIC: Snippet[] = [
   { short: 'day', name: 'Count by day', text: 'GET /${index}/_search\n{\n  "size": 0,\n  "aggs": {\n    "day": { "date_histogram": { "field": "${date}", "calendar_interval": "day" } }\n  }\n}' },
   { short: 'upd', name: 'Change documents', text: 'POST /${index}/_update_by_query\n{\n  "query": { "term": { "${field}": "${value}" } },\n  "script": { "source": "ctx._source.${field} = params.value", "params": { "value": "${new}" } }\n}' },
 ]
+const CASSANDRA: Snippet[] = [
+  { short: 'sel', name: 'Rows of a partition', text: 'SELECT *\nFROM ${table}\nWHERE ${key} = ${value}\nLIMIT 100;' },
+  { short: 'ins', name: 'Add a row', text: 'INSERT INTO ${table} (${columns})\nVALUES (${values});' },
+  { short: 'upd', name: 'Change a row', text: 'UPDATE ${table}\nSET ${column} = ${value}\nWHERE ${key} = ${id};' },
+  { short: 'bat', name: 'Changes that belong together', text: 'BEGIN BATCH\n  ${statement};\nAPPLY BATCH;' },
+  { short: 'tab', name: 'New table', text: 'CREATE TABLE ${name} (\n  ${key} uuid,\n  ${sorted} timestamp,\n  ${column} text,\n  PRIMARY KEY (${key}, ${sorted})\n) WITH CLUSTERING ORDER BY (${sorted} DESC);' },
+]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'elastic' ? ELASTIC : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

@@ -3,9 +3,9 @@ import type { Diagram } from '../shared/diagram'
 import {
   definitionPath, elasticColumn, elasticKind, elasticRequest, ElasticSyntaxError, endpointOf, ID_COLUMN, isObject, isRaw, jsonText, parseElastic, readJson, STREAM, type ElasticCommand, type Json,
 } from '../shared/elastic'
-import type { Cell, DbErrorInfo, DbObject, ObjectKind, ResultColumn, ResultSet, ServerInfo, ServerProcess, TableColumn, TableDetail } from '../shared/types'
+import type { Cell, DbObject, ObjectKind, ResultColumn, ResultSet, ServerInfo, ServerProcess, TableColumn, TableDetail } from '../shared/types'
 import { cellSize, clip, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
-import { DbError } from './errors'
+import { DbError, PartlySaved } from './errors'
 import { openDoor, type Door } from './http'
 
 type Dict = { [key: string]: Json }
@@ -460,11 +460,6 @@ function read(sql: string): ElasticCommand {
     if (error instanceof ElasticSyntaxError) throw new DbError(error.message, { code: 'SYNTAX', position: error.position })
     throw error
   }
-}
-
-/** Some documents of a request were saved and others were not, because each is on its own. */
-export class PartlySaved extends DbError {
-  constructor(message: string, info: Omit<DbErrorInfo, 'message'>, readonly saved: number) { super(message, info) }
 }
 
 const decodeSafe = (query: string): string => { try { return decodeURI(query) } catch { return query } }

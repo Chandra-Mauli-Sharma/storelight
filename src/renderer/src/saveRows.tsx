@@ -56,9 +56,9 @@ async function run(profile: ProfileSummary, tab: string, database: string, detai
     confirm: back ? (production ? 'Undo in production' : 'Undo the save') : production ? 'Save to production' : 'Save',
     body: (
       <>
-        <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}{back && 'This puts the rows back as they were. '}{getState().connected[profile.id]?.atomic === false ? `These run one after the other, because ${profile.engine === 'elastic' ? 'Elasticsearch has no transactions' : 'this MongoDB server has no replica set'}. If one fails, the ones before it stay.` : `These run together. If one fails, none are saved${back ? ', and that happens when someone changed a row after you' : ''}.`}</p>
+        <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}{back && 'This puts the rows back as they were. '}{getState().connected[profile.id]?.atomic === false ? `These run one after the other, because ${profile.engine === 'elastic' ? 'Elasticsearch has no transactions' : profile.engine === 'cassandra' ? 'Cassandra has no transactions' : 'this MongoDB server has no replica set'}. If one fails, the ones before it stay.` : `These run together. If one fails, none are saved${back ? ', and that happens when someone changed a row after you' : ''}.`}</p>
         {cascades && <p className="muted">Rows of other tables that were deleted along with these do not come back.</p>}
-        <Sql className="block tall" engine={profile.engine} text={sql.slice(0, 200).map((s) => (!isSql(profile.engine) && profile.engine !== 'mongodb' ? s : `${s};`)).join('\n') + (sql.length > 200 ? `\n${profile.engine === 'redis' || profile.engine === 'elastic' ? '#' : '--'} and ${sql.length - 200} more` : '')} />
+        <Sql className="block tall" engine={profile.engine} text={sql.slice(0, 200).map((s) => (!isSql(profile.engine) && profile.engine !== 'mongodb' && profile.engine !== 'cassandra' ? s : `${s};`)).join('\n') + (sql.length > 200 ? `\n${profile.engine === 'redis' || profile.engine === 'elastic' ? '#' : '--'} and ${sql.length - 200} more` : '')} />
       </>
     ),
   })

@@ -22,8 +22,8 @@ function places(sql: string, engine: Engine): Place[] {
     const before = sql[t.start - 1] ?? ' '
     // Not ::casts, := assignments or a[1:n] slices.
     // ClickHouse writes the type of a part of JSON as a.:Int64.
-    // DuckDB writes the parts of a struct as {'name': value}.
-    if ((engine === 'clickhouse' && before === '.') || (engine === 'duckdb' && /['"]/.test(before)) || t.text !== ':' || word?.kind !== 'word' || word.start !== t.end || /[\p{L}\p{N}_:[\])]/u.test(before) || !/^[\p{L}_]/u.test(word.text)) return []
+    // DuckDB and Cassandra write the parts of a struct as {'name': value}.
+    if ((engine === 'clickhouse' && before === '.') || ((engine === 'duckdb' || engine === 'cassandra') && /['"]/.test(before)) || t.text !== ':' || word?.kind !== 'word' || word.start !== t.end || /[\p{L}\p{N}_:[\])]/u.test(before) || !/^[\p{L}_]/u.test(word.text)) return []
     return [{ name: word.text, start: t.start, end: word.end, counts: /^(?:limit|offset)$/i.test(tokens[i - 1]?.text ?? '') }]
   })
 }

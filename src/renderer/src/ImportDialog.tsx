@@ -25,6 +25,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
 }): ReactElement {
   const redis = profile.engine === 'redis'
   const elastic = profile.engine === 'elastic'
+  const cassandra = profile.engine === 'cassandra'
   const [preview, setPreview] = useState(first)
   const [header, setHeader] = useState(true)
   const [name, setName] = useState(() => {
@@ -137,7 +138,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
       </div>
       {repeated !== undefined && <p className="bad">Two file columns go into {repeated}.</p>}
       {missing.length > 0 && <p className="warn">{missing.join(', ')} {missing.length === 1 ? 'needs a value' : 'need values'} and nothing fills {missing.length === 1 ? 'it' : 'them'}.</p>}
-      {redis ? <p className="muted">{keyNote}</p> : <p className="muted">{elastic ? 'The server takes each document on its own. If one fails, those before it stay.' : 'Rows are added to the table together. If one fails, none are added.'}{preview.format === 'csv' ? ' An empty value without quotes becomes NULL.' : ' An empty value becomes NULL.'}{!detail && (elastic ? ' The type of each field is chosen from all of its values. A column named _id gives the documents their _id.' : ' The type of each column is chosen from all of its values. If no id column identifies every row, one is added.')}</p>}
+      {redis ? <p className="muted">{keyNote}</p> : <p className="muted">{elastic ? 'The server takes each document on its own. If one fails, those before it stay.' : cassandra ? 'The server takes each row on its own. If one fails, those before it stay. A row whose key is already there is written over.' : 'Rows are added to the table together. If one fails, none are added.'}{preview.format === 'csv' ? ' An empty value without quotes becomes NULL.' : ' An empty value becomes NULL.'}{!detail && (elastic ? ' The type of each field is chosen from all of its values. A column named _id gives the documents their _id.' : ' The type of each column is chosen from all of its values. If no id column identifies every row, one is added.')}</p>}
       {error && <ErrorPanel error={error} />}
     </Modal>
   )

@@ -1,4 +1,5 @@
 /** Turns what a person edits in the table designer into the statements that make it so. */
+import { createCql } from './cassandra'
 import { createElastic } from './elastic'
 import { literal, qualified, quoteIdent } from './sql'
 import type { Engine, TableDetail } from './types'
@@ -55,6 +56,7 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
   duckdb: ['integer', 'bigint', 'hugeint', 'smallint', 'boolean', 'decimal(10,2)', 'double', 'varchar', 'uuid', 'date', 'time', 'timestamp', 'timestamptz', 'json', 'blob', 'varchar[]', 'struct(a integer, b varchar)', 'map(varchar, integer)', "enum('a', 'b')"],
   mongodb: [],
   redis: [],
+  cassandra: ['uuid', 'timeuuid', 'text', 'int', 'bigint', 'smallint', 'boolean', 'decimal', 'double', 'float', 'varint', 'timestamp', 'date', 'time', 'duration', 'inet', 'blob', 'counter', 'list<text>', 'set<text>', 'map<text, text>', 'frozen<tuple<int, text>>', 'vector<float, 3>'],
   elastic: ['keyword', 'text', 'text, keyword', 'long', 'integer', 'double', 'scaled_float', 'boolean', 'date', 'date_nanos', 'ip', 'object', 'nested', 'geo_point', 'flattened', 'wildcard', 'completion'],
   clickhouse: ['UInt64', 'Int64', 'Int32', 'UInt8', 'Float64', 'Decimal(18, 2)', 'String', 'LowCardinality(String)', 'Bool', 'UUID', 'Date', 'Date32', 'DateTime', 'DateTime64(3)', 'Array(String)', 'Map(String, String)', 'JSON', "Enum8('a' = 1, 'b' = 2)", 'IPv4'],
 }
@@ -68,7 +70,7 @@ export const newColumn = (engine: Engine): ColumnDraft => ({
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id' }[engine], nullable: false, primaryKey: true, autoIncrement: engine !== 'clickhouse' },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid' }[engine], nullable: false, primaryKey: true, autoIncrement: engine !== 'clickhouse' },
     newColumn(engine),
   ],
 })
@@ -277,6 +279,7 @@ export function createTableSql(schema: string, draft: TableDraft, engine: Engine
   if (engine === 'mongodb') return [`db.createCollection(${JSON.stringify(draft.name.trim())})`]
   if (engine === 'elastic') return [createElastic(draft.name.trim(), draft.columns.flatMap((c) => (c.name.trim() ? [{ name: c.name.trim(), type: c.type }] : [])))]
   if (engine === 'redis') throw new Error('Redis has no tables. Add a key instead.')
+  if (engine === 'cassandra') return [createCql(schema, draft.name.trim(), draft.columns.flatMap((c) => (c.name.trim() ? [{ name: c.name.trim(), type: c.type, primaryKey: c.primaryKey }] : [])))]
   const table = qualified(schema, draft.name.trim(), engine)
   const columns = draft.columns.filter((c) => c.name.trim())
   const primary = columns.filter((c) => c.primaryKey).map((c) => c.name.trim())

@@ -1,7 +1,8 @@
+import { rowCql } from './cassandra'
 import { elasticColumn, elasticLines, insertElastic } from './elastic'
 import { insertMongo, mongoKey, mongoLiteral } from './mongo'
 import { qualified, quoteIdent, typedLiteral } from './sql'
-import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn, type TextFormat } from './types'
+import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn, type TableColumn, type TextFormat } from './types'
 
 export interface RowFormatter {
   open(columns: ResultColumn[]): string
@@ -111,6 +112,16 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
         let out = ''
         for (let i = 0; i < rows.length; i += 100) out += `${insertElastic(rows.slice(i, i + 100).map((r) => elasticLines(r.map(text), columns.map((c) => c.name), detail)), detail)}\n`
         return out
+      },
+      close: () => '',
+    }
+  }
+  if (engine === 'cassandra') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        const detail = { schema: table?.schema ?? '', name: table?.name ?? 'exported_rows', columns: columns.map((c): TableColumn => ({ ...c, nullable: true, default: null, primaryKey: false, generated: false, autoIncrement: false, comment: '' })) }
+        return rows.map((r) => `${rowCql(r.map(text), columns.map((c) => c.name), detail)};\n`).join('')
       },
       close: () => '',
     }
