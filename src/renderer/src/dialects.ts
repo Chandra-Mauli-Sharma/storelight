@@ -24,7 +24,13 @@ const Cassandra = SQLDialect.define({
   doubleDollarQuotedStrings: true, doubleQuotedStrings: false, identifierQuotes: '"', slashComments: true, caseInsensitiveIdentifiers: true,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra }
+const DynamoDB = SQLDialect.define({
+  keywords: 'all and as asc begin between by commit delete desc exists from in insert into is missing modified new not old or order remove returning rollback select set update value where',
+  types: 'true false null', builtin: 'attribute_type begins_with contains size BatchGetItem BatchWriteItem CreateTable DeleteItem DeleteTable DescribeTable GetItem ListTables PutItem Query Scan TransactWriteItems UpdateItem UpdateTable',
+  doubleQuotedStrings: false, identifierQuotes: '"', caseInsensitiveIdentifiers: true,
+})
+
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -48,7 +54,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'duckdb' && engine !== 'cassandra' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

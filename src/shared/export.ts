@@ -1,4 +1,5 @@
 import { rowCql } from './cassandra'
+import { rowDynamo } from './dynamo'
 import { elasticColumn, elasticLines, insertElastic } from './elastic'
 import { insertMongo, mongoKey, mongoLiteral } from './mongo'
 import { qualified, quoteIdent, typedLiteral } from './sql'
@@ -116,12 +117,12 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
       close: () => '',
     }
   }
-  if (engine === 'cassandra') {
+  if (engine === 'cassandra' || engine === 'dynamo') {
     return {
       open: (c) => { columns = c; return '' },
       rows: (rows) => {
         const detail = { schema: table?.schema ?? '', name: table?.name ?? 'exported_rows', columns: columns.map((c): TableColumn => ({ ...c, nullable: true, default: null, primaryKey: false, generated: false, autoIncrement: false, comment: '' })) }
-        return rows.map((r) => `${rowCql(r.map(text), columns.map((c) => c.name), detail)};\n`).join('')
+        return rows.map((r) => `${(engine === 'dynamo' ? rowDynamo : rowCql)(r.map(text), columns.map((c) => c.name), detail)};\n`).join('')
       },
       close: () => '',
     }

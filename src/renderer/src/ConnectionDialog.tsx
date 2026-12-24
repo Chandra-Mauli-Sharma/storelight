@@ -1,3 +1,4 @@
+import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/dynamo'
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
 import { isFile, type ConnectionProfile, type Engine, type ProfileSummary, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
@@ -16,10 +17,10 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a database file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'sqlite', 'duckdb', 'clickhouse', 'mongodb', 'redis', 'elastic', 'cassandra']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'sqlite', 'duckdb', 'clickhouse', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo']
 
 export function ConnectionDialog({ existing, copied, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -55,6 +56,15 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   const click = p.engine === 'clickhouse'
   const elastic = p.engine === 'elastic'
   const cassandra = p.engine === 'cassandra'
+  const dynamo = p.engine === 'dynamo'
+  const region = dynamo ? regionOf(p.host) : null
+  const aws = new URLSearchParams(dynamo ? p.options ?? '' : '')
+  const setHost = (host: string): void => {
+    // AWS is always encrypted, and what runs on one's own computer is not.
+    const mode = !dynamo || (region !== null) === (regionOf(host) !== null) ? p.tls.mode : region ? 'prefer' : 'verify'
+    set({ host, tls: { ...p.tls, mode } })
+  }
+  const setAws = (change: DynamoOptions): void => set({ options: writeDynamoOptions({ profile: aws.get('profile') ?? '', region: aws.get('region') ?? '', ...change }) })
   const folders = [...new Set(getState().profiles.flatMap((x) => x.folder ?? []))]
   const setEngine = (engine: Engine): void => set({
     engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: p.host || '127.0.0.1',
@@ -74,12 +84,12 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : DEFAULT_USER[engine]), tls: { ...p.tls, ...tls }, srv, options })
     if (password !== undefined) setSecrets((s) => ({ ...s, password }))
     setUrl('')
-    setUrlNote({ good: true, text: `Filled in ${NAMES[engine]} at ${host}${password === undefined ? '. The URL has no password.' : ', with its password.'}` })
+    setUrlNote({ good: true, text: `Filled in ${NAMES[engine]} at ${host}${password === undefined ? (engine === 'dynamo' ? '.' : '. The URL has no password.') : ', with its password.'}` })
     return true
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -90,7 +100,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     for (;;) {
       try {
         const info: ServerInfo = await api.testProfile(profile, secrets)
-        setOutcome({ good: true, text: isFile(profile.engine) ? `The file opens with ${info.flavor} ${info.version}.` : `Connected to ${info.flavor} ${info.version}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
+        setOutcome({ good: true, text: isFile(profile.engine) ? `The file opens with ${info.flavor} ${info.version}.` : `Connected to ${`${info.flavor} ${info.version}`.trim()}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
         break
       } catch (error) {
         const info = errorInfo(error)
@@ -193,22 +203,24 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         )}
         {!onFile && (<>
         <div className="row">
-          <label className="field wide"><span>Host</span>
-            <input value={p.host} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) set({ host: e.target.value }) }} />
+          <label className="field wide"><span>{dynamo ? 'Region or host' : 'Host'}</span>
+            <input value={p.host} placeholder={dynamo ? 'ap-south-1, or 127.0.0.1 for DynamoDB Local' : ''} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) setHost(e.target.value) }} />
           </label>
-          <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} disabled={mongo && p.srv === true} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>
+          {!region && <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} disabled={mongo && p.srv === true} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>}
         </div>
         <div className="row">
-          <label className="field"><span>User</span><input value={p.user} placeholder={redis ? 'Usually empty' : elastic ? 'Empty for an API key' : cassandra ? 'Empty if there are no users' : ''} onChange={(e) => set({ user: e.target.value })} /></label>
-          <label className="field"><span>{elastic && !p.user ? 'API key' : 'Password'}</span><span className="with-button">
-            <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (redis || click || elastic || cassandra ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+          <label className="field"><span>{dynamo ? 'Access key ID' : 'User'}</span><input value={p.user} placeholder={dynamo ? (region ? 'Empty to use an AWS profile' : 'Any, or empty') : redis ? 'Usually empty' : elastic ? 'Empty for an API key' : cassandra ? 'Empty if there are no users' : ''} onChange={(e) => set({ user: e.target.value })} /></label>
+          <label className="field"><span>{dynamo ? 'Secret access key' : elastic && !p.user ? 'API key' : 'Password'}</span><span className="with-button">
+            <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (dynamo ? '' : redis || click || elastic || cassandra ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
             {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
           </span></label>
         </div>
         <div className="row">
-          {!elastic && <label className="field"><span>{cassandra ? 'Keyspace' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
+          {dynamo && region && <label className="field"><span>AWS profile</span><input value={p.user ? '' : aws.get('profile') ?? ''} disabled={p.user !== ''} placeholder={p.user ? 'Not used with a key' : 'default'} title="The name of a profile of the AWS command line tool, also one that signs in through a browser" onChange={(e) => setAws({ profile: e.target.value })} /></label>}
+          {dynamo && !region && <label className="field"><span>Region it stands for</span><input value={aws.get('region') ?? ''} placeholder="us-east-1" onChange={(e) => setAws({ region: e.target.value })} /></label>}
+          {!elastic && !dynamo && <label className="field"><span>{cassandra ? 'Keyspace' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
           <div className="field checks">
-            <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save password {SAVED_IN}</label>
+            <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {dynamo ? 'secret key' : 'password'} {SAVED_IN}</label>
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
           </div>
         </div>
@@ -250,7 +262,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
             </>
           )}
         </details>
-        <details open={p.tls.mode === 'verify'}>
+        <details open={p.tls.mode === 'verify' && !region}>
           <summary>Encryption and timeouts</summary>
           <label className="field"><span>Encryption (TLS)</span>
             <select value={p.tls.mode} onChange={(e) => setTls({ mode: e.target.value as ConnectionProfile['tls']['mode'] })}>

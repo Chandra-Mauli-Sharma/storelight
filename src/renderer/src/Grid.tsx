@@ -387,7 +387,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
           ...(onSummary ? [{ label: `Summarize ${columns[context.at.col]!.name}`, run: () => onSummary(context.at.col) }, 'line' as const] : []),
           { label: 'Copy as CSV with names', run: () => copyAs('csv') },
           { label: 'Copy as JSON', run: () => copyAs('json') },
-          ...(engine === 'redis' ? [] : [{ label: engine === 'mongodb' ? 'Copy as insertMany' : engine === 'elastic' ? 'Copy as a _bulk request' : engine === 'cassandra' ? 'Copy as CQL inserts' : 'Copy as SQL inserts', run: () => copyAs('sql') }]),
+          ...(engine === 'redis' ? [] : [{ label: engine === 'mongodb' ? 'Copy as insertMany' : engine === 'elastic' ? 'Copy as a _bulk request' : engine === 'cassandra' ? 'Copy as CQL inserts' : engine === 'dynamo' ? 'Copy as PartiQL inserts' : 'Copy as SQL inserts', run: () => copyAs('sql') }]),
           { label: 'Copy as a Markdown table', run: () => copyAs('markdown') },
         ]} />
       )}

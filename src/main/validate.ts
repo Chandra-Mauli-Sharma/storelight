@@ -1,5 +1,6 @@
 import { DbError } from '../core/errors'
 import { mongoOptions } from '../core/mongo'
+import { dynamoOptions, writeDynamoOptions } from '../shared/dynamo'
 import { redisDatabase } from '../core/redis'
 import { isFile, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
 
@@ -24,7 +25,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -65,7 +66,11 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     if (options) profile.options = options
     mongoOptions(options)
   }
-  if (profile.engine === 'elastic') profile.database = ''
+  if (profile.engine === 'dynamo') {
+    try { profile.options = writeDynamoOptions(dynamoOptions(text(p.options ?? ''))) } catch (error) { throw new DbError((error as Error).message) }
+    if (!profile.options) delete profile.options
+  }
+  if (profile.engine === 'elastic' || profile.engine === 'dynamo') profile.database = ''
   if (profile.engine === 'redis') profile.database = redisDatabase(profile.database)
   if (!profile.host) throw new DbError('Enter a host.')
   if (profile.ssh.enabled && !profile.ssh.host) throw new DbError('Enter an SSH host.')

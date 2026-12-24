@@ -1,4 +1,3 @@
-import { request as httpRequest, type IncomingMessage } from 'node:http'
 import type { Diagram } from '../shared/diagram'
 import {
   definitionPath, elasticColumn, elasticKind, elasticRequest, ElasticSyntaxError, endpointOf, ID_COLUMN, isObject, isRaw, jsonText, parseElastic, readJson, STREAM, type ElasticCommand, type Json,
@@ -6,14 +5,12 @@ import {
 import type { Cell, DbObject, ObjectKind, ResultColumn, ResultSet, ServerInfo, ServerProcess, TableColumn, TableDetail } from '../shared/types'
 import { cellSize, clip, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
 import { DbError, PartlySaved } from './errors'
-import { openDoor, type Door } from './http'
+import { openDoor, send, type Door } from './http'
 
 type Dict = { [key: string]: Json }
 export interface ElasticHit { id: string; index: string; fields: Dict }
 
 const PAGE = 1000
-/** An answer is read whole, because JSON has to be, so there is a limit to it. */
-const MAX_ANSWER = 200 * 1024 * 1024
 const dict = (value: Json | undefined): Dict => (isObject(value) ? value : {})
 const list = (value: Json | undefined): Json[] => (Array.isArray(value) ? value : [])
 const text = (value: Json | undefined): string => jsonText(value) ?? ''
@@ -163,29 +160,19 @@ export class ElasticSession implements DbSession {
     const host = profile.host.includes(':') ? `[${profile.host}]` : profile.host
     // Without a user name, the password is an API key.
     const authorization = profile.user ? `Basic ${Buffer.from(`${profile.user}:${secrets.password ?? ''}`).toString('base64')}` : secrets.password ? `ApiKey ${secrets.password}` : null
-    return new Promise((resolve, reject) => {
-      const req = httpRequest({
-        agent: this.door, method, host: profile.host, port: profile.port, path,
-        headers: { host: `${host}:${profile.port}`, 'user-agent': 'Storelight', accept: 'application/json', ...(authorization ? { authorization } : {}), ...(body !== undefined ? { 'content-type': /\/_(?:bulk|msearch)\b/.test(path) ? 'application/x-ndjson' : 'application/json', 'content-length': Buffer.byteLength(body) } : {}) },
-      })
-      const timer = profile.statementTimeoutMs > 0 ? setTimeout(() => { req.destroy(new DbError(`Stopped after ${profile.statementTimeoutMs / 1000} seconds, the limit of this connection.`, { code: 'TIMEOUT' })) }, profile.statementTimeoutMs) : undefined
-      const done = (): void => { clearTimeout(timer); this.stop = null }
-      // The server stops a search when nobody waits for it any more.
-      this.stop = () => req.destroy(new DbError('Cancelled.', { code: 'CANCELLED' }))
-      req.on('error', (error) => { done(); reject(error) })
-      req.on('response', (response: IncomingMessage) => {
-        const parts: Buffer[] = []
-        let size = 0
-        response.on('data', (part: Buffer) => {
-          size += part.length
-          if (size > MAX_ANSWER) req.destroy(new DbError('This answer is larger than 200 MB. Ask for less at a time.'))
-          else parts.push(part)
-        })
-        response.on('error', (error) => { done(); reject(error) })
-        response.on('end', () => { done(); resolve({ status: response.statusCode ?? 0, answer: Buffer.concat(parts).toString() }) })
-      })
-      req.end(body)
-    })
+    const stopping = new AbortController()
+    const timer = profile.statementTimeoutMs > 0 ? setTimeout(() => stopping.abort(new DbError(`Stopped after ${profile.statementTimeoutMs / 1000} seconds, the limit of this connection.`, { code: 'TIMEOUT' })), profile.statementTimeoutMs) : undefined
+    // The server stops a search when nobody waits for it any more.
+    this.stop = () => stopping.abort(new DbError('Cancelled.', { code: 'CANCELLED' }))
+    try {
+      return await send(this.door, {
+        method, host: profile.host, port: profile.port, path, ...(body === undefined ? {} : { body }),
+        headers: { host: `${host}:${profile.port}`, accept: 'application/json', ...(authorization ? { authorization } : {}), ...(body !== undefined ? { 'content-type': /\/_(?:bulk|msearch)\b/.test(path) ? 'application/x-ndjson' : 'application/json' } : {}) },
+      }, stopping.signal)
+    } finally {
+      clearTimeout(timer)
+      this.stop = null
+    }
   }
 
   private async ask(method: string, path: string, body?: Json | string, command: ElasticCommand | null = null, sql = ''): Promise<Json> {

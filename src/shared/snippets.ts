@@ -19,6 +19,15 @@ const ELASTIC: Snippet[] = [
   { short: 'day', name: 'Count by day', text: 'GET /${index}/_search\n{\n  "size": 0,\n  "aggs": {\n    "day": { "date_histogram": { "field": "${date}", "calendar_interval": "day" } }\n  }\n}' },
   { short: 'upd', name: 'Change documents', text: 'POST /${index}/_update_by_query\n{\n  "query": { "term": { "${field}": "${value}" } },\n  "script": { "source": "ctx._source.${field} = params.value", "params": { "value": "${new}" } }\n}' },
 ]
+const DYNAMO: Snippet[] = [
+  { short: 'sel', name: 'Items of a partition', text: 'SELECT *\nFROM ${table}\nWHERE ${key} = ${value};' },
+  { short: 'idx', name: 'Items through an index', text: 'SELECT *\nFROM ${table}.${index}\nWHERE ${key} = ${value};' },
+  { short: 'ins', name: 'Add an item', text: "INSERT INTO ${table}\nVALUE {'${key}': ${value}};" },
+  { short: 'upd', name: 'Change an item', text: 'UPDATE ${table}\nSET ${column} = ${value}\nWHERE ${key} = ${id};' },
+  { short: 'del', name: 'Delete an item', text: 'DELETE FROM ${table}\nWHERE ${key} = ${id};' },
+  { short: 'trx', name: 'Changes that belong together', text: 'BEGIN;\n${statement};\nCOMMIT;' },
+  { short: 'cnt', name: 'Count the items of a table', text: 'Scan { "TableName": "${table}", "Select": "COUNT" }' },
+]
 const CASSANDRA: Snippet[] = [
   { short: 'sel', name: 'Rows of a partition', text: 'SELECT *\nFROM ${table}\nWHERE ${key} = ${value}\nLIMIT 100;' },
   { short: 'ins', name: 'Add a row', text: 'INSERT INTO ${table} (${columns})\nVALUES (${values});' },
@@ -27,7 +36,7 @@ const CASSANDRA: Snippet[] = [
   { short: 'tab', name: 'New table', text: 'CREATE TABLE ${name} (\n  ${key} uuid,\n  ${sorted} timestamp,\n  ${column} text,\n  PRIMARY KEY (${key}, ${sorted})\n) WITH CLUSTERING ORDER BY (${sorted} DESC);' },
 ]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

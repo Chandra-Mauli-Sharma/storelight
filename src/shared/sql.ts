@@ -6,13 +6,14 @@
  * and statements begin and end.
  */
 import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
+import { dynamoLiteral, judgeDynamo, splitDynamo } from './dynamo'
 import { elasticAiObjection, elasticLiteral, judgeElastic, redactElastic, splitElastic } from './elastic'
 import { judgeMongo, mongoAiObjection, mongoLiteral, splitMongo } from './mongo'
 import { judgeRedis, redactRedis, redisAiObjection, redisWord, splitRedis } from './redis'
 import { isSql, type ColumnKind, type Engine } from './types'
 
 type TokenKind = 'word' | 'string' | 'ident' | 'comment' | 'hint' | 'semicolon' | 'symbol'
-interface Token {
+export interface Token {
   kind: TokenKind
   text: string
   start: number
@@ -162,6 +163,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'redis') return splitRedis(script)
   if (engine === 'elastic') return splitElastic(script)
   if (engine === 'cassandra') return splitCql(script)
+  if (engine === 'dynamo') return splitDynamo(script)
   const out: Statement[] = []
   const add = (start: number, end: number): void => {
     const raw = script.slice(start, end)
@@ -401,6 +403,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'redis') return judgeRedis(sql)
   if (engine === 'elastic') return judgeElastic(sql)
   if (engine === 'cassandra') return judgeCql(sql)
+  if (engine === 'dynamo') return judgeDynamo(sql)
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const words = tokens.filter((t) => t.kind === 'word').map((t) => ({ text: t.text.toUpperCase(), depth: t.depth }))
   const dangers: string[] = []
@@ -529,6 +532,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (engine === 'redis') return redisAiObjection(sql)
   if (engine === 'elastic') return elasticAiObjection(sql)
   if (engine === 'cassandra') return cqlAiObjection(sql)
+  if (engine === 'dynamo') return null
   return outsideObjection(sql, engine)
 }
 
@@ -558,6 +562,8 @@ export function quoteIdent(name: string, engine: Engine): string {
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
 
 export function qualified(schema: string, name: string, engine: Engine): string {
+  // DynamoDB has nothing around its tables.
+  if (engine === 'dynamo') return quoteIdent(name, engine)
   return `${quoteIdent(schema, engine)}.${quoteIdent(name, engine)}`
 }
 
@@ -569,6 +575,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'redis') return redisWord(value ?? '')
   if (engine === 'elastic') return elasticLiteral(value, kind)
   if (engine === 'cassandra') return cqlLiteral(value, kind)
+  if (engine === 'dynamo') return dynamoLiteral(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {

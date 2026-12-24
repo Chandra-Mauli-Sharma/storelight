@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const { version, name, optionalDependencies = {} } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'))
 const { platform, arch } = process
 
-const HELP = `Storelight ${version}, a client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, Elasticsearch and Redis.
+const HELP = `Storelight ${version}, a client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis.
 
   npx ${name}@latest             install or update Storelight, and open it
   npx ${name}@latest --no-open   install or update only
@@ -110,7 +110,7 @@ const linux = {
     const menu = join(dataHome(), 'applications')
     mkdirSync(menu, { recursive: true })
     const quoted = `"${join(path, 'storelight').replace(/["`$\\]/g, '\\$&').replaceAll('\\', '\\\\').replaceAll('%', '%%')}"`
-    writeFileSync(join(menu, 'storelight.desktop'), `[Desktop Entry]\nType=Application\nName=Storelight\nComment=Client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, Elasticsearch and Redis\nExec=${quoted}\nIcon=${join(path, 'resources', 'icon.png')}\nCategories=Development;Database;\nStartupWMClass=DB Client\n`)
+    writeFileSync(join(menu, 'storelight.desktop'), `[Desktop Entry]\nType=Application\nName=Storelight\nComment=Client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis\nExec=${quoted}\nIcon=${join(path, 'resources', 'icon.png')}\nCategories=Development;Database;\nStartupWMClass=DB Client\n`)
   },
   open(path) {
     // Ubuntu lets only named programs use the sandbox that keeps the interface away from the system.

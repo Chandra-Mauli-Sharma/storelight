@@ -25,8 +25,8 @@ export const WRITTEN_ROWS = 100
 
 export const newCell = (kind: NotebookCell['kind'], text = ''): NotebookCell => ({ id: crypto.randomUUID(), kind, text })
 
-const FENCE: Record<Engine, string> = { mysql: 'sql', postgres: 'sql', sqlite: 'sql', mssql: 'sql', clickhouse: 'sql', duckdb: 'sql', mongodb: 'js', redis: 'redis', elastic: 'es', cassandra: 'cql' }
-const QUERY_FENCES = new Set(['sql', 'mysql', 'mariadb', 'postgres', 'postgresql', 'pgsql', 'psql', 'plpgsql', 'sqlite', 'tsql', 'mssql', 'clickhouse', 'duckdb', 'mongodb', 'mongo', 'mongosh', 'redis', 'es', 'elasticsearch', 'opensearch', 'esql', 'cql', 'cassandra', 'scylla'])
+const FENCE: Record<Engine, string> = { mysql: 'sql', postgres: 'sql', sqlite: 'sql', mssql: 'sql', clickhouse: 'sql', duckdb: 'sql', mongodb: 'js', redis: 'redis', elastic: 'es', cassandra: 'cql', dynamo: 'partiql' }
+const QUERY_FENCES = new Set(['sql', 'mysql', 'mariadb', 'postgres', 'postgresql', 'pgsql', 'psql', 'plpgsql', 'sqlite', 'tsql', 'mssql', 'clickhouse', 'duckdb', 'mongodb', 'mongo', 'mongosh', 'redis', 'es', 'elasticsearch', 'opensearch', 'esql', 'cql', 'cassandra', 'scylla', 'partiql', 'dynamodb'])
 
 /** The notebook as Markdown, with the results that are there. */
 export function toMarkdown(notebook: Notebook, engine: Engine, results: ReadonlyMap<string, ResultSet[]>): string {

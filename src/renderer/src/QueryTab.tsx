@@ -137,6 +137,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!profile) return toast('Choose a connection first.', 'bad')
     if (engine === 'redis') return
     if (engine === 'elastic') return toast('Add "profile": true to the body of a search to see how the server runs it.')
+    if (engine === 'dynamo') return toast('DynamoDB does not show how it runs a query. One is fast and cheap when it names the partition key of the table or of an index.')
     if (engine === 'cassandra') return toast('Cassandra does not show how it runs a query. One is fast when it names the whole partition key.')
     if (!isSql(engine)) return toast('Add .explain() after the command to see how the server runs it.')
     const selected = editor.current.selection()?.text ?? statementAt(editor.current.text(), engine, editor.current.cursor())?.sql ?? ''
@@ -257,7 +258,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       const below = from + comment.length
       if (task.old && text.startsWith(task.old, below + 1)) return at.put(query, below + 1, below + 1 + task.old.length)
       at.put('\n', below, below)
-      at.put(`${query}${isSql(engine) || engine === 'cassandra' ? ';' : ''}`, below + 1, below + 1)
+      at.put(`${query}${isSql(engine) || engine === 'cassandra' || engine === 'dynamo' ? ';' : ''}`, below + 1, below + 1)
     } catch (error) {
       toast(errorInfo(error).message, 'bad')
     } finally {
@@ -299,7 +300,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (from >= 0) return at.put(/^\s*;/.test(text.slice(from + old.length)) ? code.replace(/\s*;\s*$/, '') : code, from, from + old.length)
     const last = splitStatements(text, engine).length > 0 ? text.trimEnd() : ''
     if (!last && !text.trim()) return at.put(code, 0, text.length)
-    const end = !last || (!isSql(engine) && engine !== 'cassandra') || last.endsWith(';') ? '' : /(?:--|#|\/\/).*$/.test(last) ? '\n;' : ';'
+    const end = !last || (!isSql(engine) && engine !== 'cassandra' && engine !== 'dynamo') || last.endsWith(';') ? '' : /(?:--|#|\/\/).*$/.test(last) ? '\n;' : ';'
     const start = text.trimEnd().length
     const lead = `${end}\n\n`
     at.put(lead, start, text.length)

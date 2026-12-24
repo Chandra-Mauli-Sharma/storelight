@@ -4,6 +4,7 @@
  * It goes by names: a statement may not mention a private name, and may not ask for columns without
  * naming them. That is stricter than it has to be, so that a rename or a subquery cannot get around it.
  */
+import { dynamoPrivacyObjection } from './dynamo'
 import { decoded, elasticPrivacyObjection } from './elastic'
 import { splitStatements, tokenize } from './sql'
 import { isClipped, type Cell, type Engine, type Hidden, type ResultSet, type TableDetail } from './types'
@@ -37,6 +38,10 @@ export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): s
     if (/\\[ux]/i.test(sql)) return 'Escapes in names are not accepted, because the user keeps some names private.'
     const whole = /\$\$(?:ROOT|CURRENT)|\$objectToArray|\$getField|\$function|\$accumulator|\$where/i.exec(sql)?.[0]
     return hidden.columns.length && whole ? `${whole} is not accepted, because the user keeps some fields private. Name the fields you need.` : null
+  }
+  if (engine === 'dynamo') {
+    const objection = dynamoPrivacyObjection(sql)
+    if (objection) return objection
   }
   const tokens = tokenize(splitStatements(sql, engine)[0]?.sql ?? sql, engine).filter((t) => t.kind !== 'comment')
   const isName = (i: number): boolean => tokens[i]?.kind === 'word' || tokens[i]?.kind === 'ident'

@@ -6,7 +6,7 @@
 
 **A fast, careful desktop client for your databases.**
 
-MySQL · MariaDB · PostgreSQL · SQL Server · SQLite · DuckDB · ClickHouse · MongoDB · Cassandra · ScyllaDB · Elasticsearch · OpenSearch · Redis<br>
+MySQL · MariaDB · PostgreSQL · SQL Server · SQLite · DuckDB · ClickHouse · MongoDB · Cassandra · ScyllaDB · DynamoDB · Elasticsearch · OpenSearch · Redis<br>
 macOS · Windows · Linux
 
 [Install](#install) · [Features](#features) · [AI](#ai) · [Guide](docs/GUIDE.md) · [Development](docs/DEVELOPMENT.md)

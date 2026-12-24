@@ -1,4 +1,4 @@
-import { Agent } from 'node:http'
+import { Agent, request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders } from 'node:http'
 import { connect as netConnect, isIP } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
@@ -49,4 +49,33 @@ export async function openDoor(options: OpenOptions, hint: string): Promise<{ do
     if (options.profile.tls.mode !== 'prefer') throw new DbError(`This server does not support encrypted connections at this port. ${hint}`, { code: 'TLS_UNSUPPORTED' })
     return { door: new Door(options, null), encrypted: false }
   }
+}
+
+/** An answer is read whole, because JSON has to be, so there is a limit to it. */
+const MAX_ANSWER = 200 * 1024 * 1024
+
+export interface Letter { method: string; host: string; port: number; path: string; headers: OutgoingHttpHeaders; body?: string }
+
+/** Sends one request and reads the whole answer. Stops with the reason of `signal`. */
+export function send(door: Door, { body, headers, ...to }: Letter, signal: AbortSignal): Promise<{ status: number; answer: string }> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const req = httpRequest({ ...to, agent: door, headers: { 'user-agent': 'Storelight', ...headers, ...(body !== undefined ? { 'content-length': Buffer.byteLength(body) } : {}) } })
+    const stop = (): void => { req.destroy(signal.reason as Error) }
+    const fail = (error: Error): void => { signal.removeEventListener('abort', stop); reject(error) }
+    signal.addEventListener('abort', stop, { once: true })
+    req.on('error', fail)
+    req.on('response', (response: IncomingMessage) => {
+      const parts: Buffer[] = []
+      let size = 0
+      response.on('data', (part: Buffer) => {
+        size += part.length
+        if (size > MAX_ANSWER) req.destroy(new DbError('This answer is larger than 200 MB. Ask for less at a time.'))
+        else parts.push(part)
+      })
+      response.on('error', fail)
+      response.on('end', () => { signal.removeEventListener('abort', stop); resolve({ status: response.statusCode ?? 0, answer: Buffer.concat(parts).toString() }) })
+    })
+    req.end(body)
+  })
 }

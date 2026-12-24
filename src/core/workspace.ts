@@ -1,3 +1,4 @@
+import { cellText, dynamoColumn, dynamoKind, joinTypes } from '../shared/dynamo'
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { columnSummarySql, readColumnSummary, type ColumnSummary } from '../shared/columnSummary'
@@ -18,6 +19,7 @@ import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
 import { clip, emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
+import { columnsFor, DynamoSession } from './dynamo'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
 import { CassandraSession } from './cassandra'
 import { columnsIn, ElasticSession } from './elastic'
@@ -86,7 +88,7 @@ export class Workspace {
   private readonly slots = new Map<string, Slot>()
   private tunnel: Promise<SshTunnel> | null = null
   private closed = false
-  /** The fields of MongoDB collections, Elasticsearch indices and Redis hashes that have been seen, so that a column keeps its place and type while the connection is open. */
+  /** The fields of MongoDB collections, DynamoDB tables, Elasticsearch indices and Redis hashes that have been seen, so that a column keeps its place and type while the connection is open. */
   private readonly fields = new Map<string, TableColumn[]>()
 
   constructor(
@@ -103,7 +105,7 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession }[this.profile.engine]
     return session.open(options)
   }
 
@@ -174,6 +176,7 @@ export class Workspace {
   async describe(database: string, schema: string, table: string): Promise<TableDetail> {
     const detail = await this.catalog(database, (s) => s.describeTable(schema, table))
     if (this.profile.engine === 'redis') return this.withKnownFields(detail)
+    if (this.profile.engine === 'dynamo') return this.withKnownColumns(detail)
     if (this.profile.engine !== 'mongodb' && this.profile.engine !== 'elastic') return detail
     const place = JSON.stringify([schema, table])
     const now = new Map(detail.columns.map((c) => [c.name, c]))
@@ -181,6 +184,28 @@ export class Workspace {
     const columns = [...known, ...detail.columns.filter((c) => !known.some((k) => k.name === c.name))]
     this.fields.set(place, columns)
     return { ...detail, columns }
+  }
+
+  /** What a column was seen to hold counts as much as what the sample of the table shows now. */
+  private withKnownColumns(detail: TableDetail): TableDetail {
+    const place = JSON.stringify([detail.schema, detail.name])
+    const now = new Map(detail.columns.map((c) => [c.name, c]))
+    const known = (this.fields.get(place) ?? []).map((c): TableColumn => {
+      const other = now.get(c.name)
+      now.delete(c.name)
+      const type = other ? joinTypes(c.type, other.type) : c.type
+      return { ...(other ?? c), type, kind: dynamoKind(type) }
+    })
+    const columns = [...known, ...now.values()]
+    this.fields.set(place, columns)
+    return { ...detail, columns }
+  }
+
+  private async browseItems(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
+    const sql = browseSql(request, detail, 'dynamo')
+    const { items, hasMore, durationMs } = await this.use(key, database, (session) => (session as DynamoSession).browse(sql, request.offset, request.limit))
+    const { columns } = this.withKnownColumns({ ...detail, columns: columnsFor(items, []).map((c) => detail.columns.find((d) => d.name === c.name && d.type === c.type) ?? dynamoColumn(c.name, c.type, detail.columns.find((d) => d.name === c.name) ? { ...detail.columns.find((d) => d.name === c.name)!, type: c.type, kind: c.kind } : { comment: 'In few items' })) })
+    return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: items.map((item) => columns.map((c) => clip(cellText(item[c.name], c.type)))), durationMs }, hasMore, sql }
   }
 
   /** Which hash fields a page shows depends on its keys, so a field that was seen keeps its column. */
@@ -331,6 +356,7 @@ export class Workspace {
     if (engine === 'redis') return this.browseKeys(key, database, request, detail)
     if (engine === 'elastic') return this.browseHits(key, database, request, detail)
     if (engine === 'mongodb') return this.browseDocuments(key, database, request, detail)
+    if (engine === 'dynamo') return this.browseItems(key, database, request, detail)
     if (engine === 'cassandra') {
       const all = browseSql(request, detail, engine, false)
       return this.use(key, database, async (session) => ({ ...(await (session as CassandraSession).browse(all, request.offset, request.limit)), sql: browseSql(request, detail, engine) }))
@@ -346,6 +372,7 @@ export class Workspace {
 
   count(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<string> {
     if (this.profile.engine === 'redis') return this.use(key, database, (session) => (session as RedisSession).countKeys(request, detail))
+    if (this.profile.engine === 'dynamo') return this.use(key, database, (session) => (session as DynamoSession).count(countSql(request, detail, 'dynamo')))
     return this.use(key, database, async (session) => {
       const [result] = await session.execute(countSql(request, detail, this.profile.engine), { maxRows: 1 })
       return String(result!.rows[0]![0])
@@ -414,6 +441,7 @@ export class Workspace {
     if (engine === 'elastic') return { why: 'Open the index itself to edit its documents' }
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
     if (engine === 'cassandra') return { why: 'Open the table itself to edit its rows' }
+    if (engine === 'dynamo') return { why: 'Open the table itself to edit its items' }
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
     if (engine === 'duckdb') return this.duckdbSource(database, sql, columns)
@@ -570,7 +598,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'mongodb', 'clickhouse', 'elastic', 'cassandra'].includes(this.profile.engine)
+    const together = !['mysql', 'mongodb', 'clickhouse', 'elastic', 'cassandra', 'dynamo'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })
@@ -599,7 +627,7 @@ export class Workspace {
     const key = `import:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       let done = 0
-      const kept = (what: string): string => (session.atomic === false && done ? `${engine === 'elastic' || engine === 'cassandra' ? '' : 'The first '}${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
+      const kept = (what: string): string => ((session.atomic === false || engine === 'dynamo') && done ? `${engine === 'elastic' || engine === 'cassandra' ? '' : 'The first '}${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
       const stop = (): void => void session.cancel()
       signal.addEventListener('abort', stop, { once: true })
       const fail = (error: unknown, from: number, to: number): never => {
@@ -611,7 +639,8 @@ export class Workspace {
       }
       try {
         const click = engine === 'clickhouse'
-        if (!click) await session.execute('BEGIN', { maxRows: 0 })
+        const whole = !click && engine !== 'dynamo'
+        if (whole) await session.execute('BEGIN', { maxRows: 0 })
         for await (const rows of click ? together(batches) : batches) {
           for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows)) {
             if (signal.aborted) fail(null, 0, 0)
@@ -624,7 +653,13 @@ export class Workspace {
               }
             }
             try {
-              if (session instanceof CassandraSession) { await session.insertAll(values); done += part.length; progress(done); continue }
+              if (session instanceof CassandraSession || session instanceof DynamoSession) {
+                const keyed = detail.rowKey.every((k) => columns.includes(k))
+                await (session instanceof CassandraSession ? session.insertAll(values) : session.insertAll(values, part.map((row, i) => (keyed ? JSON.stringify(detail.rowKey.map((k) => row[columns.indexOf(k)])) : String(i)))))
+                done += part.length
+                progress(done)
+                continue
+              }
               const [result] = await session.execute(insertSql(columns, values, detail, engine), { maxRows: 0 })
               if (result!.cancelled) fail(null, 0, 0)
               // ClickHouse also counts the rows that its views make of them.
@@ -639,7 +674,7 @@ export class Workspace {
           }
         }
         if (signal.aborted) fail(null, 0, 0)
-        if (!click) await session.execute('COMMIT', { maxRows: 0 })
+        if (whole) await session.execute('COMMIT', { maxRows: 0 })
         return done
       } catch (error) {
         if (session.alive && engine !== 'clickhouse') await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())

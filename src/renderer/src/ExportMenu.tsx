@@ -19,7 +19,7 @@ export function ExportMenu({ onPick, disabled, engine }: { engine: Engine | unde
       <button className="quiet" disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="download" />Export</button>
       {open && (
         <div className="menu" role="menu">
-          {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra').map(([format, label]) => (
+          {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra' || engine === 'dynamo').map(([format, label]) => (
             <button key={format} role="menuitem" onClick={() => { setOpen(false); onPick(format) }}>{label}</button>
           ))}
         </div>

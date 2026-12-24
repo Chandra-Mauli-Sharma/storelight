@@ -126,7 +126,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const noun = rowNoun(profile?.engine)
   const redis = profile?.engine === 'redis'
   const editable = detail.kind === 'table' && detail.rowKey.length > 0 && !profile?.readOnly
-  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? (profile?.engine === 'elastic' ? 'Open the index behind this alias to edit its documents' : 'Views cannot be edited here') : profile?.engine === 'elastic' ? 'A data stream only takes new documents' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : profile?.engine === 'clickhouse' ? 'ClickHouse has no unique keys, so change rows with a query' : profile?.engine === 'cassandra' ? 'Counters and tables of the server cannot be edited here' : 'No primary key, so rows cannot be edited safely'
+  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? (profile?.engine === 'elastic' ? 'Open the index behind this alias to edit its documents' : 'Views cannot be edited here') : profile?.engine === 'elastic' ? 'A data stream only takes new documents' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : profile?.engine === 'clickhouse' ? 'ClickHouse has no unique keys, so change rows with a query' : profile?.engine === 'cassandra' ? 'Counters and tables of the server cannot be edited here' : profile?.engine === 'dynamo' ? 'This table has no key that can be used here' : 'No primary key, so rows cannot be edited safely'
 
   useEffect(() => setStatus(tab.id, { edits: pending }), [pending, tab.id])
 
@@ -465,7 +465,7 @@ function FilterBar({ tab, detail, request, apply, engine }: { tab: Tab; engine: 
         </div>
       ))}
       <div>
-        <label className="raw"><span className="muted">{engine === 'redis' ? 'Keys like' : engine === 'mongodb' ? 'Filter' : engine === 'elastic' ? 'Query' : 'WHERE'}</span><input aria-label={engine === 'redis' ? 'Key pattern' : engine === 'mongodb' ? 'MongoDB filter' : engine === 'elastic' ? 'Elasticsearch query' : 'SQL condition'} ref={condition} value={raw} disabled={writing} placeholder={engine === 'redis' ? 'Optional pattern, such as user:4* or *session*' : engine === 'mongodb' ? 'Optional MongoDB filter, such as { "address.city": "Pune", total: { $gt: 100 } }' : engine === 'elastic' ? 'Optional, such as status:paid AND total:>100, or { "match": { "city": "Pune" } }' : engine === 'cassandra' ? "Optional condition, such as total > 100 AND status = 'paid'" : "Optional SQL condition, such as total > 100 AND status <> 'paid'"} onChange={(e) => setRaw(e.target.value)} /></label>
+        <label className="raw"><span className="muted">{engine === 'redis' ? 'Keys like' : engine === 'mongodb' ? 'Filter' : engine === 'elastic' ? 'Query' : 'WHERE'}</span><input aria-label={engine === 'redis' ? 'Key pattern' : engine === 'mongodb' ? 'MongoDB filter' : engine === 'elastic' ? 'Elasticsearch query' : 'SQL condition'} ref={condition} value={raw} disabled={writing} placeholder={engine === 'redis' ? 'Optional pattern, such as user:4* or *session*' : engine === 'mongodb' ? 'Optional MongoDB filter, such as { "address.city": "Pune", total: { $gt: 100 } }' : engine === 'elastic' ? 'Optional, such as status:paid AND total:>100, or { "match": { "city": "Pune" } }' : engine === 'cassandra' ? "Optional condition, such as total > 100 AND status = 'paid'" : engine === 'dynamo' ? `Optional condition, such as "customer" = 'Asha' AND "total" > 100` : "Optional SQL condition, such as total > 100 AND status <> 'paid'"} onChange={(e) => setRaw(e.target.value)} /></label>
         {engine !== 'redis' && <button type="button" className="quiet" disabled={writing} title="Type what you want to see in plain words, and this turns it into a condition" onClick={() => void write()}>{writing ? <span className="spinner" /> : <Icon name="spark" />}Write with AI</button>}
       </div>
       <div>
@@ -486,6 +486,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
     <div className="structure">
       {profile?.engine === 'redis' && <p className="muted">{isHashTable(detail) ? 'Every key looked at here is a hash, so each field has a column.' : 'These keys hold different kinds of values, or are not hashes, so each shows its whole value.'}</p>}
       {profile?.engine === 'elastic' && <p className="muted">These come from the mapping, and from the documents that were looked at. “text, keyword” is searched by its words, and sorted and grouped as a whole. A field can be added to a mapping, but its type cannot change.</p>}
+      {profile?.engine === 'dynamo' && <p className="muted">Only the key of a table is fixed. The other columns were found in a sample of its items, and each item can have its own.</p>}
       {profile?.engine === 'mongodb' && <p className="muted">Documents have no fixed fields. These were found in a sample of them.</p>}
       {detail.kind === 'table' && profile && !profile.readOnly && sql && (
         <button className="change" onClick={() => { if (!keepEditsFirst(tab.connectionId, tab.schema, tab.table)) setChanging(true) }}>Change structure</button>
@@ -494,7 +495,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
         <Designer target={{ profile, database: tab.database, schema: tab.schema, detail }} onClose={() => setChanging(false)}
           onDone={(name) => { setChanging(false); void tableChanged(tab.connectionId, tab.database, tab.schema, tab.table, name, 'structure') }} />
       )}
-      <h3>{sql || profile?.engine === 'cassandra' ? 'Columns' : 'Fields'}</h3>
+      <h3>{sql || profile?.engine === 'cassandra' || profile?.engine === 'dynamo' ? 'Columns' : 'Fields'}</h3>
       <table>
         <thead><tr><th>Name</th><th>Type</th><th>Null</th><th>Default</th><th>Notes</th></tr></thead>
         <tbody>
@@ -509,7 +510,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
           ))}
         </tbody>
       </table>
-      {profile?.engine !== 'redis' && profile?.engine !== 'elastic' && <h3>{profile?.engine === 'cassandra' ? 'Keys and indexes' : 'Indexes'}</h3>}
+      {profile?.engine !== 'redis' && profile?.engine !== 'elastic' && <h3>{profile?.engine === 'cassandra' || profile?.engine === 'dynamo' ? 'Keys and indexes' : 'Indexes'}</h3>}
       {profile?.engine === 'redis' || profile?.engine === 'elastic' ? null : detail.indexes.length ? (
         <table>
           <thead><tr><th>Name</th><th>Columns</th><th>Unique</th><th>Method</th></tr></thead>

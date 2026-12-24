@@ -32,6 +32,7 @@ import { shortProblem } from '../shared/snippets'
 import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
 import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
+import { dynamoColumn } from '../shared/dynamo'
 import { canBeOpen, hasSchemas, isFile } from '../shared/types'
 import type { Timing } from '../shared/speedup'
 import type { ExportFormat, ExportProgress, HistoryEntry, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
@@ -581,7 +582,7 @@ export class App {
       this.exports.set(request.jobId, job)
       const read = fileRows({ ...request, path }, job.signal)
       let booleans: boolean[] = []
-      let fields: { name: string; type: string }[] | null = null
+      let fields: { name: string; type: string; primaryKey: boolean; autoIncrement: boolean }[] | null = null
       const batches = async function* () {
         let line = 0
         for await (const rows of read()) {
@@ -648,6 +649,7 @@ export class App {
         let detail = await this.describe(id, database, schema, table)
         // An empty collection cannot say what its fields hold, so the file does.
         if (engine === 'mongodb' && fields) detail = { ...detail, columns: fields.map((f) => mongoColumn(f.name, f.type, '')) }
+        if (engine === 'dynamo' && fields) detail = { ...detail, columns: fields.map((f) => dynamoColumn(f.name, f.type, { primaryKey: f.primaryKey, autoIncrement: f.autoIncrement })) }
         const rows = await workspace.importRows(database, detail, used.map((u) => u.name), batches(), job.signal, count)
         await remember(rows, `${create ? 'the new table ' : ''}${schema}.${table}`)
         return rows

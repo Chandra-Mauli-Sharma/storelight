@@ -255,10 +255,10 @@ export function App(): ReactElement {
           <span className="grow" />
           <button className="palette-button" aria-label="Search" title="Search tables, connections and actions" onClick={() => setDialog({ type: 'go-to' })}><Icon name="search" size={14} /><span>Search</span><kbd>{window.bridge.platform === 'darwin' ? '⌘K' : 'Ctrl K'}</kbd></button>
           {profile && (
-            <span className="where" data-env={profile.environment} title={`${profile.name}${info ? `, ${info.flavor} ${info.version}` : ''}`}>
+            <span className="where" data-env={profile.environment} title={`${profile.name}${info ? `, ${`${info.flavor} ${info.version}`.trim()}` : ''}`}>
               {profile.environment === 'production' ? 'Production' : profile.environment === 'staging' ? 'Staging' : ''} <strong>{profile.name}</strong>
               {profile.readOnly && ' read-only'}
-              {info && <span className="muted"> {info.flavor} {info.version.split(/[-\s]/)[0]}{info.encrypted || info.flavor === 'SQLite' || info.flavor === 'DuckDB' ? '' : ', not encrypted'}</span>}
+              {info && <span className="muted"> {`${info.flavor} ${info.version.split(/[-\s]/)[0]}`.trim()}{info.encrypted || info.flavor === 'SQLite' || info.flavor === 'DuckDB' ? '' : ', not encrypted'}</span>}
             </span>
           )}
         </div>
