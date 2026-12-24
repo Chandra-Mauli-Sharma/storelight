@@ -254,7 +254,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
         ...(isFile(p.engine) ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
-        ...(isFile(p.engine) || !isRelational(p.engine) || p.engine === 'oracle' ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
+        ...(isFile(p.engine) || !isRelational(p.engine) ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         { label: 'Edit', run: () => onEdit(p) },
         // Removing a connection to opened files deletes them, so there is only one for each.
         ...(/[\\/]opened-files[\\/]/.test(p.file ?? '') ? [] : [{ label: 'Duplicate…', run: () => onCopy(p) }]),

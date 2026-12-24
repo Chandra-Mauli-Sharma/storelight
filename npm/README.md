@@ -30,7 +30,7 @@ No database at hand? Choose **Try sample data** when it opens, or **Query a file
 | **MySQL and MariaDB** | Query, edit, design tables, routines and triggers, manage users, back up |
 | **PostgreSQL** | Query, edit, design tables, routines and triggers, manage users, back up |
 | **SQL Server** | Query, edit, design tables, routines and triggers, manage users, back up |
-| **Oracle** | Query, edit, design tables, run and edit PL/SQL with packages and triggers, read query plans |
+| **Oracle** | Query, edit, design tables, run and edit PL/SQL with packages and triggers, manage users |
 | **SQLite** | Query, edit, design tables, views and triggers, back up |
 | **DuckDB** | Query, edit, design tables, macros, query plans, back up |
 | **ClickHouse** | Query, browse, chart, explain, import and export |

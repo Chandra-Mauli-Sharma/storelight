@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { hasSchemas, type DbErrorInfo, type ProfileSummary } from '../../shared/types'
 import {
-  accountLabel, allOf, blankUser, databaseLabel, draftOf, dropUserSql, futureRights, GRANT_OPTION, presetOf, presetRights, rightsFor, sameAccount, scopeId, SEQUENCES, storedDatabase, userProblem, userSql, withAccess,
+  accountLabel, accountName, allOf, blankUser, databaseLabel, draftOf, dropUserSql, futureRights, GRANT_OPTION, presetOf, presetRights, rightsFor, sameAccount, scopeId, SEQUENCES, storedDatabase, userProblem, userSql, withAccess,
   type Account, type DbUser, type Dialect, type Preset, type Scope, type UserDraft, type UsersInfo,
 } from '../../shared/users'
 import { useCommands } from './commands'
@@ -102,7 +102,7 @@ export function UsersTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!yes || !(await apply(statements))) return
     toast(before ? 'User changed' : 'User created', 'good')
     const wanted = { ...withAccess(before, draft, d), password: '' }
-    const now = await load({ name: draft.name, host: draft.role && d.flavor === 'MariaDB' ? '' : draft.host })
+    const now = await load({ name: before ? draft.name : accountName(draft.name, d), host: draft.role && d.flavor === 'MariaDB' ? '' : draft.host })
     // An empty schema has no tables to hold a right, so it is left out.
     if (now && userSql({ ...now, scopes: now.scopes.filter((s) => s.tables !== 0) }, { ...wanted, scopes: wanted.scopes.filter((s) => s.tables !== 0) }, d).length) toast('The server kept some rights as they were. They may have been given by another account.', 'bad')
   }
@@ -173,6 +173,7 @@ function AccountForm({ draft, isNew, self, info, dialect: d, change }: { draft: 
   const [visible, setVisible] = useState(false)
   const postgres = d.engine === 'postgres'
   const mssql = d.engine === 'mssql'
+  const oracle = d.engine === 'oracle'
   const generate = (): void => {
     // Letters and digits that are not mistaken for each other. 58 symbols, so bytes above the last full round are thrown away.
     const symbols = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789'
@@ -188,7 +189,7 @@ function AccountForm({ draft, isNew, self, info, dialect: d, change }: { draft: 
       {isNew && (
         <div className="user-line">
           <label className="field"><span>Name</span><input autoFocus value={draft.name} onChange={(e) => change({ name: e.target.value })} /></label>
-          {!postgres && !mssql && !(draft.role && d.flavor === 'MariaDB') && <label className="field"><span>Can connect from</span><input value={draft.host} title="A host name or address. % means anywhere." onChange={(e) => change({ host: e.target.value })} /></label>}
+          {!postgres && !mssql && !oracle && !(draft.role && d.flavor === 'MariaDB') && <label className="field"><span>Can connect from</span><input value={draft.host} title="A host name or address. % means anywhere." onChange={(e) => change({ host: e.target.value })} /></label>}
           {d.roles && <label className="check"><input type="checkbox" checked={draft.role} onChange={(e) => change({ role: e.target.checked, password: '', ...(mssql ? { host: e.target.checked ? (d.database ?? '') : '', superuser: false, createDb: false } : {}) })} />A role that others can join, without signing in</label>}
         </div>
       )}
@@ -237,13 +238,15 @@ function Rights({ locked, draft, dialect: d, profile, databases, database, chang
   locked: boolean; draft: UserDraft; dialect: Dialect; profile: ProfileSummary; databases: string[]; database: string; change: (part: Partial<UserDraft>) => void; onDatabase: (name: string) => void
 }): ReactElement {
   const postgres = d.engine === 'postgres'
+  const oracle = d.engine === 'oracle'
+  const schemas = useApp((s) => s.connected[profile.id]?.schemas) ?? []
   const [adding, setAdding] = useState('')
   const [tables, setTables] = useState<string[]>([])
   useEffect(() => {
     setTables([])
     if (!adding || adding === '*') return
     let current = true
-    void attempt(() => api.objects(profile.id, '', adding)).then((all) => { if (current && all) setTables(all.filter((o) => o.kind === 'table' || o.kind === 'view').map((o) => o.name)) })
+    void attempt(() => api.objects(profile.id, oracle ? database : '', adding)).then((all) => { if (current && all) setTables(all.filter((o) => o.kind === 'table' || o.kind === 'view').map((o) => o.name)) })
     return () => { current = false }
   }, [adding])
   const set = (scope: Scope): void => change({ scopes: draft.scopes.map((s) => (scopeId(s) === scopeId(scope) ? scope : s)) })
@@ -280,21 +283,22 @@ function Rights({ locked, draft, dialect: d, profile, databases, database, chang
   return (
     <>
       <h3>Rights</h3>
+      {oracle && draft.superuser && <p className="muted">The role DBA already allows almost everything.</p>}
       {!draft.scopes.length && <p className="muted">None yet.</p>}
       {draft.scopes.map(line)}
       {!locked && <div className="user-line">
         <select aria-label="Give rights on" value={adding} onChange={(e) => setAdding(e.target.value)}>
           <option value="">Give rights on</option>
-          <option value="*">The whole server</option>
-          {databases.map((n) => <option key={n} value={n}>{n}</option>)}
+          <option value="*">{oracle ? 'The whole database' : 'The whole server'}</option>
+          {(oracle ? schemas : databases).map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
         {adding && adding !== '*' && (
           <select aria-label="Only on one table" value="" onChange={(e) => add(e.target.value)}>
-            <option value="">Every table, or choose one</option>
+            <option value="">{oracle ? 'Choose a table' : 'Every table, or choose one'}</option>
             {tables.map((t) => <option key={t}>{t}</option>)}
           </select>
         )}
-        {adding && <button onClick={() => add('')}>{adding === '*' ? 'Add the whole server' : 'Add the whole database'}</button>}
+        {adding && (!oracle || adding === '*') && <button onClick={() => add('')}>{adding === '*' ? (oracle ? 'Add the whole database' : 'Add the whole server') : 'Add the whole database'}</button>}
       </div>}
     </>
   )
@@ -303,7 +307,7 @@ function Rights({ locked, draft, dialect: d, profile, databases, database, chang
 function ScopeLine({ locked, scope, dialect: d, onChange }: { locked: boolean; scope: Scope; dialect: Dialect; onChange: (scope: Scope) => void }): ReactElement {
   const [open, setOpen] = useState(false)
   const postgres = d.engine === 'postgres'
-  const title = scope.kind === 'server' ? 'The whole server' : scope.kind === 'schema' ? scope.name : scope.kind === 'table' ? `${scope.database}.${scope.name}` : databaseLabel(scope.database, d)
+  const title = scope.kind === 'server' ? (d.engine === 'oracle' ? 'The whole database' : 'The whole server') : scope.kind === 'schema' ? scope.name : scope.kind === 'table' ? `${scope.database}.${scope.name}` : databaseLabel(scope.database, d)
   const update = (rights: Scope['rights'], follow = (scope.future?.length ?? 0) > 0): void => onChange({ ...scope, rights, ...(scope.future ? { future: follow ? futureRights(rights) : [] } : {}) })
   const known = rightsFor(scope.kind, d)
   const all = [...new Set([...known, ...(hasSchemas(d.engine) ? [] : [GRANT_OPTION]), ...Object.keys(scope.rights)])]
@@ -327,7 +331,7 @@ function ScopeLine({ locked, scope, dialect: d, onChange }: { locked: boolean; s
       <div>
         <strong>{title}</strong>
         <select aria-label={`Rights on ${title}`} disabled={locked} value={presetOf(scope, d)} onChange={(e) => { if (e.target.value === 'custom') setOpen(true); else update(allOf(presetRights(e.target.value as Preset, scope.kind, d))) }}>
-          {PRESETS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+          {PRESETS.filter(([value]) => value !== 'all' || d.engine !== 'oracle').map(([value, text]) => <option key={value} value={value}>{text}</option>)}
           <option value="custom">Custom</option>
         </select>
         <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide details' : held.length ? `${held.length} ${held.length === 1 ? 'right' : 'rights'}` : 'Details'}</button>

@@ -1,5 +1,6 @@
 /** Database users and what they may do, and the SQL that changes it. */
-import { literal, quoteIdent } from './sql'
+import { oracleWord } from './oracle'
+import { literal, qualified, quoteIdent } from './sql'
 import type { Engine, ServerInfo } from './types'
 
 /** PostgreSQL users and MariaDB roles have no host. For SQL Server it is the database that a role or a user without a login lives in. */
@@ -85,11 +86,17 @@ const MY_DATABASE = [...MY_TABLE, 'EXECUTE', 'CREATE ROUTINE', 'ALTER ROUTINE', 
 export const GRANT_OPTION = 'GRANT OPTION'
 const MS_DATABASE = ['CONNECT', ...DATA, 'EXECUTE', 'REFERENCES', 'ALTER', 'CREATE TABLE', 'CREATE VIEW', 'CREATE PROCEDURE', 'CREATE FUNCTION', 'VIEW DEFINITION']
 const MS_SCHEMA = [...DATA, 'EXECUTE', 'REFERENCES', 'ALTER', 'VIEW DEFINITION']
+const ORA_SERVER = ['CREATE SESSION', 'CREATE TABLE', 'CREATE VIEW', 'CREATE MATERIALIZED VIEW', 'CREATE SEQUENCE', 'CREATE PROCEDURE', 'CREATE TRIGGER', 'CREATE TYPE', 'CREATE SYNONYM', 'CREATE JOB', 'UNLIMITED TABLESPACE', ...DATA.map((r) => `${r} ANY TABLE`), 'EXECUTE ANY PROCEDURE', 'CREATE USER', 'ALTER USER', 'DROP USER']
+const ORA_TABLE = [...DATA, 'ALTER', 'INDEX', 'REFERENCES']
+
+/** The name that a new account gets on the server. */
+export const accountName = (name: string, d: Dialect): string => (d.engine === 'oracle' ? oracleWord(name) : name)
 
 /** The rights that can be given at this level. */
 export function rightsFor(kind: ScopeKind, d: Dialect): string[] {
   if (d.engine === 'postgres') return kind === 'database' ? ['CONNECT', 'CREATE', 'TEMPORARY'] : ['USAGE', 'CREATE', ...PG_TABLE, SEQUENCES]
   if (d.engine === 'mssql') return kind === 'database' ? MS_DATABASE : MS_SCHEMA
+  if (d.engine === 'oracle') return kind === 'server' ? ORA_SERVER : ORA_TABLE
   if (kind === 'server') return [...new Set([...MY_DATABASE, ...d.serverRights])]
   return [...(kind === 'table' ? MY_TABLE : MY_DATABASE), ...(d.flavor === 'MariaDB' ? ['DELETE HISTORY'] : [])]
 }
@@ -100,6 +107,7 @@ export function presetRights(preset: Preset, kind: ScopeKind, d: Dialect): strin
   if (preset === 'all') return rightsFor(kind, d)
   if (d.engine === 'postgres') return preset === 'read' ? ['USAGE', 'SELECT'] : ['USAGE', ...DATA, SEQUENCES]
   if (d.engine === 'mssql') return [...(kind === 'database' ? ['CONNECT'] : []), ...(preset === 'read' ? ['SELECT'] : [...DATA, 'EXECUTE'])]
+  if (d.engine === 'oracle') return kind === 'table' ? (preset === 'read' ? ['SELECT'] : DATA) : ['CREATE SESSION', ...(preset === 'read' ? ['SELECT'] : DATA).map((r) => `${r} ANY TABLE`)]
   const view = kind === 'table' ? [] : ['SHOW VIEW']
   return preset === 'read' ? ['SELECT', ...view] : [...DATA, ...view, ...(kind === 'table' ? [] : ['EXECUTE'])]
 }
@@ -163,11 +171,16 @@ export function parseMysqlGrants(lines: string[], account: Account, d: Dialect):
 
 const MASK = '••••••'
 function textSql(value: string, d: Dialect): string {
+  // Oracle writes a password like a name, and has no way to write a quote inside it.
+  if (d.engine === 'oracle') {
+    if (/["\0]/.test(value)) throw new Error('Oracle does not take a double quote in a password.')
+    return `"${value}"`
+  }
   if (d.engine === 'postgres' || d.engine === 'mssql') return literal(value, 'text', d.engine)
   if (value.includes('\0')) throw new Error('This cannot contain a NUL character.')
   return `'${(d.literalBackslash ? value : value.replaceAll('\\', '\\\\')).replaceAll("'", "''")}'`
 }
-export const accountSql = (a: Account, d: Dialect): string => (d.engine === 'postgres' || d.engine === 'mssql' ? quoteIdent(a.name, d.engine) : a.host ? `${textSql(a.name, d)}@${textSql(a.host, d)}` : quoteIdent(a.name, 'mysql'))
+export const accountSql = (a: Account, d: Dialect): string => (d.engine === 'oracle' ? quoteIdent(a.name, 'oracle') : d.engine === 'postgres' || d.engine === 'mssql' ? quoteIdent(a.name, d.engine) : a.host ? `${textSql(a.name, d)}@${textSql(a.host, d)}` : quoteIdent(a.name, 'mysql'))
 
 function scopeSql(before: Scope | undefined, after: Scope, account: string, d: Dialect): string[] {
   const had = before?.rights ?? {}
@@ -183,6 +196,12 @@ function scopeSql(before: Scope | undefined, after: Scope, account: string, d: D
       const all = plain.length > 1 && !Object.keys(had).length && rightsFor(after.kind, d).every((r) => plain.includes(r))
       out.push(`GRANT ${all ? 'ALL PRIVILEGES' : plain.join(', ') || 'USAGE'} ON ${on} TO ${account}${add.includes(GRANT_OPTION) ? ' WITH GRANT OPTION' : ''}`)
     }
+    return out
+  }
+  if (d.engine === 'oracle') {
+    const on = after.kind === 'table' ? ` ON ${qualified(after.database, after.name, 'oracle')}` : ''
+    if (remove.length) out.push(`REVOKE ${remove.join(', ')}${on} FROM ${account}`)
+    if (add.length) out.push(`GRANT ${add.join(', ')}${on} TO ${account}`)
     return out
   }
   if (d.engine === 'mssql') {
@@ -242,7 +261,7 @@ function mssqlUserSql(before: UserDraft | null, draft: UserDraft, d: Dialect, ma
   const out: string[] = []
   const after = withAccess(before, draft, d)
   const login = quoteIdent(after.name, 'mssql')
-  const password = after.password ? (mask ? `'${MASK}'` : textSql(after.password, d)) : ''
+  const password = after.password ? (mask ? (d.engine === 'oracle' ? `"${MASK}"` : `'${MASK}'`) : textSql(after.password, d)) : ''
   if (!before) out.push(after.role ? `CREATE ROLE ${login}` : `CREATE LOGIN ${login} WITH PASSWORD = ${password}`)
   else if (password) out.push(`ALTER ${after.host ? 'USER' : 'LOGIN'} ${login} WITH PASSWORD = ${password}`)
   if ((before?.locked ?? false) !== after.locked) out.push(`ALTER LOGIN ${login} ${after.locked ? 'DISABLE' : 'ENABLE'}`)
@@ -270,8 +289,8 @@ export function userSql(before: UserDraft | null, after: UserDraft, d: Dialect, 
   const out: string[] = []
   const postgres = d.engine === 'postgres'
   const host = after.role && d.flavor === 'MariaDB' ? '' : after.host
-  const account = accountSql({ name: after.name, host }, d)
-  const password = after.password ? (mask ? `'${MASK}'` : textSql(after.password, d)) : ''
+  const account = accountSql({ name: before ? after.name : accountName(after.name, d), host }, d)
+  const password = after.password ? (mask ? (d.engine === 'oracle' ? `"${MASK}"` : `'${MASK}'`) : textSql(after.password, d)) : ''
   if (postgres) {
     const flag = (on: boolean, word: string): string => `${on ? '' : 'NO'}${word}`
     const can = (u: UserDraft): boolean => !u.role && !u.locked
@@ -322,11 +341,12 @@ export function dropUserSql(user: DbUser, scopes: Scope[], d: Dialect, members: 
 }
 
 export function userProblem(before: UserDraft | null, draft: UserDraft, users: DbUser[], d: Dialect): string | null {
+  if (d.engine === 'oracle' && draft.password.includes('"')) return 'Oracle does not take a double quote in a password.'
   if (before) return null
   if (!draft.name.trim()) return 'Give the user a name.'
   if (d.engine === 'mysql' && !draft.role && !draft.host.trim()) return 'Say where the user can connect from. % means anywhere.'
-  const host = draft.role && d.flavor === 'MariaDB' ? '' : draft.host
-  if (users.some((u) => sameAccount(u, { name: draft.name, host }))) return `${accountLabel({ name: draft.name, host })} already exists.`
+  const account = { name: accountName(draft.name, d), host: draft.role && d.flavor === 'MariaDB' ? '' : draft.host }
+  if (users.some((u) => sameAccount(u, account))) return `${accountLabel(account)} already exists.`
   if (!draft.role && !draft.password) return 'Set a password.'
   return null
 }

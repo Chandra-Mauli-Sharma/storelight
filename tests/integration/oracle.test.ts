@@ -11,6 +11,7 @@ import { checkUp } from '../../src/core/checkup'
 import { compareRows } from '../../src/core/compareRows'
 import { copyTables } from '../../src/core/copy'
 import { testDataContext } from '../../src/core/testData'
+import { readRights, readUsers } from '../../src/core/users'
 import { Workspace } from '../../src/core/workspace'
 import { findingsOf } from '../../src/shared/checkup'
 import { columnSummarySql, readColumnSummary } from '../../src/shared/columnSummary'
@@ -22,6 +23,7 @@ import { callScript, dropSql, editScript, newScript } from '../../src/shared/rou
 import { fillParams, findParams } from '../../src/shared/params'
 import { guessPlan, rowMaker, random } from '../../src/shared/testData'
 import type { Cell, ConnectionProfile, FilterOp, RowChange } from '../../src/shared/types'
+import { allOf, blankUser, draftOf, dropUserSql, presetOf, userSql } from '../../src/shared/users'
 
 const DB = 'FREEPDB1'
 const profile = (extra: Partial<ConnectionProfile> = {}): ConnectionProfile => ({
@@ -372,5 +374,63 @@ it('works encrypted, and through SSH', async () => {
     safe.close()
     far.close()
     rmSync(folder, { recursive: true, force: true })
+  }
+}, 60_000)
+
+it('makes, changes and removes users', async () => {
+  const admin = new Workspace(profile({ user: 'system' }), secrets)
+  const info = () => admin.catalog(DB, (s) => readUsers(s, 'oracle'))
+  const load = async (name: string) => {
+    const i = await info()
+    const user = i.users.find((u) => u.name === name)!
+    const r = await admin.catalog(DB, (s) => readRights(s, 'oracle', user, i.dialect))
+    return { i, user, r, draft: draftOf(user, r.scopes, i.dialect) }
+  }
+  const as = async (name: string, password: string, sql: string) => {
+    const w = new Workspace(profile({ user: name }), { password })
+    try { return (await w.run('t', sql, { database: DB, maxRows: 5, manualCommit: false })).outcomes[0]!.error?.message ?? null } finally { await w.close() }
+  }
+  const drop = async (): Promise<void> => {
+    for (const u of (await info()).users.filter((x) => ['US_JOE', 'us_joe', 'US_READERS'].includes(x.name))) await admin.applySchema(DB, dropUserSql(u, [], (await info()).dialect))
+  }
+  try {
+    await drop()
+    await good('CREATE TABLE us_t (id NUMBER PRIMARY KEY)')
+    const { dialect: d } = await info()
+    const blank = blankUser(d, (await admin.catalog(DB, (s) => readRights(s, 'oracle', { name: '', host: '' }, d))).scopes)
+    expect(blank.scopes[0]!.rights).toEqual({ 'CREATE SESSION': 'all' })
+    const password = "p'a s;w\\ö"
+    const make = { ...blank, name: 'us_joe', password, scopes: [...blank.scopes, { kind: 'table' as const, database: 'SHOP', name: 'US_T', rights: allOf(['SELECT']), everyone: [] }] }
+    expect(userSql(null, make, d, true).join()).not.toContain(password)
+    await admin.applySchema(DB, userSql(null, make, d))
+    expect(await as('us_joe', password, 'SELECT * FROM shop.us_t')).toBeNull()
+    expect(await as('us_joe', password, 'INSERT INTO shop.us_t VALUES (1)')).toMatch(/privilege/)
+    // A name in small letters is another account.
+    await admin.applySchema(DB, ['CREATE USER "us_joe" IDENTIFIED BY "x"'])
+    expect(userSql((await load('us_joe')).draft, { ...(await load('us_joe')).draft, locked: true }, d)).toEqual(['ALTER USER "us_joe" ACCOUNT LOCK'])
+
+    await admin.applySchema(DB, userSql(null, { ...blank, name: 'us_readers', role: true, scopes: [{ kind: 'table', database: 'SHOP', name: 'US_T', rights: allOf(['SELECT', 'INSERT', 'UPDATE', 'DELETE']), everyone: [] }] }, d))
+    const joe = await load('US_JOE')
+    expect(presetOf(joe.r.scopes[1]!, d)).toBe('read')
+    expect(userSql(joe.draft, joe.draft, d)).toEqual([])
+    await admin.applySchema(DB, userSql(joe.draft, { ...joe.draft, password: 'other', memberOf: [{ name: 'US_READERS', host: '' }], scopes: joe.draft.scopes.slice(0, 1) }, d))
+    expect(await as('us_joe', 'other', 'INSERT INTO shop.us_t VALUES (1)')).toBeNull()
+    const locked = await load('US_JOE')
+    expect(locked.user.memberOf).toEqual([{ name: 'US_READERS', host: '' }])
+    expect(locked.r.scopes).toHaveLength(1)
+    await admin.applySchema(DB, userSql(locked.draft, { ...locked.draft, locked: true }, d))
+    await expect(as('us_joe', 'other', 'SELECT 1 FROM dual')).rejects.toThrow(/locked/)
+    expect((await load('US_JOE')).user.locked).toBe(true)
+    for (const u of (await info()).users.filter((x) => !x.system || ['SYSTEM', 'DBA', 'PUBLIC'].includes(x.name))) {
+      const x = await load(u.name)
+      expect(userSql(x.draft, x.draft, d)).toEqual([])
+    }
+    await drop()
+    expect((await info()).users.some((u) => /^us_/i.test(u.name))).toBe(false)
+    await expect(ws.catalog(DB, (s) => readUsers(s, 'oracle'))).rejects.toThrow('may not see the accounts')
+  } finally {
+    await drop().catch(() => {})
+    await good('DROP TABLE us_t PURGE').catch(() => {})
+    await admin.close()
   }
 }, 60_000)

@@ -18,6 +18,7 @@ const maybe = (session: DbSession) => (sql: string): Promise<Rows | null> => rea
 export async function readUsers(session: DbSession, engine: Engine): Promise<UsersInfo> {
   if (isFile(engine)) throw new DbError('A database file has no users.')
   if (engine === 'mssql') return mssqlUsers(session)
+  if (engine === 'oracle') return oracleUsers(session)
   const read = reader(session)
   const { flavor } = await session.serverInfo()
   if (engine === 'postgres') {
@@ -69,6 +70,7 @@ export async function readUsers(session: DbSession, engine: Engine): Promise<Use
 
 export async function readRights(session: DbSession, engine: Engine, account: Account, dialect: Dialect): Promise<UserRights> {
   if (engine === 'mssql') return mssqlRights(session, account, dialect)
+  if (engine === 'oracle') return oracleRights(session, account)
   const read = reader(session)
   if (engine === 'mysql') {
     const lines = (await read(`SHOW GRANTS FOR ${accountSql(account, dialect)}`)).map((r) => r[0]!)
@@ -113,6 +115,53 @@ export async function readRights(session: DbSession, engine: Engine, account: Ac
      WHERE a.grantee = ${id} AND d.defaclrole = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user) AND ((d.defaclobjtype = 'r' AND a.privilege_type <> 'MAINTAIN') OR (d.defaclobjtype = 'S' AND a.privilege_type = 'USAGE'))`,
   )) schemas.get(name!)?.future?.push(right!)
   return { scopes: [...databases.values(), ...schemas.values()], other: [] }
+}
+
+/** Only some users may see the accounts of others. */
+const asDba = <T>(work: Promise<T>): Promise<T> => work.catch((error: unknown) => {
+  if (error instanceof DbError && (error.info.code === 'ORA-00942' || error.info.code === 'ORA-01031')) throw new DbError('This user may not see the accounts of the database.', { code: 'NOT_ALLOWED', hint: 'Connect as SYSTEM, or as a user with the role SELECT_CATALOG_ROLE.' })
+  throw error
+})
+
+async function oracleUsers(session: DbSession): Promise<UsersInfo> {
+  const read = reader(session)
+  const users = await asDba(read(`SELECT username, CASE WHEN account_status LIKE '%LOCKED%' THEN 1 ELSE 0 END, DECODE(oracle_maintained, 'Y', 1, 0), CASE WHEN password_versions IS NULL THEN 1 ELSE 0 END FROM dba_users ORDER BY 3, 1`))
+  const roles = await asDba(read(`SELECT role, DECODE(oracle_maintained, 'Y', 1, 0) FROM dba_roles ORDER BY 2, 1`))
+  const members = await asDba(read('SELECT grantee, granted_role FROM dba_role_privs ORDER BY 2'))
+  const [self] = await read(`SELECT SYS_CONTEXT('USERENV', 'SESSION_USER') FROM DUAL`)
+  const plain = { host: '', superuser: false, createDb: false, createRole: false }
+  const memberOf = (name: string): Account[] => members.filter((m) => m[0] === name).map((m) => ({ name: m[1]!, host: '' }))
+  return {
+    self: { name: self![0]!, host: '' },
+    dialect: { engine: 'oracle', flavor: 'Oracle', roles: true, literalBackslash: true, literalNames: true, serverRights: [] },
+    users: [
+      ...users.map(([name, locked, system, bare]): DbUser => {
+        const own = memberOf(name!)
+        return { ...plain, name: name!, role: false, locked: locked === '1', superuser: own.some((r) => r.name === 'DBA'), memberOf: own, system: system === '1', noPassword: bare === '1' }
+      }),
+      ...roles.map(([name, system]): DbUser => ({ ...plain, name: name!, role: true, locked: false, memberOf: memberOf(name!), system: system === '1' })),
+    ].sort((a, b) => Number(a.system) - Number(b.system)),
+  }
+}
+
+async function oracleRights(session: DbSession, account: Account): Promise<UserRights> {
+  const read = reader(session)
+  const server: Scope = { kind: 'server', database: '', name: '', rights: {}, everyone: [] }
+  // Without this right, a new user could not even connect.
+  if (!account.name) return { scopes: [{ ...server, rights: { 'CREATE SESSION': 'all' } }], other: [] }
+  const who = literal(account.name, 'text', 'oracle')
+  const scopes = new Map<string, Scope>([['', server]])
+  const other: string[] = []
+  for (const [right] of await asDba(read(`SELECT DISTINCT privilege FROM dba_sys_privs WHERE grantee = ${who} ORDER BY 1`))) server.rights[right!] = 'all'
+  for (const [owner, name, right, type] of await asDba(read(`SELECT DISTINCT owner, table_name, privilege, type FROM dba_tab_privs WHERE grantee = ${who} ORDER BY 1, 2, 3`))) {
+    if (!/^(?:TABLE|VIEW|MATERIALIZED VIEW)$/.test(type ?? '')) { other.push(`${right} on ${owner}.${name}`); continue }
+    const key = JSON.stringify([owner, name])
+    const scope = scopes.get(key) ?? { kind: 'table', database: owner!, name: name!, rights: {}, everyone: [] }
+    scope.rights[right!] = 'all'
+    scopes.set(key, scope)
+  }
+  for (const [owner, name, column, right] of await asDba(read(`SELECT owner, table_name, column_name, privilege FROM dba_col_privs WHERE grantee = ${who} ORDER BY 1, 2, 3, 4`))) other.push(`${right} on ${owner}.${name} (${column})`)
+  return { scopes: [...scopes.values()], other }
 }
 
 async function mssqlUsers(session: DbSession): Promise<UsersInfo> {
