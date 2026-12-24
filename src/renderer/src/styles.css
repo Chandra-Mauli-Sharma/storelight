@@ -760,6 +760,9 @@ code.plain { font: inherit; }
 .size-bar { display: block; height: 8px; background: var(--well); border-radius: 4px; }
 .size-bar i { display: block; height: 100%; background: var(--series-1); border-radius: 4px; }
 .checkup-good { display: flex; align-items: center; gap: 8px; font-weight: 550; }
+.saved-list .icon-button[aria-pressed='true'] { color: var(--accent); }
+.shared-with { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.shared-with > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved-list code.short { margin-left: 8px; padding: 1px 6px; color: var(--ink-soft); font: 11.5px var(--mono); background: var(--well); border-radius: 5px; }
 
 /* Faster ways to run a query */

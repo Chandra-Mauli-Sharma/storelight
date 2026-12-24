@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { describeRows, SENT_ROWS } from '../../shared/assistant'
 import { alertText, CARD_ROWS, chartOf, crossed, filled, filtersOf, mainValue, moveCard, numberOf, type Alert, type Dashboard, type DashboardCard, type Filter } from '../../shared/dashboard'
+import { missingName } from '../../shared/sharing'
 import { judge, splitStatements } from '../../shared/sql'
 import type { DbErrorInfo, Engine, ResultSet } from '../../shared/types'
 import { connect, formatCount } from './actions'
@@ -351,7 +352,7 @@ function Card({ card, shown, filters, onAlert, onEdit, busy, dragged, place, onD
         {card.alert && card.show === 'number' && <span className="card-alert" role="img" aria-label={`Alert when ${alertText(card.alert)}`} title={`Alert when ${alertText(card.alert)}`}><Icon name="bell" size={14} /></span>}
         <button className="icon-button" aria-label={`Options for ${card.title}`} aria-haspopup="menu" title="Options" onClick={(e) => { const { right, bottom } = e.currentTarget.getBoundingClientRect(); setMenu({ x: right - 190, y: bottom + 4 }) }}><Icon name="more" /></button>
       </header>
-      {!profile ? <p className="empty">Its connection was removed.</p>
+      {!profile ? <p className="empty">{missingName(card.connectionId) ? `Add a connection named “${missingName(card.connectionId)}”, then open this dashboard again.` : 'Its connection was removed.'}</p>
         : ready && 'problem' in ready ? <p className="empty">{ready.problem}</p>
         : shown?.error ? <p className="empty bad" role="alert">{shown.error.message}</p>
         : !set ? <div className="empty">{online ? 'Loading' : <><p>Not connected</p><button disabled={connecting} onClick={onConnect}>{connecting ? 'Connecting' : 'Connect'}</button></>}</div>

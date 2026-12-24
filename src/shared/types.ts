@@ -284,6 +284,8 @@ export interface SavedQuery {
   database: string
   /** Typing this in the editor offers the query. */
   short?: string
+  /** It is a file in the shared folder. This tells which version of the file it was read from. */
+  shared?: string
 }
 
 export interface HistoryEntry {

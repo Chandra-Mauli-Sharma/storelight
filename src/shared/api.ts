@@ -2,6 +2,7 @@ import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStat
 import type { ColumnSummary } from './columnSummary'
 import type { Dashboard } from './dashboard'
 import type { Notebook } from './notebook'
+import type { SharedKind } from './sharing'
 import type { ToolQuestion, ToolServer, ToolServerState } from './askTools'
 import type { Schedule, ScheduleRun } from './schedule'
 import type { CheckReport } from './checkup'
@@ -136,6 +137,14 @@ export interface Requests {
   /** Runs a query that only reads up to three times. Fails with TOO_SLOW when it does not end in time. `job` is for stopAssistant. */
   timeQuery(job: string, connection: string, database: string, sql: string): Timing
   tryCard(connection: string, database: string, sql: string): ResultSet
+  /** The folder where queries, notebooks and dashboards are kept as files for others, or null. */
+  sharedFolder(): string | null
+  /** Asks for the folder. Returns the one in use after that. */
+  pickSharedFolder(): string | null
+  /** Its files stay as they are. */
+  leaveSharedFolder(): void
+  /** Moves something to the shared folder, or back to this computer only. */
+  share(kind: SharedKind, id: string, on: boolean): void
   savedQueries(): SavedQuery[]
   saveQuery(query: SavedQuery): void
   removeQuery(id: string): void

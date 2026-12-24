@@ -216,9 +216,13 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     const answer = await ask({ title: 'Save this query', confirm: 'Save', input: { label: 'Name', value: before?.name ?? tab.title }, body: <p className="muted">Find it again under Saved queries, or by searching for its name.</p> })
     if (!answer?.text.trim()) return
     // The same name updates the saved query. A new name makes a second one.
-    const id = saved.find((q) => q.name === answer.text.trim())?.id ?? crypto.randomUUID()
-    if (await attempt(async () => { await api.saveQuery({ id, name: answer.text, sql, connectionId: tab.connectionId, database: tab.database }); return true })) {
-      updateQuery(tab.id, { title: answer.text.trim(), savedId: id })
+    const same = saved.find((q) => q.name === answer.text.trim())
+    const id = same?.id ?? crypto.randomUUID()
+    if (same?.shared && same.id === tab.savedId && tab.savedText !== undefined && same.sql.trim() !== tab.savedText.trim() && !(await ask({
+      title: `Replace the newer ${same.name}?`, confirm: 'Replace', danger: true, body: <p>Someone changed this query in the shared folder after you opened it. To keep both, cancel and save yours under another name.</p>,
+    }))) return
+    if (await attempt(async () => { await api.saveQuery({ id, name: answer.text, sql, connectionId: tab.connectionId, database: tab.database, ...(same?.shared ? { shared: same.shared } : {}) }); return true })) {
+      updateQuery(tab.id, { title: answer.text.trim(), savedId: id, savedText: sql })
       toast('Saved', 'good')
     }
   }

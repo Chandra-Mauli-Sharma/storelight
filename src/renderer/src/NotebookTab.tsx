@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { chartOf } from '../../shared/dashboard'
 import { blocksOf, fromMarkdown, MAX_CELLS, newCell, notebookQuestion, toMarkdown, type Notebook, type NotebookCell } from '../../shared/notebook'
+import { missingName } from '../../shared/sharing'
 import type { DbErrorInfo, Engine, ResultSet } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration } from './actions'
 import { AskPanel, inline, type AskHandle } from './AskPanel'
@@ -16,7 +17,7 @@ import { ContextMenu, type MenuItem } from './menu'
 import { withParams } from './params'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
-import { attempt, dropTabs, getState, renameNotebookTabs, setStatus, toast, useApp, type NotebookTab as Tab } from './state'
+import { attempt, dropTabs, getState, renameNotebookTabs, setState, setStatus, toast, useApp, type NotebookTab as Tab } from './state'
 
 /** What the last run of a cell gave. It is not kept when the tab closes. */
 interface Ran {
@@ -65,7 +66,20 @@ export function NotebookTab({ tab, active }: { tab: Tab; active: boolean }): Rea
     timer.current = undefined
     const now = latest.current
     // The name may have been changed in the list in the meantime.
-    if (now) void attempt(() => api.saveNotebook({ ...now, name: getState().tabs.find((t) => t.id === tab.id)?.title ?? now.name }))
+    if (!now) return
+    const named = { ...now, name: getState().tabs.find((t) => t.id === tab.id)?.title ?? now.name }
+    void attempt(() => api.saveNotebook(named).catch(async (error: unknown) => {
+      if (errorInfo(error).code !== 'SHARED_CHANGED') throw error
+      // Someone else has another version, so this one goes on as a notebook of its own.
+      if (latest.current && latest.current.id !== named.id) return void (await api.saveNotebook(latest.current))
+      const { shared: _shared, ...own } = latest.current ?? named
+      const copy = { ...own, id: crypto.randomUUID(), name: `${named.name} (my copy)`.slice(0, 200) }
+      latest.current = copy
+      setBook(copy)
+      setState((s) => ({ tabs: s.tabs.map((t) => (t.id === tab.id && t.type === 'notebook' ? { ...t, notebookId: copy.id, title: copy.name } : t)) }))
+      await api.saveNotebook(copy)
+      toast(`Someone else changed “${named.name}” in the shared folder, so yours is now “${copy.name}”.`)
+    }))
   }
   const change = (next: (n: Notebook) => Notebook): void => {
     if (!latest.current) return
@@ -241,7 +255,7 @@ export function NotebookTab({ tab, active }: { tab: Tab; active: boolean }): Rea
         <button className="icon-button" aria-label="Copy as Markdown" title="Copy as Markdown, with the results" onClick={() => { void api.copy(markdown()); toast('Copied') }}><Icon name="copy" /></button>
         <button className="icon-button" aria-label="Save as Markdown" title="Save as a Markdown file, with the results" onClick={() => void saveFile()}><Icon name="download" /></button>
         <select aria-label="Connection" value={profile?.id ?? ''} disabled={running !== null} onChange={(e) => { place(e.target.value, getState().connected[e.target.value]?.database ?? ''); void connect(e.target.value) }}>
-          <option value="" disabled>Choose a connection</option>
+          <option value="" disabled>{missingName(book.connectionId) ? `${missingName(book.connectionId)} (not here)` : 'Choose a connection'}</option>
           {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         {info && info.databases.length > 0 && (

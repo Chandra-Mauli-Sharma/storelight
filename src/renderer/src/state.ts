@@ -12,6 +12,8 @@ export interface QueryTab {
   filePath: string | null
   /** The saved query that this tab came from. */
   savedId?: string
+  /** What the saved query was when this tab read or wrote it. */
+  savedText?: string
   /** The statements only make sense together, so they always run together. */
   whole?: true
   /** A question for Ask AI that is sent when the tab opens. It is not kept. */
@@ -132,13 +134,14 @@ export interface AppState {
   status: Record<string, TabStatus>
   settings: Settings
   toasts: Toast[]
+  sharedFolder: string | null
   /** Changes that put rows back, newest last, by the table they belong to. */
   saves: Record<string, RowChange[][]>
 }
 
 let state: AppState = {
   profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, beside: null, status: {},
-  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false }, toasts: [], saves: {},
+  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false }, sharedFolder: null, toasts: [], saves: {},
 }
 const listeners = new Set<() => void>()
 
@@ -212,6 +215,7 @@ export function newQuery(options: Partial<Omit<QueryTab, 'type' | 'id'>> = {}): 
     database: options.database ?? (inherited || (connectionId ? (state.connected[connectionId]?.database ?? '') : '')),
     sql: options.sql ?? '', filePath: options.filePath ?? null,
     ...(options.savedId ? { savedId: options.savedId } : {}),
+    ...(options.savedText !== undefined ? { savedText: options.savedText } : {}),
     ...(options.whole ? { whole: true } : {}),
     ...(options.question ? { question: options.question } : {}),
   }

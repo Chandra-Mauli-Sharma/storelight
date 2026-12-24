@@ -16,6 +16,8 @@ export interface Notebook {
   connectionId: string | null
   database: string
   cells: NotebookCell[]
+  /** It is a file in the shared folder. This tells which version of the file it was read from. */
+  shared?: string
 }
 export const MAX_CELLS = 300
 /** The most rows of a result that go into a Markdown file. */

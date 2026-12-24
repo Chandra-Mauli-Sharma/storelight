@@ -35,6 +35,8 @@ export interface Dashboard {
   every: number | null
   /** By the name that the queries use. */
   filters?: Record<string, Filter>
+  /** It is a file in the shared folder. This tells which version of the file it was read from. */
+  shared?: string
 }
 
 /** The most rows that one card reads. */

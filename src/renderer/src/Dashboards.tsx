@@ -7,6 +7,7 @@ import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
 import { lastValues } from './params'
 import { api } from './request'
+import { SharedFooter, ShareButton } from './Sharing'
 import { attempt, openDashboard, renameDashboardTabs, toast } from './state'
 
 const countCards = (d: Dashboard): string => (d.cards.length ? `${d.cards.length} ${d.cards.length === 1 ? 'card' : 'cards'}` : 'Empty')
@@ -28,17 +29,18 @@ export function DashboardsDialog({ onClose }: { onClose: () => void }): ReactEle
     load()
   }
   const remove = async (d: Dashboard): Promise<void> => {
-    if (!(await ask({ title: `Remove ${d.name}?`, body: <p>{d.cards.length ? `Its ${countCards(d)} are removed too. ` : ''}Nothing changes in your databases.</p>, confirm: 'Remove', danger: true }))) return
+    if (!(await ask({ title: `Remove ${d.name}?`, body: <p>{d.cards.length ? `Its ${countCards(d)} are removed too. ` : ''}{d.shared ? 'Its file in the shared folder is removed. ' : ''}Nothing changes in your databases.</p>, confirm: 'Remove', danger: true }))) return
     await attempt(() => api.removeDashboard(d.id))
     load()
   }
   return (
-    <Modal title="Dashboards" width={560} onClose={onClose} footer={<><span className="muted">Kept only on this computer</span><span className="grow" /><button className="primary" onClick={() => void make()}><Icon name="plus" />New dashboard</button></>}>
+    <Modal title="Dashboards" width={560} onClose={onClose} footer={<><SharedFooter changed={load} /><span className="grow" /><button className="primary" onClick={() => void make()}><Icon name="plus" />New dashboard</button></>}>
       <div className="saved-list">
         {all && !all.length && <p className="empty">Put numbers, charts and tables from any of your databases on one page.<br />Make a dashboard, or choose Pin below the result of a query.</p>}
         {all?.map((d) => (
           <div key={d.id}>
             <button onClick={() => { openDashboard(d); onClose() }}><strong>{d.name}</strong><span className="muted">{countCards(d)}</span></button>
+            <ShareButton kind="dashboards" item={d} changed={load} />
             <button className="icon-button" aria-label={`Rename ${d.name}`} title="Rename" onClick={() => void rename(d)}><Icon name="edit" /></button>
             <button className="icon-button" aria-label={`Remove ${d.name}`} title="Remove" onClick={() => void remove(d)}><Icon name="trash" /></button>
           </div>

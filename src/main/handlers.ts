@@ -22,6 +22,8 @@ import { dropSql } from '../shared/routines'
 import { createHash } from 'node:crypto'
 import { CARD_ROWS, MAX_CARDS, type Dashboard } from '../shared/dashboard'
 import { MAX_CELLS, type Notebook } from '../shared/notebook'
+import { missingName } from '../shared/sharing'
+import { SharedFolder } from './sharedFolder'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import { checkUp } from '../core/checkup'
 import { changeClient, clientStates, configFiles } from './aiClients'
@@ -52,6 +54,8 @@ const DATA_FILES: FileFilter[] = [{ name: 'CSV, Excel or JSON', extensions: ['cs
 
 const FORMAT_NAMES: Record<ExportFormat, string> = { csv: 'CSV', json: 'JSON', sql: 'SQL', markdown: 'Markdown', xlsx: 'Excel' }
 
+const byName = <T extends { name: string }>(items: T[]): T[] => items.sort((a, b) => a.name.localeCompare(b.name))
+
 export class App {
   private readonly workspaces = new Map<string, Workspace>()
   private readonly exports = new Map<string, AbortController>()
@@ -62,6 +66,7 @@ export class App {
   private readonly queriesFile: JsonFile<SavedQuery[]>
   private readonly dashboardsFile: JsonFile<Dashboard[]>
   private readonly notebooksFile: JsonFile<Notebook[]>
+  private readonly shared: SharedFolder
   /** CSV files picked in a dialog. The interface may read no others. */
   private readonly pickedImports = new Set<string>()
   private readonly pickedBackups = new Set<string>()
@@ -100,7 +105,7 @@ export class App {
       profiles: () => this.profiles.list(),
       secrets,
       remember: (entries) => this.remember(entries),
-      savedQueries: () => this.queriesFile.get(),
+      savedQueries: () => [...this.queriesFile.get(), ...this.shared.last.queries],
       addNotebook: async (notebook) => { await this.handlers.saveNotebook(notebook); this.ui.notify('open-notebook', notebook.id) },
       addDashboard: async (dashboard) => { await this.handlers.saveDashboard(dashboard); this.ui.notify('open-dashboard', dashboard.id) },
     })
@@ -117,6 +122,8 @@ export class App {
     this.queriesFile = new JsonFile<SavedQuery[]>(inFolder(folder, 'queries.json'), [], list<SavedQuery>)
     this.dashboardsFile = new JsonFile<Dashboard[]>(inFolder(folder, 'dashboards.json'), [], list<Dashboard>)
     this.notebooksFile = new JsonFile<Notebook[]>(inFolder(folder, 'notebooks.json'), [], list<Notebook>)
+    this.shared = new SharedFolder(folder, () => this.profiles.list())
+    void this.shared.read().catch(() => {})
     nativeTheme.themeSource = this.settingsFile.get().theme
   }
 
@@ -141,7 +148,7 @@ export class App {
     await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.ai.settled(), this.assistant.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -772,21 +779,25 @@ export class App {
       }
     },
 
-    dashboards: () => this.dashboardsFile.get(),
+    dashboards: async () => byName([...this.dashboardsFile.get(), ...(await this.shared.read()).dashboards]),
     saveDashboard: async (dashboard) => {
       const { id, name, cards, every, filters } = dashboard
       if (!name.trim()) throw new DbError('Enter a name.')
       if (cards.length > MAX_CARDS) throw new DbError(`A dashboard holds up to ${MAX_CARDS} cards.`)
-      await this.dashboardsFile.set([...this.dashboardsFile.get().filter((d) => d.id !== id), { id, name: name.trim().slice(0, 200), cards, every, ...(filters ? { filters } : {}) }].sort((a, b) => a.name.localeCompare(b.name)))
+      const saved: Dashboard = { id, name: name.trim().slice(0, 200), cards, every, ...(filters ? { filters } : {}) }
+      if (dashboard.shared || this.shared.has('dashboards', id)) return this.shared.write('dashboards', { ...saved, ...(dashboard.shared ? { shared: dashboard.shared } : {}) })
+      await this.dashboardsFile.set(byName([...this.dashboardsFile.get().filter((d) => d.id !== id), saved]))
     },
-    notebooks: () => this.notebooksFile.get(),
+    notebooks: async () => byName([...this.notebooksFile.get(), ...(await this.shared.read()).notebooks]),
     saveNotebook: async (notebook) => {
       const { id, name, connectionId, database, cells } = notebook
       if (!name.trim()) throw new DbError('Enter a name.')
       if (cells.length > MAX_CELLS) throw new DbError(`A notebook holds up to ${MAX_CELLS} cells.`)
-      await this.notebooksFile.set([...this.notebooksFile.get().filter((n) => n.id !== id), { id, name: name.trim().slice(0, 200), connectionId, database, cells }].sort((a, b) => a.name.localeCompare(b.name)))
+      const saved: Notebook = { id, name: name.trim().slice(0, 200), connectionId, database, cells }
+      if (notebook.shared || this.shared.has('notebooks', id)) return this.shared.write('notebooks', { ...saved, ...(notebook.shared ? { shared: notebook.shared } : {}) })
+      await this.notebooksFile.set(byName([...this.notebooksFile.get().filter((n) => n.id !== id), saved]))
     },
-    removeNotebook: (id) => this.notebooksFile.set(this.notebooksFile.get().filter((n) => n.id !== id)),
+    removeNotebook: (id) => this.shared.has('notebooks', id) ? this.shared.remove('notebooks', id) : this.notebooksFile.set(this.notebooksFile.get().filter((n) => n.id !== id)),
     openMarkdown: async () => {
       const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }] })
       const path = filePaths[0]
@@ -856,20 +867,46 @@ export class App {
         throw error instanceof DbError && toErrorInfo(error).code === 'NOT_A_READ' ? new DbError('This is not a plain read, so it was not run.', { code: 'NOT_A_READ' }) : error
       }
     },
-    removeDashboard: (id) => this.dashboardsFile.set(this.dashboardsFile.get().filter((d) => d.id !== id)),
-    savedQueries: () => this.queriesFile.get(),
+    removeDashboard: (id) => this.shared.has('dashboards', id) ? this.shared.remove('dashboards', id) : this.dashboardsFile.set(this.dashboardsFile.get().filter((d) => d.id !== id)),
+    sharedFolder: () => this.shared.folder,
+    pickSharedFolder: async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openDirectory', 'createDirectory'] })
+      if (!canceled && filePaths[0]) await this.shared.use(filePaths[0])
+      return this.shared.folder
+    },
+    leaveSharedFolder: () => this.shared.use(null),
+    share: async (kind, id, on) => {
+      await this.shared.read()
+      const file = { queries: this.queriesFile, notebooks: this.notebooksFile, dashboards: this.dashboardsFile }[kind] as JsonFile<{ id: string; name: string }[]>
+      const from = (on ? file.get() : this.shared.last[kind]).find((x) => x.id === id)
+      if (!from) throw new DbError('It is not there any more.')
+      // It is written to the new place first, so that it is never in neither.
+      if (on) {
+        await this.shared.write(kind, from as never)
+        return file.set(file.get().filter((x) => x.id !== id))
+      }
+      const { shared: _shared, ...own } = from as { id: string; name: string; shared?: string }
+      await file.set(byName([...file.get(), own]))
+      return this.shared.remove(kind, id)
+    },
+    savedQueries: async () => byName([...this.queriesFile.get(), ...(await this.shared.read()).queries]),
     saveQuery: async (query) => {
       const { id, name, sql, connectionId, database } = query
       if (!name.trim()) throw new DbError('Enter a name.')
-      const others = this.queriesFile.get().filter((q) => q.id !== id)
+      const all = [...this.queriesFile.get(), ...this.shared.last.queries]
+      const others = all.filter((q) => q.id !== id)
+      const before = all.find((q) => q.id === id)
       // Saving a query again from its tab says nothing about its short name, which then stays.
-      const short = (query.short ?? this.queriesFile.get().find((q) => q.id === id)?.short ?? '').trim()
+      const short = (query.short ?? before?.short ?? '').trim()
       const problem = short ? shortProblem(short, others.flatMap((q) => q.short ?? [])) : null
       if (problem) throw new DbError(problem)
-      const saved: SavedQuery = { id, name: name.trim().slice(0, 200), sql, connectionId, database, ...(short ? { short } : {}) }
-      await this.queriesFile.set([...others, saved].sort((a, b) => a.name.localeCompare(b.name)))
+      // A connection that is not on this computer stays in the file, for the others.
+      const place = connectionId ?? (missingName(before?.connectionId ?? null) === null ? null : before!.connectionId)
+      const saved: SavedQuery = { id, name: name.trim().slice(0, 200), sql, connectionId: place, database, ...(short ? { short } : {}) }
+      if (query.shared || before?.shared) return this.shared.write('queries', { ...saved, ...(query.shared ? { shared: query.shared } : {}) })
+      await this.queriesFile.set(byName([...this.queriesFile.get().filter((q) => q.id !== id), saved]))
     },
-    removeQuery: (id) => this.queriesFile.set(this.queriesFile.get().filter((q) => q.id !== id)),
+    removeQuery: (id) => this.shared.has('queries', id) ? this.shared.remove('queries', id) : this.queriesFile.set(this.queriesFile.get().filter((q) => q.id !== id)),
     history: (search) => {
       const needle = search.trim().toLowerCase()
       const all = this.historyFile.get()

@@ -11,6 +11,8 @@ import { Icon, type IconName } from './icons'
 import { api } from './request'
 import { Keys, type Shortcut, shortcutOf } from './shortcuts'
 import { Sql } from './Sql'
+import { missingName } from '../../shared/sharing'
+import { SharedFooter, ShareButton } from './Sharing'
 import { attempt, newQuery, openActivity, openCheckup, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
 
 const dayOf = (at: number): string => {
@@ -53,7 +55,7 @@ export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElemen
 }
 
 export function openSaved(q: SavedQuery): void {
-  newQuery({ title: q.name, sql: q.sql, database: q.database, connectionId: profileOf(q.connectionId) ? q.connectionId : null, savedId: q.id })
+  newQuery({ title: q.name, sql: q.sql, database: q.database, connectionId: profileOf(q.connectionId) ? q.connectionId : null, savedId: q.id, savedText: q.sql })
 }
 
 export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactElement {
@@ -64,7 +66,7 @@ export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactE
   const needle = search.trim().toLowerCase()
   const profiles = useApp((s) => s.profiles)
   const here = useApp((s) => s.tabs.find((t) => t.id === s.activeTab)?.connectionId ?? null)
-  const place = (q: SavedQuery): string => profiles.find((p) => p.id === q.connectionId)?.name ?? 'Any connection'
+  const place = (q: SavedQuery): string => profiles.find((p) => p.id === q.connectionId)?.name ?? (missingName(q.connectionId) ? `${missingName(q.connectionId)} (not on this computer)` : 'Any connection')
   const matches = all.filter((q) => [q.name, q.short ?? '', q.sql, place(q)].some((text) => text.toLowerCase().includes(needle)))
   // The queries of the connection that is in front come first.
   const shown = matches.toSorted((a, b) => Number(b.connectionId === here) - Number(a.connectionId === here) || place(a).localeCompare(place(b)) || a.name.localeCompare(b.name))
@@ -86,12 +88,12 @@ export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactE
     load()
   }
   const remove = async (q: SavedQuery): Promise<void> => {
-    if (!(await ask({ title: `Remove ${q.name}?`, body: <p>Tabs that are open keep their text.</p>, confirm: 'Remove', danger: true }))) return
+    if (!(await ask({ title: `Remove ${q.name}?`, body: <p>{q.shared ? 'Its file in the shared folder is removed. ' : ''}Tabs that are open keep their text.</p>, confirm: 'Remove', danger: true }))) return
     await attempt(async () => { await api.removeQuery(q.id); await loadSnippets() })
     load()
   }
   return (
-    <Modal title="Saved queries" width={720} onClose={onClose}>
+    <Modal title="Saved queries" width={720} onClose={onClose} footer={<><SharedFooter changed={load} /><span className="grow" /></>}>
       <div className="search"><Icon name="search" size={14} /><input autoFocus aria-label="Search saved queries" placeholder="Search names and SQL" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <div className="saved-list">
         {!shown.length && <p className="empty">{all.length ? 'No saved query matches.' : 'Choose Save query in a query tab to keep it here.'}</p>}
@@ -102,6 +104,7 @@ export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactE
               <strong>{q.name}{q.short && <code className="short">{q.short}</code>}</strong>
               <Sql engine={profiles.find((p) => p.id === q.connectionId)?.engine} text={q.sql.replace(/\s+/g, ' ').slice(0, 200)} className="plain" />
             </button>
+            <ShareButton kind="queries" item={q} changed={load} />
             <button className="icon-button" aria-label={`Short name for ${q.name}`} title="Short name" onClick={() => void shorten(q)}><Icon name="snippet" /></button>
             <button className="icon-button" aria-label={`Rename ${q.name}`} title="Rename" onClick={() => void rename(q)}><Icon name="edit" /></button>
             <button className="icon-button" aria-label={`Remove ${q.name}`} title="Remove" onClick={() => void remove(q)}><Icon name="trash" /></button>

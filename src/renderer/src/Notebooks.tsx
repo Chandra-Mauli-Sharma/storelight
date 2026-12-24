@@ -3,6 +3,7 @@ import { fromMarkdown, newCell, type Notebook } from '../../shared/notebook'
 import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
 import { api } from './request'
+import { SharedFooter, ShareButton } from './Sharing'
 import { attempt, getState, openNotebook, renameNotebookTabs, toast } from './state'
 
 const countCells = (n: Notebook): string => { const queries = n.cells.filter((c) => c.kind === 'query').length; return `${queries} ${queries === 1 ? 'query' : 'queries'}` }
@@ -41,17 +42,18 @@ export function NotebooksDialog({ onClose }: { onClose: () => void }): ReactElem
     load()
   }
   const remove = async (n: Notebook): Promise<void> => {
-    if (!(await ask({ title: `Remove ${n.name}?`, body: <p>Its text and queries are removed. Nothing changes in your databases.</p>, confirm: 'Remove', danger: true }))) return
+    if (!(await ask({ title: `Remove ${n.name}?`, body: <p>Its text and queries are removed{n.shared ? ', and so is its file in the shared folder' : ''}. Nothing changes in your databases.</p>, confirm: 'Remove', danger: true }))) return
     await attempt(() => api.removeNotebook(n.id))
     load()
   }
   return (
-    <Modal title="Notebooks" width={560} onClose={onClose} footer={<><span className="muted">Kept only on this computer</span><span className="grow" /><button onClick={() => void open()}>Open a Markdown file</button><button className="primary" onClick={() => void make()}><Icon name="plus" />New notebook</button></>}>
+    <Modal title="Notebooks" width={560} onClose={onClose} footer={<><SharedFooter changed={load} /><span className="grow" /><button onClick={() => void open()}>Open a Markdown file</button><button className="primary" onClick={() => void make()}><Icon name="plus" />New notebook</button></>}>
       <div className="saved-list">
         {all && !all.length && <p className="empty">Write down what you look into: text, queries and their results on one page.<br />Run it again at any time, from top to bottom.</p>}
         {all?.map((n) => (
           <div key={n.id}>
             <button onClick={() => { openNotebook(n); onClose() }}><strong>{n.name}</strong><span className="muted">{countCells(n)}</span></button>
+            <ShareButton kind="notebooks" item={n} changed={load} />
             <button className="icon-button" aria-label={`Rename ${n.name}`} title="Rename" onClick={() => void rename(n)}><Icon name="edit" /></button>
             <button className="icon-button" aria-label={`Remove ${n.name}`} title="Remove" onClick={() => void remove(n)}><Icon name="trash" /></button>
           </div>

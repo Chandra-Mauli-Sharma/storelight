@@ -1,7 +1,8 @@
 /** Turns the rows of a query result into what a chart draws. */
 import { isClipped, type Cell, type ResultColumn } from './types'
 
-export type Combine = 'sum' | 'average' | 'min' | 'max' | 'count'
+export const COMBINES = ['sum', 'average', 'min', 'max', 'count'] as const
+export type Combine = (typeof COMBINES)[number]
 export interface ChartConfig {
   type: 'bar' | 'line'
   /** Columns by position, because a result may use one name twice. */
