@@ -326,6 +326,8 @@ export class MysqlSession implements DbSession {
 
   private kill(): Promise<void> {
     this.killing ??= (async () => {
+      // Millions of rows can already be on their way, and reading them would leave no time to stop the query.
+      this.connection.pause()
       try {
         const { connection } = await dialServer({ ...this.options, database: '' })
         await new Promise<void>((resolve, reject) => {
@@ -336,6 +338,7 @@ export class MysqlSession implements DbSession {
         this.dead = true
         this.connection.destroy()
       }
+      if (!this.dead) this.connection.resume()
     })()
     return this.killing
   }
