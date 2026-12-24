@@ -820,6 +820,7 @@ it('repeats a query and marks what changed', async () => {
   await page.getByRole('menuitemradio', { name: 'Off' }).click()
   await panel().getByRole('button', { name: 'Repeat' }).waitFor()
   await page.getByRole('button', { name: 'History' }).click()
+  await dialog('History').getByText('SELECT * FROM e2e.watched ORDER BY id').first().waitFor()
   expect(await dialog('History').getByText('SELECT * FROM e2e.watched ORDER BY id').count()).toBe(1)
   await page.keyboard.press('Escape')
   await dialog('History').waitFor({ state: 'detached' })

@@ -7,6 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       publish: { description: Publish to npm, type: boolean, default: false }
+      # GitHub sometimes has no free Mac of one kind. The app is built for both kinds on either.
+      mac: { description: Mac to build on, type: choice, options: [macos-15, macos-15-intel], default: macos-15 }
   push: { tags: ['v*'] }
 
 permissions: { contents: read }
@@ -17,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: mac, runner: macos-15 }
+          - { system: mac, runner: "${{ inputs.mac || 'macos-15' }}" }
           - { system: win, runner: windows-2025 }
           - { system: linux, runner: ubuntu-24.04 }
     runs-on: ${{ matrix.runner }}
