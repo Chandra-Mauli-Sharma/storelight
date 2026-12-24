@@ -108,11 +108,12 @@ export function App(): ReactElement {
   useEffect(() => { document.documentElement.dataset['theme'] = settings.theme }, [settings.theme])
 
   const current = tabs.find((t) => t.id === activeTab)
-  // The tab at the right stays there. The one in front at the left is the last that was active and is not that one.
+  // The tab at the right stays there. At the left is the last other one that was active.
   const right = tabs.length > 1 ? tabs.find((t) => t.id === beside) : undefined
-  const lastLeft = useRef<string | null>(null)
-  if (activeTab !== right?.id) lastLeft.current = activeTab
-  const left = right ? (tabs.find((t) => t.id === lastLeft.current && t !== right) ?? tabs.find((t) => t !== right)) : current
+  const recent = useRef<string[]>([])
+  if (activeTab && recent.current[0] !== activeTab) recent.current = [activeTab, ...recent.current.filter((id) => id !== activeTab)].slice(0, 50)
+  const before = recent.current.find((id) => id !== right?.id && tabs.some((t) => t.id === id))
+  const left = right ? (tabs.find((t) => t.id === before) ?? tabs.find((t) => t !== right)) : current
   const openBeside = (id: string): void => setState({ beside: id, activeTab: id })
   const focusPane = (id: string): void => { if (getState().activeTab !== id && !document.querySelector('dialog[open]')) setState({ activeTab: id }) }
   const panes = useRef<HTMLDivElement>(null)

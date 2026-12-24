@@ -1423,9 +1423,9 @@ it('keeps results from several databases on a dashboard', async () => {
 
 it('shows two tabs side by side', async () => {
   const shown = page.locator('.tab-panel:not([hidden])')
-  await page.getByRole('button', { name: 'New query' }).click()
+  await page.locator('.tabs').getByRole('button', { name: 'New query' }).click()
   await type('SELECT 1 AS at_the_left')
-  await page.getByRole('button', { name: 'New query' }).click()
+  await page.locator('.tabs').getByRole('button', { name: 'New query' }).click()
   await type('SELECT 2 AS at_the_right')
   const [a, b] = [page.locator('.tab').nth(-2), page.locator('.tab').nth(-1)]
   await b.click({ button: 'right' })
