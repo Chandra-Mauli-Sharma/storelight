@@ -13,7 +13,7 @@ import { Workspace } from '../core/workspace'
 import type { Requests } from '../shared/api'
 import { createTableSql, draftProblem } from '../shared/ddl'
 import { TableGuess } from '../shared/guess'
-import { extensionOf, formatter } from '../shared/export'
+import { extensionOf } from '../shared/export'
 import { SheetWriter } from '../core/xlsxWrite'
 import { browseSql } from '../shared/rows'
 import { changeRedis, rowToKey } from '../shared/redis'
@@ -28,17 +28,18 @@ import { shortProblem } from '../shared/snippets'
 import { Assistant } from './assistant'
 import { describeSchema, instructions, likelyTables, question, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { canBeOpen, hasSchemas } from '../shared/types'
-import type { StreamSink } from '../core/driver'
 import type { Timing } from '../shared/speedup'
-import type { ExportFormat, ExportProgress, HistoryEntry, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail, TextFormat } from '../shared/types'
+import type { ExportFormat, ExportProgress, HistoryEntry, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
 import { backupText, openBackup } from './backupFile'
+import { shortNote, writeExport } from './exportFile'
 import { fileRows, previewFile } from './importFile'
 import { newDatabase, ownDatabase, readFiles, removeOwn } from './openFiles'
 import { FIRST_QUERY, SAMPLE } from './sample'
 import { inFolder, JsonFile } from './store'
+import { Scheduler } from './scheduler'
 import { newerVersion } from './updates'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
 
@@ -48,7 +49,6 @@ const HISTORY_LIMIT = 2000
 const DATA_FILES: FileFilter[] = [{ name: 'CSV, Excel or JSON', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson'] }, { name: 'All files', extensions: ['*'] }]
 
 const FORMAT_NAMES: Record<ExportFormat, string> = { csv: 'CSV', json: 'JSON', sql: 'SQL', markdown: 'Markdown', xlsx: 'Excel' }
-const shortNote = (sheet: SheetWriter | null): { note?: string } => (sheet?.shortened ? { note: `${sheet.shortened.toLocaleString('en-US')} long ${sheet.shortened === 1 ? 'value was' : 'values were'} cut, because a cell in Excel holds 32,767 characters` } : {})
 
 export class App {
   private readonly workspaces = new Map<string, Workspace>()
@@ -66,6 +66,9 @@ export class App {
   /** Passwords typed for connections that are open now, for the ones not in the keychain. */
   private readonly openSecrets = new Map<string, Secrets>()
   readonly ai: AiAccessServer
+  readonly schedules: Scheduler
+  /** Folders picked in a dialog for the files of schedules. The interface may name no others. */
+  private readonly pickedFolders = new Set<string>()
   private readonly notes = new Set<Notification>()
   private readonly assistant: Assistant
 
@@ -77,13 +80,20 @@ export class App {
     private readonly ui: Pick<AiHost, 'notify' | 'attention'>,
   ) {
     this.assistant = new Assistant(folder)
+    const secrets = async (id: string): Promise<Secrets | null> => {
+      const found = this.openSecrets.get(id) ?? (await this.profiles.secrets(id))
+      return found.password === undefined && !canBeOpen(this.profiles.get(id)) ? null : found
+    }
+    this.schedules = new Scheduler(folder, {
+      profile: (id) => this.profiles.get(id),
+      secrets,
+      tell: (title, body) => this.tell(title, body, () => this.ui.notify('open-schedules', null)),
+      changed: () => this.ui.notify('schedules-changed', null),
+    })
     this.ai = new AiAccessServer(folder, {
       ...ui,
       profiles: () => this.profiles.list(),
-      secrets: async (id) => {
-        const secrets = this.openSecrets.get(id) ?? (await this.profiles.secrets(id))
-        return secrets.password === undefined && !canBeOpen(this.profiles.get(id)) ? null : secrets
-      },
+      secrets,
       remember: (entries) => this.remember(entries),
       savedQueries: () => this.queriesFile.get(),
       addDashboard: async (dashboard) => { await this.handlers.saveDashboard(dashboard); this.ui.notify('open-dashboard', dashboard.id) },
@@ -103,6 +113,12 @@ export class App {
     nativeTheme.themeSource = this.settingsFile.get().theme
   }
 
+  /** Set by whoever has to know that the settings are different. */
+  settingsChanged = (): void => {}
+  get keepRunning(): boolean {
+    return this.settingsFile.get().keepRunning
+  }
+
   /** What would be lost by closing now, in words, or null. */
   pendingWork(): string | null {
     const parts: string[] = []
@@ -115,7 +131,7 @@ export class App {
   async shutdown(): Promise<void> {
     for (const job of this.exports.values()) job.abort()
     this.assistant.stopAll()
-    await this.ai.stop().catch(() => {})
+    await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {})])
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
     await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.ai.settled(), this.assistant.settled()])
@@ -332,46 +348,11 @@ export class App {
 
       const job = new AbortController()
       this.exports.set(request.jobId, job)
-      // Written beside the target, then renamed, so a failed export never replaces a good file.
-      const partial = `${path}.${request.jobId.slice(0, 8)}.partial`
-      const file = createWriteStream(partial, { mode: 0o600 })
-      let fileError: Error | null = null
-      file.on('error', (error) => {
-        fileError = error
-        job.abort()
-      })
-      const write = async (chunk: string | Buffer): Promise<void> => {
-        if (fileError) throw fileError
-        if (chunk.length && !file.write(chunk)) await once(file, 'drain', { signal: job.signal })
-      }
-      const sheet = request.format === 'xlsx' ? new SheetWriter() : null
-      const output = sheet ?? formatter(request.format as TextFormat, engine, table)
-      let rows = 0
-      let reported = 0
       try {
-        const sink: StreamSink = {
-          columns: (columns) => write(output.open(columns)),
-          rows: async (batch) => {
-            await write(output.rows(batch))
-            rows += batch.length
-            if (Date.now() - reported > 200) {
-              reported = Date.now()
-              this.progress({ jobId: request.jobId, rows })
-            }
-          },
-        }
-        if (keys) await workspace.exportKeys(database, keys.browse, keys.detail, sink, job.signal)
-        else await workspace.export(database, sql, sink, job.signal)
-        await write(output.close())
-        await new Promise<void>((resolve, reject) => file.end((error?: Error | null) => (error ? reject(error) : resolve())))
-        await rename(partial, path)
-        return { path, rows, ...shortNote(sheet) }
-      } catch (error) {
-        file.destroy()
-        await rm(partial, { force: true })
-        if (fileError) throw new DbError(`The file could not be written. ${(fileError as Error).message}`)
-        if (job.signal.aborted) throw new DbError('Export cancelled.', { code: 'CANCELLED' })
-        throw error
+        const done = await writeExport({ path, format: request.format, engine, table, jobId: request.jobId }, job,
+          (sink) => (keys ? workspace.exportKeys(database, keys.browse, keys.detail, sink, job.signal) : workspace.export(database, sql, sink, job.signal)),
+          (rows) => this.progress({ jobId: request.jobId, rows }))
+        return { path, ...done }
       } finally {
         this.exports.delete(request.jobId)
       }
@@ -778,14 +759,24 @@ export class App {
       await writeFile(path, await this.window().webContents.printToPDF({ printBackground: true, pageSize: { width: inches(width), height: inches(height) }, margins: { top: 0, bottom: 0, left: 0, right: 0 } }), { mode: 0o600 })
       return path
     },
-    notify: (title, body, dashboard) => {
-      if (!Notification.isSupported()) return
-      const note = new Notification({ title: String(title).slice(0, 200), body: String(body).slice(0, 400) })
-      note.on('click', () => { this.notes.delete(note); this.ui.attention(); this.ui.notify('open-dashboard', dashboard) })
-      note.on('close', () => this.notes.delete(note))
-      // One that nothing refers to could be cleaned up before it is clicked.
-      this.notes.add(note)
-      note.show()
+    notify: (title, body, dashboard) => this.tell(title, body, () => this.ui.notify('open-dashboard', dashboard)),
+    schedules: () => this.schedules.list(),
+    saveSchedule: async (schedule) => {
+      const folder = schedule.save?.folder
+      if (folder !== undefined && !this.pickedFolders.has(folder) && this.schedules.get(schedule.id)?.save?.folder !== folder) throw new DbError('Choose the folder again.')
+      await this.schedules.save(schedule)
+    },
+    removeSchedule: (id) => this.schedules.remove(id),
+    runSchedule: (id) => this.schedules.run(id),
+    pickFolder: async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openDirectory', 'createDirectory'] })
+      const path = canceled ? undefined : filePaths[0]
+      if (path) this.pickedFolders.add(path)
+      return path ?? null
+    },
+    showScheduleFile: (id) => {
+      const file = this.schedules.get(id)?.last?.file
+      if (file) shell.showItemInFolder(file)
     },
     timeQuery: async (job, id, database, sql) => {
       const stopped = new AbortController()
@@ -850,6 +841,7 @@ export class App {
       const settings = parseSettings(raw)
       nativeTheme.themeSource = settings.theme
       await this.settingsFile.set(settings)
+      this.settingsChanged()
     },
     getTabs: () => this.tabsFile.get().tabs,
     saveTabs: (tabs) => this.tabsFile.set({ ...this.tabsFile.get(), tabs: tabs.map((t) => ({ ...t, title: t.title || basename(t.filePath ?? 'Query') })) }),
@@ -873,6 +865,16 @@ export class App {
     setUnsavedEdits: (count) => {
       this.unsavedEdits = Number(count) || 0
     },
+  }
+
+  private tell(title: string, body: string, open: () => void): void {
+    if (!Notification.isSupported()) return
+    const note = new Notification({ title: String(title).slice(0, 200), body: String(body).slice(0, 400) })
+    note.on('click', () => { this.notes.delete(note); this.ui.attention(); open() })
+    note.on('close', () => this.notes.delete(note))
+    // One that nothing refers to could be cleaned up before it is clicked.
+    this.notes.add(note)
+    note.show()
   }
 
   private clientFiles(): ReturnType<typeof configFiles> {

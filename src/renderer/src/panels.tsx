@@ -136,6 +136,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
       <label className="check"><input type="checkbox" checked={draft.compactRows} onChange={(e) => setDraft({ ...draft, compactRows: e.target.checked })} />Lower rows, to fit more on the screen</label>
       <label className="check"><input type="checkbox" checked={draft.wrapLines} onChange={(e) => setDraft({ ...draft, wrapLines: e.target.checked })} />Wrap long lines in the editor</label>
       <label className="check"><input type="checkbox" checked={draft.checkUpdates} onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })} />Tell me when a new version is out</label>
+      <label className="check"><input type="checkbox" checked={draft.keepRunning} onChange={(e) => setDraft({ ...draft, keepRunning: e.target.checked })} />Keep running in the {window.bridge.platform === 'darwin' ? 'menu bar' : 'tray'} when the window is closed, for schedules and AI tools</label>
     </Modal>
   )
 }
@@ -184,7 +185,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     ...boards.map((d): PaletteItem => ({ key: d.id, name: d.name, note: 'Dashboard', icon: 'dashboard', run: () => openDashboard(d) })),
     ...saved.map((q): PaletteItem => ({ key: q.id, name: q.name, note: 'Saved query', icon: 'saved', run: () => openSaved(q) })),
     ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),
-    ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['query-files', 'Query data files', 'table'], ['saved-queries', 'Saved queries', 'saved'], ['dashboards', 'Dashboards', 'dashboards'], ['history', 'History', 'history'], ['ai-access', 'MCP: connect Claude, Cursor and other AI tools', 'mcp'], ['sidebar', 'Show or hide the sidebar', 'panel'], ['reopen-tab', 'Reopen closed tab', 'history'], ['shortcuts', 'Keyboard shortcuts', 'key'], ['settings', 'Settings', 'settings']] as const)
+    ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['open-file', 'Open SQL file', 'code'], ['query-files', 'Query data files', 'table'], ['schedules', 'Schedules', 'schedule'], ['saved-queries', 'Saved queries', 'saved'], ['dashboards', 'Dashboards', 'dashboards'], ['history', 'History', 'history'], ['ai-access', 'MCP: connect Claude, Cursor and other AI tools', 'mcp'], ['sidebar', 'Show or hide the sidebar', 'panel'], ['reopen-tab', 'Reopen closed tab', 'history'], ['shortcuts', 'Keyboard shortcuts', 'key'], ['settings', 'Settings', 'settings']] as const)
       .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, keys: shortcutOf(command), run: () => sendCommand(command) })),
   ], [objects, profiles, saved, boards])
   const matches = useMemo(() => {

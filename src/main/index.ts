@@ -1,6 +1,6 @@
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, utilityProcess, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, Tray, utilityProcess, type MenuItemConstructorOptions } from 'electron'
 import type { MenuCommand } from '../shared/api'
 import { setSqliteProcess } from '../core/sqlite'
 import { App } from './handlers'
@@ -40,6 +40,8 @@ setSqliteProcess(() => {
 let window: BrowserWindow | null = null
 let state: App | null = null
 let quitting = false
+let tray: Tray | null = null
+let inTray = false
 let interfaceReady = (): void => window?.show()
 
 const isOurs = (url: string): boolean => url.startsWith(`${ORIGIN}/`) || (DEV_URL !== undefined && url.startsWith(DEV_URL))
@@ -59,8 +61,14 @@ function createWindow(): void {
     },
   })
   window.on('close', (event) => {
-    if (quitting || confirmLeaving()) return
-    event.preventDefault()
+    if (quitting) return
+    if (tray) {
+      // Everything stays as it is, so there is nothing to lose.
+      event.preventDefault()
+      inTray = true
+      return window?.hide()
+    }
+    if (!confirmLeaving()) event.preventDefault()
   })
   window.on('closed', () => {
     window = null
@@ -72,9 +80,46 @@ function createWindow(): void {
   window.loadURL(DEV_URL ?? `${ORIGIN}/index.html`).catch((error: Error) => log('error', `The interface did not load: ${error.message}`))
 }
 
+function showWindow(): void {
+  inTray = false
+  if (!window) return createWindow()
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+}
+
+/** Puts the app in the menu bar of a Mac or in the tray, or takes it away, as the settings say. */
+function updateTray(): void {
+  if (!state?.keepRunning) {
+    if (!tray) return
+    tray.destroy()
+    tray = null
+    // Without it, a hidden window could not be opened again.
+    if (inTray) showWindow()
+    return
+  }
+  if (tray) return
+  try {
+    const mac = process.platform === 'darwin'
+    const image = nativeImage.createFromPath(join(RENDERER, mac ? 'trayTemplate.png' : 'tray.png'))
+    if (mac) image.setTemplateImage(true)
+    tray = new Tray(image)
+    tray.setToolTip(APP_NAME)
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: `Open ${APP_NAME}`, click: showWindow },
+      { label: 'Schedules…', click: () => { showWindow(); window?.webContents.send('menu', 'schedules' satisfies MenuCommand) } },
+      { type: 'separator' }, { label: `Quit ${APP_NAME}`, click: () => app.quit() },
+    ]))
+    if (!mac) tray.on('click', showWindow)
+  } catch (error) {
+    log('error', `The tray icon did not show: ${(error as Error).message}`)
+  }
+}
+
 function confirmLeaving(): boolean {
   const pending = state?.pendingWork()
   if (!pending || !window) return true
+  if (!window.isVisible()) window.show()
   const choice = dialog.showMessageBoxSync(window, {
     type: 'warning', message: `You have ${pending}.`, detail: 'It will be lost if you close now.',
     buttons: ['Keep working', 'Close and lose it'], defaultId: 0, cancelId: 0,
@@ -133,6 +178,7 @@ function buildMenu(): void {
         { label: 'Search…', accelerator: 'CmdOrCtrl+K', click: send('go-to') },
         { label: 'History', accelerator: mac ? 'Cmd+Y' : 'Ctrl+H', click: send('history') },
         { label: 'Dashboards…', click: send('dashboards') },
+        { label: 'Schedules…', click: send('schedules') },
         { label: 'MCP for AI Tools', click: send('ai-access') },
         { label: 'Show or Hide Sidebar', accelerator: 'CmdOrCtrl+B', click: send('sidebar') },
         { type: 'separator' },
@@ -155,8 +201,7 @@ if (process.argv.includes('--mcp')) runBridge(app.getPath('userData'))
 else if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
-    if (window?.isMinimized()) window.restore()
-    window?.focus()
+    if (window) showWindow()
   })
 
   app.on('web-contents-created', (_event, contents) => {
@@ -197,6 +242,8 @@ else {
       },
     )
     void state.ai.start()
+    state.schedules.start()
+    state.settingsChanged = updateTray
     ipcMain.handle('request', (event, name: string, args: unknown[]) => {
       if (event.senderFrame !== event.sender.mainFrame || !isOurs(event.senderFrame?.url ?? '')) throw new Error('Refused')
       return state!.handle(name, args)
@@ -209,8 +256,9 @@ else {
     const endSplash = showSplash(`${DEV_URL ?? ORIGIN}/splash.html`, () => window?.show())
     createWindow()
     interfaceReady = endSplash
+    updateTray()
     app.on('activate', () => {
-      if (!window) createWindow()
+      if (!window || inTray) showWindow()
     })
   })
 

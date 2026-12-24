@@ -1,6 +1,7 @@
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
 import type { Dashboard } from './dashboard'
+import type { Schedule, ScheduleRun } from './schedule'
 import type { CheckReport } from './checkup'
 import type { SchemaShape } from './compare'
 import type { Timing } from './speedup'
@@ -116,6 +117,14 @@ export interface Requests {
   savePdf(name: string, width: number, height: number): string | null
   /** Shows a notification of the system. A click on it opens the dashboard. */
   notify(title: string, body: string, dashboard: string): void
+  schedules(): (Schedule & { running: boolean })[]
+  /** Adds one, or changes the one with this id. */
+  saveSchedule(schedule: Schedule): void
+  removeSchedule(id: string): void
+  runSchedule(id: string): ScheduleRun
+  pickFolder(): string | null
+  /** Shows the file of its last run in the file manager. */
+  showScheduleFile(id: string): void
   /** Runs a query that the assistant wrote for a card, only if it is a plain read. The rows stay in the app. */
   /** Runs a query that only reads up to three times. Fails with TOO_SLOW when it does not end in time. `job` is for stopAssistant. */
   timeQuery(job: string, connection: string, database: string, sql: string): Timing
@@ -160,7 +169,7 @@ export type RequestName = keyof Requests
 export type MenuCommand =
   | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'sidebar' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
-  | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards'
+  | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'schedules'
   | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 
 export interface Bridge {
@@ -173,6 +182,8 @@ export interface Bridge {
   onApprovalEnded(listener: (id: string) => void): () => void
   onOpenQuery(listener: (query: { connectionId: string; database: string; sql: string; title: string }) => void): () => void
   onOpenDashboard(listener: (id: string) => void): () => void
+  onOpenSchedules(listener: () => void): () => void
+  onSchedulesChanged(listener: () => void): () => void
   onAiChanged(listener: (status: AiStatus) => void): () => void
   onAssistantText(listener: (piece: AssistantPiece) => void): () => void
   onMenu(listener: (command: MenuCommand) => void): () => void

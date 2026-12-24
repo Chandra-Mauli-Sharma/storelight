@@ -12,6 +12,7 @@ export default defineConfig({
   preload: { build: { rollupOptions: { input: 'src/preload/index.ts', output: { format: 'cjs', entryFileNames: 'index.cjs' } } } },
   renderer: {
     root: 'src/renderer',
+    publicDir: resolve('src/renderer/public'),
     plugins: [react()],
     build: { rollupOptions: { input: ['src/renderer/index.html', 'src/renderer/splash.html'] }, chunkSizeWarningLimit: 2000 },
   },

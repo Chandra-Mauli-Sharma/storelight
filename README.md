@@ -98,6 +98,7 @@ The [guide](docs/GUIDE.md) describes each one, with its limits.
 - **You see the SQL first.** Row and structure edits show their SQL before anything runs.
 - **Values stay exact.** `BIGINT`, `DECIMAL` and dates are shown as the server sent them, never rounded.
 - **Undo after saving.** Edited, deleted and new rows can be put back as they were.
+- **Schedules.** A query can run every morning, save its rows to a file, and tell you when a number is too high.
 - **No silent overwrites.** If someone else changed a row after you loaded it, nothing is saved and you are told.
 - **Production is marked.** Those connections ask before every write, and ask for their name before anything destructive.
 - **Passwords are encrypted** with a key in your system keychain.

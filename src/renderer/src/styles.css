@@ -802,3 +802,18 @@ code.plain { font: inherit; }
 .describe li input { width: 100%; background: transparent; border-color: transparent; }
 .describe li input:hover, .describe li input:focus { background: var(--well); border-color: var(--line); }
 .describe li input[data-new] { background: var(--accent-wash); }
+
+/* Schedules */
+.schedules > div > button:first-child { justify-items: stretch; white-space: normal; }
+.schedules > div[data-off] > button:first-child { opacity: 0.6; }
+.schedules .bad, .modal footer .bad { color: var(--production); }
+.schedule-form .row { display: flex; align-items: center; gap: 8px; }
+.schedule-form .row input { width: 120px; }
+.schedule-form .row select { width: auto; }
+.schedule-query { display: grid; gap: 4px; padding: 8px 10px; background: var(--well); border-radius: 8px; }
+.schedule-query code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--mono); }
+.when { display: flex; align-items: center; gap: 8px; }
+.when input { width: auto; }
+.days { display: flex; gap: 3px; }
+.days button { height: 28px; padding: 0 8px; font-size: 12px; color: var(--ink-soft); background: var(--well); border-color: transparent; }
+.days button[aria-pressed='true'] { color: var(--accent-ink); background: var(--accent); }

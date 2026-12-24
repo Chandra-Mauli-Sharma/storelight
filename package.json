@@ -1,7 +1,7 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.40.0",
+  "version": "1.41.0",
   "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, MongoDB and Redis",
   "private": true,
   "type": "module",

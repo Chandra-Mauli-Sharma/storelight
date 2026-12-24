@@ -14,8 +14,8 @@ import {
   UsersIcon,
   GitDiffIcon,
   PulseIcon,
-  ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, ArrowCounterClockwiseIcon, PlugsConnectedIcon, NotebookIcon, CaretRightIcon, ClockCounterClockwiseIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon,
-  FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
+  ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, ArrowCounterClockwiseIcon, PlugsConnectedIcon, NotebookIcon, CaretRightIcon, ClockCounterClockwiseIcon, AlarmIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon,
+  FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PauseIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
 import { siClickhouse, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
@@ -39,6 +39,10 @@ const icons = {
   chart: [ChartBarIcon, 'regular'],
   dashboard: [SquaresFourIcon, 'duotone', '--kind-query'],
   dashboards: [SquaresFourIcon, 'regular'],
+  schedule: [AlarmIcon, 'regular'],
+  pause: [PauseIcon, 'regular'],
+  run: [PlayIcon, 'regular'],
+  open: [FolderSimpleIcon, 'regular'],
   snippet: [LightningIcon, 'regular'],
   describe: [NotebookIcon, 'duotone', '--kind-query'],
   mcp: [PlugsConnectedIcon, 'duotone', '--accent'],

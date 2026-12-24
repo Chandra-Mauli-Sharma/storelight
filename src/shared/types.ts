@@ -358,6 +358,8 @@ export interface Settings {
   compactRows: boolean
   /** Asks npm once a day whether there is a newer version. */
   checkUpdates: boolean
+  /** Closing the window leaves the app in the menu bar or the tray, for schedules and for AI tools. */
+  keepRunning: boolean
 }
 
 export interface SavedTab {

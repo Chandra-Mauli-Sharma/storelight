@@ -13,6 +13,7 @@ import { CheckupTab } from './CheckupTab'
 import { loadSnippets } from './snippets'
 import { DashboardTab } from './DashboardTab'
 import { DashboardsDialog } from './Dashboards'
+import { SchedulesDialog } from './Schedules'
 import { DiagramTab } from './DiagramTab'
 import { ask, Questions } from './dialogs'
 import { Icon, type IconName } from './icons'
@@ -26,7 +27,7 @@ import { attempt, dismissToast, getState, newQuery, openMcp, objectsKey, openDas
 import { TableTab } from './TableTab'
 import { UsersTab } from './UsersTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'schedules' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -66,6 +67,7 @@ export function App(): ReactElement {
     const stop = [
       window.bridge.onAiChanged(setAi),
       window.bridge.onApproval(askApproval),
+      window.bridge.onOpenSchedules(() => setDialog({ type: 'schedules' })),
       window.bridge.onOpenDashboard((id) => void attempt(() => api.dashboards()).then((all) => { const found = all?.find((d) => d.id === id); if (found) openDashboard(found) })),
       window.bridge.onOpenQuery((q) => { newQuery(q); toast('An AI tool opened a query for you to check') }),
     ]
@@ -141,7 +143,7 @@ export function App(): ReactElement {
   useCommands({
     sidebar: () => setHidden(!hidden), 'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
-    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
+    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), schedules: () => setDialog({ type: 'schedules' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
     'ask-ai': () => {
       // A query tab opens the panel on its own.
       if (dialog || current?.type === 'query') return
@@ -180,6 +182,7 @@ export function App(): ReactElement {
         {newer && <button className="newer" title={`Storelight ${newer} is out`} onClick={() => void explainUpdate(newer)}>Update</button>}
         <button className="icon-button" aria-label="MCP" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'MCP is on') : 'MCP, for Claude and other AI tools'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={openMcp}><Icon name="mcp" /></button>
         <button className="icon-button" aria-label="Dashboards" title="Dashboards" onClick={() => setDialog({ type: 'dashboards' })}><Icon name="dashboards" /></button>
+        <button className="icon-button" aria-label="Schedules" title="Schedules" onClick={() => setDialog({ type: 'schedules' })}><Icon name="schedule" /></button>
         <button className="icon-button" aria-label="Saved queries" title="Saved queries" onClick={() => setDialog({ type: 'saved-queries' })}><Icon name="saved" /></button>
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
         <button className="icon-button" aria-label="Settings" title="Settings" onClick={() => setDialog({ type: 'settings' })}><Icon name="settings" /></button>
@@ -231,6 +234,7 @@ export function App(): ReactElement {
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'history' && <HistoryDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'dashboards' && <DashboardsDialog onClose={() => setDialog(null)} />}
+      {dialog?.type === 'schedules' && <SchedulesDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'saved-queries' && <SavedQueriesDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'go-to' && <Palette onClose={() => setDialog(null)} />}
       {dialog?.type === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}

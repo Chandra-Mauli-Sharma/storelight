@@ -18,6 +18,7 @@ import type { KnownTable } from '../../shared/entities'
 import { NOTHING_KNOWN, type Known } from './dialects'
 import { useUndo } from './undo'
 import { PinDialog } from './Dashboards'
+import { newSchedule, ScheduleDialog } from './Schedules'
 import { ColumnPanel } from './ColumnPanel'
 import { RepeatButton, useRepeat } from './Repeat'
 import { summariseRows } from '../../shared/columnSummary'
@@ -485,6 +486,7 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
   const [summed, setSummed] = useState<number | null>(null)
   const [every, setEvery] = useState<number | null>(null)
   const [pinning, setPinning] = useState(false)
+  const [scheduling, setScheduling] = useState(false)
   /** The rows before the last run, when that was a repeated one. */
   const before = useRef<{ set: ResultSet; from: string } | null>(null)
   const place = JSON.stringify([tab.connectionId, tab.database, sql])
@@ -669,6 +671,7 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
         {inspect && !(column && focus) && <NothingPicked onClose={() => setInspect(false)} />}
         {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)} />}
       </div>}
+      {scheduling && profile && <ScheduleDialog schedule={newSchedule({ name: /^Query \d+$/.test(tab.title) ? '' : tab.title, connectionId: profile.id, database: tab.database, sql })} onClose={() => setScheduling(false)} />}
       {pinning && profile && <PinDialog set={set} sql={sql} written={written} engine={engine} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}
       {pending > 0 && (
         <div className="savebar" role="status">
@@ -692,6 +695,7 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />
         {repeats && !locked && profile && <button className="quiet" title="Put this on a dashboard" onClick={() => setPinning(true)}><Icon name="dashboards" />Pin</button>}
+        {repeats && !locked && profile && <button className="icon-button" aria-label="Run on a schedule" title="Run this on a schedule" onClick={() => setScheduling(true)}><Icon name="schedule" /></button>}
         <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => setChart(drawn ? null : { columns: columnsOf(set), config: suggestChart(set.columns, set.rows) })}><Icon name="chart" />Chart</button>
         {!drawn && <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>}
       </div>
