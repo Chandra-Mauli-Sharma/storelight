@@ -74,6 +74,22 @@ services:
       test: ["CMD", "valkey-cli", "-a", "testpw", "ping"]
       interval: 2s
       retries: 60
+  elastic:
+    image: elasticsearch:9.2.3
+    environment: { discovery.type: single-node, ELASTIC_PASSWORD: testpw, xpack.security.http.ssl.enabled: "false", xpack.ml.enabled: "false", cluster.routing.allocation.disk.threshold_enabled: "false", ES_JAVA_OPTS: "-Xms512m -Xmx512m" }
+    ports: ["127.0.0.1:19200:9200"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-u", "elastic:testpw", "http://127.0.0.1:9200"]
+      interval: 2s
+      retries: 90
+  opensearch:
+    image: opensearchproject/opensearch:3.3.2
+    environment: { discovery.type: single-node, DISABLE_SECURITY_PLUGIN: "true", DISABLE_INSTALL_DEMO_CONFIG: "true", cluster.routing.allocation.disk.threshold_enabled: "false", OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m" }
+    ports: ["127.0.0.1:19201:9200"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9200"]
+      interval: 2s
+      retries: 90
   clickhouse:
     image: clickhouse/clickhouse-server:latest
     environment: { CLICKHOUSE_USER: root, CLICKHOUSE_PASSWORD: testpw, CLICKHOUSE_DB: shop, CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1" }

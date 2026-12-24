@@ -11,6 +11,7 @@ import type { Engine } from '../../shared/types'
 import { sendCommand } from './commands'
 import { sqlLanguage, type Known } from './dialects'
 import { mongoLanguage } from './mongoEditor'
+import { elasticLanguage } from './elasticEditor'
 import { redisLanguage } from './redisEditor'
 import { snippetSource } from './snippets'
 
@@ -56,7 +57,7 @@ const offer = (engine: Engine) => EditorView.decorations.compute(['doc', 'select
   return Decoration.set([Decoration.widget({ widget: new Offer(task.old !== ''), side: 1 }).range(task.to)])
 })
 
-const language = (engine: Engine, schema: Record<string, string[]>, known: Known) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : sqlLanguage(engine, known))
+const language = (engine: Engine, schema: Record<string, string[]>, known: Known) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : engine === 'elastic' ? elasticLanguage(schema) : sqlLanguage(engine, known))
 
 export function Editor({ initial, engine, schema, known, fontSize, wrap, offers, still = false, onChange, ref }: {
   initial: string
@@ -89,7 +90,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
         doc: initial,
         extensions: [
           lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
-          autocompletion({ activateOnTyping: true }), highlightSelectionMatches(), search({ top: true }), syntaxHighlighting(highlight), placeholder(engine === 'mongodb' ? 'Write a command here, such as db.orders.find({ status: "paid" })' : engine === 'redis' ? 'Write a command on each line, such as HGETALL user:42' : 'Write SQL here'),
+          autocompletion({ activateOnTyping: true }), highlightSelectionMatches(), search({ top: true }), syntaxHighlighting(highlight), placeholder(engine === 'mongodb' ? 'Write a command here, such as db.orders.find({ status: "paid" })' : engine === 'redis' ? 'Write a command on each line, such as HGETALL user:42' : engine === 'elastic' ? 'Write a request here, such as GET /orders/_search with its body below, or SQL' : 'Write SQL here'),
           EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' }),
           keymap.of([
             // The menu never sees a key that the editor handles, so these are sent on by hand.

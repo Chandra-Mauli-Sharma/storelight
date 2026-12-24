@@ -1,14 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { Agent, request, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
-import { connect as netConnect, isIP } from 'node:net'
-import type { Duplex } from 'node:stream'
-import { connect as tlsConnect } from 'node:tls'
+import { request, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
 import type { Diagram } from '../shared/diagram'
 import { judge, literal, qualified, quoteIdent, tokenize } from '../shared/sql'
 import type { Cell, ColumnKind, DbObject, ObjectKind, ResultColumn, ResultSet, ServerInfo, ServerProcess, TableDetail } from '../shared/types'
 import { cellSize, clip, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
 import { DbError } from './errors'
-import { tlsOptions, type TlsOptions } from './tls'
+import { openDoor, type Door } from './http'
 
 const FORMAT = 'JSONCompactEachRowWithNamesAndTypes'
 const LOCKED = 'SESSION_IS_LOCKED'
@@ -89,50 +86,6 @@ export function readError(text: string, sql = ''): DbError {
 interface Answer { response: IncomingMessage; stop: () => void }
 interface Ask { params?: Record<string, string>; id?: string; session?: boolean }
 
-/** How to reach a server, in plain or encrypted, directly or through the SSH tunnel. */
-class Door extends Agent {
-  constructor(private readonly options: OpenOptions, private readonly tls: TlsOptions | null) {
-    super({ keepAlive: true })
-  }
-
-  async socket(): Promise<Duplex> {
-    const { profile, dial } = this.options
-    const { host, port, connectTimeoutMs } = profile
-    const through = await dial?.()
-    const name = isIP(host) ? {} : { servername: host }
-    const socket = this.tls ? tlsConnect({ ...this.tls, ...name, ...(through ? { socket: through, host } : { host, port }) }) : (through ?? netConnect({ host, port }))
-    if (through && !this.tls) return through
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => fail(Object.assign(new Error('Timed out'), { code: 'ETIMEDOUT' })), connectTimeoutMs)
-      const fail = (error: Error): void => { clearTimeout(timer); socket.destroy(); reject(error) }
-      socket.once('error', fail)
-      socket.once('close', () => fail(Object.assign(new Error('Closed'), { code: 'ECONNRESET' })))
-      socket.once(this.tls ? 'secureConnect' : 'connect', () => { clearTimeout(timer); socket.removeListener('error', fail); resolve() })
-    })
-    return socket
-  }
-
-  override createConnection(_options: unknown, done?: (error: Error | null, socket: Duplex) => void): undefined {
-    this.socket().then((socket) => done?.(null, socket), (error: Error) => done?.(error, undefined as unknown as Duplex))
-  }
-}
-
-async function openDoor(options: OpenOptions): Promise<{ door: Door; encrypted: boolean }> {
-  const tls = await tlsOptions(options.profile)
-  if (!tls) return { door: new Door(options, null), encrypted: false }
-  const door = new Door(options, tls)
-  try {
-    ;(await door.socket()).destroy()
-    return { door, encrypted: true }
-  } catch (error) {
-    // Something answered, but not in TLS.
-    const plain = /^(?:ERR_SSL_|EPROTO$|ECONNRESET$)/.test((error as { code?: string }).code ?? '')
-    if (!plain) throw error
-    if (options.profile.tls.mode !== 'prefer') throw new DbError('This server does not support encrypted connections at this port. ClickHouse usually has them at port 8443.', { code: 'TLS_UNSUPPORTED' })
-    return { door: new Door(options, null), encrypted: false }
-  }
-}
-
 /** One session on a ClickHouse server, over HTTP. The server remembers its settings and temporary tables by its id. */
 export class ClickhouseSession implements DbSession {
   private closed = false
@@ -149,7 +102,7 @@ export class ClickhouseSession implements DbSession {
   }
 
   static async open(options: OpenOptions): Promise<ClickhouseSession> {
-    const { door, encrypted } = await openDoor(options)
+    const { door, encrypted } = await openDoor(options, 'ClickHouse usually has them at port 8443.')
     const session = new ClickhouseSession(options, door, encrypted)
     try {
       session.level = 1

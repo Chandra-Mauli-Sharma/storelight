@@ -25,8 +25,8 @@ export const WRITTEN_ROWS = 100
 
 export const newCell = (kind: NotebookCell['kind'], text = ''): NotebookCell => ({ id: crypto.randomUUID(), kind, text })
 
-const FENCE: Record<Engine, string> = { mysql: 'sql', postgres: 'sql', sqlite: 'sql', mssql: 'sql', clickhouse: 'sql', duckdb: 'sql', mongodb: 'js', redis: 'redis' }
-const QUERY_FENCES = new Set(['sql', 'mysql', 'mariadb', 'postgres', 'postgresql', 'pgsql', 'psql', 'plpgsql', 'sqlite', 'tsql', 'mssql', 'clickhouse', 'duckdb', 'mongodb', 'mongo', 'mongosh', 'redis'])
+const FENCE: Record<Engine, string> = { mysql: 'sql', postgres: 'sql', sqlite: 'sql', mssql: 'sql', clickhouse: 'sql', duckdb: 'sql', mongodb: 'js', redis: 'redis', elastic: 'es' }
+const QUERY_FENCES = new Set(['sql', 'mysql', 'mariadb', 'postgres', 'postgresql', 'pgsql', 'psql', 'plpgsql', 'sqlite', 'tsql', 'mssql', 'clickhouse', 'duckdb', 'mongodb', 'mongo', 'mongosh', 'redis', 'es', 'elasticsearch', 'opensearch', 'esql'])
 
 /** The notebook as Markdown, with the results that are there. */
 export function toMarkdown(notebook: Notebook, engine: Engine, results: ReadonlyMap<string, ResultSet[]>): string {
@@ -67,7 +67,7 @@ export function fromMarkdown(markdown: string, engine: Engine | undefined): { na
     const fence = /^ {0,3}(`{3,})\s*([\w+-]*)[^`]*$/.exec(line)
     if (!fence) { lines.push(line); continue }
     const language = fence[2]!.toLowerCase()
-    const query = QUERY_FENCES.has(language) || (engine === 'mongodb' && (language === 'js' || language === 'javascript'))
+    const query = QUERY_FENCES.has(language) || (engine === 'mongodb' && (language === 'js' || language === 'javascript')) || (engine === 'elastic' && (language === 'json' || language === 'http' || language === 'console'))
     if (query) flush('text')
     else lines.push(line)
     open = { end: new RegExp(`^ {0,3}\`{${fence[1]!.length},}\\s*$`), query }

@@ -11,8 +11,16 @@ const SQL: Snippet[] = [
   { short: 'upd', name: 'Change rows', text: 'UPDATE ${table}\nSET ${column} = ${value}\nWHERE ${condition};' },
   { short: 'cte', name: 'Query with a named part', text: 'WITH ${name} AS (\n  ${query}\n)\nSELECT *\nFROM ${name};' },
 ]
+/** The bodies of requests that are hard to remember. */
+const ELASTIC: Snippet[] = [
+  { short: 'sea', name: 'Search an index', text: 'GET /${index}/_search\n{\n  "query": { "match": { "${field}": "${words}" } },\n  "size": 100\n}' },
+  { short: 'fil', name: 'Search with several conditions', text: 'GET /${index}/_search\n{\n  "query": {\n    "bool": {\n      "filter": [\n        { "term": { "${field}": "${value}" } },\n        { "range": { "${date}": { "gte": "now-7d/d" } } }\n      ]\n    }\n  }\n}' },
+  { short: 'cnt', name: 'Count by group', text: 'GET /${index}/_search\n{\n  "size": 0,\n  "aggs": {\n    "${name}": { "terms": { "field": "${field}", "size": 20 } }\n  }\n}' },
+  { short: 'day', name: 'Count by day', text: 'GET /${index}/_search\n{\n  "size": 0,\n  "aggs": {\n    "day": { "date_histogram": { "field": "${date}", "calendar_interval": "day" } }\n  }\n}' },
+  { short: 'upd', name: 'Change documents', text: 'POST /${index}/_update_by_query\n{\n  "query": { "term": { "${field}": "${value}" } },\n  "script": { "source": "ctx._source.${field} = params.value", "params": { "value": "${new}" } }\n}' },
+]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'elastic' ? ELASTIC : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

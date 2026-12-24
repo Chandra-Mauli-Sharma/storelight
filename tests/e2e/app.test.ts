@@ -97,7 +97,7 @@ it('creates a connection from a URL, tests it, and connects', async () => {
     await url.press('ControlOrMeta+V')
   }
   await paste('https://example.com')
-  await d.getByText(/not a ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL/).waitFor()
+  await d.getByText(/not an Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL/).waitFor()
   expect(await d.getByRole('button', { name: 'Save and connect' }).isDisabled()).toBe(true)
   await paste('DATABASE_URL="mysql://root:testpw@127.0.0.1:33061/e2e"')
   await d.getByText('Filled in MySQL or MariaDB at 127.0.0.1, with its password.').waitFor()

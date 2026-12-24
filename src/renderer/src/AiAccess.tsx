@@ -243,12 +243,13 @@ function LimitsDialog({ limits, onSave, onClose }: { limits: AiLimits; onSave: (
 function PrivateDialog({ profile, hidden, onSave, onClose }: { profile: ProfileSummary; hidden: Hidden; onSave: (h: Hidden) => void; onClose: () => void }): ReactElement {
   const [columns, setColumns] = useState(hidden.columns.join('\n'))
   const [tables, setTables] = useState(hidden.tables.join('\n'))
-  const documents = profile.engine === 'mongodb'
+  const documents = profile.engine === 'mongodb' || profile.engine === 'elastic'
+  const tableName = profile.engine === 'elastic' ? ['index', 'indices'] : profile.engine === 'mongodb' ? ['collection', 'collections'] : ['table', 'tables']
   return (
     <Modal title={`Keep parts of ${profile.name} private`} width={520} onClose={onClose} footer={<><span className="grow" /><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSave({ tables: readNames(tables), columns: readNames(columns) })}>Save</button></>}>
       <p className="muted">AI tools and Ask AI cannot read these on their own. One name on each line.</p>
-      <label className="field"><span>{documents ? 'Fields' : 'Columns'}, in any {documents ? 'collection' : 'table'}</span><textarea autoFocus rows={5} spellCheck={false} placeholder={'email\nphone\nsalary'} value={columns} onChange={(e) => setColumns(e.target.value)} /></label>
-      <label className="field"><span>Whole {documents ? 'collections' : 'tables'}</span><textarea rows={3} spellCheck={false} placeholder="payroll" value={tables} onChange={(e) => setTables(e.target.value)} /></label>
+      <label className="field"><span>{documents ? 'Fields' : 'Columns'}, in any {tableName[0]}</span><textarea autoFocus rows={5} spellCheck={false} placeholder={'email\nphone\nsalary'} value={columns} onChange={(e) => setColumns(e.target.value)} /></label>
+      <label className="field"><span>Whole {tableName[1]}</span><textarea rows={3} spellCheck={false} placeholder="payroll" value={tables} onChange={(e) => setTables(e.target.value)} /></label>
       <p className="muted small">This goes by name. If a view shows a column under another name, add that name too. For the strongest protection, connect with a database account that cannot read them.</p>
     </Modal>
   )

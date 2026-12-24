@@ -9,15 +9,17 @@ import { restoreObjection, ScriptReader } from '../shared/script'
 import { isHashTable, redisColumns, redisWord } from '../shared/redis'
 import { judge, literal, quoteIdent, readOnlyObjection, splitStatements } from '../shared/sql'
 import type {
-  BrowsePage, BrowseRequest, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
+  BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
+import { elasticColumn, jsonText } from '../shared/elastic'
 import { FIND_LIMIT, hasSchemas, isClipped, isRelational, isSql, rowNoun } from '../shared/types'
 import { MAX_UNDO, Undo } from './undo'
 import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
-import { emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
+import { clip, emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
+import { columnsIn, ElasticSession, PartlySaved } from './elastic'
 import { DbError, toErrorInfo } from './errors'
 import { ClickhouseSession } from './clickhouse'
 import { MongoSession, mongoColumn } from './mongo'
@@ -83,7 +85,7 @@ export class Workspace {
   private readonly slots = new Map<string, Slot>()
   private tunnel: Promise<SshTunnel> | null = null
   private closed = false
-  /** The fields of MongoDB collections and Redis hashes that have been seen, so that a column keeps its place and type while the connection is open. */
+  /** The fields of MongoDB collections, Elasticsearch indices and Redis hashes that have been seen, so that a column keeps its place and type while the connection is open. */
   private readonly fields = new Map<string, TableColumn[]>()
 
   constructor(
@@ -100,7 +102,7 @@ export class Workspace {
   private open(database: string): Promise<DbSession> {
     const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
     if (this.profile.ssh.enabled) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession }[this.profile.engine]
     return session.open(options)
   }
 
@@ -171,7 +173,7 @@ export class Workspace {
   async describe(database: string, schema: string, table: string): Promise<TableDetail> {
     const detail = await this.catalog(database, (s) => s.describeTable(schema, table))
     if (this.profile.engine === 'redis') return this.withKnownFields(detail)
-    if (this.profile.engine !== 'mongodb') return detail
+    if (this.profile.engine !== 'mongodb' && this.profile.engine !== 'elastic') return detail
     const place = JSON.stringify([schema, table])
     const now = new Map(detail.columns.map((c) => [c.name, c]))
     const known = (this.fields.get(place) ?? []).map((c) => (now.has(c.name) ? { ...now.get(c.name)!, ...(c.type === 'null' ? {} : { type: c.type, kind: c.kind }) } : c))
@@ -208,6 +210,18 @@ export class Workspace {
     this.fields.set(JSON.stringify([detail.schema, detail.name]), columns)
     const sql = browseSql(request, detail, 'mongodb')
     return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: documents.map((d) => rowOf(d, columns)), durationMs }, hasMore, sql }
+  }
+
+  /** The same for Elasticsearch. A field that the index does not know is only in the documents. */
+  private async browseHits(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
+    const { hits, durationMs } = await this.use(key, database, (session) => (session as ElasticSession).documents(browseSql({ ...request, limit: request.limit + 1 }, detail, 'elastic')))
+    const hasMore = hits.length > request.limit
+    hits.length = Math.min(hits.length, request.limit)
+    const extra = columnsIn(hits).filter((f) => !detail.columns.some((c) => c.name === f.name)).map((f) => elasticColumn(f.name, f.type, { comment: 'Not in the mapping, so it cannot be searched' }))
+    const columns = [...detail.columns, ...extra]
+    this.fields.set(JSON.stringify([detail.schema, detail.name]), columns)
+    const sql = browseSql(request, detail, 'elastic')
+    return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: hits.map((h) => columns.map((c) => clip(c.name === '_id' ? h.id : jsonText(h.fields[c.name])))), durationMs }, hasMore, sql }
   }
 
   run(key: string, script: string, options: RunOptions): Promise<RunReport> {
@@ -314,6 +328,7 @@ export class Workspace {
     // One extra row shows whether there is another page.
     const { engine } = this.profile
     if (engine === 'redis') return this.browseKeys(key, database, request, detail)
+    if (engine === 'elastic') return this.browseHits(key, database, request, detail)
     if (engine === 'mongodb') return this.browseDocuments(key, database, request, detail)
     const sql = browseSql({ ...request, limit: request.limit + 1 }, detail, engine)
     return this.use(key, database, async (session) => {
@@ -351,7 +366,7 @@ export class Workspace {
     if (this.profile.engine === 'redis') return Promise.resolve([])
     const search = request.text === '' ? null : findSql(detail, request, this.profile.engine)
     if (!search) return Promise.resolve([])
-    if (this.profile.engine === 'mongodb') return this.findInDocuments(key, database, detail, request, search)
+    if (this.profile.engine === 'mongodb' || this.profile.engine === 'elastic') return this.findInDocuments(key, database, detail, request, search)
     return this.use(key, database, async (session) => {
       const [result] = await session.execute(search.sql, { maxRows: FIND_LIMIT + 1 })
       if (result!.cancelled) throw new DbError('Stopped.', { code: 'CANCELLED' })
@@ -368,13 +383,17 @@ export class Workspace {
 
   /** The server only says which documents match, so the fields that made them match are found here. */
   private async findInDocuments(key: string, database: string, detail: TableDetail, { text, exact }: FindRequest, search: { sql: string; columns: string[] }): Promise<Found[]> {
-    const { documents } = await this.use(key, database, (session) => (session as MongoSession).documents(search.sql, FIND_LIMIT + 1))
+    /** A cell of each document that was found, by the name of its field and its type. */
+    const documents = await this.use(key, database, async (session): Promise<((name: string, type: string) => Cell)[]> =>
+      session instanceof ElasticSession
+        ? (await session.documents(search.sql)).hits.map((h) => (name) => (name === '_id' ? h.id : jsonText(h.fields[name])))
+        : (await (session as MongoSession).documents(search.sql, FIND_LIMIT + 1)).documents.map((d) => (name, type) => (Object.hasOwn(d, name) ? cellOf(d[name], type) : null)))
     const more = documents.length > FIND_LIMIT
     const wanted = text.toLowerCase()
     return search.columns.flatMap((column): Found[] => {
       const { type } = detail.columns.find((c) => c.name === column)!
       const hits = documents.slice(0, FIND_LIMIT).flatMap((d) => {
-        const cell = Object.hasOwn(d, column) ? cellOf(d[column], type) : null
+        const cell = d(column, type)
         const value = isClipped(cell) ? cell.preview : cell
         return value !== null && (exact ? value === text.trim() || Number(value) === Number(text || 'x') : value.toLowerCase().includes(wanted)) ? [value] : []
       })
@@ -387,6 +406,7 @@ export class Workspace {
     const { engine } = this.profile
     if (engine === 'mongodb') return { why: 'Open the collection itself to edit its documents' }
     if (engine === 'redis') return { why: 'Open the group of keys to edit them' }
+    if (engine === 'elastic') return { why: 'Open the index itself to edit its documents' }
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
@@ -462,7 +482,7 @@ export class Workspace {
       await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
       const back = undo && isSql(engine) && session.atomic !== false && changes.length <= MAX_UNDO ? new Undo(session, detail, engine) : null
-      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because a MongoDB server without a replica set cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
+      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
       try {
         for (const { change, sql } of statements) {
           await back?.before(change)
@@ -544,7 +564,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'mongodb', 'clickhouse'].includes(this.profile.engine)
+    const together = !['mysql', 'mongodb', 'clickhouse', 'elastic'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })
@@ -573,7 +593,7 @@ export class Workspace {
     const key = `import:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       let done = 0
-      const kept = (what: string): string => (session.atomic === false && done ? `The first ${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
+      const kept = (what: string): string => (session.atomic === false && done ? `${engine === 'elastic' ? '' : 'The first '}${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
       const stop = (): void => void session.cancel()
       signal.addEventListener('abort', stop, { once: true })
       const fail = (error: unknown, from: number, to: number): never => {
@@ -603,7 +623,9 @@ export class Workspace {
               // ClickHouse also counts the rows that its views make of them.
               if (!click && result!.affected !== part.length) throw new DbError('The server did not accept every row.')
             } catch (error) {
-              fail(error, done + 1, done + part.length)
+              const from = done + 1
+              if (error instanceof PartlySaved) done += error.saved
+              fail(error, from, from + part.length - 1)
             }
             done += part.length
             progress(done)

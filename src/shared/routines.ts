@@ -1,4 +1,5 @@
 /** Scripts for the things in a database that are written in SQL: views, functions, procedures and triggers. */
+import { dropElastic } from './elastic'
 import { mongoCollection } from './mongo'
 import { freeDelimiter, literal, qualified, quoteIdent, tokenize } from './sql'
 import type { DbObject, Engine, ObjectKind } from './types'
@@ -11,6 +12,7 @@ export const isRelation = (kind: ObjectKind): boolean => kind === 'table' || kin
 
 export function dropSql(engine: Engine, schema: string, object: Named): string {
   if (engine === 'mongodb') return `${mongoCollection(object.name)}.drop()`
+  if (engine === 'elastic') return dropElastic(object)
   const name = object.kind === 'trigger' && engine === 'postgres' ? quoteIdent(object.name, engine) : qualified(schema, object.name, engine)
   const routine = object.kind === 'function' || object.kind === 'procedure'
   if (engine === 'clickhouse') return `DROP ${object.kind === 'table' ? 'TABLE' : 'VIEW'} ${name}`

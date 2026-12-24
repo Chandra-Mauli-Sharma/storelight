@@ -605,7 +605,7 @@ export class App {
       }
       const remember = (rows: number, into: string): Promise<void> => this.remember([{
         id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
-        sql: `${engine === 'redis' ? '#' : '--'} Imported ${basename(path)} into ${into}`, durationMs: Date.now() - at, ok: true, rows,
+        sql: `${engine === 'redis' || engine === 'elastic' ? '#' : '--'} Imported ${basename(path)} into ${into}`, durationMs: Date.now() - at, ok: true, rows,
       }])
       if (engine === 'redis') {
         const keyColumn = Number(request.keyColumn)

@@ -136,6 +136,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (busy.current || !editor.current) return
     if (!profile) return toast('Choose a connection first.', 'bad')
     if (engine === 'redis') return
+    if (engine === 'elastic') return toast('Add "profile": true to the body of a search to see how the server runs it.')
     if (!isSql(engine)) return toast('Add .explain() after the command to see how the server runs it.')
     const selected = editor.current.selection()?.text ?? statementAt(editor.current.text(), engine, editor.current.cursor())?.sql ?? ''
     const found = splitStatements(measuredSql ?? selected, engine)
@@ -192,7 +193,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     }
   }
   const tidy = (): void => {
-    if (engine === 'mongodb' || engine === 'redis') return
+    if (!isSql(engine)) return
     const text = editor.current?.text() ?? ''
     try {
       editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse', duckdb: 'duckdb' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
@@ -236,9 +237,9 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     const at = editor.current
     if (!at || writing) return
     if (!profile) return toast('Choose a connection first.', 'bad')
-    if (engine === 'redis') return toast('This works for SQL and MongoDB. Use Ask AI here.')
+    if (engine === 'redis') return toast('This does not work for Redis. Use Ask AI here.')
     const task = commentAt(at.text(), engine, at.cursor())
-    if (!task) return toast(`Write what you want in a comment first, such as: ${engine === 'mongodb' ? '//' : '--'} unpaid orders by customer`)
+    if (!task) return toast(`Write what you want in a comment first, such as: ${engine === 'mongodb' ? '//' : engine === 'elastic' ? '#' : '--'} unpaid orders by customer`)
     const comment = at.text().slice(task.from, task.to)
     const id = crypto.randomUUID()
     try {

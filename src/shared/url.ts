@@ -1,6 +1,6 @@
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -163,8 +163,26 @@ function clickhouseUrl(url: string): ParsedUrl | null {
   }
 }
 
+/** The address of an Elasticsearch or OpenSearch server. Those in the cloud answer at the port of the web. */
+function elasticUrl(url: string): ParsedUrl | null {
+  const [, scheme, rest] = /^([a-z+]+):\/\/(.+)$/i.exec(url) ?? []
+  const parts = rest ? (STANDARD.exec(rest) ?? UNESCAPED.exec(rest)) : null
+  if (!parts) return null
+  const [, account, secret, host, given, , query] = parts
+  const cloud = /\.(?:elastic-cloud\.com|elastic\.cloud|found\.io|amazonaws\.com|aiven\.io)$/i.test(host!) || /\.es\./i.test(host!)
+  const options = tlsMode(new Map([...new URLSearchParams(query ?? '')].map(([k, v]) => [k.toLowerCase(), v])))
+  const safe = /^(?:https|.*\+https|.*s)$/i.test(scheme!) && !/^(?:es|elastic|opensearch|elasticsearch)$/i.test(scheme!) || cloud || (options !== undefined && options !== 'disable')
+  const port = Number(given ?? (cloud || /^https$/i.test(scheme!) ? 443 : 9200))
+  if (port < 1 || port > 65535) return null
+  const user = account ? decode(account) : ''
+  return {
+    engine: 'elastic', host: host!.replace(/^\[|\]$/g, ''), port, database: '', user, ...(secret ? { password: decode(secret) } : {}),
+    tls: { mode: safe ? (options === 'require' ? 'require' : 'verify') : /^http$/i.test(scheme!) || options === 'disable' ? 'disable' : 'prefer' },
+  }
+}
+
 /**
- * Reads a DuckDB, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
+ * Reads a DuckDB, Elasticsearch, OpenSearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
@@ -173,6 +191,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
   if (/^(?:jdbc:)?(?:clickhouses?|ch|clickhouse\+\w+)(?::https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:8123|8443)(?:[/?]|$)|\.clickhouse\.cloud(?:[:/?]|$))/i.test(bare)) return clickhouseUrl(bare)
+  if (/^(?:elastic(?:search)?|opensearch|es)(?:\+https?|s)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:9200|9243)(?:[/?]|$)|\.es\.[^/]+|\.(?:elastic-cloud\.com|elastic\.cloud|found\.io)(?:[:/?]|$))/i.test(bare)) return elasticUrl(bare)
   if (/^(?:redis|valkey)s?:\/\//i.test(bare)) return redisUrl(bare)
   const file = /^(?:jdbc:)?sqlite3?:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:sqlite3?|db3?)$/i.exec(bare)?.[0]
   const duck = /^(?:jdbc:)?duckdb:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:duckdb|ddb)$/i.exec(bare)?.[0]

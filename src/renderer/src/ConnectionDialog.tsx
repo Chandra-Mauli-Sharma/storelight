@@ -16,10 +16,10 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a database file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'sqlite', 'duckdb', 'clickhouse', 'mongodb', 'redis']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'sqlite', 'duckdb', 'clickhouse', 'mongodb', 'redis', 'elastic']
 
 export function ConnectionDialog({ existing, copied, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -53,6 +53,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   const mongo = p.engine === 'mongodb'
   const redis = p.engine === 'redis'
   const click = p.engine === 'clickhouse'
+  const elastic = p.engine === 'elastic'
   const folders = [...new Set(getState().profiles.flatMap((x) => x.folder ?? []))]
   const setEngine = (engine: Engine): void => set({
     engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: p.host || '127.0.0.1',
@@ -77,7 +78,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not an Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -167,7 +168,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         <div className="row">
           <div className="engines" role="radiogroup" aria-label="Database type">
             {ENGINES.map((e) => (
-              <button key={e} type="button" role="radio" aria-checked={p.engine === e} onClick={() => setEngine(e)}><EngineLogo engine={e} size={22} /><span>{e === 'mysql' ? 'MySQL, MariaDB' : NAMES[e]}</span></button>
+              <button key={e} type="button" role="radio" aria-checked={p.engine === e} onClick={() => setEngine(e)}><EngineLogo engine={e} size={22} /><span>{e === 'mysql' ? 'MySQL, MariaDB' : e === 'elastic' ? 'Elastic, OpenSearch' : NAMES[e]}</span></button>
             ))}
           </div>
         </div>
@@ -197,14 +198,14 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} disabled={mongo && p.srv === true} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>
         </div>
         <div className="row">
-          <label className="field"><span>User</span><input value={p.user} placeholder={redis ? 'Usually empty' : ''} onChange={(e) => set({ user: e.target.value })} /></label>
-          <label className="field"><span>Password</span><span className="with-button">
-            <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (redis || click ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+          <label className="field"><span>User</span><input value={p.user} placeholder={redis ? 'Usually empty' : elastic ? 'Empty for an API key' : ''} onChange={(e) => set({ user: e.target.value })} /></label>
+          <label className="field"><span>{elastic && !p.user ? 'API key' : 'Password'}</span><span className="with-button">
+            <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (redis || click || elastic ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
             {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
           </span></label>
         </div>
         <div className="row">
-          <label className="field"><span>Database</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>
+          {!elastic && <label className="field"><span>Database</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
           <div className="field checks">
             <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save password {SAVED_IN}</label>
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>

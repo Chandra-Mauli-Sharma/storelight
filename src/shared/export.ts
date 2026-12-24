@@ -1,3 +1,4 @@
+import { elasticColumn, elasticLines, insertElastic } from './elastic'
 import { insertMongo, mongoKey, mongoLiteral } from './mongo'
 import { qualified, quoteIdent, typedLiteral } from './sql'
 import { isClipped, type Cell, type Engine, type ExportFormat, type ResultColumn, type TextFormat } from './types'
@@ -97,6 +98,18 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
           const documents = rows.slice(i, i + 100).map((r) => `  { ${r.flatMap((v, n) => (v === null ? [] : [`${mongoKey(columns[n]!.name)}: ${mongoLiteral(text(v), columns[n]!.type)}`])).join(', ')} }`)
           out += `${insertMongo(documents, { name: table?.name ?? 'exported' })};\n`
         }
+        return out
+      },
+      close: () => '',
+    }
+  }
+  if (engine === 'elastic') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        const detail = { name: table?.name ?? 'exported', columns: columns.map((c) => elasticColumn(c.name, c.type)) }
+        let out = ''
+        for (let i = 0; i < rows.length; i += 100) out += `${insertElastic(rows.slice(i, i + 100).map((r) => elasticLines(r.map(text), columns.map((c) => c.name), detail)), detail)}\n`
         return out
       },
       close: () => '',

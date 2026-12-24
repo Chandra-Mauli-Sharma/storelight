@@ -24,6 +24,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
   onClose: () => void
 }): ReactElement {
   const redis = profile.engine === 'redis'
+  const elastic = profile.engine === 'elastic'
   const [preview, setPreview] = useState(first)
   const [header, setHeader] = useState(true)
   const [name, setName] = useState(() => {
@@ -75,7 +76,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
   const keyNote = `${examples.length ? `This makes keys such as ${examples.join(' and ')}. ` : ''}${holdsWholeKeys(mapping) ? 'The type and value of each key are read from the file.' : 'Each row becomes a hash, with the names on the right as its fields. Empty values are left out.'}${mapping.includes('ttl') ? ' The ttl column says after how many seconds a key is deleted.' : ''} Keys that exist already are never replaced: if there is one, nothing is added.`
   const close = (): void => { if (rows === null) onClose() }
   return (
-    <Modal title={detail ? `Import ${file} into ${table}` : redis ? `Import ${file} as keys` : `Import ${file} into a new table`} width={720} onClose={close} footer={
+    <Modal title={detail ? `Import ${file} into ${table}` : redis ? `Import ${file} as keys` : `Import ${file} into a new ${elastic ? 'index' : 'table'}`} width={720} onClose={close} footer={
       <>
         {rows !== null && <span className="exporting">Importing, {formatCount(rows)} {redis ? 'keys' : 'rows'}</span>}
         <span className="grow" />
@@ -84,7 +85,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
       </>
     }>
       <div className="import-options">
-        {!detail && <label className="field"><span>{redis ? 'Keys start with' : 'Name of the new table'}</span><input value={name} disabled={rows !== null} onChange={(e) => setName(e.target.value)} /></label>}
+        {!detail && <label className="field"><span>{redis ? 'Keys start with' : elastic ? 'Name of the new index' : 'Name of the new table'}</span><input value={name} disabled={rows !== null} onChange={(e) => setName(e.target.value)} /></label>}
         {redis && (
           <label className="field"><span>The rest of the key is in</span>
             <select value={keyColumn} disabled={rows !== null} onChange={(e) => setKeyColumn(Number(e.target.value))}>
@@ -136,7 +137,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
       </div>
       {repeated !== undefined && <p className="bad">Two file columns go into {repeated}.</p>}
       {missing.length > 0 && <p className="warn">{missing.join(', ')} {missing.length === 1 ? 'needs a value' : 'need values'} and nothing fills {missing.length === 1 ? 'it' : 'them'}.</p>}
-      {redis ? <p className="muted">{keyNote}</p> : <p className="muted">Rows are added to the table together. If one fails, none are added.{preview.format === 'csv' ? ' An empty value without quotes becomes NULL.' : ' An empty value becomes NULL.'}{!detail && ' The type of each column is chosen from all of its values. If no id column identifies every row, one is added.'}</p>}
+      {redis ? <p className="muted">{keyNote}</p> : <p className="muted">{elastic ? 'The server takes each document on its own. If one fails, those before it stay.' : 'Rows are added to the table together. If one fails, none are added.'}{preview.format === 'csv' ? ' An empty value without quotes becomes NULL.' : ' An empty value becomes NULL.'}{!detail && (elastic ? ' The type of each field is chosen from all of its values. A column named _id gives the documents their _id.' : ' The type of each column is chosen from all of its values. If no id column identifies every row, one is added.')}</p>}
       {error && <ErrorPanel error={error} />}
     </Modal>
   )

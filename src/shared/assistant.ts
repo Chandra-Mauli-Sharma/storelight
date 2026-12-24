@@ -76,6 +76,7 @@ const LANGUAGE: Record<Engine, string> = {
   duckdb: 'Write DuckDB SQL. Its functions for lists, structs, dates and PIVOT are welcome. Do not read files unless the user asks for one by name.',
   clickhouse: 'Write ClickHouse SQL. Its tables have no unique keys and no transactions. Prefer the functions of ClickHouse, and filter by the sorting key where that is possible.',
   mongodb: 'Write MongoDB shell commands such as db.orders.find({ status: "paid" }).sort({ total: -1 }) or db.orders.aggregate([...]). One command is one statement. There are no variables, loops or functions of JavaScript.',
+  elastic: 'Write requests as in the console of Kibana: a line such as GET /orders/_search, and its JSON body on the lines after it. One request is one statement. SQL that starts with SELECT also works, and so does ES|QL that starts with FROM when the server is Elasticsearch and not OpenSearch. Tables are indices and columns are fields. A field of type "text, keyword" is searched with match on its own name, and filtered with term, sorted and grouped on its name with .keyword after it. Use "size": 0 when only aggregations matter. Never use scripts in a query that you run yourself.',
   redis: 'Write Redis commands, one on each line, without quotes around the whole and without redis-cli. A name that ends in * is a group of keys that start in the same way.',
 }
 
@@ -123,7 +124,7 @@ export function describeSchema(all: Record<string, string[]>, details: TableDeta
   for (const d of details) {
     lines.push(`${d.kind} ${d.schema}.${d.name}`)
     for (const c of d.columns.slice(0, 300)) {
-      lines.push(`  ${c.name} ${c.type}${c.primaryKey ? ', key' : ''}${c.nullable || engine === 'mongodb' || engine === 'redis' ? '' : ', never empty'}${c.generated ? ', generated' : ''}${c.comment ? ` (${c.comment.replace(/\s+/g, ' ').slice(0, 200)})` : ''}`)
+      lines.push(`  ${c.name} ${c.type}${c.primaryKey ? ', key' : ''}${c.nullable || engine === 'mongodb' || engine === 'redis' || engine === 'elastic' ? '' : ', never empty'}${c.generated ? ', generated' : ''}${c.comment ? ` (${c.comment.replace(/\s+/g, ' ').slice(0, 200)})` : ''}`)
     }
     for (const k of d.foreignKeys) lines.push(`  ${k.columns.join(', ')} points at ${k.refSchema}.${k.refTable} (${k.refColumns.join(', ')})`)
     for (const i of d.indexes) if (!i.primary || engine === 'clickhouse') lines.push(`  ${i.primary ? i.name.toLowerCase() : `${i.unique ? 'unique ' : ''}index`} on ${i.columns.join(', ')}`)
@@ -191,7 +192,7 @@ export function describeRows(set: ResultSet): string {
 }
 
 /** The words that ask for a filter, and the filter from the answer. */
-export const filterQuestion = (words: string, table: string, engine: Engine): string => `Write a filter for ${table}. ${engine === 'mongodb' ? 'Answer with only the filter document that goes in find(), in one code block.' : 'Answer with only the condition that comes after WHERE, in one code block, without WHERE and without other clauses.'} The filter: ${words}`
+export const filterQuestion = (words: string, table: string, engine: Engine): string => `Write a filter for ${table}. ${engine === 'mongodb' ? 'Answer with only the filter document that goes in find(), in one code block.' : engine === 'elastic' ? 'Answer with only the JSON that is the value of "query" in a search, in one code block, without "query" itself.' : 'Answer with only the condition that comes after WHERE, in one code block, without WHERE and without other clauses.'} The filter: ${words}`
 export function filterFrom(answer: string): string | null {
   const code = readAnswer(answer).find((p) => p.type === 'code')?.text
   return code?.replace(/^\s*WHERE\s+/i, '').replace(/\s*;\s*$/, '').replace(/\s*\n\s*/g, ' ').trim() || null
@@ -227,7 +228,7 @@ export interface WritingTask {
 
 /** The comment at the cursor that says which query to write, or null. */
 export function commentAt(text: string, engine: Engine, cursor: number): WritingTask | null {
-  const mark = engine === 'mongodb' ? /^\s*\/\/+ ?/ : engine === 'mysql' ? /^\s*(?:--+|#+) ?/ : /^\s*--+ ?/
+  const mark = engine === 'mongodb' ? /^\s*\/\/+ ?/ : engine === 'elastic' ? /^\s*(?:#+|\/\/+) ?/ : engine === 'mysql' ? /^\s*(?:--+|#+) ?/ : /^\s*--+ ?/
   if (engine === 'redis') return null
   const lines = text.split('\n')
   const starts: number[] = []

@@ -299,7 +299,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
       ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query.' } : {}),
     }))
@@ -314,6 +314,7 @@ export class AiAccessServer implements Gateway {
   private schemaFor(profile: ConnectionProfile, database: string, schema: string): string {
     if (hasSchemas(profile.engine)) return schema || mainSchema(profile.engine)
     if (profile.engine === 'sqlite') return 'main'
+    if (profile.engine === 'elastic') return schema || database || 'cluster'
     const name = database || schema || profile.database
     if (!name) throw new DbError('Name a database. Use list_schemas to see them.')
     return name
@@ -335,6 +336,7 @@ export class AiAccessServer implements Gateway {
   async overview(connection: string, database: string, schema: string): Promise<{ schema: string; diagram: Diagram }> {
     const { profile } = this.find(connection)
     if (profile.engine === 'redis') throw new DbError('get_schema does not work for Redis. Use list_tables to see its groups of keys.')
+    if (profile.engine === 'elastic') throw new DbError('get_schema does not work for Elasticsearch, whose indices have no links. Use list_tables and describe_table.')
     const name = this.schemaFor(profile, database, schema)
     const { tables, keys } = await (await this.workspace(profile, 'read')).catalog(database, (s) => s.diagram(name))
     const hidden = this.hiddenOn(profile.id)
@@ -404,7 +406,7 @@ export class AiAccessServer implements Gateway {
     const { profile } = this.find(connection)
     const { cells } = fromMarkdown(markdown, profile.engine)
     const queries = cells.filter((c) => c.kind === 'query').length
-    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : 'sql'}.`)
+    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : profile.engine === 'elastic' ? 'es' : 'sql'}.`)
     await this.host.addNotebook({ id: crypto.randomUUID(), name, connectionId: profile.id, database, cells })
     return { name, queries }
   }

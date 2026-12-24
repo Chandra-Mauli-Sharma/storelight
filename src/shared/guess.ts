@@ -22,6 +22,7 @@ class Column {
   private scale = 0
   private longest = 0
   private fraction = false
+  private objects = false
   missing = false
   /** ClickHouse turns dates outside of these years into other ones. */
   private far = false
@@ -53,7 +54,7 @@ class Column {
       return moment[3] ? 'zoned' : 'moment'
     }
     if (/^[[{]/.test(value)) {
-      try { JSON.parse(value); return 'json' } catch { /* ordinary text */ }
+      try { JSON.parse(value); if (value.includes('{')) this.objects = true; return 'json' } catch { /* ordinary text */ }
     }
     return 'text'
   }
@@ -85,6 +86,17 @@ class Column {
         case 'day': case 'moment': case 'zoned': return 'date'
         case 'json': return 'object'
         default: return 'string'
+      }
+    }
+    if (engine === 'elastic') {
+      switch (this.kind) {
+        case 'whole': return 'long'
+        case 'decimal': case 'float': return 'double'
+        case 'bool': return 'boolean'
+        case 'day': case 'moment': case 'zoned': return 'date'
+        // Any field can hold a list. What is inside an object, the server finds out from the first document.
+        case 'json': return this.objects ? 'object' : 'keyword'
+        default: return 'text, keyword'
       }
     }
     if (engine === 'clickhouse') {
@@ -149,7 +161,7 @@ export class TableGuess {
   }
   /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb'].includes(this.engine))
+    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic'].includes(this.engine))
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {
@@ -157,8 +169,9 @@ export class TableGuess {
     const columns = this.columns.map((c, i): ColumnDraft => ({
       ...newColumn(this.engine), name: this.names[i]!, type: c.type(this.engine, this.columns.length > 40), nullable: i !== own && (this.engine !== 'clickhouse' || c.missing), primaryKey: i === own,
     }))
+    // Elasticsearch gives every document an _id itself.
     // The key of a ClickHouse table does not tell its rows apart, so one that is made up would be of no use.
-    if (own < 0 && this.engine !== 'clickhouse') {
+    if (own < 0 && this.engine !== 'clickhouse' && this.engine !== 'elastic') {
       const taken = new Set(this.names.map((n) => n.toLowerCase()))
       let key = 'id'
       while (taken.has(key)) key = `row_${key}`

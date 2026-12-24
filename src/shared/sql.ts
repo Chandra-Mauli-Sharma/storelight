@@ -5,6 +5,7 @@
  * It does not validate SQL. It only has to be right about where strings, comments
  * and statements begin and end.
  */
+import { elasticAiObjection, elasticLiteral, judgeElastic, redactElastic, splitElastic } from './elastic'
 import { judgeMongo, mongoAiObjection, mongoLiteral, splitMongo } from './mongo'
 import { judgeRedis, redactRedis, redisAiObjection, redisWord, splitRedis } from './redis'
 import { isSql, type ColumnKind, type Engine } from './types'
@@ -156,6 +157,7 @@ export interface Statement {
 export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'mongodb') return splitMongo(script)
   if (engine === 'redis') return splitRedis(script)
+  if (engine === 'elastic') return splitElastic(script)
   const out: Statement[] = []
   const add = (start: number, end: number): void => {
     const raw = script.slice(start, end)
@@ -393,6 +395,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'mssql') return judgeTsql(sql)
   if (engine === 'mongodb') return judgeMongo(sql)
   if (engine === 'redis') return judgeRedis(sql)
+  if (engine === 'elastic') return judgeElastic(sql)
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const words = tokens.filter((t) => t.kind === 'word').map((t) => ({ text: t.text.toUpperCase(), depth: t.depth }))
   const dangers: string[] = []
@@ -519,6 +522,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (effect !== 'read' || verb === 'FETCH') return `${verb || 'This statement'} is not a read.`
   if (engine === 'mongodb') return mongoAiObjection(sql)
   if (engine === 'redis') return redisAiObjection(sql)
+  if (engine === 'elastic') return elasticAiObjection(sql)
   return outsideObjection(sql, engine)
 }
 
@@ -557,6 +561,7 @@ export function qualified(schema: string, name: string, engine: Engine): string 
  */
 export function literal(value: string | null, kind: ColumnKind, engine: Engine, readable = false): string {
   if (engine === 'redis') return redisWord(value ?? '')
+  if (engine === 'elastic') return elasticLiteral(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {
@@ -638,6 +643,7 @@ export function typedLiteral(value: string | null, column: { kind: ColumnKind; t
 /** Removes passwords before a statement is written to the history file. */
 export function redact(sql: string, engine?: Engine): string {
   if (engine === 'redis') return redactRedis(sql)
+  if (engine === 'elastic') return redactElastic(sql)
   return sql
     // MongoDB's createUser and updateUser.
     .replace(/(["']?\bpwd["']?\s*:\s*)(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/g, "$1'***'")

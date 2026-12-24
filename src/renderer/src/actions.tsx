@@ -1,4 +1,5 @@
 import { dropSql, isRelation } from '../../shared/routines'
+import { definitionPath } from '../../shared/elastic'
 import { mongoCollection } from '../../shared/mongo'
 import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
@@ -51,7 +52,7 @@ export async function connect(id: string): Promise<boolean> {
       } catch (error) {
         const info = errorInfo(error)
         // Some servers have no password, so it is asked for once the server wants one.
-        const wanted = info.code === 'NOAUTH' || (profile.engine === 'clickhouse' && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
+        const wanted = info.code === 'NOAUTH' || ((profile.engine === 'clickhouse' || profile.engine === 'elastic') && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
         if (wanted && secrets.password === undefined) {
           if (!(await askPassword())) return false
           continue
@@ -199,7 +200,9 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   if (action === 'rename' && engine === 'sqlite' && object.kind !== 'table') return toast('SQLite cannot rename a view. Create it again with the new name.', 'bad')
   const mongo = engine === 'mongodb'
   if (action === 'rename' && mongo && object.kind !== 'table') return toast('MongoDB cannot rename a view. Create it again with the new name.', 'bad')
-  const [table, row] = mongo ? ['collection', 'document'] : ['table', 'row']
+  const elastic = engine === 'elastic'
+  const [table, row] = mongo ? ['collection', 'document'] : elastic ? ['index', 'document'] : ['table', 'row']
+  const said = object.kind === 'table' ? table : elastic ? 'alias' : object.kind
   let sql: string
   let next: string | null = object.name
   if (action === 'rename') {
@@ -211,12 +214,12 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
     const drop = action === 'drop'
     const production = profile.environment === 'production'
     const yes = await ask({
-      title: drop ? `Drop ${object.name}?` : `Empty ${object.name}?`, danger: true, confirm: drop ? `Drop ${object.kind === 'table' ? table : object.kind}` : `Delete every ${row}`,
+      title: drop ? `Drop ${object.name}?` : `Empty ${object.name}?`, danger: true, confirm: drop ? `Drop ${said}` : `Delete every ${row}`,
       ...(production || object.kind === 'table' ? { typeToConfirm: object.name } : {}),
-      body: <p>{drop ? (object.kind === 'table' ? `This deletes the ${table} and every ${row} in it.` : `This deletes the ${object.kind}. ${relation ? `The ${table}s it reads are` : 'Tables and rows are'} not touched.`) : `This deletes every ${row} and keeps the ${table}.`} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
+      body: <p>{drop ? (object.kind === 'table' ? `This deletes the ${table} and every ${row} in it.` : `This deletes the ${said}. ${relation ? `The ${elastic ? 'indices behind it' : `${table}s it reads`} are` : 'Tables and rows are'} not touched.`) : `This deletes every ${row} and keeps the ${table}.`} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
     })
     if (!yes) return
-    sql = drop ? dropSql(engine, schema, object) : mongo ? `${mongoCollection(object.name)}.deleteMany({})` : engine === 'sqlite' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
+    sql = drop ? dropSql(engine, schema, object) : mongo ? `${mongoCollection(object.name)}.deleteMany({})` : elastic ? `POST ${definitionPath(object.name)}/_delete_by_query?refresh=true&conflicts=proceed\n{ "query": { "match_all": {} } }` : engine === 'sqlite' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
     if (drop) next = null
   }
   const done = await attempt(async () => { await api.applySchema(profile.id, database, [sql]); return true })

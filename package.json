@@ -1,8 +1,8 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.44.0",
-  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB and Redis",
+  "version": "1.45.0",
+  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, DuckDB, ClickHouse, MongoDB, Elasticsearch and Redis",
   "private": true,
   "license": "MIT",
   "type": "module",
