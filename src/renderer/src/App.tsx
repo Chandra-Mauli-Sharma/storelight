@@ -14,6 +14,8 @@ import { loadSnippets } from './snippets'
 import { Shown } from './shown'
 import { DashboardTab } from './DashboardTab'
 import { DashboardsDialog } from './Dashboards'
+import { NotebookTab } from './NotebookTab'
+import { NotebooksDialog } from './Notebooks'
 import { askTool } from './AskTools'
 import { SchedulesDialog } from './Schedules'
 import { DiagramTab } from './DiagramTab'
@@ -25,11 +27,11 @@ import { QueryTab } from './QueryTab'
 import { api } from './request'
 import { Keys, ShortcutsDialog } from './shortcuts'
 import { EngineTile, Sidebar } from './Sidebar'
-import { attempt, dismissToast, getState, newQuery, openMcp, objectsKey, openDashboard, setState, toast, useApp, type Tab } from './state'
+import { attempt, dismissToast, getState, newQuery, openMcp, objectsKey, openDashboard, openNotebook, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
 import { UsersTab } from './UsersTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'schedules' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'notebooks' | 'schedules' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -55,6 +57,7 @@ export function App(): ReactElement {
       const restored = stored.filter((t) => !t.table || list.some((p) => p.id === t.connectionId)).map((t): Tab => {
         if (t.table) return { type: 'table', id: t.id, title: t.title, connectionId: t.connectionId!, database: t.database ?? '', schema: t.table.schema, table: t.table.name, filters: t.table.filters }
         if (t.dashboard) return { type: 'dashboard', id: t.id, title: t.title, connectionId: null, database: '', dashboardId: t.dashboard }
+        if (t.notebook) return { type: 'notebook', id: t.id, title: t.title, connectionId: null, database: '', notebookId: t.notebook }
         const known = list.some((p) => p.id === t.connectionId)
         return { type: 'query', id: t.id, title: t.title, sql: t.sql, connectionId: known ? t.connectionId : null, database: known ? (t.database ?? '') : '', filePath: t.filePath, ...(t.whole ? { whole: true } : {}) }
       })
@@ -73,6 +76,7 @@ export function App(): ReactElement {
       window.bridge.onToolQuestion(askTool),
       window.bridge.onOpenSchedules(() => setDialog({ type: 'schedules' })),
       window.bridge.onOpenDashboard((id) => void attempt(() => api.dashboards()).then((all) => { const found = all?.find((d) => d.id === id); if (found) openDashboard(found) })),
+      window.bridge.onOpenNotebook((id) => void attempt(() => api.notebooks()).then((all) => { const found = all?.find((n) => n.id === id); if (found) openNotebook(found) })),
       window.bridge.onOpenQuery((q) => { newQuery(q); toast('An AI tool opened a query for you to check') }),
     ]
     return () => stop.forEach((s) => s())
@@ -95,7 +99,8 @@ export function App(): ReactElement {
     const timer = setTimeout(() => {
       const list = tabs.flatMap((t): SavedTab[] => (t.type === 'query' ? [{ id: t.id, title: t.title, sql: t.sql, connectionId: t.connectionId, filePath: t.filePath, database: t.database, ...(t.whole ? { whole: true } : {}), ...(t.id === activeTab ? { active: true } : {}) }]
         : t.type === 'table' ? [{ id: t.id, title: t.title, sql: '', connectionId: t.connectionId, filePath: null, database: t.database, table: { schema: t.schema, name: t.table, filters: t.filters ?? [] }, ...(t.id === activeTab ? { active: true } : {}) }]
-        : t.type === 'dashboard' ? [{ id: t.id, title: t.title, sql: '', connectionId: null, filePath: null, dashboard: t.dashboardId, ...(t.id === activeTab ? { active: true } : {}) }] : []))
+        : t.type === 'dashboard' ? [{ id: t.id, title: t.title, sql: '', connectionId: null, filePath: null, dashboard: t.dashboardId, ...(t.id === activeTab ? { active: true } : {}) }]
+        : t.type === 'notebook' ? [{ id: t.id, title: t.title, sql: '', connectionId: null, filePath: null, notebook: t.notebookId, ...(t.id === activeTab ? { active: true } : {}) }] : []))
       for (const t of list) if (t.id === beside) t.beside = true
       const text = JSON.stringify(list)
       if (text === lastSaved.current) return
@@ -176,7 +181,7 @@ export function App(): ReactElement {
     },
     'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
-    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), schedules: () => setDialog({ type: 'schedules' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
+    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), notebooks: () => setDialog({ type: 'notebooks' }), schedules: () => setDialog({ type: 'schedules' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
     'ask-ai': () => {
       // A query tab opens the panel on its own.
       if (dialog || current?.type === 'query') return
@@ -215,6 +220,7 @@ export function App(): ReactElement {
         {newer && <button className="newer" title={`Storelight ${newer} is out`} onClick={() => void explainUpdate(newer)}>Update</button>}
         <button className="icon-button" aria-label="MCP" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'MCP is on') : 'MCP, for Claude and other AI tools'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={openMcp}><Icon name="mcp" /></button>
         <button className="icon-button" aria-label="Dashboards" title="Dashboards" onClick={() => setDialog({ type: 'dashboards' })}><Icon name="dashboards" /></button>
+        <button className="icon-button" aria-label="Notebooks" title="Notebooks" onClick={() => setDialog({ type: 'notebooks' })}><Icon name="notebooks" /></button>
         <button className="icon-button" aria-label="Schedules" title="Schedules" onClick={() => setDialog({ type: 'schedules' })}><Icon name="schedule" /></button>
         <button className="icon-button" aria-label="Saved queries" title="Saved queries" onClick={() => setDialog({ type: 'saved-queries' })}><Icon name="saved" /></button>
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
@@ -264,7 +270,7 @@ export function App(): ReactElement {
               <section key={t.id} className="tab-panel" hidden={!shown} data-side={t.id === right?.id ? 'right' : undefined} data-active={t.id === activeTab ? '' : undefined}
                 {...(right ? { onPointerDownCapture: () => focusPane(t.id), onFocusCapture: () => focusPane(t.id) } : {})}>
                 <Shown value={shown && !dialog}>
-                  {t.type === 'query' ? <QueryTab tab={t} active={active} /> : t.type === 'describe' ? <DescribeTab tab={t} /> : t.type === 'mcp' ? <McpTab status={ai} onChange={setAi} active={active} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={active} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={active} /> : t.type === 'users' ? <UsersTab tab={t} active={active} /> : t.type === 'find' ? <FindTab tab={t} active={active} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={active} /> : t.type === 'compare' ? <CompareTab tab={t} active={active} /> : t.type === 'activity' ? <ActivityTab tab={t} active={active} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={active} /> : <TableTab tab={t} active={active} />}
+                  {t.type === 'query' ? <QueryTab tab={t} active={active} /> : t.type === 'describe' ? <DescribeTab tab={t} /> : t.type === 'mcp' ? <McpTab status={ai} onChange={setAi} active={active} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={active} /> : t.type === 'notebook' ? <NotebookTab tab={t} active={active} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={active} /> : t.type === 'users' ? <UsersTab tab={t} active={active} /> : t.type === 'find' ? <FindTab tab={t} active={active} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={active} /> : t.type === 'compare' ? <CompareTab tab={t} active={active} /> : t.type === 'activity' ? <ActivityTab tab={t} active={active} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={active} /> : <TableTab tab={t} active={active} />}
                 </Shown>
               </section>
             )
@@ -278,6 +284,7 @@ export function App(): ReactElement {
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'history' && <HistoryDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'dashboards' && <DashboardsDialog onClose={() => setDialog(null)} />}
+      {dialog?.type === 'notebooks' && <NotebooksDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'schedules' && <SchedulesDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'saved-queries' && <SavedQueriesDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'go-to' && <Palette onClose={() => setDialog(null)} />}

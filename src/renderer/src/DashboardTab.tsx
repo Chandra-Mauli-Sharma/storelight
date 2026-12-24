@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+import { describeRows, SENT_ROWS } from '../../shared/assistant'
 import { alertText, CARD_ROWS, chartOf, crossed, filled, filtersOf, mainValue, moveCard, numberOf, type Alert, type Dashboard, type DashboardCard, type Filter } from '../../shared/dashboard'
 import { judge, splitStatements } from '../../shared/sql'
 import type { DbErrorInfo, Engine, ResultSet } from '../../shared/types'
@@ -256,6 +257,20 @@ function AlertFields({ draft }: { draft: Alert }): ReactElement {
   )
 }
 
+const WHY = 'Why does this look the way it does? Say what stands out, and what explains it.'
+
+function WhyFields({ draft, rows }: { draft: { text: string; rows: boolean }; rows: number }): ReactElement {
+  const [, redraw] = useState(0)
+  const set = (part: Partial<typeof draft>): void => { Object.assign(draft, part); redraw((n) => n + 1) }
+  return (
+    <div className="pin-form">
+      <textarea aria-label="Question" autoFocus rows={3} value={draft.text} placeholder={WHY} onChange={(e) => set({ text: e.target.value })} />
+      <label className="check"><input type="checkbox" checked={draft.rows} onChange={(e) => set({ rows: e.target.checked })} />Also send the {rows === 1 ? 'row' : `${formatCount(rows)} rows`} it shows</label>
+      <p className="muted small">The answer opens in a query tab. When Ask AI may run queries on this connection, it also looks at the data behind the card.</p>
+    </div>
+  )
+}
+
 function QueryField({ draft, named }: { draft: { sql: string }; named: boolean }): ReactElement {
   const [text, setText] = useState(draft.sql)
   return (
@@ -300,10 +315,21 @@ function Card({ card, shown, filters, onAlert, onEdit, busy, dragged, place, onD
     const title = (await ask({ title: `Rename ${card.title}`, confirm: 'Rename', input: { label: 'Title', value: card.title } }))?.text.trim()
     if (title) onChange({ title: title.slice(0, 200) })
   }
+  const askWhy = async (): Promise<void> => {
+    if (!set || !ready || !('sql' in ready)) return
+    const { sql } = ready
+    const draft = { text: '', rows: true }
+    if (!(await ask({ title: `Ask AI about ${card.title}`, confirm: 'Ask', width: 520, body: <WhyFields draft={draft} rows={Math.min(set.rows.length, SENT_ROWS)} /> }))) return
+    newQuery({
+      title: card.title, sql: card.sql, connectionId: card.connectionId, database: card.database,
+      question: { text: draft.text.trim() || WHY, sql, extra: `This is the card "${card.title}" of a dashboard.${draft.rows ? ` ${describeRows(set)}` : ''}` },
+    })
+  }
   const items: MenuItem[] = [
     { label: 'Refresh', disabled: !online || busy, run: onRefresh },
     { label: 'Open the query', disabled: !profile, run: () => newQuery({ title: card.title, sql: card.sql, connectionId: card.connectionId, database: card.database }) },
     { label: 'Edit the query', disabled: !profile, run: onEdit },
+    { label: 'Ask AI about this', disabled: !set || !ready || !('sql' in ready), run: () => void askWhy() },
     { label: 'Rename', run: () => void rename() },
     ...(card.show === 'number' ? [{ label: card.alert ? 'Change the alert' : 'Set an alert', run: onAlert }] : []), 'line',
     ...(['number', 'chart', 'table'] as const).map((show) => ({ label: `Show as ${show === 'number' ? 'a number' : show === 'chart' ? 'a chart' : 'a table'}`, checked: card.show === show, run: () => onChange({ show }) })),

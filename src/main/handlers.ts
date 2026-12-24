@@ -21,6 +21,7 @@ import { redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
 import { createHash } from 'node:crypto'
 import { CARD_ROWS, MAX_CARDS, type Dashboard } from '../shared/dashboard'
+import { MAX_CELLS, type Notebook } from '../shared/notebook'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import { checkUp } from '../core/checkup'
 import { changeClient, clientStates, configFiles } from './aiClients'
@@ -60,6 +61,7 @@ export class App {
   private readonly tabsFile: JsonFile<{ tabs: SavedTab[]; paths: string[] }>
   private readonly queriesFile: JsonFile<SavedQuery[]>
   private readonly dashboardsFile: JsonFile<Dashboard[]>
+  private readonly notebooksFile: JsonFile<Notebook[]>
   /** CSV files picked in a dialog. The interface may read no others. */
   private readonly pickedImports = new Set<string>()
   private readonly pickedBackups = new Set<string>()
@@ -99,6 +101,7 @@ export class App {
       secrets,
       remember: (entries) => this.remember(entries),
       savedQueries: () => this.queriesFile.get(),
+      addNotebook: async (notebook) => { await this.handlers.saveNotebook(notebook); this.ui.notify('open-notebook', notebook.id) },
       addDashboard: async (dashboard) => { await this.handlers.saveDashboard(dashboard); this.ui.notify('open-dashboard', dashboard.id) },
     })
     const list = <T>(raw: unknown): T[] => {
@@ -113,6 +116,7 @@ export class App {
     })
     this.queriesFile = new JsonFile<SavedQuery[]>(inFolder(folder, 'queries.json'), [], list<SavedQuery>)
     this.dashboardsFile = new JsonFile<Dashboard[]>(inFolder(folder, 'dashboards.json'), [], list<Dashboard>)
+    this.notebooksFile = new JsonFile<Notebook[]>(inFolder(folder, 'notebooks.json'), [], list<Notebook>)
     nativeTheme.themeSource = this.settingsFile.get().theme
   }
 
@@ -137,7 +141,7 @@ export class App {
     await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.ai.settled(), this.assistant.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -774,6 +778,21 @@ export class App {
       if (!name.trim()) throw new DbError('Enter a name.')
       if (cards.length > MAX_CARDS) throw new DbError(`A dashboard holds up to ${MAX_CARDS} cards.`)
       await this.dashboardsFile.set([...this.dashboardsFile.get().filter((d) => d.id !== id), { id, name: name.trim().slice(0, 200), cards, every, ...(filters ? { filters } : {}) }].sort((a, b) => a.name.localeCompare(b.name)))
+    },
+    notebooks: () => this.notebooksFile.get(),
+    saveNotebook: async (notebook) => {
+      const { id, name, connectionId, database, cells } = notebook
+      if (!name.trim()) throw new DbError('Enter a name.')
+      if (cells.length > MAX_CELLS) throw new DbError(`A notebook holds up to ${MAX_CELLS} cells.`)
+      await this.notebooksFile.set([...this.notebooksFile.get().filter((n) => n.id !== id), { id, name: name.trim().slice(0, 200), connectionId, database, cells }].sort((a, b) => a.name.localeCompare(b.name)))
+    },
+    removeNotebook: (id) => this.notebooksFile.set(this.notebooksFile.get().filter((n) => n.id !== id)),
+    openMarkdown: async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }] })
+      const path = filePaths[0]
+      if (canceled || !path) return null
+      if ((await stat(path)).size > 5_000_000) throw new DbError('This file is over 5 MB, which is too large for a notebook.')
+      return { name: basename(path, extname(path)), content: await readFile(path, 'utf8') }
     },
     savePdf: async (name, width, height) => {
       const inches = (pixels: number): number => Math.min(190, Math.max(2, Number(pixels) / 96))

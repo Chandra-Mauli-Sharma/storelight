@@ -848,3 +848,45 @@ code.plain { font: inherit; }
   .toolbar select { max-width: 130px; }
   .statusbar .hint:not(.warn) { display: none; }
 }
+
+/* Notebooks */
+.notebook .toolbar h2 { min-width: 60px; margin: 0; overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.notebook-page { flex: 1; min-width: 0; padding: 6px 22px 60px 10px; overflow: auto; border-top: 1px solid var(--line-soft); }
+.cell { display: flex; gap: 6px; }
+.cell-side { display: flex; flex: none; flex-direction: column; align-items: center; width: 34px; padding-top: 3px; }
+.cell-side .icon-button[aria-haspopup] { opacity: 0; }
+.cell:hover .cell-side .icon-button, .cell:focus-within .cell-side .icon-button { opacity: 1; }
+.cell-side .icon-button:disabled { opacity: 0.45; }
+.cell-main { flex: 1; min-width: 0; }
+.cell[data-kind='query'] .cell-main { overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.cell[data-kind='query'][data-current] .cell-main { border-color: var(--accent); }
+.cell .editor, .cell .editor .cm-editor { height: auto; }
+.cell .editor .cm-scroller { max-height: 460px; padding: 5px 0; }
+.cell .editor .cm-gutters { min-width: 34px; }
+.cell .cm-activeLine, .cell .cm-activeLineGutter { background: none; }
+.cell-main > textarea { display: block; width: 100%; height: auto; padding: 10px 12px; resize: vertical; line-height: 1.5; }
+.prose { padding: 5px 12px; line-height: 1.55; border-radius: 8px; cursor: text; user-select: text; }
+.prose:hover { background: var(--well); }
+.prose > * { max-width: 780px; margin: 0 0 9px; white-space: pre-line; }
+.prose > :last-child { margin-bottom: 0; }
+.prose h3 { font-size: 20px; font-weight: 650; }
+.prose h4 { font-size: 16.5px; font-weight: 650; }
+.prose h5 { font-size: 14px; font-weight: 650; }
+.prose ul, .prose ol { padding-left: 24px; }
+.prose li { margin: 2px 0; }
+.prose blockquote { padding-left: 12px; color: var(--ink-soft); border-left: 3px solid var(--line); }
+.prose pre { padding: 9px 12px; overflow: auto; font: 12px/1.55 var(--mono); white-space: pre; background: var(--well); border-radius: 8px; }
+.prose code { padding: 1px 4px; font: 0.9em var(--mono); background: var(--well); border-radius: 4px; }
+.prose:hover code, .prose:hover pre { background: var(--panel); }
+.prose hr { height: 0; border: 0; border-top: 1px solid var(--line); }
+.linked { text-decoration: underline; text-underline-offset: 2px; }
+.cell-table { height: calc(var(--rows) * 32px + 58px); max-height: 340px; }
+.cell-chart { display: flex; height: 340px; }
+.cell-chart .chart { min-width: 0; }
+.cell-results .error-panel { border-top: 1px solid var(--line-soft); }
+.cell-note { display: flex; gap: 14px; margin: 0; padding: 6px 12px; font-size: 12px; border-top: 1px solid var(--line-soft); }
+.cell-add { display: flex; justify-content: center; gap: 6px; height: 26px; align-items: center; }
+.cell-add button { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px; color: var(--ink-soft); font-size: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 99px; }
+.cell-add button:hover { color: var(--ink); }
+.cell-add[data-quiet] { opacity: 0; transition: opacity 0.12s; }
+.cell-add[data-quiet]:hover, .cell-add[data-quiet]:focus-within { opacity: 1; }

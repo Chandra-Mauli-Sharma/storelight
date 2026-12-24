@@ -78,7 +78,7 @@ it('connects a real MCP client through the command shown in the app', async () =
   client = new Client({ name: 'test-client', version: '1.0.0' })
   await client.connect(new StdioClientTransport({ command: electron, args: ['.', ...flags, '--mcp'], env, stderr: 'ignore' }))
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
-    'check_database', 'create_dashboard', 'describe_table', 'execute_statement', 'explain_query', 'find_value', 'get_schema', 'list_connections', 'list_schemas', 'list_tables', 'open_query_in_app', 'run_query', 'saved_queries', 'summarize_column',
+    'check_database', 'create_dashboard', 'create_notebook', 'describe_table', 'execute_statement', 'explain_query', 'find_value', 'get_schema', 'list_connections', 'list_schemas', 'list_tables', 'open_query_in_app', 'run_query', 'saved_queries', 'summarize_column',
   ])
   expect(JSON.parse((await call('list_connections')).text)).toEqual([])
   expect((await call('run_query', { connection: 'Shop', sql: 'SELECT 1' })).bad).toBe(true)
@@ -139,6 +139,18 @@ it('makes a dashboard that opens in the app, and none when a query fails', async
   await page.getByRole('tab', { name: /^Notes at a glance/, selected: true }).waitFor()
   await page.getByText('How many', { exact: true }).waitFor()
   expect(JSON.parse(await readFile(join(folder, 'dashboards.json'), 'utf8')).map((d: { name: string }) => d.name)).toEqual(['Notes at a glance'])
+})
+
+it('hands over a notebook, which runs nothing by itself', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e', name: 'What the notes say' }
+  expect(await call('create_notebook', { ...shop, markdown: 'Only words' })).toMatchObject({ bad: true, text: expect.stringContaining('```sql') as string })
+  const made = await call('create_notebook', { ...shop, markdown: '# Notes\n\nHow many there are:\n\n```sql\nSELECT COUNT(*) AS n FROM notes\n```' })
+  expect(JSON.parse(made.text)).toEqual({ name: 'What the notes say', queries: 1 })
+  await page.getByRole('tab', { name: /^What the notes say/, selected: true }).waitFor()
+  const cells = page.locator('.tab-panel:not([hidden]) .cell')
+  await cells.first().getByText('How many there are:').waitFor()
+  expect(await cells.count()).toBe(2)
+  expect(await page.locator('.tab-panel:not([hidden]) .cell-results').count()).toBe(0)
 })
 
 it('adds itself to the settings of other apps, and leaves the rest of them alone', async () => {

@@ -4,7 +4,7 @@ import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { extensionOf, formatter } from '../../shared/export'
 import { compactPlan, explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
 import { judge, splitStatements, statementAt, asScript } from '../../shared/sql'
-import { hasSchemas, isClipped, isRelational, isSql, mainSchema, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
+import { isClipped, isRelational, isSql, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { AskPanel, type AskHandle } from './AskPanel'
 import { ChartView } from './ChartView'
@@ -14,8 +14,7 @@ import { Editor, type EditorHandle } from './Editor'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { Grid, Inspector, NothingPicked, type CellRef, isBlock, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
-import type { KnownTable } from '../../shared/entities'
-import { NOTHING_KNOWN, type Known } from './dialects'
+import { useKnown } from './known'
 import { useUndo } from './undo'
 import { PinDialog } from './Dashboards'
 import { newSchedule, ScheduleDialog } from './Schedules'
@@ -33,7 +32,7 @@ import { withParams } from './params'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { putRowsBack, saveRows } from './saveRows'
-import { attempt, catalogDatabase, getState, objectsKey, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
+import { attempt, catalogDatabase, getState, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
 type Result =
   | { sql: string; /** With its :names, when values were filled in. */ written?: string; set: ResultSet; error?: undefined; plan?: undefined }
@@ -50,8 +49,6 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const engine = profile?.engine ?? 'mysql'
 
   const editor = useRef<EditorHandle>(null)
-  const [schema, setSchema] = useState<Record<string, string[]>>({})
-  const [names, setNames] = useState<Known>(NOTHING_KNOWN)
   const [results, setResults] = useState<Result[]>([])
   const [skipped, setSkipped] = useState(0)
   const [shown, setShown] = useState(0)
@@ -59,7 +56,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [split, setSplit] = useState(45)
   const pane = useRef<HTMLDivElement>(null)
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState(tab.question !== undefined)
   const asker = useRef<AskHandle>(null)
   /** Ask AI is set up, so the editor may offer to write a query from a comment. */
   const [aiReady, setAiReady] = useState(false)
@@ -81,43 +78,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const [chart, setChart] = useState<ChartMemory | null>(null)
 
   const database = tab.database || info?.database || ''
-  // A new or changed table in the sidebar is worth completing too.
-  const known = useApp((s) => (tab.connectionId ? s.objects[objectsKey(tab.connectionId, database, hasSchemas(engine) ? mainSchema(engine) : database)] : undefined))
-  useEffect(() => {
-    if (!info || !tab.connectionId) return
-    let stale = false
-    const id = tab.connectionId
-    const at = catalogDatabase(id, database)
-    const main = hasSchemas(engine) ? mainSchema(engine) : database
-    const places = !hasSchemas(engine) ? (database ? [database] : []) : info.schemas.filter((s) => !['pg_catalog', 'information_schema', 'sys', 'INFORMATION_SCHEMA'].includes(s)).slice(0, 5)
-    const read = async (place: string): Promise<KnownTable[]> => {
-      // The columns come from both, because only the first knows the views and only the second knows the types.
-      const [columns, drawn] = await Promise.all([api.columns(id, at, place), isRelational(engine) ? api.diagram(id, at, place).catch(() => null) : null])
-      const types = new Map(drawn?.tables.map((t) => [t.name, new Map(t.columns.map((c) => [c.name, c.type]))]))
-      if (drawn && place === main) setNames((n) => (stale ? n : { ...n, keys: drawn.keys }))
-      return Object.entries(columns).map(([name, list]) => ({
-        schema: place, name, ...(place === main && known?.some((o) => o.name === name && o.kind.includes('view')) ? { view: true } : {}),
-        columns: list.map((c) => { const type = types.get(name)?.get(c); return { name: c, ...(type ? { type } : {}) } }),
-      }))
-    }
-    void Promise.all(places.map(read))
-      .then((all) => {
-        if (stale) return
-        const tables = all.flat()
-        // Tables of the main schema go last, because a later name takes the place of an earlier one.
-        const merged: Record<string, string[]> = {}
-        for (const t of tables.toReversed()) {
-          const columns = t.columns.map((c) => c.name)
-          merged[t.name] = columns
-          if (hasSchemas(engine) && t.schema !== main) merged[`${t.schema}.${t.name}`] = columns
-        }
-        setSchema(merged)
-        const routines = (known ?? []).filter((o) => o.kind === 'function' || o.kind === 'procedure').map((o) => ({ name: o.name, detail: o.kind, ...(o.rows ? { table: true } : {}) }))
-        setNames((n) => ({ ...n, catalog: { main, schemas: hasSchemas(engine) ? info.schemas : engine === 'sqlite' ? [] : info.databases, tables, routines }, load: read }))
-      })
-      .catch(() => {}) // Completion is a convenience, so a failure is not worth a message.
-    return () => { stale = true }
-  }, [info, tab.connectionId, database, engine, known])
+  const { schema, names } = useKnown(tab.connectionId, tab.database, engine)
 
   const run = async (all: boolean): Promise<void> => {
     if (busy.current || !editor.current) return
@@ -301,6 +262,13 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     await new Promise(requestAnimationFrame)
     asker.current?.ask('This query failed. Fix it.', { sql, error: [error.message, error.detail, error.hint].filter(Boolean).join('\n') })
   }
+  const opening = useRef(tab.question)
+  useEffect(() => {
+    if (!opening.current) return
+    const { text, sql, extra } = opening.current
+    opening.current = undefined
+    asker.current?.ask(text, { sql, extra })
+  }, [])
   const [faster, setFaster] = useState<{ sql: string; nodes: PlanNode[]; measured: boolean } | null>(null)
   const explainPlan = async (plan: { nodes: PlanNode[]; measured: boolean }, sql: string): Promise<void> => {
     setAsking(true)

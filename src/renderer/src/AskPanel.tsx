@@ -216,9 +216,10 @@ function Answer({ exchange: e, engine, onUse, onRun, onRetry, onSetUp }: { excha
 
 /** The little markup that answers use inside a paragraph. */
 export function inline(text: string): ReactElement[] {
-  return text.replace(/^#{1,4} +/gm, '').split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((piece, i) => (
-    <Fragment key={i}>{i % 2 === 0 ? piece : piece.startsWith('`') ? <code>{piece.slice(1, -1)}</code> : <strong>{piece.slice(2, -2)}</strong>}</Fragment>
-  ))
+  return text.replace(/^#{1,4} +/gm, '').split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\s]+\))/).map((piece, i) => {
+    const link = i % 2 && piece.startsWith('[') ? /^\[(.+)\]\((.+)\)$/.exec(piece) : null
+    return <Fragment key={i}>{i % 2 === 0 ? piece : link ? <span className="linked" title={link[2]}>{link[1]}</span> : piece.startsWith('`') ? <code>{piece.slice(1, -1)}</code> : <strong>{piece.slice(2, -2)}</strong>}</Fragment>
+  })
 }
 
 export function SetUp({ status, onSaved }: { status: AssistantStatus; onSaved: (status: AssistantStatus) => void }): ReactElement {

@@ -178,6 +178,7 @@ function buildMenu(): void {
         { label: 'Search…', accelerator: 'CmdOrCtrl+K', click: send('go-to') },
         { label: 'History', accelerator: mac ? 'Cmd+Y' : 'Ctrl+H', click: send('history') },
         { label: 'Dashboards…', click: send('dashboards') },
+        { label: 'Notebooks…', click: send('notebooks') },
         { label: 'Schedules…', click: send('schedules') },
         { label: 'MCP for AI Tools', click: send('ai-access') },
         { label: 'Show or Hide Sidebar', accelerator: 'CmdOrCtrl+B', click: send('sidebar') },

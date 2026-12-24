@@ -14,6 +14,8 @@ export interface QueryTab {
   savedId?: string
   /** The statements only make sense together, so they always run together. */
   whole?: true
+  /** A question for Ask AI that is sent when the tab opens. It is not kept. */
+  question?: { text: string; sql: string; extra: string }
 }
 export interface TableTab {
   type: 'table'
@@ -79,6 +81,10 @@ export interface DashboardTab {
   /** Opened by the person just now, so it may connect and ask for passwords. */
   fresh?: true
 }
+export interface NotebookTab extends Omit<DashboardTab, 'type' | 'dashboardId'> {
+  type: 'notebook'
+  notebookId: string
+}
 export interface CheckupTab {
   type: 'checkup'
   id: string
@@ -96,7 +102,7 @@ export interface McpTab {
   database: ''
 }
 export interface DescribeTab extends Omit<CheckupTab, 'type'> { type: 'describe' }
-export type Tab = DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
+export type Tab = NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
 
 export interface Toast {
   id: number
@@ -207,6 +213,7 @@ export function newQuery(options: Partial<Omit<QueryTab, 'type' | 'id'>> = {}): 
     sql: options.sql ?? '', filePath: options.filePath ?? null,
     ...(options.savedId ? { savedId: options.savedId } : {}),
     ...(options.whole ? { whole: true } : {}),
+    ...(options.question ? { question: options.question } : {}),
   }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
@@ -237,6 +244,14 @@ export function openDashboard(board: { id: string; name: string }): void {
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 export const renameDashboardTabs = (id: string, title: string): void => setState((s) => ({ tabs: s.tabs.map((t) => (t.type === 'dashboard' && t.dashboardId === id ? { ...t, title } : t)) }))
+
+export function openNotebook(notebook: { id: string; name: string }): void {
+  const existing = state.tabs.find((t) => t.type === 'notebook' && t.notebookId === notebook.id)
+  if (existing) return setState({ activeTab: existing.id })
+  const tab: NotebookTab = { type: 'notebook', id: crypto.randomUUID(), title: notebook.name, connectionId: null, database: '', notebookId: notebook.id, fresh: true }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+export const renameNotebookTabs = (id: string, title: string): void => setState((s) => ({ tabs: s.tabs.map((t) => (t.type === 'notebook' && t.notebookId === id ? { ...t, title } : t)) }))
 
 export function openMcp(): void {
   const existing = state.tabs.find((t) => t.type === 'mcp')

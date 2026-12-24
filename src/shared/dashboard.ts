@@ -51,7 +51,7 @@ export function suggestShow(columns: ResultColumn[], rows: Cell[][]): CardShow {
 export const widthFor = (show: CardShow): CardWidth => (show === 'number' ? 'narrow' : 'half')
 
 /** The chart of a card, or a new one when its query no longer returns the same columns. */
-export function chartOf(card: DashboardCard, columns: ResultColumn[], rows: Cell[][]): ChartConfig {
+export function chartOf(card: Pick<DashboardCard, 'chart'>, columns: ResultColumn[], rows: Cell[][]): ChartConfig {
   const same = card.chart && JSON.stringify(card.chart.columns) === JSON.stringify(columns.map((c) => c.name))
   return same ? card.chart!.config : suggestChart(columns, rows)
 }

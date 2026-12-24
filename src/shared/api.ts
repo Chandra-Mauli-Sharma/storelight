@@ -1,6 +1,7 @@
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
 import type { Dashboard } from './dashboard'
+import type { Notebook } from './notebook'
 import type { ToolQuestion, ToolServer, ToolServerState } from './askTools'
 import type { Schedule, ScheduleRun } from './schedule'
 import type { CheckReport } from './checkup'
@@ -114,6 +115,11 @@ export interface Requests {
   dashboards(): Dashboard[]
   saveDashboard(dashboard: Dashboard): void
   removeDashboard(id: string): void
+  notebooks(): Notebook[]
+  saveNotebook(notebook: Notebook): void
+  removeNotebook(id: string): void
+  /** Asks for a Markdown file and reads it. */
+  openMarkdown(): { name: string; content: string } | null
   /** Saves what is on the page as a PDF, with one page of this size in pixels. Returns the file, or null. */
   savePdf(name: string, width: number, height: number): string | null
   /** Shows a notification of the system. A click on it opens the dashboard. */
@@ -181,7 +187,7 @@ export type RequestName = keyof Requests
 export type MenuCommand =
   | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'sidebar' | 'beside' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
-  | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'schedules'
+  | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'notebooks' | 'schedules'
   | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 
 export interface Bridge {
@@ -194,6 +200,7 @@ export interface Bridge {
   onApprovalEnded(listener: (id: string) => void): () => void
   onOpenQuery(listener: (query: { connectionId: string; database: string; sql: string; title: string }) => void): () => void
   onOpenDashboard(listener: (id: string) => void): () => void
+  onOpenNotebook(listener: (id: string) => void): () => void
   onToolQuestion(listener: (question: ToolQuestion) => void): () => void
   onToolQuestionEnded(listener: (id: string) => void): () => void
   onOpenSchedules(listener: () => void): () => void

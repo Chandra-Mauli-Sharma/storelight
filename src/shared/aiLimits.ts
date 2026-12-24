@@ -9,7 +9,7 @@ export const TOOLS_TO_CHOOSE: { label: string; names: string[] }[] = [
   { label: 'Look for a value in every table', names: ['find_value'] },
   { label: 'Sum up what a column holds', names: ['summarize_column'] },
   { label: 'Read your saved queries', names: ['saved_queries'] },
-  { label: 'Create dashboards', names: ['create_dashboard'] },
+  { label: 'Create dashboards and notebooks', names: ['create_dashboard', 'create_notebook'] },
   { label: 'Open queries in the app', names: ['open_query_in_app'] },
   { label: 'Ask to change data', names: ['execute_statement'] },
 ]

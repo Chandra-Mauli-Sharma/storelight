@@ -97,9 +97,10 @@ export async function reopenTab(): Promise<void> {
   const tab = closed.pop()
   if (!tab) return toast('No tab was closed.')
   const known = profileOf(tab.connectionId)
-  if (tab.type !== 'query' && (!known || !(await connect(known.id)))) return
+  // Dashboards and the like belong to no connection.
+  if (tab.type !== 'query' && tab.connectionId !== null && (!known || !(await connect(known.id)))) return
   const id = crypto.randomUUID()
-  setState((s) => ({ tabs: [...s.tabs, { ...tab, id, ...(tab.type === 'query' && !known ? { connectionId: null } : {}) } as Tab], activeTab: id }))
+  setState((s) => ({ tabs: [...s.tabs, { ...tab, id, ...(tab.type === 'query' ? { question: undefined, ...(known ? {} : { connectionId: null }) } : {}) } as Tab], activeTab: id }))
 }
 
 /** Makes a small database with made-up data, for a first look around. */

@@ -17,6 +17,7 @@ const bridge: Bridge = {
   onApprovalEnded: (listener) => listen<string>('approval-ended', listener),
   onOpenQuery: (listener) => listen<Parameters<typeof listener>[0]>('open-query', listener),
   onOpenDashboard: (listener) => listen<string>('open-dashboard', listener),
+  onOpenNotebook: (listener) => listen<string>('open-notebook', listener),
   onToolQuestion: (listener) => listen<Parameters<typeof listener>[0]>('tool-question', listener),
   onToolQuestionEnded: (listener) => listen<string>('tool-question-ended', listener),
   onOpenSchedules: (listener) => listen<null>('open-schedules', listener),

@@ -10,6 +10,7 @@ import { createServer, type Caller, type Gateway, type NewCard, type ValueSearch
 import type { CheckReport } from '../shared/checkup'
 import type { ColumnSummary } from '../shared/columnSummary'
 import { CARD_ROWS, suggestShow, widthFor, type Dashboard, type DashboardCard } from '../shared/dashboard'
+import { fromMarkdown, type Notebook } from '../shared/notebook'
 import type { Diagram } from '../shared/diagram'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
 import { affectedSql } from '../shared/affected'
@@ -35,7 +36,8 @@ export interface AiHost {
   remember(entries: HistoryEntry[]): Promise<void>
   savedQueries(): SavedQuery[]
   addDashboard(dashboard: Dashboard): Promise<void>
-  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard' | 'open-schedules' | 'tool-question' | 'tool-question-ended' | 'schedules-changed', value: unknown): void
+  addNotebook(notebook: Notebook): Promise<void>
+  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard' | 'open-notebook' | 'open-schedules' | 'tool-question' | 'tool-question-ended' | 'schedules-changed', value: unknown): void
   /** Brings the app to the front so that an approval is seen. */
   attention(): void
 }
@@ -395,6 +397,16 @@ export class AiAccessServer implements Gateway {
     }
     await this.host.addDashboard({ id: crypto.randomUUID(), name, cards: made, every: null })
     return { name, cards: made.map((c) => ({ title: c.title, shown_as: c.show })) }
+  }
+
+  /** The queries in it are not run, so nothing in it can do harm before the person runs it. */
+  async createNotebook(connection: string, database: string, name: string, markdown: string): Promise<{ name: string; queries: number }> {
+    const { profile } = this.find(connection)
+    const { cells } = fromMarkdown(markdown, profile.engine)
+    const queries = cells.filter((c) => c.kind === 'query').length
+    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : 'sql'}.`)
+    await this.host.addNotebook({ id: crypto.randomUUID(), name, connectionId: profile.id, database, cells })
+    return { name, queries }
   }
 
   async query(connection: string, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {

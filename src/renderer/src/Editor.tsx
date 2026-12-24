@@ -58,7 +58,7 @@ const offer = (engine: Engine) => EditorView.decorations.compute(['doc', 'select
 
 const language = (engine: Engine, schema: Record<string, string[]>, known: Known) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : sqlLanguage(engine, known))
 
-export function Editor({ initial, engine, schema, known, fontSize, wrap, offers, onChange, ref }: {
+export function Editor({ initial, engine, schema, known, fontSize, wrap, offers, still = false, onChange, ref }: {
   initial: string
   engine: Engine
   schema: Record<string, string[]>
@@ -67,6 +67,8 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
   wrap: boolean
   /** Whether AI is there to write a query from a comment. */
   offers: boolean
+  /** Leaves the cursor where it is, instead of taking it at first. */
+  still?: boolean
   onChange: (text: string) => void
   ref: Ref<EditorHandle>
 }): ReactElement {
@@ -104,7 +106,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
       }),
     })
     view.current = editor
-    editor.focus()
+    if (!still) editor.focus()
     return () => editor.destroy()
   }, [])
 

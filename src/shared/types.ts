@@ -402,6 +402,8 @@ export interface SavedTab {
   table?: { schema: string; name: string; filters: ColumnFilter[] }
   /** Set to its id for a tab that shows a dashboard. */
   dashboard?: string
+  /** Set to its id for a tab that shows a notebook. */
+  notebook?: string
   active?: true
   /** It stays at the right, next to the others. */
   beside?: true
