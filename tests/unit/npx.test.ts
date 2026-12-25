@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -129,6 +129,24 @@ it('installs on Linux, with an entry in the menu', async () => {
   fake('ps', 'exit 0')
   expect(launchOn('linux', 'x64', '--no-open').text).toMatch(/Updating Storelight from 2\.9\.0 to 2\.10\.0/)
   expect(launchOn('linux', 'arm64')).toMatchObject({ code: 1, text: expect.stringMatching(/linux, arm64/) })
+})
+
+it('fetches the app again when npm lost it on the way, and says why when that fails too', () => {
+  split('linux-x64', 'storelight')
+  // Next to this package, where npm puts it.
+  renameSync(join(root, 'package'), join(root, 'kept'))
+  mkdirSync(join(root, 'node_modules'))
+  renameSync(join(root, 'kept/node_modules/@owner'), join(root, 'away'))
+  renameSync(join(root, 'kept'), join(root, 'node_modules/storelight'))
+  const npm = join(root, 'npm-cli.js')
+  const start = () => spawnSync(process.execPath, ['--import', "data:text/javascript,Object.defineProperty(process,'platform',{value:'linux'});Object.defineProperty(process,'arch',{value:'x64'})", join(root, 'node_modules/storelight/storelight.mjs'), '--no-open'], {
+    encoding: 'utf8', env: { ...process.env, npm_execpath: join(root, 'npx-cli.js'), PATH: `${join(root, 'bin')}:${process.env['PATH']}`, XDG_DATA_HOME: join(root, 'da ta') },
+  })
+  writeFileSync(npm, 'console.log("no space left"); process.exit(1)')
+  expect(start()).toMatchObject({ status: 1, stdout: '', stderr: expect.stringMatching(/no space left[^]*did not finish[^]*npx storelight@latest/) })
+  writeFileSync(npm, `if (process.argv.at(-1) === '@owner/storelight-linux-x64@2.10.0') require('node:fs').renameSync(${JSON.stringify(join(root, 'away'))}, 'node_modules/@owner')`)
+  expect(start().status).toBe(0)
+  expect(existsSync(join(root, 'da ta/storelight/storelight'))).toBe(true)
 })
 
 it('takes the place of the app under its old name', () => {

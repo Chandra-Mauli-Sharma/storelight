@@ -22,18 +22,28 @@ const run = (file, args) => execFileSync(file, args, { encoding: 'utf8', stdio: 
 const tryRun = (file, args) => { try { return run(file, args) } catch { return '' } }
 const start = (file, cwd) => spawn(file, [], { cwd, detached: true, stdio: 'ignore' }).unref()
 
+/** Fetches a package that is missing, with the npm that started this. */
+function download(wanted, node_modules) {
+  const npm = process.env.npm_execpath?.replace(/npx-cli\.js$/, 'npm-cli.js')
+  if (!npm || !existsSync(npm)) return
+  console.error('Downloading the rest of Storelight…')
+  // Nothing may be written to the output, where --mcp speaks to an AI tool.
+  try { execFileSync(process.execPath, [npm, 'install', '--no-save', '--no-audit', '--no-fund', wanted], { cwd: dirname(node_modules), stdio: ['ignore', 2, 2] }) } catch { /* The caller sees that it is still not there. */ }
+}
+
 /** The package with the app for this computer. npm only downloads the one that fits. */
 function payload() {
   const own = join(here, 'app')
   if (existsSync(own) || existsSync(`${own}.tar.xz`)) return here
   // The apps can have a scope that this package does not have, such as @someone/storelight-linux-x64.
   const wanted = Object.keys(optionalDependencies).find((p) => p.endsWith(`storelight-${platform}-${arch}`))
-  try {
-    if (!wanted) throw new Error()
-    return dirname(fileURLToPath(import.meta.resolve(`${wanted}/package.json`)))
-  } catch {
-    throw new Error(`Storelight has no version for this computer (${platform}, ${arch}).`)
-  }
+  if (!wanted) throw new Error(`Storelight has no version for this computer (${platform}, ${arch}).`)
+  try { return dirname(fileURLToPath(import.meta.resolve(`${wanted}/package.json`))) } catch { /* It is missing. */ }
+  const path = join(dirname(name.startsWith('@') ? dirname(here) : here), wanted)
+  // npm says nothing when this download stops halfway, and npx would use what is left again and again.
+  download(`${wanted}@${optionalDependencies[wanted]}`, dirname(dirname(path)))
+  if (!existsSync(join(path, 'package.json'))) throw new Error(`The download of Storelight did not finish. The disk may be full, or the connection was lost. It needs about 1 GB while it installs.\nTry again with: npx ${name}@latest`)
+  return path
 }
 
 function older(a, b) {
