@@ -351,7 +351,14 @@ export interface AiClient {
   /** Outdated means that it would start another copy of the app. */
   state: 'missing' | 'none' | 'added' | 'outdated'
 }
-export interface Affected { rows: string; columns: string[]; sample: Cell[][] }
+export interface Affected {
+  verb: 'UPDATE' | 'DELETE'
+  rows: string
+  columns: string[]
+  sample: Cell[][]
+  /** What an UPDATE makes of the sample, when that can be told before it runs. `columns` are the places of the values it sets. */
+  after?: { columns: number[]; rows: Cell[][] }
+}
 /** An AI tool is waiting for a person to allow a change. */
 export interface ApprovalRequest {
   id: string

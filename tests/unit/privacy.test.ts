@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { privacyObjection, readNames, withoutHidden } from '../../src/shared/privacy'
+import { plainStar, privacyObjection, readNames, withoutHidden } from '../../src/shared/privacy'
 import type { Engine, ResultSet } from '../../src/shared/types'
 
 const hidden = { tables: ['payroll'], columns: ['email', 'Phone Number'] }
@@ -53,4 +53,15 @@ it('guards MongoDB commands and what comes back', () => {
 
 it('reads names as people type them', () => {
   expect(readNames('email, Email\n phone ,,\n')).toEqual(['Email', 'phone'])
+})
+
+it('names the columns of a plain star', () => {
+  const named = (sql: string, engine: 'postgres' | 'mysql' | 'mssql' = 'postgres'): string | undefined => plainStar(sql, engine)?.naming(['id', 'City'])
+  expect(named('SELECT * FROM shop.users u WHERE id IN (SELECT 1, 2) ORDER BY id, "City" LIMIT 5;')).toBe('SELECT "id", "City" FROM shop.users u WHERE id IN (SELECT 1, 2) ORDER BY id, "City" LIMIT 5')
+  expect(plainStar('select * from `a b`', 'mysql')).toMatchObject({ table: ['a b'] })
+  for (const sql of ['SELECT * FROM a, b', 'SELECT * FROM a x, b', 'SELECT * FROM a JOIN b USING (id)', 'SELECT * FROM a UNION SELECT * FROM b', 'SELECT *, 1 FROM a', 'SELECT DISTINCT * FROM a', 'SELECT * FROM (SELECT * FROM a) b', 'SELECT * FROM f(1)', 'SELECT u.* FROM users u', 'SELECT * FROM a; SELECT * FROM b', 'WITH a AS (SELECT 1) SELECT * FROM a']) expect(plainStar(sql, 'postgres'), sql).toBeNull()
+  // What comes out is still checked, so a private name or a star further on is refused.
+  const hidden = { tables: [], columns: ['email'] }
+  expect(privacyObjection(named('SELECT * FROM users')!, 'postgres', hidden)).toBeNull()
+  for (const sql of ["SELECT * FROM users WHERE email = 'a'", 'SELECT * FROM users ORDER BY email', 'SELECT * FROM users u(a, b)', 'SELECT * FROM users WHERE id IN (SELECT * FROM x)', 'SELECT * FROM users u ORDER BY u']) expect(privacyObjection(named(sql) ?? sql, 'postgres', hidden), sql).not.toBeNull()
 })

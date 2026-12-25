@@ -13,8 +13,8 @@ import { CARD_ROWS, suggestShow, widthFor, type Dashboard, type DashboardCard } 
 import { fromMarkdown, type Notebook } from '../shared/notebook'
 import type { Diagram } from '../shared/diagram'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
-import { affectedSql } from '../shared/affected'
-import { detailWithoutHidden, hidesAnything, isHiddenColumn, isHiddenTable, NOTHING_HIDDEN, privacyObjection, readNames, withoutHidden } from '../shared/privacy'
+import { affectedSql, type AffectedSql } from '../shared/affected'
+import { detailWithoutHidden, hidesAnything, isHiddenColumn, isHiddenTable, NOTHING_HIDDEN, plainStar, privacyObjection, readNames, withoutHidden } from '../shared/privacy'
 import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
@@ -292,17 +292,33 @@ export class AiAccessServer implements Gateway {
     if (isHiddenTable(this.hiddenOn(profile.id), table)) throw new DbError(`The user keeps ${table} private.`, { code: 'PRIVATE' })
   }
 
+  /** Names the columns that a query may show in place of `*`. What comes out is checked like any other statement. */
+  private async withoutStar(profile: ConnectionProfile, database: string, sql: string): Promise<string> {
+    const hidden = this.hiddenOn(profile.id)
+    const star = hidden.columns.length ? plainStar(sql, profile.engine) : null
+    if (!star || star.table.length > 2) return sql
+    try {
+      const workspace = await this.workspace(profile, 'read')
+      const { columns } = await workspace.describe(database, star.table.length === 2 ? star.table[0]! : await this.schemaFor(profile, database, ''), star.table.at(-1)!)
+      const seen = columns.filter((c) => !isHiddenColumn(hidden, c.name))
+      return seen.length ? star.naming(seen.map((c) => c.name)) : sql
+    } catch {
+      return sql
+    }
+  }
+
   /** Reads for an AI tool, which must not see what is private. */
   async readGuarded(profile: ConnectionProfile, database: string, sql: string, maxRows: number, caller: Caller): Promise<ResultSet> {
-    this.guard(profile, sql)
-    return withoutHidden(await this.read(profile, database, sql, maxRows, caller), this.hiddenOn(profile.id))
+    const named = await this.withoutStar(profile, database, sql)
+    this.guard(profile, named)
+    return withoutHidden(await this.read(profile, database, named, maxRows, caller), this.hiddenOn(profile.id))
   }
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
       id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', oracle: 'Oracle Database' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
-      ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query.' } : {}),
+      ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query. SELECT * works on one table, and leaves them out.' } : {}),
     }))
   }
 
@@ -567,11 +583,29 @@ export class AiAccessServer implements Gateway {
       const count = await workspace.readOnce('ai-preview', database, look.count, 1, signal)
       const rows = count.rows[0]?.[0]
       if (typeof rows !== 'string') return undefined
-      const set = rows === '0' ? null : await workspace.readOnce('ai-preview', database, look.rows, 5, signal)
-      return { rows, columns: set?.columns.map((c) => c.name) ?? [], sample: set?.rows ?? [] }
+      const { verb } = look
+      if (rows === '0') return { verb, rows, columns: [], sample: [] }
+      const after = verb === 'UPDATE' ? await this.afterwards(workspace, profile, database, look, signal) : null
+      if (after) return { verb, rows, ...after }
+      const set = await workspace.readOnce('ai-preview', database, look.rows, 5, signal)
+      return { verb, rows, columns: set.columns.map((c) => c.name), sample: set.rows }
     } catch {
       // The statement itself will say what is wrong with it.
       return undefined
+    }
+  }
+
+  /** The first rows with what they would become. The values are worked out by a query, so nothing is changed. */
+  private async afterwards(workspace: Workspace, profile: ConnectionProfile, database: string, look: AffectedSql, signal: AbortSignal): Promise<Pick<Affected, 'columns' | 'sample' | 'after'> | null> {
+    try {
+      if (look.table.length > 2) return null
+      const { columns } = await workspace.describe(database, look.table.length === 2 ? look.table[0]! : await this.schemaFor(profile, database, ''), look.table.at(-1)!)
+      const next = look.after(columns)
+      if (!next || aiReadObjection(next.sql, profile.engine)) return null
+      const { rows } = await workspace.readOnce('ai-preview', database, next.sql, 5, signal)
+      return { columns: columns.map((c) => c.name), sample: rows.map((r) => r.slice(0, columns.length)), after: { columns: next.set, rows: rows.map((r) => r.slice(columns.length)) } }
+    } catch {
+      return null
     }
   }
 

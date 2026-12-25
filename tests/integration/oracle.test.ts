@@ -13,6 +13,7 @@ import { compareRows } from '../../src/core/compareRows'
 import { copyTables } from '../../src/core/copy'
 import { testDataContext } from '../../src/core/testData'
 import { readRights, readUsers } from '../../src/core/users'
+import { affectedSql } from '../../src/shared/affected'
 import { Workspace } from '../../src/core/workspace'
 import { findingsOf } from '../../src/shared/checkup'
 import { columnSummarySql, readColumnSummary } from '../../src/shared/columnSummary'
@@ -116,6 +117,17 @@ it('keeps every value exact', async () => {
     ['1', '12345678901234567890123456789012345678', '1234567890123456789.0123456789', '0.1', '0.1', 'ab   ', 'ü🎉', "it's; :x", '0x00FF', '0x10', '2024-02-29 13:14:15', '2024-05-06 07:08:09.123456789', '2024-05-06 07:08:09.123456 +05:30', expect.stringContaining('02:03:04')],
     ['2', ...Array.from({ length: 13 }, () => null)],
   ])
+})
+
+it('tells what an UPDATE will write', async () => {
+  await good(`CREATE TABLE foretold (id NUMBER(5) PRIMARY KEY, name VARCHAR2(40 CHAR), price NUMBER(9,2), day DATE);
+    INSERT INTO foretold VALUES (1, 'a', 10.55, DATE '2026-01-31'); INSERT INTO foretold VALUES (2, NULL, 3.33, NULL)`)
+  const { columns } = await describe('FORETOLD')
+  const sql = "UPDATE foretold f SET f.name = NVL(name, 'none'), price = price * 1.07, day = DATE '2026-05-06' + id"
+  const next = affectedSql(sql, 'oracle')!.after(columns)!
+  const told = (await ws.readOnce('p', DB, next.sql, 5, never)).rows
+  await good(sql)
+  expect(told.map((r) => r.slice(4))).toEqual(await rowsOf('SELECT name, price, day FROM foretold ORDER BY id'))
 })
 
 it('runs scripts, blocks and routines', async () => {

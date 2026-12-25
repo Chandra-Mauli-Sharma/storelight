@@ -6,8 +6,9 @@
  */
 import { dynamoPrivacyObjection } from './dynamo'
 import { decoded, elasticPrivacyObjection } from './elastic'
-import { splitStatements, tokenize } from './sql'
-import { isClipped, type Cell, type Engine, type Hidden, type ResultSet, type TableDetail } from './types'
+import { plainName } from './affected'
+import { quoteIdent, splitStatements, tokenize } from './sql'
+import { isClipped, isSql, type Cell, type Engine, type Hidden, type ResultSet, type TableDetail } from './types'
 
 export const NOTHING_HIDDEN: Hidden = { tables: [], columns: [] }
 export const hidesAnything = (h: Hidden): boolean => h.tables.length + h.columns.length > 0
@@ -77,6 +78,30 @@ export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): s
     if (!next || /^[,);]$/.test(next.text) || ALL_COLUMNS_NEXT.test(next.text) || /^(?:SELECT|DISTINCT|ALL)$/.test(word(i - 1)) || /^[.,(]$/.test(tokens[i - 1]?.text ?? '')) return stars
   }
   return engine === 'postgres' || engine === 'duckdb' ? wholeRow(tokens, word, isName, engine === 'duckdb') : null
+}
+
+/** A query that starts with SELECT * FROM one table, and how it reads with the columns named. Null for anything else. */
+export function plainStar(sql: string, engine: Engine): { table: string[]; naming: (columns: string[]) => string } | null {
+  if (!isSql(engine)) return null
+  const statements = splitStatements(sql, engine)
+  if (statements.length !== 1) return null
+  const text = statements[0]!.sql
+  const tokens = tokenize(text, engine).filter((t) => t.kind !== 'comment')
+  const word = (i: number): string => (tokens[i]?.kind === 'word' ? tokens[i].text.toUpperCase() : '')
+  if (word(0) !== 'SELECT' || tokens[1]?.text !== '*' || word(2) !== 'FROM') return null
+  const name = (i: number): boolean => tokens[i]?.kind === 'word' || tokens[i]?.kind === 'ident'
+  let end = 3
+  if (!name(end)) return null
+  while (tokens[end + 1]?.text === '.' && name(end + 2)) end += 2
+  // With a second table it would no longer say whose columns are meant.
+  const more = tokens.slice(end + 1)
+  if (more[0]?.text === '(' || more.some((t) => t.depth === 0 && t.kind === 'word' && /^(?:JOIN|APPLY|UNION|INTERSECT|EXCEPT|MINUS)$/i.test(t.text))) return null
+  const from = more.findIndex((t) => t.depth === 0 && t.kind === 'word' && /^(?:WHERE|GROUP|ORDER|HAVING|LIMIT|OFFSET|FETCH|FOR)$/i.test(t.text))
+  if (more.slice(0, from < 0 ? undefined : from).some((t) => t.text === ',')) return null
+  return {
+    table: tokens.slice(3, end + 1).filter((t) => t.text !== '.').map((t) => plainName(t.text, t.kind === 'ident', engine)),
+    naming: (columns) => `${text.slice(0, tokens[1]!.start)}${columns.map((c) => quoteIdent(c, engine)).join(', ')}${text.slice(tokens[1]!.end)}`,
+  }
 }
 
 /** In PostgreSQL and DuckDB the name of a table also stands for a whole row, and an alias can give its columns other names. */

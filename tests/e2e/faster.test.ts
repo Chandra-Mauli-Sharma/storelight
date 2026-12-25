@@ -184,7 +184,7 @@ it('shows which rows a risky statement would reach', async () => {
   await panel().locator('.cm-content').click()
   await onServer('INSERT INTO loose VALUES (1), (2)', 'faster')
   await page.keyboard.press('ControlOrMeta+Enter')
-  await dialog('Run this statement?').getByText('Changes 2 rows.').waitFor()
+  await dialog('Run this statement?').getByText('Deletes 2 rows.').waitFor()
   await shot('affects')
   await dialog('Run this statement?').getByRole('button', { name: 'Cancel' }).click()
   expect(await onServer('SELECT count(*) FROM loose', 'faster')).toBe('2')

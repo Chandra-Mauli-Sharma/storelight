@@ -196,7 +196,9 @@ it('changes data only after the person approves', async () => {
   // The person sees which rows a change would reach.
   const update = call('execute_statement', { ...insert, sql: "UPDATE notes SET body = 'changed' WHERE id < 3" })
   await d.getByText('Changes 2 rows.').waitFor()
-  await d.getByRole('cell', { name: 'one', exact: true }).waitFor()
+  await d.getByRole('cell', { name: 'one changed', exact: true }).waitFor()
+  // Working that out changes nothing.
+  expect(JSON.parse((await call('run_query', { ...count, sql: 'SELECT body FROM notes WHERE id = 1' })).text).rows).toEqual([['one']])
   await page.waitForTimeout(250)
   await shot('14-affects')
   await d.getByRole('button', { name: 'Decline' }).click()
@@ -273,7 +275,8 @@ it('keeps private columns and tables out of every answer', async () => {
   await d.getByRole('button', { name: 'Save' }).click()
   await page.getByText('1 private').waitFor()
   await expect.poll(async () => (await call('get_schema', shop)).text).toContain('notes(id int key)')
-  for (const sql of ['SELECT * FROM notes', 'SELECT body FROM notes', 'SELECT id FROM notes WHERE body = 1']) expect((await call('run_query', { ...shop, sql })).bad, sql).toBe(true)
+  expect(JSON.parse((await call('run_query', { ...shop, sql: 'SELECT * FROM notes ORDER BY id LIMIT 1' })).text)).toMatchObject({ columns: [{ name: 'id' }], rows: [['1']] })
+  for (const sql of ['SELECT * FROM notes a, notes b', 'SELECT body FROM notes', 'SELECT id FROM notes WHERE body = 1']) expect((await call('run_query', { ...shop, sql })).bad, sql).toBe(true)
   expect(JSON.parse((await call('run_query', { ...shop, sql: 'SELECT id FROM notes ORDER BY id LIMIT 1' })).text).rows).toEqual([['1']])
   expect((await call('describe_table', { ...shop, table: 'notes' })).text).not.toContain('body')
   expect((await call('summarize_column', { ...shop, table: 'notes', column: 'body' })).bad).toBe(true)

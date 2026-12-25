@@ -1,5 +1,5 @@
 import { firstRows, quoteIdent, splitStatements, tokenize } from './sql'
-import { isSql, type Engine } from './types'
+import { isSql, type Engine, type TableColumn } from './types'
 
 /** A name as the server knows it. */
 export function plainName(text: string, quoted: boolean, engine: Engine): string {
@@ -19,6 +19,18 @@ export interface AffectedSql {
   pick(columns: string[]): string
   /** Whether an UPDATE gives a new value to this column. */
   sets(column: string): boolean
+  /** Reads the same rows with the values that an UPDATE would give them, after all their columns. Null when only running it would tell. */
+  after(columns: Pick<TableColumn, 'name' | 'type' | 'kind'>[], sample?: number): { sql: string; set: number[] } | null
+}
+
+/** The value as the column would keep it, such as with two decimals. */
+function kept(value: string, { type, kind }: Pick<TableColumn, 'type' | 'kind'>, engine: Engine): string {
+  if (engine === 'sqlite') return `(${value})`
+  if (engine !== 'mysql') return `CAST((${value}) AS ${type})`
+  // MySQL casts to a few types only.
+  const decimal = /^decimal(\(\d+(?:,\s*\d+)?\))/i.exec(type)?.[1]
+  const to = decimal ? `DECIMAL${decimal}` : /^(?:tiny|small|medium|big)?int/i.test(type) ? (/unsigned/i.test(type) ? 'UNSIGNED' : 'SIGNED') : /^date$/i.test(type) ? 'DATE' : /^(?:datetime|timestamp)/i.test(type) ? `DATETIME${/\(\d\)/.exec(type)?.[0] ?? ''}` : null
+  return to && kind !== 'boolean' ? `CAST((${value}) AS ${to})` : `(${value})`
 }
 
 export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSql | null {
@@ -54,6 +66,26 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSq
     }
   }
   const given = tokens.slice(afterTable, where)
+  /** What the SET gives to each column, or null when it is not a plain list of columns and values. */
+  const assignments = (): Map<string, string> | null => {
+    const found = new Map<string, string>()
+    const parts: (typeof tokens)[] = [[]]
+    for (const t of given.slice(1)) { if (t.text === ',' && t.depth === 0) parts.push([]); else parts.at(-1)!.push(t) }
+    for (const part of parts) {
+      const equals = part.findIndex((t) => t.text === '=')
+      const value = part.slice(equals + 1)
+      const target = part.slice(0, equals)
+      if (equals < 1 || !value.length || !target.every((t, at) => (at % 2 ? t.text === '.' : t.kind === 'word' || t.kind === 'ident'))) return null
+      if (value.length === 1 && value[0]!.kind === 'word' && value[0]!.text.toUpperCase() === 'DEFAULT') return null
+      // Taking the next number of a sequence would use it up.
+      if (value.some((t) => t.kind === 'word' && /^(?:NEXT|NEXTVAL)$/i.test(t.text))) return null
+      const last = target.at(-1)!
+      // MySQL works from left to right, and uses the new values of the columns before.
+      if (engine === 'mysql' && value.some((t) => (t.kind === 'word' || t.kind === 'ident') && found.has(plainName(t.text, t.kind === 'ident', engine).toLowerCase()))) return null
+      found.set(plainName(last.text, last.kind === 'ident', engine).toLowerCase(), text.slice(value[0]!.start, value.at(-1)!.end))
+    }
+    return found
+  }
   let condition = ''
   if (word(where) === 'WHERE') {
     let end = where + 1
@@ -65,6 +97,14 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSq
     verb: remove ? 'DELETE' : 'UPDATE', table: names,
     pick: (columns) => `SELECT ${columns.map((c) => quoteIdent(c, engine)).join(', ')} FROM ${table}${condition}`,
     sets: (column) => given.some((t) => plainName(t.text, t.kind === 'ident', engine).toLowerCase() === column.toLowerCase()),
+    after: (columns, limit = sample) => {
+      const values = remove ? null : assignments()
+      if (!values) return null
+      const set = columns.flatMap((c, at) => (values.has(c.name.toLowerCase()) ? [at] : []))
+      if (set.length !== values.size) return null
+      const list = [...columns.map((c) => quoteIdent(c.name, engine)), ...set.map((at, n) => `${kept(values.get(columns[at]!.name.toLowerCase())!, columns[at]!, engine)} AS ${quoteIdent(`new_${n + 1}`, engine)}`)]
+      return { set, sql: `SELECT ${engine === 'mssql' ? `TOP (${limit}) ` : ''}${list.join(', ')} FROM ${table}${condition}${engine === 'mssql' ? '' : firstRows(limit, engine)}` }
+    },
     count: `SELECT COUNT(*) AS ${quoteIdent('rows', engine)} FROM ${table}${condition}`,
     rows: `SELECT ${engine === 'mssql' ? `TOP (${sample}) ` : ''}* FROM ${table}${condition}${engine === 'mssql' ? '' : firstRows(sample, engine)}`,
   }
