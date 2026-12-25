@@ -70,6 +70,7 @@ Draw a database with its foreign keys, and copy the diagram as Mermaid.
 - Edit rows in tables and in query results, and see the SQL before it runs
 - Create and change tables, views, functions, procedures and triggers
 - Compare two databases, or the rows of two tables, and get the SQL that makes them alike
+- See the places in a result on a map, without sending them to a map service
 - Keep the structure of a database, see later what changed, and save the changes as a migration
 - Copy tables between different kinds of database
 - Import CSV, Excel and JSON, and export CSV, Excel, JSON, SQL and Markdown

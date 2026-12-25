@@ -79,6 +79,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Edit rows in tables and query results
 - Create and change tables, views, routines and triggers
 - Compare two databases, or the rows of two tables, and get the SQL that makes them alike
+- See the places in a result on a map, without sending them to a map service
 - Keep the structure of a database, see later what changed, and save the changes as a migration
 - Back up and restore
 - Copy tables between different kinds of database
