@@ -3,12 +3,12 @@ import { createServer, type AddressInfo, type Server } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { columnSummarySql, readColumnSummary, type ColumnSummary } from '../shared/columnSummary'
 import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValues } from '../shared/rows'
-import type { AffectedSql } from '../shared/affected'
+import { affectedSql, type AffectedSql } from '../shared/affected'
 import type { SchemaShape } from '../shared/compare'
 import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
 import { isHashTable, redisColumns, redisWord } from '../shared/redis'
-import { judge, literal, quoteIdent, readOnlyObjection, splitStatements } from '../shared/sql'
+import { judge, literal, quoteIdent, readOnlyObjection, aiReadObjection, splitStatements } from '../shared/sql'
 import type {
   BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
@@ -46,7 +46,14 @@ interface Slot {
   tail: Promise<unknown>
   /** The connection dropped while a transaction was open. */
   lostTransaction: boolean
+  /** The person pressed Stop during the work that is going on. */
+  stopped: boolean
+  /** A statement changed when the server saves, so the app cannot add a transaction of its own. */
+  ownSaving: boolean
 }
+
+/** Changes that put the rows of one table back. */
+export interface RowsBack { detail: TableDetail; changes: RowChange[] }
 
 export interface RunOptions {
   database: string
@@ -54,7 +61,15 @@ export interface RunOptions {
   manualCommit: boolean
   /** Called before each statement. */
   onStatement?: (index: number, total: number) => void
+  /** Finds the table of an UPDATE or DELETE whose rows should be remembered. */
+  undoIn?: (names: string[]) => Promise<TableDetail | null>
 }
+
+/** An UPDATE or DELETE of more rows than this cannot be undone. */
+export const UNDO_ROWS = 1000
+const UNDO_LOOK_MS = 2000
+/** A longer script is not slowed down by looking at the rows of each statement. */
+const MOST_WITH_UNDO = 10
 
 /** The part of a long value that surrounds what was searched for. */
 function around(value: string, text: string): string {
@@ -116,7 +131,7 @@ export class Workspace {
   private slot(key: string): Slot {
     let slot = this.slots.get(key)
     if (!slot) {
-      slot = { session: null, database: '', tail: Promise.resolve(), lostTransaction: false }
+      slot = { session: null, database: '', tail: Promise.resolve(), lostTransaction: false, stopped: false, ownSaving: false }
       this.slots.set(key, slot)
     }
     return slot
@@ -158,6 +173,7 @@ export class Workspace {
         slot.session = session
         slot.database = wanted
       }
+      slot.stopped = false
       return work(session, slot)
     })
     slot.tail = job.catch(() => {})
@@ -275,7 +291,12 @@ export class Workspace {
           if (options.manualCommit && isRelational(engine) && !wasOpen && needsTransaction(s.sql, engine)) {
             await session.execute('BEGIN', { maxRows: 0 })
           }
-          outcome.results = await session.execute(s.sql, { maxRows: options.maxRows })
+          if (/\b(?:autocommit|implicit_transactions)\b/i.test(s.sql)) slot.ownSaving = true
+          const look = options.undoIn && !options.manualCommit && !readOnly && !session.inTransaction && !slot.ownSaving && statements.length <= MOST_WITH_UNDO ? affectedSql(s.sql, engine) : null
+          const detail = look && (await options.undoIn!(look.table))
+          const kept = detail ? await this.withUndo(session, slot, s.sql, look!, detail, UNDO_ROWS, options.maxRows) : null
+          if (kept?.undo) outcome.undo = { schema: detail!.schema, table: detail!.name, changes: kept.undo }
+          outcome.results = kept?.results ?? (await session.execute(s.sql, { maxRows: options.maxRows }))
           // Dropping the current database leaves the session in none, so it is chosen again next time.
           if ((engine === 'mysql' || engine === 'clickhouse') && /^\s*drop\s+(?:database|schema)\b/i.test(s.sql)) slot.database = ''
           if (outcome.results.some((r) => r.cancelled)) break
@@ -351,7 +372,9 @@ export class Workspace {
   }
 
   async cancel(key: string): Promise<void> {
-    await this.slots.get(key)?.session?.cancel()
+    const slot = this.slots.get(key)
+    if (slot) slot.stopped = true
+    await slot?.session?.cancel()
   }
 
   browse(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
@@ -526,16 +549,75 @@ export class Workspace {
     })
   }
 
+  /**
+   * Runs several statements that change rows in one transaction. Gives what puts all of them back,
+   * the last one first, or null when that cannot be told for each.
+   */
+  runTogether(key: string, database: string, items: { sql: string; look: AffectedSql | null; detail: TableDetail | null }[], limit: number): Promise<{ results: ResultSet[]; undo: RowsBack[] | null }> {
+    const { engine, readOnly } = this.profile
+    if (readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
+    return this.use(key, database, async (session) => {
+      const results: ResultSet[] = []
+      let back: RowsBack[] | null = []
+      await session.execute('BEGIN', { maxRows: 0 })
+      try {
+        for (const { sql, look, detail } of items) {
+          let undo: Undo | null = null
+          let none = false
+          if (back && look && detail && this.canLook(look, detail)) {
+            const keys = await this.keysOf(session, look, detail, limit)
+            none = keys?.length === 0
+            if (keys?.length) { undo = new Undo(session, detail, engine); await undo.beforeMany(keys) }
+          }
+          const sets = await session.execute(sql, { maxRows: 100 })
+          if (sets.some((s) => s.cancelled)) throw new DbError('This was stopped.')
+          if (!session.inTransaction) throw new DbError('A statement ended the transaction, so what came before it may be saved.', { code: 'TRANSACTION_ENDED' })
+          const matched = sets.find((r) => r.affected !== null)?.affected ?? null
+          await undo?.afterMany(look!.verb, matched)
+          const changes = undo?.changes()
+          if (changes) back?.unshift({ detail: detail!, changes })
+          // A statement that changed nothing needs nothing to be put back.
+          else if (!undo?.unchanged && !(none && matched === 0)) back = null
+          results.push(sets.at(-1)!)
+        }
+        await session.execute('COMMIT', { maxRows: 0 })
+      } catch (error) {
+        const info = toErrorInfo(error)
+        const { position: _position, ...rest } = info
+        throw new DbError(`Statement ${Math.min(results.length + 1, items.length)} of ${items.length}: ${info.message}`, { ...rest, detail: [info.detail, info.code !== 'TRANSACTION_ENDED' && 'Nothing was changed.'].filter(Boolean).join(' ') })
+      } finally {
+        if (session.alive && session.inTransaction) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+      }
+      return { results, undo: back?.length ? back : null }
+    })
+  }
+  private canLook(look: AffectedSql, detail: TableDetail): boolean {
+    const { engine } = this.profile
+    return isSql(engine) && engine !== 'clickhouse' && detail.rowKey.length > 0 && !detail.rowKey.some((c) => look.sets(c)) && !aiReadObjection(look.pick(detail.rowKey), engine)
+  }
+  /** The keys of the rows that a statement reaches, or null when there are too many or some cannot be told. */
+  private async keysOf(session: DbSession, look: AffectedSql, detail: TableDetail, limit: number): Promise<Record<string, string>[] | null> {
+    const [found] = await session.execute(look.pick(detail.rowKey), { maxRows: limit + 1 })
+    const keys = found!.rows.map((row) => Object.fromEntries(detail.rowKey.map((name, i) => [name, row[i]])))
+    return found!.cancelled || keys.length > limit || keys.some((k) => Object.values(k).some((v) => typeof v !== 'string')) ? null : (keys as Record<string, string>[])
+  }
+
   /** Applies every change or none of them. `undo` gets the changes that would put the rows back, or null when that cannot be done. */
   applyChanges(key: string, database: string, changes: RowChange[], detail: TableDetail, undo?: (back: RowChange[] | null) => void): Promise<number> {
+    return this.applyAll(key, database, [{ changes, detail }], undo)
+  }
+
+  /** The same for the rows of several tables. Only with one can `undo` be given. */
+  applyAll(key: string, database: string, groups: RowsBack[], undo?: (back: RowChange[] | null) => void): Promise<number> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
     const { engine } = this.profile
-    const statements = changes.map((change) => ({ change, sql: changeSql(change, detail, engine) }))
-    if (engine === 'redis') return this.use(key, database, async (session) => { await (session as RedisSession).saveKeys(statements, detail); return changes.length })
+    const { detail } = groups[0]!
+    const statements = groups.flatMap((g) => g.changes.map((change) => ({ change, sql: changeSql(change, g.detail, engine) })))
+    if (engine === 'redis') return this.use(key, database, async (session) => { await (session as RedisSession).saveKeys(statements, detail); return statements.length })
     return this.use(key, database, async (session) => {
       await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
-      const back = undo && isSql(engine) && session.atomic !== false && changes.length <= MAX_UNDO ? new Undo(session, detail, engine) : null
+      const back = undo && isSql(engine) && session.atomic !== false && statements.length <= MAX_UNDO ? new Undo(session, detail, engine) : null
       const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : engine === 'cassandra' ? 'Cassandra' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
       try {
         for (const { change, sql } of statements) {
@@ -581,31 +663,43 @@ export class Workspace {
    * back, or null when that cannot be told. `look` finds the rows, of which there can be up to `limit`.
    */
   async runWithUndo(key: string, database: string, sql: string, look: AffectedSql, detail: TableDetail, limit: number): Promise<{ results: ResultSet[]; undo: RowChange[] | null }> {
-    const { engine } = this.profile
-    if (!isSql(engine) || engine === 'clickhouse' || !detail.rowKey.length || detail.rowKey.some((c) => look.sets(c))) return { results: await this.runOne(key, database, sql), undo: null }
-    const saved = await this.use(key, database, async (session) => {
-      await session.execute('BEGIN', { maxRows: 0 })
-      const undo = new Undo(session, detail, engine)
-      let started = false
-      try {
-        const [found] = await session.execute(look.pick(detail.rowKey), { maxRows: limit + 1 })
-        const keys = found!.rows.map((row) => Object.fromEntries(detail.rowKey.map((name, i) => [name, row[i]])))
-        if (keys.length > limit || keys.some((k) => Object.values(k).some((v) => typeof v !== 'string'))) return null
-        await undo.beforeMany(keys as Record<string, string>[])
-        started = true
-        const results = await session.execute(sql, { maxRows: 100 })
-        await undo.afterMany(look.verb, results.find((r) => r.affected !== null)?.affected ?? null)
-        await session.execute('COMMIT', { maxRows: 0 })
-        return { results, undo: undo.changes() }
-      } catch (error) {
-        if (started) throw error
-        return null
-      } finally {
-        if (session.alive && session.inTransaction) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
-      }
-    })
-    // Looking at the rows did not work, or there are too many. The statement can still run, and says itself what is wrong with it.
+    const saved = await this.use(key, database, (session, slot) => this.withUndo(session, slot, sql, look, detail, limit, 100))
     return saved ?? { results: await this.runOne(key, database, sql), undo: null }
+  }
+
+  /** Null when nothing was run, because the rows could not be read, or there are too many. The statement can still run, and says itself what is wrong with it. */
+  private async withUndo(session: DbSession, slot: Slot, sql: string, look: AffectedSql, detail: TableDetail, limit: number, maxRows: number): Promise<{ results: ResultSet[]; undo: RowChange[] | null } | null> {
+    if (!this.canLook(look, detail)) return null
+    let started = false
+    let late: Promise<void> | null = null
+    // The person waits for the statement, and not for a look at its rows.
+    const timer = setTimeout(() => { late = session.cancel().catch(() => {}) }, UNDO_LOOK_MS)
+    try {
+      await session.execute('BEGIN', { maxRows: 0 })
+      const undo = new Undo(session, detail, this.profile.engine)
+      const keys = await this.keysOf(session, look, detail, limit)
+      if (!keys?.length) return this.unlessStopped(slot, sql)
+      await undo.beforeMany(keys)
+      clearTimeout(timer)
+      if (late || slot.stopped) { await late; return this.unlessStopped(slot, sql) }
+      started = true
+      const results = await session.execute(sql, { maxRows })
+      if (results.some((r) => r.cancelled)) return { results, undo: null }
+      await undo.afterMany(look.verb, results.find((r) => r.affected !== null)?.affected ?? null)
+      await session.execute('COMMIT', { maxRows: 0 })
+      return { results, undo: undo.changes() }
+    } catch (error) {
+      if (started) throw error
+      return this.unlessStopped(slot, sql)
+    } finally {
+      clearTimeout(timer)
+      await late
+      if (session.alive && session.inTransaction) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+    }
+  }
+  /** Someone who pressed Stop during the look does not want the statement to run either. */
+  private unlessStopped(slot: Slot, sql: string): { results: ResultSet[]; undo: null } | null {
+    return slot.stopped ? { results: [{ ...emptyResult(sql), cancelled: true }], undo: null } : null
   }
 
   private async runOne(key: string, database: string, sql: string): Promise<ResultSet[]> {

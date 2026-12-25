@@ -4,7 +4,7 @@ import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { extensionOf, formatter } from '../../shared/export'
 import { compactPlan, explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
 import { judge, splitStatements, statementAt, asScript } from '../../shared/sql'
-import { isClipped, isRelational, isSql, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport } from '../../shared/types'
+import { isClipped, isRelational, isSql, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport, type StatementUndo } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { AskPanel, type AskHandle } from './AskPanel'
 import type { Built } from '../../shared/build'
@@ -37,11 +37,11 @@ import { suggestPivot, type PivotConfig } from '../../shared/pivot'
 import { withParams } from './params'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
-import { putRowsBack, saveRows } from './saveRows'
+import { keepUndo, putRowsBack, saveRows, undoStatement, useCanUndo } from './saveRows'
 import { attempt, catalogDatabase, getState, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
 type Result =
-  | { sql: string; /** With its :names, when values were filled in. */ written?: string; set: ResultSet; error?: undefined; plan?: undefined }
+  | { sql: string; /** With its :names, when values were filled in. */ written?: string; set: ResultSet; undo?: StatementUndo; error?: undefined; plan?: undefined }
   | { sql: string; set?: undefined; error: DbErrorInfo; plan?: undefined }
   | { sql: string; set?: undefined; error?: undefined; plan: { nodes: PlanNode[]; measured: boolean } }
 
@@ -118,9 +118,10 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       const written = script === target.text ? [] : splitStatements(target.text, engine).map((s) => s.sql)
       const asWritten = written.length === report.outcomes.length + report.skipped
       const next = report.outcomes.flatMap((o, i): Result[] => [
-        ...o.results.map((set) => ({ sql: o.sql, set, ...(asWritten ? { written: written[i]! } : {}) })),
+        ...o.results.map((set, at) => ({ sql: o.sql, set, ...(o.undo && at === o.results.length - 1 ? { undo: o.undo } : {}), ...(asWritten ? { written: written[i]! } : {}) })),
         ...(o.error ? [{ sql: o.sql, error: o.error }] : []),
       ])
+      for (const o of report.outcomes) if (o.undo) keepUndo(profile.id, catalogDatabase(profile.id, tab.database), o.undo)
       keep(results)
       ranAt.current = clock()
       setResults(next)
@@ -417,7 +418,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle'].includes(planStyle(info.flavor, info.version)))} />
-            : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
+            : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} undo={result.undo} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={(repeated, maxRows) => reload(shown, result.sql, repeated, maxRows)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
@@ -476,6 +477,8 @@ interface ResultProps {
   sql: string
   /** The same with its :names, when values were filled in. */
   written: string | undefined
+  /** Puts back the rows that the statement changed. */
+  undo: StatementUndo | undefined
   tab: Tab
   engine: Engine
   profile: ProfileSummary | undefined
@@ -493,7 +496,7 @@ interface ResultProps {
 interface ChartMemory { columns: string; config: ChartConfig | null; pivot?: PivotConfig }
 const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c) => c.name))
 
-function ResultView({ set, sql, written, tab, engine, profile, locked, chart, setChart, others, drafts, setDrafts, reload }: ResultProps): ReactElement {
+function ResultView({ set, sql, written, undo, tab, engine, profile, locked, chart, setChart, others, drafts, setDrafts, reload }: ResultProps): ReactElement {
   const kept = chart?.columns === columnsOf(set) && set.rows.length > 0 ? chart : null
   const [against, setAgainst] = useState<OtherResult | null>(null)
   const [choosing, setChoosing] = useState<{ x: number; y: number } | null>(null)
@@ -516,6 +519,8 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
   const place = JSON.stringify([tab.connectionId, tab.database, sql])
   useEffect(() => { setEvery(null); setSummed(null); before.current = null }, [place])
   const [source, setSource] = useState<ResultSource | null>(null)
+  const undoIn = catalogDatabase(tab.connectionId ?? '', tab.database)
+  const canUndo = useCanUndo(tab.connectionId ?? '', undoIn, undo)
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     let current = true
@@ -661,6 +666,9 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
     await exporter.start(tab.connectionId!, tab.database, { format, source: { sql }, suggestedName: 'result' })
   }
 
+  const undoButton = undo && profile && (canUndo
+    ? <button disabled={saving || locked} title={locked ? 'Commit or roll back first' : 'See what this puts back, before it happens'} onClick={() => void undoStatement(profile, `${tab.id}:edit`, undoIn, undo, setSaving)}><Icon name="undo" />{saving ? 'Putting back' : 'Undo this change'}</button>
+    : <span className="muted">Put back</span>)
   const focus = selection?.focus
   const column = focus && set.columns[focus.col]
   if (!set.columns.length) {
@@ -669,6 +677,7 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
         <h3>{set.cancelled ? 'Stopped' : set.affected === null ? 'Done' : `${formatCount(set.affected)} ${set.affected === 1 ? 'row' : 'rows'} changed`}</h3>
         <p className="muted">{formatDuration(set.durationMs)}{set.insertId ? `. New id ${set.insertId}` : ''}</p>
         {set.notices.map((n, i) => <p key={i} className="notice">{n}</p>)}
+        {undoButton && <p>{undoButton}</p>}
       </div>
     )
   }
@@ -717,6 +726,7 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
         {plain && <SelectionSummary hidden={hiddenColumns} columns={set.columns} rows={rows} selection={selection} />}
         {plain && !pending && !isBlock(selection) && (from && !locked ? <span className="hint">Double-click to edit {from.detail.name}</span> : why && <span className="hint" title={why}><Icon name="lock" size={12} /> {why}</span>)}
         <span className="grow" />
+        {undoButton}
         {repeats && !locked && <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Run this query again every few seconds, and mark what changed" />}
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />

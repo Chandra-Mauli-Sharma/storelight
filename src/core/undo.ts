@@ -6,6 +6,10 @@ import type { DbSession } from './driver'
 
 /** Every change is read before and after it is made, so very many of them would take too long. */
 export const MAX_UNDO = 2000
+/** How many rows one query reads by their key. */
+const AT_ONCE = 50
+/** Rows are held until the change is saved, so that nobody else changes them in between. */
+const HOLDS: ReadonlySet<Engine> = new Set(['mysql', 'postgres', 'oracle'])
 const MAX_CHARS = 32 * 1024 * 1024
 type Row = Record<string, string | null>
 
@@ -95,32 +99,72 @@ export class Undo {
       for (const name of this.detail.rowKey) { const value = change.set[name]; if (typeof value === 'string') key[name] = value }
       const now = await this.read(key)
       if (!now) { this.possible = false; return }
-      // Also what the server changed along with it, such as the time of the last update.
-      const names = this.columns.map((c) => c.name).filter((n) => now[n] !== old[n])
-      if (names.length) this.back.push({ type: 'update', key, set: Object.fromEntries(names.map((n) => [n, old[n]!])), before: Object.fromEntries(names.map((n) => [n, now[n]!])) })
+      this.changed(key, old, now)
     }
+  }
+
+  /** Many whole rows, by their key as text. */
+  private async readMany(keys: Record<string, string>[], hold: boolean): Promise<Map<string, Row>> {
+    const found = new Map<string, Row>()
+    const names = this.columns.map((c) => c.name)
+    const from = qualified(this.detail.schema, this.detail.name, this.engine)
+    for (let i = 0; i < keys.length && this.possible; i += AT_ONCE) {
+      const where = keys.slice(i, i + AT_ONCE).map((k) => `(${keySql(k, this.detail, this.engine, false).join(' AND ')})`).join(' OR ')
+      await this.session.stream(`SELECT ${names.map((n) => quoteIdent(n, this.engine)).join(', ')} FROM ${from} WHERE ${where}${hold && HOLDS.has(this.engine) ? ' FOR UPDATE' : ''}`, {
+        columns: () => {},
+        rows: async (batch) => {
+          for (const cells of batch) {
+            const row: Row = {}
+            for (const [at, name] of names.entries()) {
+              const cell = cells[at] ?? null
+              row[name] = isClipped(cell) ? cell.preview : cell
+              this.size += row[name]?.length ?? 0
+            }
+            const id = this.idOf(row)
+            // Two rows with one key cannot be told apart.
+            if (found.has(id)) this.possible = false
+            found.set(id, row)
+          }
+          if (this.size > MAX_CHARS) this.possible = false
+        },
+      }, new AbortController().signal)
+    }
+    return found
+  }
+  private idOf(row: Row): string {
+    return JSON.stringify(this.detail.rowKey.map((k) => row[k]))
   }
 
   /** Reads the rows that one statement is about to change. */
   async beforeMany(keys: Record<string, string>[]): Promise<void> {
-    this.many = []
-    for (const key of keys) {
-      if (!this.possible) return
-      this.many.push({ key, row: await this.read(key) })
-    }
+    const rows = await this.readMany(keys, true)
+    this.many = keys.map((key) => ({ key, row: rows.get(this.idOf(key)) ?? null }))
+    if (this.many.some((m) => !m.row)) this.possible = false
   }
 
   /** Reads them again, to learn what the statement did to each. */
   async afterMany(verb: 'UPDATE' | 'DELETE', matched: number | null): Promise<void> {
     if (matched !== this.many.length) this.possible = false
+    if (!this.possible) return
+    const now = await this.readMany(this.many.map((m) => m.key), false)
+    // A row that is still there was not in the table that the statement changed.
+    if (now.size !== (verb === 'UPDATE' ? this.many.length : 0)) this.possible = false
+    if (!this.possible) return
     for (const { key, row } of this.many) {
-      if (!this.possible) return
-      this.old = row
-      if (verb === 'UPDATE') await this.after({ type: 'update', key, set: {}, before: {} }, [])
-      // A row that is still there was not in the table that the statement changed.
-      else if (await this.read(key)) this.possible = false
-      else await this.after({ type: 'delete', key, before: {} } as RowChange, [])
+      if (verb === 'DELETE') this.back.push({ type: 'insert', values: row! })
+      else this.changed(key, row!, now.get(this.idOf(key))!)
     }
+  }
+
+  /** Also what the server changed along with it, such as the time of the last update. */
+  private changed(key: Record<string, string>, old: Row, now: Row): void {
+    const names = this.columns.map((c) => c.name).filter((n) => now[n] !== old[n])
+    if (names.length) this.back.push({ type: 'update', key, set: Object.fromEntries(names.map((n) => [n, old[n]!])), before: Object.fromEntries(names.map((n) => [n, now[n]!])) })
+  }
+
+  /** The rows are known, and none of them became different. */
+  get unchanged(): boolean {
+    return this.possible && !this.back.length
   }
 
   /** The last change is taken back first. */

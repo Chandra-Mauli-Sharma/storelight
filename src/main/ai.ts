@@ -4,7 +4,7 @@ import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/s
 import { app } from 'electron'
 import { checkUp } from '../core/checkup'
 import { DbError, toErrorInfo } from '../core/errors'
-import { Workspace } from '../core/workspace'
+import { UNDO_ROWS, Workspace, type RowsBack } from '../core/workspace'
 import { socketPath } from '../mcp/bridge'
 import { createServer, type Caller, type Gateway, type NewCard, type ValueSearch } from '../mcp/server'
 import type { CheckReport } from '../shared/checkup'
@@ -19,15 +19,14 @@ import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
 import { dynamoPlace } from '../shared/dynamo'
-import { hasSchemas, type Affected, isClipped, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type RowChange, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { hasSchemas, type Affected, isClipped, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
 const READ_TIMEOUT_MS = 30_000
 const SEARCH_TIMEOUT_MS = 50_000
 const APPROVAL_TIMEOUT_MS = 5 * 60_000
-/** The most rows of one statement that can be put back, and how many statements are kept for that. */
-const UNDO_ROWS = 200
+/** How many changes are kept so that they can be put back. */
 const MAX_UNDOS = 30
 
 export interface AiHost {
@@ -55,7 +54,8 @@ function parseAi(raw: unknown): AiSettings {
   }
   const l = r?.limits
   const within = (value: unknown, low: number, high: number, usual: number): number => (typeof value === 'number' && Number.isInteger(value) ? Math.min(high, Math.max(low, value)) : usual)
-  const limits: AiLimits = { rows: within(l?.rows, 1, NO_LIMITS.rows, NO_LIMITS.rows), seconds: within(l?.seconds, 1, NO_LIMITS.seconds, NO_LIMITS.seconds), off: [...new Set(names(l?.off))].filter((name) => TOOLS_TO_CHOOSE.some((t) => t.names.includes(name))) }
+  const limits: AiLimits = { rows: within(l?.rows, 1, NO_LIMITS.rows, NO_LIMITS.rows), seconds: within(l?.seconds, 1, NO_LIMITS.seconds, NO_LIMITS.seconds), // A tool that came later goes with the ones it is listed with.
+    off: TOOLS_TO_CHOOSE.filter((t) => t.names.some((name) => names(l?.off).includes(name))).flatMap((t) => t.names) }
   return { enabled: r?.enabled === true, access, ...(Object.keys(hidden).length ? { hidden } : {}), ...(limitsAnything(limits) ? { limits } : {}) }
 }
 
@@ -77,7 +77,7 @@ export class AiAccessServer implements Gateway {
   private readonly approvals = new Map<string, (allow: boolean, trust: boolean) => void>()
   private readonly trusts = new Map<string, Trust & { session: string }>()
   /** By the id in the history. They hold rows, so they are never written to disk. */
-  private readonly undos = new Map<string, { connectionId: string; database: string; detail: TableDetail; back: RowChange[]; done: boolean }>()
+  private readonly undos = new Map<string, { connectionId: string; database: string; back: RowsBack[]; done: boolean }>()
   private server: net.Server | null = null
   private error: string | undefined
 
@@ -195,7 +195,11 @@ export class AiAccessServer implements Gateway {
   undoSql(id: string): { sql: string[]; table: string; cascades: boolean } {
     const u = this.undos.get(id)
     if (!u || u.done) throw new DbError('This change can no longer be undone.')
-    return { sql: u.back.map((c) => changeSql(c, u.detail, this.engineOf(u.connectionId), true)), table: u.detail.name, cascades: u.back.some((c) => c.type === 'insert') && u.detail.referencedBy.length > 0 }
+    const engine = this.engineOf(u.connectionId)
+    return {
+      sql: u.back.flatMap((b) => b.changes.map((c) => changeSql(c, b.detail, engine, true))), table: [...new Set(u.back.map((b) => b.detail.name))].join(', '),
+      cascades: u.back.some((b) => b.detail.referencedBy.length > 0 && b.changes.some((c) => c.type === 'insert')),
+    }
   }
   private engineOf(id: string): ConnectionProfile['engine'] {
     return this.host.profiles().find((p) => p.id === id)?.engine ?? 'mysql'
@@ -204,7 +208,7 @@ export class AiAccessServer implements Gateway {
     const u = this.undos.get(id)
     const profile = this.host.profiles().find((p) => p.id === u?.connectionId)
     if (!u || u.done || !profile) throw new DbError('This change can no longer be undone.')
-    const count = await (await this.workspace(profile, 'write')).applyChanges('ai-undo', u.database, u.back, u.detail)
+    const count = await (await this.workspace(profile, 'write')).applyAll('ai-undo', u.database, u.back)
     u.done = true
     return count
   }
@@ -545,8 +549,7 @@ export class AiAccessServer implements Gateway {
         const done = await workspace.runWithUndo('ai', database, request.sql, look, detail, UNDO_ROWS)
         results = done.results
         const id = this.record(profile, request.database, sql, caller, started, results.at(-1))
-        if (done.undo) this.undos.set(id, { connectionId: profile.id, database, detail, back: done.undo, done: false })
-        for (const old of [...this.undos.keys()].slice(0, -MAX_UNDOS)) this.undos.delete(old)
+        if (done.undo) this.keepUndo(id, profile, database, [{ detail, changes: done.undo }])
       } else {
         const { outcomes } = await workspace.run('ai', request.sql, { database, maxRows: 100, manualCommit: false })
         results = outcomes[0]!.results
@@ -558,6 +561,59 @@ export class AiAccessServer implements Gateway {
       throw error
     }
     return results.map((set) => withoutHidden(set, this.hiddenOn(profile.id)))
+  }
+
+  private keepUndo(id: string, profile: ConnectionProfile, database: string, back: RowsBack[]): void {
+    this.undos.set(id, { connectionId: profile.id, database, back, done: false })
+    for (const old of [...this.undos.keys()].slice(0, -MAX_UNDOS)) this.undos.delete(old)
+  }
+
+  async executeTogether(connection: string, database: string, list: string[], reason: string, caller: Caller): Promise<ResultSet[]> {
+    const { profile, access } = this.find(connection)
+    const { engine } = profile
+    if (access !== 'approve' || profile.readOnly) throw new DbError(`${profile.name} is shared for reading only. The user can change that on the MCP page of Storelight.`, { code: 'READ_ONLY' })
+    if (!isSql(engine) || engine === 'clickhouse') throw new DbError('execute_together is only for SQL databases with transactions. Use execute_statement for each change.')
+    const statements: string[] = []
+    const dangers = new Set<string>()
+    for (const [i, sql] of list.entries()) {
+      const found = splitStatements(sql, engine)
+      const { effect, dangers: risks } = judge(sql, engine)
+      const words = tokenize(sql, engine).filter((t) => t.kind === 'word').map((t) => t.text.toUpperCase())
+      if (found.length !== 1) throw new DbError(`Statement ${i + 1} holds ${found.length ? 'more than one' : 'nothing'}. Put each in a string of its own.`)
+      // Changes to the structure would save everything before them on MySQL and Oracle.
+      if (effect !== 'write' || !/^(?:INSERT|UPDATE|DELETE|WITH|MERGE|REPLACE)$/.test(words[0] ?? '') || (engine === 'mssql' && words.some((w) => /^(?:COMMIT|ROLLBACK|TRAN|TRANSACTION|EXEC|EXECUTE)$/.test(w)))) throw new DbError(`Statement ${i + 1} is not an INSERT, UPDATE or DELETE. Use execute_statement for it.`)
+      this.guard(profile, sql)
+      statements.push(found[0]!.sql)
+      for (const risk of risks) dangers.add(statements.length > 1 || list.length > 1 ? `Statement ${i + 1}: ${risk}` : risk)
+    }
+    const parts: NonNullable<ApprovalRequest['parts']> = []
+    for (const sql of statements) {
+      const affects = await this.preview(profile, database, sql)
+      parts.push({ sql, ...(affects ? { affects } : {}) })
+    }
+    const sql = statements.map((s) => `${s};`).join('\n')
+    const where = database || profile.database
+    const started = performance.now()
+    const request: ApprovalRequest = { id: crypto.randomUUID(), client: caller.client, connectionId: profile.id, connectionName: profile.name, environment: profile.environment, database: where, sql, reason, dangers: [...dangers], parts, canTrust: false }
+    if (!(await this.approve(request, caller))) {
+      const refusal = new DbError('The user did not approve these statements. None was run. Do not try them again unless they ask.', { code: 'NOT_APPROVED' })
+      this.record(profile, where, sql, caller, started, undefined, refusal)
+      throw refusal
+    }
+    // Access can be withdrawn while the question is open.
+    if (this.find(profile.id).access !== 'approve') throw new DbError('The user has withdrawn access.')
+    try {
+      const workspace = await this.workspace(profile, 'write')
+      const items = await Promise.all(statements.map(async (one) => { const look = affectedSql(one, engine); return { sql: one, look, detail: look && (await this.tableOf(workspace, profile, database, look.table)) } }))
+      const { results, undo } = await workspace.runTogether('ai', database, items, UNDO_ROWS)
+      const all = results.reduce((sum, r) => sum + (r.affected ?? 0), 0)
+      const id = this.record(profile, where, sql, caller, started, { ...results.at(-1)!, affected: all })
+      if (undo) this.keepUndo(id, profile, database, undo)
+      return results.map((set) => withoutHidden(set, this.hiddenOn(profile.id)))
+    } catch (error) {
+      this.record(profile, where, sql, caller, started, undefined, error)
+      throw error
+    }
   }
 
   /** The table that a statement names, or null when it is not a plain table that is known by that name. */

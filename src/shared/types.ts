@@ -113,6 +113,13 @@ export interface StatementOutcome {
   start: number
   results: ResultSet[]
   error?: DbErrorInfo
+  /** Puts back the rows that this statement changed, when that is known. */
+  undo?: StatementUndo
+}
+export interface StatementUndo {
+  schema: string
+  table: string
+  changes: RowChange[]
 }
 
 export interface RunReport {
@@ -378,6 +385,8 @@ export interface ApprovalRequest {
   /** The rows that the statement would change now, when that can be told before it runs. */
   affects?: Affected
   dangers: string[]
+  /** Several statements that are saved together or not at all. `sql` holds them all. */
+  parts?: { sql: string; affects?: Affected }[]
   /** Whether the person may let the next small changes through as well, for a while. */
   canTrust: boolean
 }
@@ -407,6 +416,8 @@ export interface Settings {
   checkUpdates: boolean
   /** Closing the window leaves the app in the menu bar or the tray, for schedules and for AI tools. */
   keepRunning: boolean
+  /** Remembers the rows that an UPDATE or DELETE in a query tab changes, so that they can be put back. */
+  keepUndo: boolean
 }
 
 export interface SavedTab {

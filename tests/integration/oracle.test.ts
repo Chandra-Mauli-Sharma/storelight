@@ -131,6 +131,18 @@ it('tells what an UPDATE will write', async () => {
   expect(told.map((r) => r.slice(4))).toEqual(await rowsOf('SELECT name, price, day FROM foretold ORDER BY id'))
 })
 
+it('puts back what a statement in a query tab changed', async () => {
+  await good(`CREATE TABLE put_back (id NUMBER(5) PRIMARY KEY, name VARCHAR2(40 CHAR), day DATE);
+    INSERT INTO put_back VALUES (1, 'a', DATE '2026-01-31'); INSERT INTO put_back VALUES (2, NULL, NULL); INSERT INTO put_back VALUES (3, 'it''s', NULL)`)
+  const all = () => rowsOf('SELECT id, name, day FROM put_back ORDER BY id')
+  const before = await all()
+  const { outcomes } = await ws.run('undo', "UPDATE put_back SET name = 'z', day = DATE '2020-01-01' WHERE id < 3; DELETE FROM put_back WHERE id > 1", { database: DB, maxRows: 10, manualCommit: false, undoIn: () => describe('PUT_BACK') })
+  expect(outcomes.map((o) => [o.error?.message, o.results[0]?.affected, o.undo?.changes.length])).toEqual([[undefined, 2, 2], [undefined, 2, 2]])
+  expect(await all()).toHaveLength(1)
+  for (const o of outcomes.toReversed()) await ws.applyChanges('undo', DB, o.undo!.changes, await describe('PUT_BACK'))
+  expect(await all()).toEqual(before)
+})
+
 it('runs scripts, blocks and routines', async () => {
   const [block] = await good(`BEGIN\n  FOR i IN 1..3 LOOP DBMS_OUTPUT.PUT_LINE('line ' || i); END LOOP;\nEND;\n/`)
   expect(block!.results[0]!.notices).toEqual(['line 1', 'line 2', 'line 3'])

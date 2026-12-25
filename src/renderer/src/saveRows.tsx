@@ -1,10 +1,10 @@
 import { changeSql } from '../../shared/rows'
-import { isSql, type ProfileSummary, type RowChange, type TableDetail } from '../../shared/types'
+import { isSql, type ProfileSummary, type RowChange, type StatementUndo, type TableDetail } from '../../shared/types'
 import { ask } from './dialogs'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
 import { Sql } from './Sql'
-import { getState, setState, toast, useApp } from './state'
+import { attempt, getState, setState, toast, useApp } from './state'
 
 /** How many saves of one table can be put back. They are kept only while the app is open, because they hold rows. */
 const MAX_SAVES = 20
@@ -29,19 +29,33 @@ export async function saveRows(profile: ProfileSummary, tab: string, database: s
   return true
 }
 
-/** Puts back the rows as they were before the last save of this table. */
-export async function putRowsBack(profile: ProfileSummary, tab: string, database: string, detail: TableDetail, started: (saving: boolean) => void): Promise<boolean> {
+/** Remembers what a statement in a query tab changed, beside the saves of its table. */
+export function keepUndo(connection: string, database: string, { schema, table, changes }: StatementUndo): void {
+  const place = JSON.stringify([connection, database, schema, table])
+  setState((s) => ({ saves: { ...s.saves, [place]: [...(s.saves[place] ?? []), changes].slice(-MAX_SAVES) } }))
+}
+/** Puts back what one statement changed, which need not be the last change of its table. */
+export async function undoStatement(profile: ProfileSummary, tab: string, database: string, { schema, table, changes }: StatementUndo, started: (saving: boolean) => void): Promise<boolean> {
+  const detail = await attempt(() => api.table(profile.id, database, schema, table))
+  return Boolean(detail) && putRowsBack(profile, tab, database, detail!, started, changes)
+}
+/** Whether it was not put back yet. */
+export const useCanUndo = (connection: string, database: string, undo: StatementUndo | undefined): boolean =>
+  useApp((s) => undo !== undefined && (s.saves[JSON.stringify([connection, database, undo.schema, undo.table])] ?? []).includes(undo.changes))
+
+/** Puts back the rows as they were before the last save of this table, or before the one that is given. */
+export async function putRowsBack(profile: ProfileSummary, tab: string, database: string, detail: TableDetail, started: (saving: boolean) => void, statement?: RowChange[]): Promise<boolean> {
   const place = placeOf(profile.id, database, detail)
-  const back = getState().saves[place]?.at(-1)
+  const back = statement ?? getState().saves[place]?.at(-1)
   if (!back) { toast('There is nothing left to put back'); return false }
-  const done = await run(profile, tab, database, detail, back, started, true)
+  const done = await run(profile, tab, database, detail, back, started, true, statement !== undefined)
   if (!done) return false
   setState((s) => ({ saves: { ...s.saves, [place]: (s.saves[place] ?? []).filter((b) => b !== back) } }))
   toast(`Put back ${countOf(done.count)}`, 'good')
   return true
 }
 
-async function run(profile: ProfileSummary, tab: string, database: string, detail: TableDetail, list: RowChange[], started: (saving: boolean) => void, back: boolean): Promise<{ count: number; undo: RowChange[] | null } | null> {
+async function run(profile: ProfileSummary, tab: string, database: string, detail: TableDetail, list: RowChange[], started: (saving: boolean) => void, back: boolean, statement = false): Promise<{ count: number; undo: RowChange[] | null } | null> {
   let sql: string[]
   try {
     sql = list.map((c) => changeSql(c, detail, profile.engine, true))
@@ -52,8 +66,8 @@ async function run(profile: ProfileSummary, tab: string, database: string, detai
   const production = profile.environment === 'production'
   const cascades = back && list.some((c) => c.type === 'insert') && detail.referencedBy.length > 0
   const yes = await ask({
-    title: back ? `Undo your last save of ${detail.name}?` : `Save ${countOf(list.length)}?`, width: 680, danger: production,
-    confirm: back ? (production ? 'Undo in production' : 'Undo the save') : production ? 'Save to production' : 'Save',
+    title: statement ? `Undo this change to ${detail.name}?` : back ? `Undo your last save of ${detail.name}?` : `Save ${countOf(list.length)}?`, width: 680, danger: production,
+    confirm: back ? (production ? 'Undo in production' : statement ? 'Undo the change' : 'Undo the save') : production ? 'Save to production' : 'Save',
     body: (
       <>
         <p>{production && <><strong>{profile.name}</strong> is marked as production. </>}{back && 'This puts the rows back as they were. '}{getState().connected[profile.id]?.atomic === false ? `These run one after the other, because ${profile.engine === 'elastic' ? 'Elasticsearch has no transactions' : profile.engine === 'cassandra' ? 'Cassandra has no transactions' : 'this MongoDB server has no replica set'}. If one fails, the ones before it stay.` : `These run together. If one fails, none are saved${back ? ', and that happens when someone changed a row after you' : ''}.`}</p>

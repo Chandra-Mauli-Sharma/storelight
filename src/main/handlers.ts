@@ -34,7 +34,7 @@ import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
 import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { dynamoColumn } from '../shared/dynamo'
-import { canBeOpen, hasSchemas, isFile } from '../shared/types'
+import { canBeOpen, hasSchemas, isFile, mainSchema } from '../shared/types'
 import type { Timing } from '../shared/speedup'
 import type { ExportFormat, ExportProgress, HistoryEntry, LiveBatch, LiveMessage, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { compactResult } from '../mcp/server'
@@ -165,6 +165,20 @@ export class App {
     return found
   }
 
+  /** The table that a statement names, or null when it is not a plain table with a key. */
+  private async tableNamed(id: string, database: string, names: string[]): Promise<TableDetail | null> {
+    try {
+      const { engine, database: own } = this.workspace(id).profile
+      // A name with more parts could be in another database.
+      if (names.length > 2) return null
+      const place = hasSchemas(engine) ? database : ''
+      const main = hasSchemas(engine) ? mainSchema(engine, engine === 'oracle' ? (await this.workspace(id).info(place)).schemas : []) : engine === 'sqlite' ? 'main' : database || own
+      const detail = await this.describe(id, place, names.length === 2 ? names[0]! : main, names.at(-1)!)
+      return detail.kind === 'table' && detail.rowKey.length ? detail : null
+    } catch {
+      return null
+    }
+  }
   private describe(id: string, database: string, schema: string, table: string): Promise<TableDetail> {
     return this.workspace(id).describe(database, schema, table)
   }
@@ -347,6 +361,7 @@ export class App {
         database: request.database,
         maxRows: Math.min(Math.max(1, request.maxRows), 100_000),
         manualCommit: request.manualCommit,
+        ...(this.settingsFile.get().keepUndo && !request.repeated ? { undoIn: (names) => this.tableNamed(id, request.database, names) } : {}),
       })
       if (!request.repeated) await this.remember(
         report.outcomes.slice(0, 200).map((o): HistoryEntry => {

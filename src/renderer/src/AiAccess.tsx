@@ -24,7 +24,9 @@ export function askApproval(request: ApprovalRequest): void {
       <>
         {production && <p className="risk">{request.connectionName} is marked as production.</p>}
         <p>Its reason: “{request.reason}”</p>
-        <code className="block tall">{request.sql}</code>
+        {request.parts && <p>{request.parts.length} changes that are saved together, or not at all:</p>}
+        {request.parts ? <ol className="parts">{request.parts.map((part, i) => <li key={i}><code className="block">{part.sql}</code>{part.affects && <Affects affected={part.affects} />}</li>)}</ol> : <code className="block tall">{request.sql}</code>}
+        {request.parts && <p className="muted">The rows are shown as they are before the first change.</p>}
         {request.affects && <Affects affected={request.affects} />}
         {request.dangers.map((d) => <p key={d} className="risk">{d}</p>)}
         {request.canTrust && <label className="check"><input type="checkbox" onChange={(e) => { trust = e.target.checked }} />Also allow its other small changes to {request.connectionName} for {TRUST_MINUTES} minutes</label>}

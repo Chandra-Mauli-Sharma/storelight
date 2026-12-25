@@ -23,6 +23,10 @@ export interface AffectedSql {
   after(columns: Pick<TableColumn, 'name' | 'type' | 'kind'>[], sample?: number): { sql: string; set: number[] } | null
 }
 
+/** Gives something else each time, so that a second look finds other rows or values. */
+const CHANCE = /^(?:rand|random|random_uuid|gen_random_uuid|newid|newsequentialid|uuid|uuid_short|uuidv\d|uuid_generate_v\d|sys_guid|dbms_random|setseed|nextval|sleep|pg_sleep|clock_timestamp)$/i
+const byChance = (tokens: { kind: string; text: string }[]): boolean => tokens.some((t) => (t.kind === 'word' || t.kind === 'ident') && CHANCE.test(t.text)) || tokens.some((t) => t.text === ':=')
+
 /** The value as the column would keep it, such as with two decimals. */
 function kept(value: string, { type, kind }: Pick<TableColumn, 'type' | 'kind'>, engine: Engine): string {
   if (engine === 'sqlite') return `(${value})`
@@ -78,7 +82,7 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSq
       if (equals < 1 || !value.length || !target.every((t, at) => (at % 2 ? t.text === '.' : t.kind === 'word' || t.kind === 'ident'))) return null
       if (value.length === 1 && value[0]!.kind === 'word' && value[0]!.text.toUpperCase() === 'DEFAULT') return null
       // Taking the next number of a sequence would use it up.
-      if (value.some((t) => t.kind === 'word' && /^(?:NEXT|NEXTVAL)$/i.test(t.text))) return null
+      if (byChance(value) || value.some((t) => t.kind === 'word' && /^NEXT$/i.test(t.text))) return null
       const last = target.at(-1)!
       // MySQL works from left to right, and uses the new values of the columns before.
       if (engine === 'mysql' && value.some((t) => (t.kind === 'word' || t.kind === 'ident') && found.has(plainName(t.text, t.kind === 'ident', engine).toLowerCase()))) return null
@@ -91,6 +95,7 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSq
     let end = where + 1
     while (end < tokens.length && !(tokens[end]!.depth === 0 && /^(?:RETURNING|ORDER|LIMIT|OPTION)$/.test(word(end)))) end++
     if (/^(?:ORDER|LIMIT|OPTION)$/.test(word(end)) || word(where + 1) === 'CURRENT') return null
+    if (byChance(tokens.slice(where + 1, end))) return null
     condition = ` WHERE ${text.slice(tokens[where + 1]!.start, tokens[end - 1]!.end)}`
   } else if (where < tokens.length && word(where) !== 'RETURNING') return null
   return {

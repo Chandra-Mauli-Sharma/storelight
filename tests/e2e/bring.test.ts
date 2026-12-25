@@ -98,6 +98,26 @@ it.runIf(process.platform === 'linux')('makes a pivot table of a result', async 
   await button('Pivot').click()
 })
 
+it.runIf(process.platform === 'linux')('puts back what a statement changed', async () => {
+  const count = async (): Promise<string[]> => { await run('SELECT count(*), min(name) FROM pets'); await panel().getByRole('gridcell').first().waitFor(); return cells() }
+  const before = await count()
+  await run("DELETE FROM pets WHERE name <> 'Nobody'")
+  const back = page.getByRole('dialog', { name: 'Undo this change to pets?' })
+  await button('Undo this change').click()
+  await back.getByText(/INSERT INTO/).waitFor()
+  await shot('undo')
+  await back.getByRole('button', { name: 'Undo the change' }).click()
+  await panel().getByText('Put back', { exact: true }).waitFor()
+  await shot('undone')
+  expect(await count()).toEqual(before)
+  // With RETURNING there are rows to look at as well.
+  await run("UPDATE pets SET name = 'Zed' WHERE name <> 'Nobody' RETURNING name")
+  await button('Undo this change').click()
+  await back.getByRole('button', { name: 'Undo the change' }).click()
+  await panel().getByText('Put back', { exact: true }).waitFor()
+  expect(await count()).toEqual(before)
+})
+
 it.runIf(process.platform === 'linux')('marks what is different from an earlier run', async () => {
   await run(`SELECT * FROM (VALUES (1, 'Pune', 0.1), (3, 'Lagos', 5), (9, 'Oslo', 2)) t(id, city, total)`)
   await panel().getByRole('gridcell', { name: 'Oslo' }).waitFor()

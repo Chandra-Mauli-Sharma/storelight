@@ -78,7 +78,7 @@ it('connects a real MCP client through the command shown in the app', async () =
   client = new Client({ name: 'test-client', version: '1.0.0' })
   await client.connect(new StdioClientTransport({ command: electron, args: ['.', ...flags, '--mcp'], env, stderr: 'ignore' }))
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
-    'check_database', 'create_dashboard', 'create_notebook', 'describe_table', 'execute_statement', 'explain_query', 'find_value', 'get_schema', 'list_connections', 'list_schemas', 'list_tables', 'open_query_in_app', 'run_query', 'saved_queries', 'summarize_column',
+    'check_database', 'create_dashboard', 'create_notebook', 'describe_table', 'execute_statement', 'execute_together', 'explain_query', 'find_value', 'get_schema', 'list_connections', 'list_schemas', 'list_tables', 'open_query_in_app', 'run_query', 'saved_queries', 'summarize_column',
   ])
   expect(JSON.parse((await call('list_connections')).text)).toEqual([])
   expect((await call('run_query', { connection: 'Shop', sql: 'SELECT 1' })).bad).toBe(true)
@@ -245,6 +245,36 @@ it('lets small changes through for a while when the person says so, and undoes t
   const again = call('execute_statement', { ...shop, sql: "UPDATE notes SET body = 'one' WHERE id = 1" })
   await d.getByRole('button', { name: 'Allow', exact: true }).click()
   expect((await again).bad).toBe(false)
+})
+
+it('makes several changes together, after one question', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e', reason: 'Swap the two notes' }
+  const look = { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT body FROM notes WHERE id < 3 ORDER BY id' }
+  const bodies = async (): Promise<unknown> => JSON.parse((await call('run_query', look)).text).rows
+  const before = await bodies()
+  const statements = ["UPDATE notes SET body = 'left' WHERE id = 1", "UPDATE notes SET body = 'right' WHERE id = 2"]
+  for (const wrong of ['DROP TABLE notes', 'SELECT 1', 'COMMIT', 'DELETE FROM notes; DELETE FROM notes']) expect((await call('execute_together', { ...shop, statements: [statements[0], wrong] })).text, wrong).toContain('Statement 2')
+  const d = page.getByRole('dialog', { name: /wants to change Shop/ })
+  const declined = call('execute_together', { ...shop, statements })
+  await d.getByText('2 changes that are saved together, or not at all:').waitFor()
+  expect(await d.getByText('Changes 1 row.').count()).toBe(2)
+  await page.waitForTimeout(250)
+  await shot('14-together')
+  await d.getByRole('button', { name: 'Decline' }).click()
+  expect((await declined).text).toContain('did not approve')
+  await d.waitFor({ state: 'detached' })
+  const failing = call('execute_together', { ...shop, statements: [statements[0], 'INSERT INTO notes (id) VALUES (2)'] })
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
+  expect((await failing).text).toContain('Nothing was changed.')
+  await d.waitFor({ state: 'detached' })
+  expect(await bodies()).toEqual(before)
+  const allowed = call('execute_together', { ...shop, statements })
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
+  expect(JSON.parse((await allowed).text)).toEqual({ saved: true, statements: [{ rows_changed: 1 }, { rows_changed: 1 }] })
+  expect(await bodies()).toEqual([['left'], ['right']])
+  await page.getByRole('region', { name: 'Recent activity' }).getByRole('listitem').filter({ hasText: "'right'" }).first().getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('dialog', { name: /^Undo what/ }).getByRole('button', { name: 'Undo the change' }).click()
+  await expect.poll(bodies).toEqual(before)
 })
 
 it('keeps to the limits that the person sets', async () => {

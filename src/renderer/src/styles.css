@@ -830,6 +830,9 @@ code.plain { font: inherit; }
 .mcp-recent li[data-bad] > .muted:nth-child(2) { color: var(--production); }
 .mcp .share-row button.quiet { flex: none; }
 .affects { display: grid; gap: 8px; }
+.parts { display: grid; gap: 14px; max-height: 46vh; margin: 10px 0; padding: 0 4px 0 22px; overflow: auto; }
+.parts li::marker { color: var(--ink-soft); font-weight: 600; }
+.parts .block { max-height: 130px; margin: 0 0 8px; }
 .affects-rows { max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .affects-rows table { border-collapse: collapse; font-size: 12px; }
 .affects-rows th, .affects-rows td { max-width: 240px; padding: 5px 10px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line-soft); }
