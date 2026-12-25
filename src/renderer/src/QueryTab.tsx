@@ -323,12 +323,12 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   useCommands({ 'write-query': () => void write(), 'ask-ai': () => setAsking((open) => !open), 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, 'save-file': () => void save() }, active)
 
   /** Runs the query of one result again, to show what the server made of the changes. */
-  const reload = async (index: number, sql: string, repeated = false): Promise<void> => {
+  const reload = async (index: number, sql: string, repeated = false, maxRows = getState().settings.maxRows): Promise<void> => {
     if (busy.current || !profile) return
     busy.current = true
     setStatus(tab.id, { running: true })
     try {
-      const report = await api.run(profile.id, { tab: tab.id, database: tab.database, script: sql, maxRows: getState().settings.maxRows, manualCommit: false, ...(repeated ? { repeated } : {}) })
+      const report = await api.run(profile.id, { tab: tab.id, database: tab.database, script: sql, maxRows, manualCommit: false, ...(repeated ? { repeated } : {}) })
       const outcome = report.outcomes[0]
       const set = outcome?.results[0]
       if (!repeated && set) { keep(results.slice(index, index + 1)); ranAt.current = clock() }
@@ -418,7 +418,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
-                profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={(repeated) => reload(shown, result.sql, repeated)}
+                profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={(repeated, maxRows) => reload(shown, result.sql, repeated, maxRows)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
       </div>
@@ -461,6 +461,8 @@ export function ErrorPanel({ error, sql, engine, onFix }: { error: DbErrorInfo; 
 
 /** Larger results are not kept for comparing, so that memory stays free. */
 const MOST_KEPT = 500_000
+/** The most that one run gives back. */
+const MOST_ROWS = 100_000
 const cutSql = (sql: string): string => { const line = sql.replace(/\s+/g, ' ').trim(); return line.length > 48 ? `${line.slice(0, 47)}…` : line }
 
 type Draft = Record<number, string | null>
@@ -485,7 +487,7 @@ interface ResultProps {
   others: OtherResult[]
   drafts: RowDrafts
   setDrafts: (drafts: RowDrafts) => void
-  reload: (repeated?: boolean) => Promise<void>
+  reload: (repeated?: boolean, maxRows?: number) => Promise<void>
 }
 /** How the last result with these columns was looked at. */
 interface ChartMemory { columns: string; config: ChartConfig | null; pivot?: PivotConfig }
@@ -672,7 +674,7 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
   }
   return (
     <>
-      {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
+      {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
         <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
           {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})}
           editing={{

@@ -10,8 +10,8 @@ import { attempt, toast } from './state'
 
 type Selected = { anchor: { row: number; col: number }; focus: { row: number; col: number } } | null
 
-export function PivotView({ set, config, engine, onChange }: { set: ResultSet; config: PivotConfig; engine: Engine; onChange: (config: PivotConfig) => void }): ReactElement {
-  const table = useMemo(() => buildPivot(set.columns, set.rows, config), [set, config])
+export function PivotView({ set, config, engine, onChange, onMore }: { set: ResultSet; config: PivotConfig; engine: Engine; /** Runs the query again for all of its rows. */ onMore?: (() => Promise<void>) | undefined; onChange: (config: PivotConfig) => void }): ReactElement {
+  const table = useMemo(() => buildPivot(set.columns, set.rows, config, engine === 'sqlite'), [set, config, engine])
   const [selection, setSelection] = useState<Selected>(null)
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const [sort, setSort] = useState<{ column: string; descending: boolean } | null>(null)
@@ -26,6 +26,7 @@ export function PivotView({ set, config, engine, onChange }: { set: ResultSet; c
       return (numeric ? Number(a) - Number(b) : a.localeCompare(b, 'en', { numeric: true })) * (sort!.descending ? -1 : 1)
     }), table.total]
   }, [table, sort])
+  const [reading, setReading] = useState(false)
   const change = (next: Partial<PivotConfig>): void => { setSelection(null); setSort(null); onChange({ ...config, ...next }) }
   const columns = set.columns.map((c, i) => [i, c.name] as const)
   const numbers = columns.filter(([i]) => set.columns[i]!.kind === 'number')
@@ -65,7 +66,7 @@ export function PivotView({ set, config, engine, onChange }: { set: ResultSet; c
         <span className="grow" />
         <button className="quiet" onClick={() => void save()}><Icon name="download" />Save as Excel</button>
       </div>
-      {(table.notes.length > 0 || set.truncated) && <p className="muted small pivot-note">{[...(set.truncated ? [`Made from the ${formatCount(set.rows.length)} rows shown. The query has more`] : []), ...table.notes].join('. ')}.</p>}
+      {(table.notes.length > 0 || set.truncated) && <p className="muted small pivot-note">{[...(set.truncated ? [`Made from the ${formatCount(set.rows.length)} rows shown. The query has more`] : []), ...table.notes].join('. ')}.{set.truncated && onMore && <> <button className="link" disabled={reading} onClick={() => { setReading(true); void onMore().finally(() => setReading(false)) }}>{reading ? 'Reading' : 'Read up to 100,000 rows'}</button></>}</p>}
       <Grid engine={engine} columns={table.columns} rows={rows} selection={selection} onSelect={setSelection} hidden={hidden} onHide={setHidden} editing={{ canEdit: () => false, isDirty: () => false, rowState: (r) => (r === rows.length - 1 ? 'total' : null), onEdit: () => {}, onPaste: () => {} }} sort={sort} setSort={(s) => { setSelection(null); setSort(s) }}
         onSort={(column) => { setSelection(null); setSort((s) => (s?.column !== column ? { column, descending: true } : s.descending ? { column, descending: false } : null)) }} />
     </div>

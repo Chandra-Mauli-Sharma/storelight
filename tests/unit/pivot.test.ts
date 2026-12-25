@@ -19,9 +19,18 @@ it('groups rows and adds them up without rounding', () => {
 it('counts, averages and cuts dates', () => {
   expect(buildPivot(columns, rows, { rows: [3], across: null, value: null, combine: 'count', period: 'month' })).toMatchObject({ rows: [['2026-01', '3'], ['2026-02', '3']], total: ['Total', '6'] })
   expect(buildPivot(columns, rows.slice(0, 2).concat([rows[5]!]), { rows: [1], across: null, value: 4, combine: 'average', period: 'month' }).rows).toEqual([['Pune', '0.16666667']])
-  expect(buildPivot(columns, rows, { rows: [1, 2], across: null, value: 4, combine: 'min', period: 'year' }).rows).toEqual([['Lagos', 'paid', '-1'], ['Pune', 'new', '0.20'], ['Pune', 'paid', '0.10'], [null, 'paid', null]])
+  expect(buildPivot(columns, rows, { rows: [1, 2], across: null, value: 4, combine: 'min', period: 'year' }).rows).toEqual([['Lagos', 'paid', '-1.00'], ['Pune', 'new', '0.20'], ['Pune', 'paid', '0.10'], [null, 'paid', null]])
   expect(buildPivot([col('a'), col('b')], [['x', 'one'], ['x', '2']], { rows: [0], across: null, value: 1, combine: 'max', period: 'year' })).toMatchObject({ rows: [['x', '2']], notes: ['1 value is not a number'] })
   expect(buildPivot([col('a', 'number'), col('b', 'number')], [['1', '1.5e3'], ['1', '100']], { rows: [0], across: null, value: 1, combine: 'average', period: 'year' }).rows).toEqual([['1', '800']])
+})
+it('hides that floating point numbers are only close', () => {
+  const some: Cell[][] = [['a', '33.599999999999994'], ['a', '11.2'], ['b', '6'], ['b', '-0.1'], ['c', '100000000000000000000']]
+  const c = [col('k'), col('v', 'number')]
+  const config = { rows: [0], across: null, value: 1, combine: 'sum' as const, period: 'exact' as const }
+  expect(buildPivot(c, some.slice(0, 4), config, true)).toMatchObject({ rows: [['a', '44.8'], ['b', '5.9']], total: ['Total', '50.7'] })
+  expect(buildPivot(c, some.slice(0, 4), config).rows[0]).toEqual(['a', '44.799999999999994'])
+  expect(buildPivot([c[0]!, col('v', 'number', 'double precision')], some.slice(0, 3), config).rows).toEqual([['a', '44.8'], ['b', '6.0']])
+  expect(buildPivot(c, some, config, true).rows[2]).toEqual(['c', '100000000000000000000.0'])
 })
 it('limits what goes across and suggests a start', () => {
   const many = Array.from({ length: 150 }, (_, i): Cell[] => ['a', String(i), '1'])

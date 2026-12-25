@@ -90,6 +90,12 @@ it.runIf(process.platform === 'linux')('makes a pivot table of a result', async 
   await expect.poll(() => readFile(path).then((b) => b.length, () => 0)).toBeGreaterThan(500)
   await button('Pivot').click()
   await panel().getByRole('button', { name: 'Value' }).waitFor()
+  await run("SELECT 'k' || (i % 3) AS k, i AS n FROM range(2500) r(i)")
+  await button('Pivot').click()
+  await panel().getByText('Made from the 1,000 rows shown.').waitFor()
+  await button('Read up to 100,000 rows').click()
+  await expect.poll(async () => (await cells()).at(-1)).toBe('Total|3123750')
+  await button('Pivot').click()
 })
 
 it.runIf(process.platform === 'linux')('marks what is different from an earlier run', async () => {

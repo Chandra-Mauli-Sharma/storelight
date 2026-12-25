@@ -42,6 +42,16 @@ function written({ units, scale }: Exact): string {
   const digits = (units < 0n ? -units : units).toString().padStart(scale + 1, '0')
   return scale ? `${sign}${digits.slice(0, -scale)}.${digits.slice(-scale)}` : sign + digits
 }
+/** Adding numbers that are only close to their value, such as 33.599999999999994, should not show that they are. */
+function tidy(n: Exact): Exact {
+  const digits = n.units.toString().replace('-', '').length
+  const drop = Math.min(n.scale, digits - 15)
+  if (drop <= 0) return n
+  const step = 10n ** BigInt(drop)
+  const half = n.units < 0n ? -step / 2n : step / 2n
+  return { units: (n.units + half) / step, scale: n.scale - drop }
+}
+const trimmed = (text: string): string => (text.includes('.') ? text.replace(/\.?0+$/, '') : text)
 /** Six more decimals than the values have, without the zeros at the end. */
 function shared(sum: Exact, count: number): string {
   const units = sum.units * 10_000_000n / BigInt(count)
@@ -65,11 +75,13 @@ export function suggestPivot(columns: ResultColumn[], rows: Cell[][]): PivotConf
   return { rows: [side.i], across: across?.i ?? null, value: value?.i ?? null, combine: value ? 'sum' : 'count', period: 'month' }
 }
 
-export function buildPivot(columns: ResultColumn[], rows: Cell[][], config: PivotConfig): PivotTable {
+/** With `close`, numbers with decimals are only close to their value, as in SQLite. */
+export function buildPivot(columns: ResultColumn[], rows: Cell[][], config: PivotConfig, close = false): PivotTable {
   const { across, combine } = config
   const value = combine === 'count' ? null : config.value
   const counting = value === null
   const notes: string[] = []
+  const loose = value !== null && (close || /float|double|real/i.test(columns[value]!.type))
   const cut = (cell: Cell | undefined, column: number): string | null => {
     const text = textOf(cell)
     return text === null || columns[column]!.kind !== 'temporal' || !/^\d{4}-\d\d/.test(text) ? text : text.slice(0, LENGTH[config.period])
@@ -108,7 +120,9 @@ export function buildPivot(columns: ResultColumn[], rows: Cell[][], config: Pivo
     if (!b) return null
     if (counting) return String(b.rows)
     if (!b.numbers) return null
-    return combine === 'average' ? shared(b.sum, b.numbers) : written(combine === 'min' ? b.low! : combine === 'max' ? b.high! : b.sum)
+    const n = combine === 'min' ? b.low! : combine === 'max' ? b.high! : b.sum
+    if (combine === 'average') return shared(loose ? tidy(n) : n, b.numbers)
+    return loose ? trimmed(written(tidy(n))) : written(n)
   }
   const order = (column: number) => (a: string | null, b: string | null): number =>
     a === b ? 0 : a === null ? 1 : b === null ? -1 : columns[column]!.kind === 'number' ? Number(a) - Number(b) : a.localeCompare(b, 'en', { numeric: true })
@@ -121,10 +135,16 @@ export function buildPivot(columns: ResultColumn[], rows: Cell[][], config: Pivo
   const sorted = [...lines.values()].sort((a, b) => { for (const [i, c] of config.rows.entries()) { const d = order(c)(a.labels[i]!, b.labels[i]!); if (d) return d } return 0 })
   const number = (name: string): ResultColumn => ({ name, type: '', kind: 'number' })
   const word = counting ? 'Rows' : { sum: 'Sum of', average: 'Average', min: 'Lowest', max: 'Highest', count: '' }[combine] + ` ${columns[value]!.name}`
+  const cells = [...sorted.map((l) => [...names.map((n) => result(l.cells.get(n))), result(l.all)]), [...names.map((n) => result(heads.get(n))), result(whole)]]
+  // The same number of decimals everywhere is easier to read.
+  const decimals = (text: string | null): number => (text?.includes('.') ? text.length - text.indexOf('.') - 1 : 0)
+  const most = combine === 'average' ? 0 : cells.reduce((high, line) => line.reduce((h, c) => Math.max(h, decimals(c)), high), 0)
+  const even = (text: string | null): string | null => (text === null || !most || most > 6 ? text : `${text}${text.includes('.') ? '' : '.'}${'0'.repeat(most - decimals(text))}`)
+  const values = cells.map((line) => line.map(even))
   return {
     columns: [...config.rows.map((c) => ({ ...columns[c]!, ...(columns[c]!.kind === 'temporal' && config.period !== 'exact' ? { type: '', kind: 'text' as const } : {}) })), ...names.map((n) => number(n === null ? 'NULL' : n === '' ? '(empty)' : n)), number(across === null ? word : 'Total')],
-    rows: sorted.map((l) => [...l.labels, ...names.map((n) => result(l.cells.get(n))), result(l.all)]),
-    total: [...config.rows.map((_, i) => (i ? '' : 'Total')), ...names.map((n) => result(heads.get(n))), result(whole)],
+    rows: sorted.map((l, i) => [...l.labels, ...values[i]!]),
+    total: [...config.rows.map((_, i) => (i ? '' : 'Total')), ...values.at(-1)!],
     notes,
   }
 }
