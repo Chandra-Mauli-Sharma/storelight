@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v7
         with: { sparse-checkout: npm }
       - run: node npm/trust.mjs
-        env: { APP_SCOPE: '${{ vars.APP_SCOPE }}' }
+        env: { APP_SCOPE: "${{ vars.APP_SCOPE || '@cmsdev' }}" }
 
   build:
     if: ${{ !inputs.trust }}
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { pattern: 'packages-*', path: npm, merge-multiple: true }
       - name: Publish
-        env: { NPM_TARGET: '${{ vars.NPM_TARGET }}', APP_SCOPE: '${{ vars.APP_SCOPE }}', NPM_TOKEN: '${{ secrets.NPM_TOKEN }}' }
+        env: { NPM_TARGET: '${{ vars.NPM_TARGET }}', APP_SCOPE: "${{ vars.APP_SCOPE || '@cmsdev' }}", NPM_TOKEN: '${{ secrets.NPM_TOKEN }}' }
         run: |
           # npm itself reads the token from the environment, so it is never written down.
           if [ -n "$NPM_TOKEN" ]; then echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > ~/.npmrc; fi
