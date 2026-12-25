@@ -50,7 +50,7 @@ beforeAll(async () => {
     CREATE OR REPLACE PROCEDURE e2e_count(who IN NUMBER, many OUT NUMBER) IS BEGIN SELECT COUNT(*) INTO many FROM e2e_orders WHERE customer_id = who; END;`, 'oracle')) await read(s.sql)
   app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder } })
   page = await mainWindow(app)
-  page.setDefaultTimeout(8000)
+  page.setDefaultTimeout(20_000) // A new Oracle server is slow the first time that it reads its own tables.
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
   page.on('pageerror', (e) => problems.push(e.message))
 }, 60_000)
