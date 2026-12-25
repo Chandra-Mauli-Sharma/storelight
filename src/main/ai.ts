@@ -15,6 +15,7 @@ import type { Diagram } from '../shared/diagram'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
 import { affectedSql, undoableSql, type AffectedSql } from '../shared/affected'
 import { detailWithoutHidden, hidesAnything, isHiddenColumn, isHiddenTable, NOTHING_HIDDEN, plainStar, privacyObjection, readNames, withoutHidden } from '../shared/privacy'
+import { unknownNames } from '../shared/names'
 import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
@@ -459,7 +460,23 @@ export class AiAccessServer implements Gateway {
       return set
     } catch (error) {
       this.record(profile, database, sql, caller, started, undefined, error)
-      throw error
+      throw await this.withNames(error, workspace, profile, database, sql)
+    }
+  }
+
+  /** Adds the names that were most likely meant to an error about one that does not exist, so that a tool need not look around first. */
+  private async withNames(error: unknown, workspace: Workspace, profile: ConnectionProfile, database: string, sql: string): Promise<unknown> {
+    const { message, ...rest } = toErrorInfo(error)
+    if (!isSql(profile.engine) || !/exist|unknown|invalid|no such|not found|cannot find|no table|ORA-009(?:04|42)/i.test(message)) return error
+    try {
+      const main = await this.schemaFor(profile, database, '')
+      const hidden = this.hiddenOn(profile.id)
+      const tables = Object.entries(await workspace.catalog(database, (s) => s.columnNames(main))).filter(([name]) => !isHiddenTable(hidden, name))
+        .map(([name, columns]) => ({ schema: main, name, columns: columns.filter((c) => !isHiddenColumn(hidden, c)).map((c) => ({ name: c })) }))
+      const meant = [...new Set(unknownNames(sql, profile.engine, { main, schemas: [main], tables, routines: [] }).flatMap((u) => (u.instead === undefined ? [] : [`${u.instead} instead of ${sql.slice(u.from, u.to)}`])))].slice(0, 5)
+      return meant.length ? new DbError(`${message.replace(/[.\s]*$/, '')}. Did you mean ${meant.join(', or ')}?`, rest) : error
+    } catch {
+      return error // The first error says enough.
     }
   }
 
@@ -561,7 +578,7 @@ export class AiAccessServer implements Gateway {
       }
     } catch (error) {
       this.record(profile, request.database, sql, caller, started, undefined, error, about)
-      throw error
+      throw await this.withNames(error, workspace, profile, database, sql)
     }
     return results.map((set) => withoutHidden(set, this.hiddenOn(profile.id)))
   }

@@ -30,10 +30,10 @@ interface Source { schema: string | null; name: string; as: string }
 
 const PLACES = new Set(['from', 'join', 'into', 'update', 'table', 'truncate', 'describe', 'desc', 'references'])
 /** Words that a column, a function or a table can follow. After any other word comes a keyword or a new name. */
-const BEFORE_VALUE = new Set(['select', 'distinct', 'all', 'where', 'on', 'and', 'or', 'not', 'by', 'set', 'having', 'when', 'then', 'else', 'case', 'between', 'like', 'ilike', 'in', 'is', 'returning', 'using', 'any', 'exists', 'qualify', 'prewhere', 'call', 'exec', 'execute', 'interval', 'values', 'top'])
-const ENDS_FROM = new Set(['where', 'group', 'order', 'having', 'limit', 'offset', 'union', 'except', 'intersect', 'set', 'select', 'values', 'returning', 'window', 'on', 'using', 'prewhere', 'qualify', 'fetch', 'for', 'option', 'settings', 'format', 'when', 'left', 'right', 'inner', 'full', 'cross', 'natural', 'outer', 'join', 'straight_join', 'lateral', 'as', 'final', 'with', 'use', 'force', 'ignore', 'tablesample', 'global', 'any', 'array'])
-const SERVER_OWN = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'system', 'pg_catalog'])
-const RESERVED = new Set(['add', 'all', 'and', 'any', 'as', 'asc', 'between', 'by', 'case', 'check', 'column', 'condition', 'constraint', 'create', 'cross', 'database', 'default', 'delete', 'desc', 'describe', 'distinct', 'drop', 'else', 'end', 'except', 'exists', 'false', 'fetch', 'for', 'foreign', 'from', 'full', 'function', 'grant', 'group', 'having', 'in', 'index', 'inner', 'insert', 'interval', 'into', 'is', 'join', 'key', 'keys', 'left', 'like', 'limit', 'not', 'null', 'offset', 'on', 'or', 'order', 'outer', 'primary', 'procedure', 'range', 'rank', 'references', 'right', 'row', 'rows', 'select', 'set', 'table', 'then', 'to', 'trigger', 'true', 'union', 'unique', 'update', 'use', 'user', 'using', 'values', 'when', 'where', 'window', 'with'])
+export const BEFORE_VALUE = new Set(['select', 'distinct', 'all', 'where', 'on', 'and', 'or', 'not', 'by', 'set', 'having', 'when', 'then', 'else', 'case', 'between', 'like', 'ilike', 'in', 'is', 'returning', 'using', 'any', 'exists', 'qualify', 'prewhere', 'call', 'exec', 'execute', 'interval', 'values', 'top'])
+export const ENDS_FROM = new Set(['where', 'group', 'order', 'having', 'limit', 'offset', 'union', 'except', 'intersect', 'set', 'select', 'values', 'returning', 'window', 'on', 'using', 'prewhere', 'qualify', 'fetch', 'for', 'option', 'settings', 'format', 'when', 'left', 'right', 'inner', 'full', 'cross', 'natural', 'outer', 'join', 'straight_join', 'lateral', 'as', 'final', 'with', 'use', 'force', 'ignore', 'tablesample', 'global', 'any', 'array'])
+export const SERVER_OWN = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'system', 'pg_catalog'])
+export const RESERVED = new Set(['add', 'all', 'and', 'any', 'as', 'asc', 'between', 'by', 'case', 'check', 'column', 'condition', 'constraint', 'create', 'cross', 'database', 'default', 'delete', 'desc', 'describe', 'distinct', 'drop', 'else', 'end', 'except', 'exists', 'false', 'fetch', 'for', 'foreign', 'from', 'full', 'function', 'grant', 'group', 'having', 'in', 'index', 'inner', 'insert', 'interval', 'into', 'is', 'join', 'key', 'keys', 'left', 'like', 'limit', 'not', 'null', 'offset', 'on', 'or', 'order', 'outer', 'primary', 'procedure', 'range', 'rank', 'references', 'right', 'row', 'rows', 'select', 'set', 'table', 'then', 'to', 'trigger', 'true', 'union', 'unique', 'update', 'use', 'user', 'using', 'values', 'when', 'where', 'window', 'with'])
 
 /** A name as it is written in SQL, with quotes only where it needs them. */
 export function sqlName(name: string, engine: Engine): string {
@@ -41,13 +41,13 @@ export function sqlName(name: string, engine: Engine): string {
   return plain.test(name) && !RESERVED.has(name.toLowerCase()) && !(engine === 'oracle' && ORACLE_RESERVED.has(name.toLowerCase())) ? name : quoteIdent(name, engine)
 }
 
-const bare = (text: string): string => {
+export const bare = (text: string): string => {
   const quote = { '"': '"', '`': '`', '[': ']' }[text[0]!]
   if (!quote) return text
   const inside = text.endsWith(quote) && text.length > 1 ? text.slice(1, -1) : text.slice(1)
   return inside.replaceAll(quote + quote, quote)
 }
-const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+export const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 /** Reads the statement around the cursor: its tables, the names that WITH gives, and what stands right before the word at the cursor. */
 export function readScope(sql: string, at: number, engine: Engine) {

@@ -38,7 +38,7 @@ import { withParams } from './params'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { keepUndo, putRowsBack, saveRows, undoStatement, useCanUndo } from './saveRows'
-import { attempt, catalogDatabase, getState, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
+import { attempt, catalogDatabase, getState, openTable, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
 type Result =
   | { sql: string; /** With its :names, when values were filled in. */ written?: string; set: ResultSet; undo?: StatementUndo; error?: undefined; plan?: undefined }
@@ -400,7 +400,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       <div className="with-ask">
       <div className="split" ref={pane}>
         <div style={{ height: `${split}%` }} className="split-top">
-          <Editor ref={editor} initial={tab.sql} engine={engine} schema={schema} known={names} offers={aiReady && !writing} fontSize={settings.fontSize} wrap={settings.wrapLines} onChange={(sql) => updateQuery(tab.id, { sql })} />
+          <Editor ref={editor} initial={tab.sql} engine={engine} schema={schema} known={names} offers={aiReady && !writing} checks={settings.checkNames} onOpen={(place, table) => openTable(tab.connectionId!, catalogDatabase(tab.connectionId!, database), place, table)} fontSize={settings.fontSize} wrap={settings.wrapLines} onChange={(sql) => updateQuery(tab.id, { sql })} />
         </div>
         <div className="splitter" role="separator" aria-orientation="horizontal" onPointerDown={drag} />
         <div className="split-bottom">

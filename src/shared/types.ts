@@ -434,6 +434,8 @@ export interface Settings {
   keepRunning: boolean
   /** Remembers the rows that an UPDATE or DELETE in a query tab changes, so that they can be put back. */
   keepUndo: boolean
+  /** Marks table and column names in a query that the database does not have. */
+  checkNames: boolean
 }
 
 export interface SavedTab {

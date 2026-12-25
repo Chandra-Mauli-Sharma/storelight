@@ -1,12 +1,14 @@
 import { autocompletion, closeCompletion, closeBrackets, closeBracketsKeymap, completionKeymap, completionStatus, startCompletion } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
+import { linter } from '@codemirror/lint'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState } from '@codemirror/state'
-import { Decoration, drawSelection, EditorView, WidgetType, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
+import { Decoration, drawSelection, EditorView, WidgetType, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, hoverTooltip, placeholder } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } from 'react'
 import { commentAt } from '../../shared/assistant'
+import { nameAt, unknownNames } from '../../shared/names'
 import type { Engine } from '../../shared/types'
 import { sendCommand } from './commands'
 import { sqlLanguage, type Known } from './dialects'
@@ -57,9 +59,43 @@ const offer = (engine: Engine) => EditorView.decorations.compute(['doc', 'select
   return Decoration.set([Decoration.widget({ widget: new Offer(task.old !== ''), side: 1 }).range(task.to)])
 })
 
+/** Marks the tables and columns that the database does not have, once typing has paused. */
+const check = (engine: Engine, { catalog }: Known) => linter(({ state }) => unknownNames(state.doc.toString(), engine, catalog, state.selection.main.head).map(({ from, to, message, instead }) => ({
+  from, to, message, severity: 'warning' as const,
+  ...(instead === undefined ? {} : { actions: [{ name: `Change to ${instead}`, apply: (view: EditorView, start: number, end: number) => view.dispatch({ changes: { from: start, to: end, insert: instead }, userEvent: 'input.complete' }) }] }),
+})), { delay: 600 })
+
+const LISTED = 14
+/** Shows what a table holds, or the type of a column, below the pointer. */
+const explain = (engine: Engine, { catalog }: Known, canOpen: boolean) => hoverTooltip((view, pos) => {
+  if (view.state.doc.length > 100_000) return null
+  const found = nameAt(view.state.doc.toString(), pos, engine, catalog)
+  if (!found) return null
+  return {
+    pos: found.from, end: found.to, above: true,
+    create: () => {
+      const dom = document.createElement('div')
+      dom.className = 'about-name'
+      const add = (to: HTMLElement, tag: string, text: string): HTMLElement => { const el = document.createElement(tag); el.textContent = text; to.append(el); return el }
+      const { table, column } = found
+      add(add(dom, 'header', ''), 'b', column ? column.name : table.name)
+      add(dom.firstElementChild as HTMLElement, 'span', column ? (column.type ?? '') : `${table.view ? 'view' : 'table'}, ${table.columns.length} column${table.columns.length === 1 ? '' : 's'}`)
+      if (column) add(dom, 'footer', `in ${table.name}`)
+      else {
+        const list = add(dom, 'dl', '')
+        for (const c of table.columns.slice(0, LISTED)) { add(list, 'dt', c.name); add(list, 'dd', c.type ?? '') }
+        const more = table.columns.length - LISTED
+        const notes = [...(more > 0 ? [`and ${more} more`] : []), ...(canOpen ? [`${window.bridge.platform === 'darwin' ? '⌘' : 'Ctrl'}-click opens it`] : [])]
+        if (notes.length) add(dom, 'footer', notes.join('. '))
+      }
+      return { dom }
+    },
+  }
+}, { hoverTime: 450 })
+
 const language = (engine: Engine, schema: Record<string, string[]>, known: Known) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : engine === 'elastic' ? elasticLanguage(schema) : sqlLanguage(engine, known))
 
-export function Editor({ initial, engine, schema, known, fontSize, wrap, offers, still = false, onChange, ref }: {
+export function Editor({ initial, engine, schema, known, fontSize, wrap, offers, checks, still = false, onOpen, onChange, ref }: {
   initial: string
   engine: Engine
   schema: Record<string, string[]>
@@ -68,8 +104,12 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
   wrap: boolean
   /** Whether AI is there to write a query from a comment. */
   offers: boolean
+  /** Whether names that the database does not have are marked. */
+  checks: boolean
   /** Leaves the cursor where it is, instead of taking it at first. */
   still?: boolean
+  /** Opens a table that was clicked with ⌘ or Ctrl. */
+  onOpen?: (schema: string, table: string) => void
   onChange: (text: string) => void
   ref: Ref<EditorHandle>
 }): ReactElement {
@@ -78,10 +118,19 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
   const lang = useRef(new Compartment())
   const wrapping = useRef(new Compartment())
   const offering = useRef(new Compartment())
+  const helping = useRef(new Compartment())
+  const help = () => [...(checks ? [check(engine, known)] : []), explain(engine, known, !!onOpen)]
   /** When the last letter was typed, or 0 once something else happened. */
   const typed = useRef(0)
   const changed = useRef(onChange)
   changed.current = onChange
+  const open = useRef<(at: number) => boolean>(() => false)
+  open.current = (at) => {
+    const found = onOpen && view.current ? nameAt(view.current.state.doc.toString(), at, engine, known.catalog) : null
+    if (!found) return false
+    onOpen!(found.table.schema, found.table.name)
+    return true
+  }
 
   useEffect(() => {
     // The editor knows a source by its identity, so it must stay the same one.
@@ -102,9 +151,17 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
           ]),
           EditorState.languageData.of(() => snippets),
           offering.current.of(offers ? offer(engine) : []),
+          helping.current.of(help()),
           lang.current.of(language(engine, schema, known)),
           wrapping.current.of(wrap ? EditorView.lineWrapping : []),
-          EditorView.domEventHandlers({ keydown: (e) => { if (e.key === 'Escape') typed.current = 0 } }),
+          EditorView.domEventHandlers({
+            keydown: (e) => { if (e.key === 'Escape') typed.current = 0 },
+            mousedown: (e, v) => {
+              if (e.button !== 0 || !(window.bridge.platform === 'darwin' ? e.metaKey : e.ctrlKey)) return false
+              const at = v.posAtCoords({ x: e.clientX, y: e.clientY })
+              return at !== null && open.current(at)
+            },
+          }),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) changed.current(u.state.doc.toString())
             if (u.docChanged || u.selectionSet) typed.current = u.transactions.some((t) => t.isUserEvent('input.type')) ? Date.now() : 0
@@ -125,6 +182,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
     const { head } = editor.state.selection.main
     if (Date.now() - typed.current < 15_000 && completionStatus(editor.state) === null && /[\w$.]/.test(editor.state.sliceDoc(head - 1, head))) startCompletion(editor)
   }, [engine, schema, known])
+  useEffect(() => { view.current?.dispatch({ effects: helping.current.reconfigure(help()) }) }, [engine, known, checks])
   useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }) }, [wrap])
 
   useEffect(() => { view.current?.dispatch({ effects: offering.current.reconfigure(offers ? offer(engine) : []) }) }, [offers, engine])

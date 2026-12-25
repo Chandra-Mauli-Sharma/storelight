@@ -17,7 +17,7 @@ import { ContextMenu, type MenuItem } from './menu'
 import { withParams } from './params'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
-import { attempt, dropTabs, getState, renameNotebookTabs, setState, setStatus, toast, useApp, type NotebookTab as Tab } from './state'
+import { attempt, catalogDatabase, dropTabs, getState, openTable, renameNotebookTabs, setState, setStatus, toast, useApp, type NotebookTab as Tab } from './state'
 
 /** What the last run of a cell gave. It is not kept when the tab closes. */
 interface Ran {
@@ -36,6 +36,7 @@ interface Act {
   fix: (error: DbErrorInfo, sql: string) => void
   focus: (id: string) => void
   editor: (id: string, handle: EditorHandle | null) => void
+  open: (schema: string, table: string) => void
 }
 
 export function NotebookTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
@@ -159,6 +160,7 @@ export function NotebookTab({ tab, active }: { tab: Tab; active: boolean }): Rea
     asker.current?.ask('This query failed. Fix it.', { sql, error: [error.message, error.detail, error.hint].filter(Boolean).join('\n') })
   }
   const actions: Act = {
+    open: (place, table) => { if (profile) openTable(profile.id, catalogDatabase(profile.id, database), place, table) },
     change: (id, part) => change((n) => ({ ...n, cells: n.cells.map((c) => (c.id === id ? { ...c, ...part } : c)) })),
     add: (kind, after) => void add(newCell(kind), after),
     move: (id, by) => change((n) => {
@@ -183,7 +185,7 @@ export function NotebookTab({ tab, active }: { tab: Tab; active: boolean }): Rea
   newest.current = actions
   const act = useMemo<Act>(() => ({
     change: (...a) => newest.current.change(...a), add: (...a) => newest.current.add(...a), move: (...a) => newest.current.move(...a), remove: (...a) => newest.current.remove(...a),
-    run: (...a) => newest.current.run(...a), fix: (...a) => newest.current.fix(...a), focus: (...a) => newest.current.focus(...a), editor: (...a) => newest.current.editor(...a),
+    run: (...a) => newest.current.run(...a), fix: (...a) => newest.current.fix(...a), focus: (...a) => newest.current.focus(...a), editor: (...a) => newest.current.editor(...a), open: (...a) => newest.current.open(...a),
   }), [])
 
   const current = book?.cells.find((c) => c.id === at && c.kind === 'query')
@@ -270,7 +272,7 @@ export function NotebookTab({ tab, active }: { tab: Tab; active: boolean }): Rea
           <Adder after={null} act={act} quiet={book.cells.length > 0} />
           {book.cells.map((cell, i) => (
             <Cell key={cell.id} cell={cell} act={act} ran={ran.get(cell.id)} running={running === cell.id} locked={running !== null} first={i === 0} last={i === book.cells.length - 1}
-              engine={engine} schema={schema} known={names} fontSize={settings.fontSize} wrap={settings.wrapLines} fresh={added === cell.id} current={at === cell.id} />
+              engine={engine} schema={schema} known={names} fontSize={settings.fontSize} wrap={settings.wrapLines} checks={settings.checkNames} fresh={added === cell.id} current={at === cell.id} />
           ))}
         </div>
         {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={book.database} current={() => current?.text.trim() ?? ''} result={set ? { sql: shown!.text, set } : null} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))}
@@ -313,11 +315,12 @@ interface CellProps {
   known: Known
   fontSize: number
   wrap: boolean
+  checks: boolean
   /** It was added just now, so it takes the cursor. */
   fresh: boolean
   current: boolean
 }
-const Cell = memo(function Cell({ cell, act, ran, running, locked, first, last, engine, schema, known, fontSize, wrap, fresh, current }: CellProps): ReactElement {
+const Cell = memo(function Cell({ cell, act, ran, running, locked, first, last, engine, schema, known, fontSize, wrap, checks, fresh, current }: CellProps): ReactElement {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [editing, setEditing] = useState(cell.kind === 'text' && !cell.text.trim() && fresh)
   const name = cell.kind === 'text' ? 'text' : 'query'
@@ -336,7 +339,7 @@ const Cell = memo(function Cell({ cell, act, ran, running, locked, first, last, 
         <div className="cell-main">
           {cell.kind === 'query' ? (
             <>
-              <Editor ref={(handle) => act.editor(cell.id, handle)} initial={cell.text} engine={engine} schema={schema} known={known} offers={false} fontSize={fontSize} wrap={wrap} still={!fresh} onChange={(text) => act.change(cell.id, { text })} />
+              <Editor ref={(handle) => act.editor(cell.id, handle)} initial={cell.text} engine={engine} schema={schema} known={known} offers={false} checks={checks} onOpen={act.open} fontSize={fontSize} wrap={wrap} still={!fresh} onChange={(text) => act.change(cell.id, { text })} />
               {ran && <Results ran={ran} cell={cell} engine={engine} act={act} />}
             </>
           ) : editing ? (

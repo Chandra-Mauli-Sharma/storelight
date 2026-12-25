@@ -17,6 +17,8 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **Check-up:** right-click a database or schema of MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite or DuckDB and choose *Check up…*. It lists tables without a primary key, foreign keys without an index, indexes that do the same work as another or that nothing has used, counting columns that are running out of numbers, MyISAM tables, old rows and unfinished indexes in PostgreSQL, and the largest tables. It reads only what the server knows about its tables. *Show SQL* opens the statement that fixes something in a query tab, and nothing changes until you run it. Which indexes are used comes from the server's own counts, which MariaDB keeps only when its performance schema is on and SQLite never keeps.
 - **Sidebar:** right-click a table to keep it at the top of its list. Databases that belong to the server itself are in one group at the end. The filter leaves only what matches, and the arrow keys go through the list.
 - **Autocomplete:** the editor suggests the tables, views, columns, databases and functions of your own database, going by where the cursor is. Columns come from the tables in the statement, also when you write `FROM` later, and an enum's values are offered inside quotes. Names get quotes only when they need them. Press ⌃Space to see the list at any time.
+- **Names that do not exist:** the editor underlines a table or column that your database does not have, and one click changes it to the name you most likely meant. In PostgreSQL and Oracle it also says when only the capitals are wrong, as in `createdAt`, which needs quotes there. Nothing is marked when Storelight cannot be sure, such as a column of a subquery or a table in a schema that it has not read. It works for the SQL databases, and can be turned off in Settings.
+- **What a name stands for:** hold the pointer over a table, its short name or a column in a query to see its columns and their types. ⌘-click (Ctrl-click) opens the table.
 - **Joins:** after `JOIN`, the editor suggests the tables that a foreign key links to, with the whole `ON` condition.
 - **Column summary:** right-click a column and choose *Summarize column* to see how many values are empty or different, the lowest, highest and average, and the most common ones. Click a value to show only its rows. A filter on the table counts here too. In a query result, only the rows shown are counted.
 - **Repeat:** *Repeat* below a table or result reads it again every few seconds and marks what changed, and a chart moves along. It waits while you have unsaved changes or look at another tab, and is not kept in History.
@@ -142,6 +144,7 @@ There are four ready-made prompts, `explore`, `check-up`, `faster-query` and `da
 - **Undo** beside a change on the MCP page puts back the rows that an AI tool changed or deleted, and takes out the ones it added, up to 1,000 for each statement, until you close the app. Changes that were made together are put back together. Rows that an INSERT takes from a query, and MongoDB, Cassandra, DynamoDB, Elasticsearch, Redis and ClickHouse are not covered.
 - Before you approve a change, you see how many rows it reaches and the first of them, when that can be told from the statement. For an `UPDATE` in an SQL database you see the old and the new value of each cell. They are worked out by a query, so nothing is changed yet. A trigger can still make something else of them.
 - A connection is hidden from AI tools until you share it, and passwords are never sent to them.
+- When a query names a table or column that does not exist, the AI tool is told which name was most likely meant. Names that you keep private are never suggested.
 - Reads run in a transaction that is always rolled back, and that is read-only except on SQL Server, which has no such thing. Functions known to reach files or other sessions are refused. That list cannot be complete, so share a database account with few rights when the data matters.
 - Rows that a tool reads go to the AI service behind it.
 - Everything a tool runs, or was refused, appears in History under its name.
@@ -158,6 +161,7 @@ There are four ready-made prompts, `explore`, `check-up`, `faster-query` and `da
 | ⇧⌘O | Query data files |
 | ⇧⌘T | Reopen the tab that was closed last |
 | ⌃Tab, ⌘1 to ⌘9 | Next tab, a tab by its place |
+| ⌘-click a table in a query | Open it |
 | ⌘B | Show or hide the sidebar |
 | ⌘/ | List every shortcut |
 | ⌘F | Find in the rows shown |

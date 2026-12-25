@@ -1,7 +1,7 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.54.0",
+  "version": "1.55.0",
   "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis",
   "private": true,
   "license": "MIT",
@@ -27,6 +27,7 @@
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/theme-one-dark": "^6.1.3",

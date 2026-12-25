@@ -97,6 +97,8 @@ it('reads, and only reads, once a connection is shared', async () => {
   for (const sql of ['DELETE FROM notes', 'SELECT 1; SELECT 2', 'SELECT SLEEP(5)']) expect((await call('run_query', { connection: 'Shop', database: 'mcp_e2e', sql })).bad).toBe(true)
   expect((await call('execute_statement', { connection: 'Shop', database: 'mcp_e2e', sql: 'DELETE FROM notes', reason: 'x' })).text).toContain('reading only')
   expect((await call('run_query', { connection: 'Shop', sql: 'SELECT nope' })).text).toContain('nope')
+  expect((await call('run_query', { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT n.bdoy FROM notes n' })).text).toContain('Did you mean body instead of bdoy?')
+  expect((await call('run_query', { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT * FROM noets' })).text).toContain('Did you mean notes instead of noets?')
 })
 
 it('explains a query without running it, and finds a value in every table', async () => {

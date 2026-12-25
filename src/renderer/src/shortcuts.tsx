@@ -7,7 +7,7 @@ export type Shortcut = string
 
 const LIST: [string, [string, Shortcut, MenuCommand?][]][] = [
   ['Find your way', [
-    ['Search tables, connections and actions', 'Mod K', 'go-to'], ['Show or hide the sidebar', 'Mod B', 'sidebar'], ['Two tabs side by side, or one', 'Mod \\', 'beside'], ['Next tab', 'Ctrl Tab', 'next-tab'], ['A tab by its place', 'Mod 1 to 9'],
+    ['Search tables, connections and actions', 'Mod K', 'go-to'], ['Show or hide the sidebar', 'Mod B', 'sidebar'], ['Open the table under the pointer in a query', 'Mod click'], ['Two tabs side by side, or one', 'Mod \\', 'beside'], ['Next tab', 'Ctrl Tab', 'next-tab'], ['A tab by its place', 'Mod 1 to 9'],
     ['Go through the sidebar', 'Arrows'], ['Close tab', 'Mod W', 'close-tab'], ['Reopen closed tab', 'Mod Shift T', 'reopen-tab'], ['Refresh', 'Mod R', 'refresh'],
   ]],
   ['Queries', [

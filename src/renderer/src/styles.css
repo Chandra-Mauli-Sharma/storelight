@@ -962,3 +962,15 @@ code.plain { font: inherit; }
 .build-rows { height: 200px; margin-top: 6px; border: 1px solid var(--line-soft); border-radius: 8px; overflow: hidden; }
 .build-side header .grow { flex: 1; }
 .build-main > .block + p { margin-top: 10px; }
+
+/* What a name in the editor stands for, and names that the database does not have. */
+.about-name { max-width: 380px; padding: 8px 11px; font: 12px/1.5 var(--sans); }
+.about-name header { display: flex; gap: 14px; align-items: baseline; justify-content: space-between; }
+.about-name header span, .about-name dd, .about-name footer { color: var(--ink-soft); }
+.about-name dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 18px; margin: 6px 0 0; padding-top: 6px; font: 11.5px/1.55 var(--mono); border-top: 1px solid var(--line); }
+.about-name dd { margin: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.about-name footer { margin-top: 5px; font-size: 11px; }
+.cm-tooltip.cm-tooltip-hover { overflow: hidden; border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.18); }
+.cm-content .cm-lintRange-warning { padding-bottom: 1px; background-image: none; text-decoration: underline wavy var(--staging) 1px; text-underline-offset: 3px; }
+.cm-tooltip .cm-diagnostic-warning { padding: 7px 11px; font: 12px/1.5 var(--sans); border-left: 0; }
+.cm-tooltip .cm-diagnosticAction { margin: 0 0 0 10px; padding: 2px 8px; font: 12px var(--sans); color: var(--accent-ink); background: var(--accent); border-radius: 5px; cursor: pointer; }
