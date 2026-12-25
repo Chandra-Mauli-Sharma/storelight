@@ -13,13 +13,13 @@ import { CARD_ROWS, suggestShow, widthFor, type Dashboard, type DashboardCard } 
 import { fromMarkdown, type Notebook } from '../shared/notebook'
 import type { Diagram } from '../shared/diagram'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
-import { affectedSql, type AffectedSql } from '../shared/affected'
+import { affectedSql, undoableSql, type AffectedSql } from '../shared/affected'
 import { detailWithoutHidden, hidesAnything, isHiddenColumn, isHiddenTable, NOTHING_HIDDEN, plainStar, privacyObjection, readNames, withoutHidden } from '../shared/privacy'
 import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
 import { dynamoPlace } from '../shared/dynamo'
-import { hasSchemas, type Affected, isClipped, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { hasSchemas, type Affected, isClipped, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -192,13 +192,14 @@ export class AiAccessServer implements Gateway {
     return found && (found.done ? 'done' : 'possible')
   }
   /** The statements that put the rows back. */
-  undoSql(id: string): { sql: string[]; table: string; cascades: boolean } {
+  undoSql(id: string): UndoLook {
     const u = this.undos.get(id)
     if (!u || u.done) throw new DbError('This change can no longer be undone.')
     const engine = this.engineOf(u.connectionId)
+    const some = (type: 'insert' | 'delete', all: RowsBack[]): boolean => all.some((b) => b.changes.some((c) => c.type === type))
     return {
       sql: u.back.flatMap((b) => b.changes.map((c) => changeSql(c, b.detail, engine, true))), table: [...new Set(u.back.map((b) => b.detail.name))].join(', '),
-      cascades: u.back.some((b) => b.detail.referencedBy.length > 0 && b.changes.some((c) => c.type === 'insert')),
+      cascades: some('insert', u.back.filter((b) => b.detail.referencedBy.length > 0)), removes: some('delete', u.back), pointedAt: some('delete', u.back.filter((b) => b.detail.referencedBy.length > 0)),
     }
   }
   private engineOf(id: string): ConnectionProfile['engine'] {
@@ -272,12 +273,13 @@ export class AiAccessServer implements Gateway {
     return workspace
   }
 
-  private record(profile: ConnectionProfile, database: string, sql: string, caller: Caller, started: number, set: ResultSet | undefined, error?: unknown): string {
+  private record(profile: ConnectionProfile, database: string, sql: string, caller: Caller, started: number, set: ResultSet | undefined, error?: unknown, about?: Pick<HistoryEntry, 'decision' | 'reason'>): string {
     const entry: HistoryEntry = {
       id: crypto.randomUUID(), at: Date.now(), connectionId: profile.id, connectionName: profile.name, database, source: caller.client,
       sql: redact(sql, profile.engine).slice(0, 20_000), durationMs: performance.now() - started, ok: error === undefined, rows: set ? (set.affected ?? (set.columns.length ? set.rows.length : null)) : null,
     }
     if (error !== undefined) entry.error = toErrorInfo(error).message
+    Object.assign(entry, about)
     void this.host.remember([entry]).catch(() => {})
     return entry.id
   }
@@ -535,29 +537,30 @@ export class AiAccessServer implements Gateway {
     const trusted = request.canTrust && this.trustsNow().some((t) => t.session === caller.session && t.connectionId === profile.id)
     if (!trusted && !(await this.approve(request, caller))) {
       const refusal = new DbError('The user did not approve this statement. It was not run. Do not try it again unless they ask.', { code: 'NOT_APPROVED' })
-      this.record(profile, request.database, sql, caller, started, undefined, refusal)
+      this.record(profile, request.database, sql, caller, started, undefined, refusal, { decision: 'declined', reason })
       throw refusal
     }
     // Access can be withdrawn while the question is open.
     if (this.find(profile.id).access !== 'approve') throw new DbError('The user has withdrawn access.')
+    const about = { decision: trusted ? 'trusted' : 'approved', reason } as const
     const workspace = await this.workspace(profile, 'write')
     let results: ResultSet[]
     try {
-      const look = affectedSql(request.sql, profile.engine)
+      const look = undoableSql(request.sql, profile.engine)
       const detail = look && await this.tableOf(workspace, profile, database, look.table)
       if (look && detail) {
         const done = await workspace.runWithUndo('ai', database, request.sql, look, detail, UNDO_ROWS)
         results = done.results
-        const id = this.record(profile, request.database, sql, caller, started, results.at(-1))
+        const id = this.record(profile, request.database, sql, caller, started, results.at(-1), undefined, about)
         if (done.undo) this.keepUndo(id, profile, database, [{ detail, changes: done.undo }])
       } else {
         const { outcomes } = await workspace.run('ai', request.sql, { database, maxRows: 100, manualCommit: false })
         results = outcomes[0]!.results
         if (outcomes[0]!.error) throw new DbError(outcomes[0]!.error.message, outcomes[0]!.error)
-        this.record(profile, request.database, sql, caller, started, results.at(-1))
+        this.record(profile, request.database, sql, caller, started, results.at(-1), undefined, about)
       }
     } catch (error) {
-      this.record(profile, request.database, sql, caller, started, undefined, error)
+      this.record(profile, request.database, sql, caller, started, undefined, error, about)
       throw error
     }
     return results.map((set) => withoutHidden(set, this.hiddenOn(profile.id)))
@@ -597,21 +600,21 @@ export class AiAccessServer implements Gateway {
     const request: ApprovalRequest = { id: crypto.randomUUID(), client: caller.client, connectionId: profile.id, connectionName: profile.name, environment: profile.environment, database: where, sql, reason, dangers: [...dangers], parts, canTrust: false }
     if (!(await this.approve(request, caller))) {
       const refusal = new DbError('The user did not approve these statements. None was run. Do not try them again unless they ask.', { code: 'NOT_APPROVED' })
-      this.record(profile, where, sql, caller, started, undefined, refusal)
+      this.record(profile, where, sql, caller, started, undefined, refusal, { decision: 'declined', reason })
       throw refusal
     }
     // Access can be withdrawn while the question is open.
     if (this.find(profile.id).access !== 'approve') throw new DbError('The user has withdrawn access.')
     try {
       const workspace = await this.workspace(profile, 'write')
-      const items = await Promise.all(statements.map(async (one) => { const look = affectedSql(one, engine); return { sql: one, look, detail: look && (await this.tableOf(workspace, profile, database, look.table)) } }))
+      const items = await Promise.all(statements.map(async (one) => { const look = undoableSql(one, engine); return { sql: one, look, detail: look && (await this.tableOf(workspace, profile, database, look.table)) } }))
       const { results, undo } = await workspace.runTogether('ai', database, items, UNDO_ROWS)
       const all = results.reduce((sum, r) => sum + (r.affected ?? 0), 0)
-      const id = this.record(profile, where, sql, caller, started, { ...results.at(-1)!, affected: all })
+      const id = this.record(profile, where, sql, caller, started, { ...results.at(-1)!, affected: all }, undefined, { decision: 'approved', reason })
       if (undo) this.keepUndo(id, profile, database, undo)
       return results.map((set) => withoutHidden(set, this.hiddenOn(profile.id)))
     } catch (error) {
-      this.record(profile, where, sql, caller, started, undefined, error)
+      this.record(profile, where, sql, caller, started, undefined, error, { decision: 'approved', reason })
       throw error
     }
   }

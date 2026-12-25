@@ -183,8 +183,15 @@ export class App {
     return this.workspace(id).describe(database, schema, table)
   }
 
+  private aiEntries(): HistoryEntry[] {
+    return this.historyFile.get().filter((h) => h.source && h.source !== 'Ask AI').map((h) => { const undo = h.undone ? 'done' : this.ai.undoState(h.id); return undo ? { ...h, undo } : h })
+  }
+
   private async remember(entries: HistoryEntry[]): Promise<void> {
-    if (entries.length) await this.historyFile.set([...entries.reverse(), ...this.historyFile.get()].slice(0, HISTORY_LIMIT))
+    if (!entries.length) return
+    const all = [...entries.reverse(), ...this.historyFile.get()]
+    // What was decided about AI tools is kept longer, for the report.
+    await this.historyFile.set([...all.slice(0, HISTORY_LIMIT), ...all.slice(HISTORY_LIMIT).filter((h) => h.decision).slice(0, HISTORY_LIMIT)])
   }
 
   private async approve(path: string): Promise<void> {
@@ -1004,11 +1011,16 @@ export class App {
       const { command, args } = this.ai.status()
       await shell.openExternal(`vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: 'storelight', command, args }))}`)
     },
-    aiHistory: () => this.historyFile.get().filter((h) => h.source && h.source !== 'Ask AI').slice(0, 50).map((h) => { const undo = this.ai.undoState(h.id); return undo ? { ...h, undo } : h }),
+    aiHistory: () => this.aiEntries().slice(0, 50),
+    aiLog: () => this.aiEntries(),
     answerApproval: (id, allow, trust) => this.ai.answer(id, allow === true, trust === true),
     endTrust: (id) => this.ai.endTrust(id),
     aiUndoSql: (id) => this.ai.undoSql(id),
-    undoAi: (id) => this.ai.undo(id),
+    undoAi: async (id) => {
+      const count = await this.ai.undo(id)
+      await this.historyFile.set(this.historyFile.get().map((h) => (h.id === id ? { ...h, undone: true } : h)))
+      return count
+    },
     setUnsavedEdits: (count) => {
       this.unsavedEdits = Number(count) || 0
     },

@@ -1,5 +1,5 @@
 import { firstRows, quoteIdent, splitStatements, tokenize } from './sql'
-import { isSql, type Engine, type TableColumn } from './types'
+import { isSql, type Engine, type TableColumn, type TableDetail } from './types'
 
 /** A name as the server knows it. */
 export function plainName(text: string, quoted: boolean, engine: Engine): string {
@@ -114,3 +114,83 @@ export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSq
     rows: `SELECT ${engine === 'mssql' ? `TOP (${sample}) ` : ''}* FROM ${table}${condition}${engine === 'mssql' ? '' : firstRows(sample, engine)}`,
   }
 }
+
+/** An INSERT that writes out its rows, whose new keys can be asked for. */
+export interface InsertedSql {
+  verb: 'INSERT'
+  table: string[]
+  rows: number
+  /** The statement, made to give back the key of each new row where the server can do that. */
+  withKeys(detail: TableDetail): string
+  /** The keys as they are written in the statement. Null when one is not a plain value, or is left to the server. */
+  keys(detail: TableDetail): Record<string, string>[] | null
+}
+export const undoableSql = (sql: string, engine: Engine): AffectedSql | InsertedSql | null => affectedSql(sql, engine) ?? insertedSql(sql, engine)
+
+export function insertedSql(sql: string, engine: Engine): InsertedSql | null {
+  if (!isSql(engine) || engine === 'clickhouse') return null
+  const found = splitStatements(sql, engine)
+  if (found.length !== 1) return null
+  const text = found[0]!.sql
+  const tokens = tokenize(text, engine).filter((t) => t.kind !== 'comment')
+  if (tokens.some((t) => t.kind === 'hint' || t.kind === 'semicolon')) return null
+  const word = (i: number): string => (tokens[i]?.kind === 'word' ? tokens[i].text.toUpperCase() : '')
+  if (word(0) !== 'INSERT' || word(1) !== 'INTO') return null
+  let i = 2
+  const name = (at: number): boolean => tokens[at]?.kind === 'ident' || (tokens[at]?.kind === 'word' && !/^(?:VALUES|SELECT|DEFAULT|SET|TABLE)$/.test(word(at)))
+  if (!name(i)) return null
+  while (tokens[i + 1]?.text === '.' && name(i + 2)) i += 2
+  const table = tokens.slice(2, i + 1).filter((t) => t.text !== '.').map((t) => plainName(t.text, t.kind === 'ident', engine))
+  i++
+  /** What is between a bracket and the one that closes it, cut at its commas. */
+  const list = (): string[] | null => {
+    if (tokens[i]?.text !== '(') return null
+    const parts: string[] = []
+    let depth = 0
+    let from = tokens[i]!.end
+    for (; i < tokens.length; i++) {
+      const t = tokens[i]!
+      if (t.text === '(') depth++
+      else if (t.text === ')') depth--
+      if (depth === 0 || (depth === 1 && t.text === ',')) { parts.push(text.slice(from, t.start).trim()); from = t.end }
+      if (depth === 0) { i++; return parts }
+    }
+    return null
+  }
+  let columns: string[] | null = null
+  if (tokens[i]?.text === '(') {
+    const given = list()
+    if (!given) return null
+    columns = given.map((c) => plainName(c, /^["`[]/.test(c), engine))
+  }
+  if (word(i) !== 'VALUES') return null
+  const values = tokens[i]!.start
+  const rows: string[][] = []
+  do {
+    i++
+    const row = list()
+    if (!row) return null
+    rows.push(row)
+  } while (tokens[i]?.text === ',')
+  // Something else, such as ON CONFLICT or RETURNING, comes after the rows.
+  if (i < tokens.length) return null
+  const head = text.slice(0, values).trimEnd()
+  const names = (detail: TableDetail, before = ''): string => detail.rowKey.map((k) => before + quoteIdent(k, engine)).join(', ')
+  return {
+    verb: 'INSERT', table, rows: rows.length,
+    withKeys: (detail) => {
+      if (engine === 'postgres' || engine === 'duckdb' || engine === 'sqlite') return `${text} RETURNING ${names(detail)}`
+      if (engine !== 'mssql') return text
+      // Without INTO this is refused on a table that has a trigger.
+      const types = detail.rowKey.map((k) => `${quoteIdent(k, engine)} ${detail.columns.find((c) => c.name === k)!.type}`)
+      return `DECLARE @storelight_keys TABLE (${types.join(', ')});\n${head} OUTPUT ${names(detail, 'INSERTED.')} INTO @storelight_keys ${text.slice(values)};\nSELECT ${names(detail)} FROM @storelight_keys`
+    },
+    keys: (detail) => {
+      const order = (columns ?? detail.columns.map((c) => c.name)).map((c) => c.toLowerCase())
+      const keys = rows.map((row) => Object.fromEntries(detail.rowKey.map((k) => [k, plainValue(row[order.indexOf(k.toLowerCase())])])))
+      return keys.some((k) => Object.values(k).includes(null)) ? null : (keys as Record<string, string>[])
+    },
+  }
+}
+const plainValue = (text: string | undefined): string | null =>
+  text === undefined ? null : /^-?\d+$/.test(text) ? text : /^'(?:[^'\\]|'')*'$/.test(text) ? text.slice(1, -1).replaceAll("''", "'") : null

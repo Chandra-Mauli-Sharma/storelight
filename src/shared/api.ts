@@ -13,7 +13,7 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  Affected, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
+  Affected, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
   ResultSet,
 } from './types'
@@ -175,11 +175,13 @@ export interface Requests {
   addToVsCode(): void
   /** The newest statements that AI tools ran through MCP. */
   aiHistory(): HistoryEntry[]
+  /** The same with everything that is kept, for a report. */
+  aiLog(): HistoryEntry[]
   /** `trust` also lets the next small changes of this tool through for a while. */
   answerApproval(id: string, allow: boolean, trust: boolean): void
   endTrust(id: string): AiStatus
   /** The statements that would put back the rows that an AI tool changed. */
-  aiUndoSql(id: string): { sql: string[]; table: string; cascades: boolean }
+  aiUndoSql(id: string): UndoLook
   undoAi(id: string): number
 
   assistant(): AssistantStatus

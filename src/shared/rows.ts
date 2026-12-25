@@ -160,6 +160,16 @@ export function keySql(key: Record<string, string>, detail: TableDetail, engine:
   })
 }
 
+/** Holds only when these columns still have the values that were seen. */
+function sameSql(before: Record<string, Cell>, names: string[], detail: TableDetail, engine: Engine, readable: boolean): string[] {
+  return names.flatMap((name) => {
+    const col = column(detail, name)
+    const value = before[name]
+    if (detail.rowKey.includes(name) || value === undefined || !comparable(col, value, engine)) return []
+    return [value === null ? `${quoteIdent(name, engine)} IS NULL` : `${quoteIdent(name, engine)} = ${literal(value, col.kind, engine, readable)}`]
+  })
+}
+
 export function changeSql(change: RowChange, detail: TableDetail, engine: Engine, readable = false): string {
   if (engine === 'mongodb') return changeMongo(change, detail)
   if (engine === 'elastic') return changeElastic(change, detail)
@@ -168,7 +178,7 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   if (engine === 'redis') return changeRedis(change, detail)
   const table = qualified(detail.schema, detail.name, engine)
   if (change.type === 'delete') {
-    return `DELETE FROM ${table} WHERE ${keySql(change.key, detail, engine, readable).join(' AND ')}`
+    return `DELETE FROM ${table} WHERE ${[...keySql(change.key, detail, engine, readable), ...sameSql(change.before ?? {}, Object.keys(change.before ?? {}), detail, engine, readable)].join(' AND ')}`
   }
   if (change.type === 'insert') {
     const names = Object.keys(change.values)
@@ -182,12 +192,7 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   const names = Object.keys(change.set)
   if (!names.length) throw new Error('There is nothing to update.')
   const where = keySql(change.key, detail, engine, readable)
-  for (const name of names) {
-    const col = column(detail, name)
-    const before = change.before[name]
-    if (detail.rowKey.includes(name) || before === undefined || !comparable(col, before, engine)) continue
-    where.push(before === null ? `${quoteIdent(name, engine)} IS NULL` : `${quoteIdent(name, engine)} = ${literal(before, col.kind, engine, readable)}`)
-  }
+  where.push(...sameSql(change.before, names, detail, engine, readable))
   const set = names.map((n) => `${quoteIdent(n, engine)} = ${literal(change.set[n]!, column(detail, n).kind, engine, readable)}`)
   return `UPDATE ${table} SET ${set.join(', ')} WHERE ${where.join(' AND ')}`
 }

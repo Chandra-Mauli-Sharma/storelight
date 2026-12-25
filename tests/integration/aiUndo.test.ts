@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { setDuckdbProcess } from '../../src/core/duckdb'
 import { setSqliteProcess } from '../../src/core/sqlite'
 import { Workspace } from '../../src/core/workspace'
-import { affectedSql } from '../../src/shared/affected'
+import { affectedSql, insertedSql, undoableSql } from '../../src/shared/affected'
 import type { ConnectionProfile, Engine } from '../../src/shared/types'
 
 const spawn = (name: string) => {
@@ -83,7 +83,7 @@ describe.each([
   it('saves several statements together, and puts all of them back', async () => {
     await run(`DROP TABLE IF EXISTS undone_too; CREATE TABLE undone_too (id int NOT NULL PRIMARY KEY, name varchar(40), note varchar(40)); INSERT INTO undone_too VALUES (1, 'p', 'q')`)
     const both = async () => [await all(), await run('SELECT id, name, note FROM undone_too ORDER BY id')]
-    const together = async (...list: string[]) => ws.runTogether('ai', '', await Promise.all(list.map(async (sql) => { const look = affectedSql(sql, engine); return { sql, look, detail: look && (await ws.describe('', schema, look.table.at(-1)!)) } })), 1000)
+    const together = async (...list: string[]) => ws.runTogether('ai', '', await Promise.all(list.map(async (sql) => { const look = undoableSql(sql, engine); return { sql, look, detail: look && (await ws.describe('', schema, look.table.at(-1)!)) } })), 1000)
     const before = await both()
     const { results, undo } = await together("UPDATE undone SET name = 'first' WHERE id = 1", "UPDATE undone_too SET note = 'moved' WHERE id = 1", 'DELETE FROM undone WHERE id < 3', "UPDATE undone SET name = 'x' WHERE id = 99")
     expect(results.map((r) => r.affected)).toEqual([1, 1, 2, 0])
@@ -93,9 +93,46 @@ describe.each([
     expect(await both()).toEqual(before)
     await expect(together("UPDATE undone SET name = 'first' WHERE id = 1", 'INSERT INTO undone_too (id) VALUES (1)')).rejects.toThrow(/^Statement 2 of 2: /)
     expect(await both()).toEqual(before)
-    // A new row is not taken back, so then none of it is offered.
-    expect((await together("UPDATE undone SET name = 'first' WHERE id = 1", 'INSERT INTO undone_too (id) VALUES (2)')).undo).toBeNull()
+    const mixed = await together("UPDATE undone SET name = 'first' WHERE id = 1", 'INSERT INTO undone_too (id) VALUES (2), (3)', "UPDATE undone_too SET note = 'later' WHERE id = 3")
+    expect(mixed.results.map((r) => r.affected)).toEqual([1, 2, 1])
+    await ws.applyAll('t', '', mixed.undo!)
+    expect(await both()).toEqual(before)
+    // Rows that come from a query are not followed, so then none of it is offered.
+    expect((await together("UPDATE undone SET name = 'first' WHERE id = 1", 'INSERT INTO undone_too (id) SELECT id + 50 FROM undone WHERE id = 1')).undo).toBeNull()
     await run('DROP TABLE undone_too')
+  })
+  it('takes out the rows that an INSERT added', async () => {
+    const auto = { mysql: 'int AUTO_INCREMENT PRIMARY KEY', postgres: 'serial PRIMARY KEY', mssql: 'int IDENTITY PRIMARY KEY', sqlite: 'INTEGER PRIMARY KEY', duckdb: "int DEFAULT nextval('made_ids') PRIMARY KEY" }[engine as 'mysql']
+    await run(`DROP TABLE IF EXISTS made; ${engine === 'duckdb' ? 'CREATE SEQUENCE made_ids; ' : ''}CREATE TABLE made (id ${auto}, name varchar(40), price decimal(9,2)); INSERT INTO made (name, price) VALUES ('old', 1)`)
+    const made = () => ws.describe('', schema, 'made')
+    const rows = () => run('SELECT id, name, price FROM made ORDER BY id')
+    const add = async (sql: string) => ws.runWithUndo('ai', '', sql, insertedSql(sql, engine)!, await made(), 1000)
+    const before = await rows()
+    const { results, undo } = await add("INSERT INTO made (name, price) VALUES ('a', 1.5), ('it''s; (b)', NULL), (NULL, 3)")
+    expect(results.at(-1)).toMatchObject({ affected: 3, columns: [], rows: [] })
+    expect(await rows()).toHaveLength(4)
+    expect(undo).toHaveLength(3)
+    await ws.applyChanges('t', '', undo!, await made())
+    expect(await rows()).toEqual(before)
+    // A row that someone changed since then stays, and so do the others.
+    const again = await add("INSERT INTO made (name) VALUES ('c'), ('d')")
+    await run("UPDATE made SET name = 'mine' WHERE name = 'd'")
+    await expect(ws.applyChanges('t', '', again.undo!, await made())).rejects.toThrow(/changed/)
+    expect((await rows()).map((r) => r[1])).toEqual(['old', 'c', 'mine'])
+    await expect(add('INSERT INTO made (nope) VALUES (1)')).rejects.toThrow(/nope/)
+    // The key is written in the statement.
+    const own = "INSERT INTO undone VALUES (501, 'n', NULL), (502, 'm', 'x')"
+    const written = await ws.runWithUndo('ai', '', own, insertedSql(own, engine)!, await detail(), 1000)
+    expect(written.undo?.map((c) => c.type === 'delete' && c.key)).toEqual([{ id: '502' }, { id: '501' }])
+    await ws.applyChanges('t', '', written.undo!, await detail())
+    await expect(ws.runWithUndo('ai', '', 'INSERT INTO undone (id) VALUES (1)', insertedSql('INSERT INTO undone (id) VALUES (1)', engine)!, await detail(), 1000)).rejects.toThrow()
+    if (engine === 'mssql') {
+      await run('CREATE TRIGGER made_too ON made AFTER INSERT AS UPDATE made SET price = 9 WHERE id IN (SELECT id FROM inserted)')
+      const { undo: past } = await add("INSERT INTO made (name) VALUES ('t')")
+      expect(past).toMatchObject([{ type: 'delete', before: { price: '9.00' } }])
+      await ws.applyChanges('t', '', past!, await made())
+    }
+    await run('DROP TABLE made')
   })
   describe('in a query tab', () => {
     const tab = async (sql: string, manualCommit = false, key = 'tab') => (await ws.run(key, sql, { database: '', maxRows: 50, manualCommit, undoIn: async (names) => (names.at(-1) === 'undone' ? detail() : null) })).outcomes

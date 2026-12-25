@@ -4,6 +4,7 @@ import { TRUST_MINUTES, type AiLimits } from '../../shared/types'
 import type { AiAccess, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, Hidden, HistoryEntry, ProfileSummary } from '../../shared/types'
 import { hidesAnything, NOTHING_HIDDEN, readNames } from '../../shared/privacy'
 import { Affects } from './Affects'
+import { AiReport } from './AiReport'
 import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { api } from './request'
@@ -100,8 +101,9 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
       title: `Undo what ${h.source} did to ${look.table}?`, width: 680, danger: production, confirm: production ? 'Undo in production' : 'Undo the change',
       body: (
         <>
-          <p>{production && <><strong>{profile!.name}</strong> is marked as production. </>}This puts the rows back as they were. If someone changed one of them after that, nothing is changed.</p>
+          <p>{production && <><strong>{profile!.name}</strong> is marked as production. </>}{look.removes ? 'This takes out the rows that were added, and puts any others back as they were.' : 'This puts the rows back as they were.'} If someone changed one of them after that, nothing is changed.</p>
           {look.cascades && <p className="muted">Rows of other tables that were deleted along with these do not come back.</p>}
+          {look.pointedAt && <p className="muted">Rows of other tables that now point to the added ones can stop this, or be deleted along with them.</p>}
           <Sql className="block tall" engine={profile?.engine} text={look.sql.map((s) => `${s};`).join('\n')} />
         </>
       ),
@@ -112,6 +114,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
     toast(`Put back ${count} ${count === 1 ? 'row' : 'rows'}`, 'good')
     void api.aiHistory().then(setRecent, () => {})
   }
+  const [reporting, setReporting] = useState(false)
   const [hiding, setHiding] = useState<ProfileSummary | null>(null)
   const hiddenOn = (id: string): Hidden => status!.hidden?.[id] ?? NOTHING_HIDDEN
   const change = async (client: AiClient, add: boolean): Promise<void> => {
@@ -198,7 +201,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
               <p className="muted small">In Claude, Storelight also adds ready-made commands: explore, check-up, faster-query and dashboard.</p>
             </section>
             <section aria-label="Recent activity">
-              <header><h3>What AI tools ran</h3></header>
+              <header><h3>What AI tools ran</h3>{recent.length > 0 && <button className="quiet" onClick={() => setReporting(true)}><Icon name="download" />Report</button>}</header>
               {!recent.length ? <p className="muted">Nothing yet. Every statement shows up here and stays in History.</p> : (
                 <ul className="mcp-recent">
                   {recent.map((h) => (
@@ -216,6 +219,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
         )}
       </div>
       {limiting && <LimitsDialog limits={status.limits ?? NO_LIMITS} onClose={() => setLimiting(false)} onSave={(limits) => { void save({ limits }); setLimiting(false) }} />}
+      {reporting && <AiReport onClose={() => setReporting(false)} />}
       {hiding && <PrivateDialog profile={hiding} hidden={hiddenOn(hiding.id)} onClose={() => setHiding(null)} onSave={(h) => { void save({ hidden: { ...status.hidden, [hiding.id]: h } }); setHiding(null) }} />}
     </div>
   )

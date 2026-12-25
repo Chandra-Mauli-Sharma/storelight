@@ -835,6 +835,14 @@ code.plain { font: inherit; }
 .parts .block { max-height: 130px; margin: 0 0 8px; }
 .affects-rows { max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .affects-rows table { border-collapse: collapse; font-size: 12px; }
+.report-choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.report-rows { max-height: 42vh; margin: 8px 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.report-rows table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.report-rows th { position: sticky; top: 0; background: var(--well); }
+.report-rows th, .report-rows td { max-width: 320px; padding: 6px 10px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line-soft); }
+.report-rows .num { text-align: right; font-variant-numeric: tabular-nums; }
+.report-rows tr[data-bad] td:nth-child(4) { color: var(--production); }
+.report-rows tr:last-child td { border-bottom: 0; }
 .affects-rows th, .affects-rows td { max-width: 240px; padding: 5px 10px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line-soft); }
 .affects-rows td[data-new] { max-width: 420px; background: var(--accent-wash); }
 .affects-rows del { color: var(--ink-soft); }

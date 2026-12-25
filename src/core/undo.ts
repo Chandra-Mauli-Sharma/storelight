@@ -156,6 +156,17 @@ export class Undo {
     }
   }
 
+  /** New rows are taken out again, as long as nobody changed them. */
+  async added(keys: Record<string, string>[]): Promise<void> {
+    const rows = await this.readMany(keys, false)
+    if (!this.possible || rows.size !== keys.length) { this.possible = false; return }
+    for (const key of keys) {
+      const row = rows.get(this.idOf(key))
+      if (row) this.back.push({ type: 'delete', key, before: row })
+      else this.possible = false
+    }
+  }
+
   /** Also what the server changed along with it, such as the time of the last update. */
   private changed(key: Record<string, string>, old: Row, now: Row): void {
     const names = this.columns.map((c) => c.name).filter((n) => now[n] !== old[n])

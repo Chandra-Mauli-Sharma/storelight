@@ -277,6 +277,40 @@ it('makes several changes together, after one question', async () => {
   await expect.poll(bodies).toEqual(before)
 })
 
+it('takes out a row that an AI tool added, and reports on all of it', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e', reason: 'Add it for asha' }
+  const count = async (): Promise<unknown> => JSON.parse((await call('run_query', { ...shop, sql: 'SELECT COUNT(*) FROM notes' })).text).rows
+  const before = await count()
+  const adding = call('execute_statement', { ...shop, sql: "INSERT INTO notes (body) VALUES ('for asha')" })
+  await page.getByRole('dialog', { name: /wants to change Shop/ }).getByRole('button', { name: 'Allow', exact: true }).click()
+  expect((await adding).text).toContain('"rows_changed":1')
+  const recent = page.getByRole('region', { name: 'Recent activity' })
+  await recent.getByRole('listitem').filter({ hasText: "'for asha'" }).getByRole('button', { name: 'Undo' }).click()
+  const undo = page.getByRole('dialog', { name: /^Undo what/ })
+  await undo.getByText('This takes out the rows that were added').waitFor()
+  await undo.getByRole('button', { name: 'Undo the change' }).click()
+  await expect.poll(count).toEqual(before)
+
+  await recent.getByRole('button', { name: 'Report' }).click()
+  const d = page.getByRole('dialog', { name: 'Report of AI activity' })
+  await d.getByRole('status').getByText(/\d+ changes \(\d+ undone\), \d+ declined by you/).waitFor()
+  await d.getByRole('row').filter({ hasText: 'INSERT INTO notes (body) VALUES (?)' }).filter({ hasText: 'Approved, then undone' }).first().waitFor()
+  await page.waitForTimeout(250)
+  await shot('14-report')
+  const path = join(folder, 'activity.md')
+  await app.evaluate(({ dialog: o }, filePath) => { o.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath })) as never }, path)
+  await d.getByRole('button', { name: 'Save as Markdown' }).click()
+  await expect.poll(() => readFile(path, 'utf8').catch(() => '')).toContain('Values in the statements were left out.')
+  expect(await readFile(path, 'utf8')).not.toContain('asha')
+  await d.getByLabel(/^Include the values/).check()
+  await d.getByLabel('Show').selectOption({ label: 'What was declined, refused or failed' })
+  await d.getByRole('row').filter({ hasText: 'Declined' }).first().waitFor()
+  await rm(path)
+  await d.getByRole('button', { name: 'Save as Markdown' }).click()
+  await expect.poll(() => readFile(path, 'utf8').catch(() => '')).toContain('did not approve')
+  await d.getByRole('button', { name: 'Close' }).click()
+})
+
 it('keeps to the limits that the person sets', async () => {
   const shop = { connection: 'Shop', database: 'mcp_e2e' }
   await page.getByRole('button', { name: 'Set limits' }).click()

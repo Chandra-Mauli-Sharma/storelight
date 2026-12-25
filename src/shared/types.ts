@@ -238,7 +238,18 @@ export type RowChange =
       /** Values the user saw, used to detect a change made by someone else. */
       before: Record<string, Cell>
     }
-  | { type: 'delete'; key: Record<string, string> }
+  | { type: 'delete'; key: Record<string, string>; /** Only when the row still has these values. */ before?: Record<string, Cell> }
+
+export interface UndoLook {
+  sql: string[]
+  table: string
+  /** Deleted rows come back without the rows of other tables that went with them. */
+  cascades: boolean
+  /** New rows are taken out. */
+  removes: boolean
+  /** Rows of other tables can point at those. */
+  pointedAt: boolean
+}
 
 export interface SavedRows {
   count: number
@@ -315,6 +326,11 @@ export interface HistoryEntry {
   source?: string
   /** The rows that it changed can be put back. Known only until the app closes. */
   undo?: 'possible' | 'done'
+  /** The rows were put back later. */
+  undone?: true
+  /** What the person said to a change that an AI tool wanted to make, and the reason that the tool gave. */
+  decision?: 'approved' | 'trusted' | 'declined'
+  reason?: string
 }
 
 /** What AI tools may do with one connection. A connection that is not listed is hidden from them. */

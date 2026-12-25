@@ -141,6 +141,10 @@ it('puts back what a statement in a query tab changed', async () => {
   expect(await all()).toHaveLength(1)
   for (const o of outcomes.toReversed()) await ws.applyChanges('undo', DB, o.undo!.changes, await describe('PUT_BACK'))
   expect(await all()).toEqual(before)
+  const [added] = (await ws.run('undo', "INSERT INTO put_back (id, name) VALUES (9, 'new')", { database: DB, maxRows: 10, manualCommit: false, undoIn: () => describe('PUT_BACK') })).outcomes
+  expect(added).toMatchObject({ results: [{ affected: 1 }], undo: { changes: [{ type: 'delete', key: { ID: '9' } }] } })
+  await ws.applyChanges('undo', DB, added!.undo!.changes, await describe('PUT_BACK'))
+  expect(await all()).toEqual(before)
 })
 
 it('runs scripts, blocks and routines', async () => {

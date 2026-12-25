@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { affectedSql } from '../../src/shared/affected'
+import { affectedSql, insertedSql } from '../../src/shared/affected'
 
 it('finds the rows of simple changes', () => {
   const count = (sql: string, engine: 'mysql' | 'postgres' | 'mssql' | 'sqlite' = 'postgres'): string | undefined => affectedSql(sql, engine)?.count
@@ -30,4 +30,16 @@ it('leaves that out when only running it would tell', () => {
   for (const sql of ['DELETE FROM t', 'UPDATE t SET total = DEFAULT', 'UPDATE t SET (id, total) = (1, 2)', 'UPDATE t SET total[1] = 2', 'UPDATE t SET nowhere = 2', "UPDATE t SET id = nextval('s')"]) expect(after(sql), sql).toBeNull()
   // MySQL would use the new total here.
   expect(after('UPDATE t SET total = 1, id = total', 'mysql')).toBeNull()
+})
+
+it('finds the rows of an INSERT that writes them out', () => {
+  const detail = { rowKey: ['id'], columns: [{ name: 'id', type: 'int' }, { name: 'name', type: 'text' }] } as never
+  expect(insertedSql("INSERT INTO shop.t (name, id) VALUES (f(1, 2), 7), ('a), (b', '8')", 'mysql')).toMatchObject({ table: ['shop', 't'], rows: 2 })
+  expect(insertedSql("INSERT INTO t (name, id) VALUES (f(1, 2), 7), ('a), (b', '8')", 'mysql')!.keys(detail)).toEqual([{ id: '7' }, { id: '8' }])
+  expect(insertedSql("INSERT INTO t VALUES (7, 'a')", 'mysql')!.keys(detail)).toEqual([{ id: '7' }])
+  for (const key of ['NULL', 'DEFAULT', '1 + 1', 'uuid()', "'a\\n'", '1.5']) expect(insertedSql(`INSERT INTO t (id) VALUES (${key})`, 'mysql')!.keys(detail), key).toBeNull()
+  expect(insertedSql('INSERT INTO t (name) VALUES (1)', 'postgres')!.withKeys(detail)).toBe('INSERT INTO t (name) VALUES (1) RETURNING "id"')
+  expect(insertedSql('INSERT INTO t (name) VALUES (1)', 'mssql')!.withKeys(detail)).toContain('INSERT INTO t (name) OUTPUT INSERTED.[id] INTO @storelight_keys VALUES (1);')
+  for (const sql of ['INSERT INTO t SELECT * FROM u', 'INSERT INTO t (id) VALUES (1) ON CONFLICT DO NOTHING', 'INSERT INTO t (id) VALUES (1) RETURNING id', 'INSERT INTO t DEFAULT VALUES', 'INSERT INTO t (id) VALUES (1); DELETE FROM t']) expect(insertedSql(sql, 'postgres'), sql).toBeNull()
+  for (const sql of ['INSERT IGNORE INTO t (id) VALUES (1)', 'REPLACE INTO t (id) VALUES (1)', 'INSERT INTO t (id) VALUES (1) ON DUPLICATE KEY UPDATE id = 2', 'INSERT INTO t SET id = 1']) expect(insertedSql(sql, 'mysql'), sql).toBeNull()
 })

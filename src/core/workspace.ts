@@ -3,7 +3,7 @@ import { createServer, type AddressInfo, type Server } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { columnSummarySql, readColumnSummary, type ColumnSummary } from '../shared/columnSummary'
 import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValues } from '../shared/rows'
-import { affectedSql, type AffectedSql } from '../shared/affected'
+import { undoableSql, type AffectedSql, type InsertedSql } from '../shared/affected'
 import type { SchemaShape } from '../shared/compare'
 import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
@@ -292,7 +292,7 @@ export class Workspace {
             await session.execute('BEGIN', { maxRows: 0 })
           }
           if (/\b(?:autocommit|implicit_transactions)\b/i.test(s.sql)) slot.ownSaving = true
-          const look = options.undoIn && !options.manualCommit && !readOnly && !session.inTransaction && !slot.ownSaving && statements.length <= MOST_WITH_UNDO ? affectedSql(s.sql, engine) : null
+          const look = options.undoIn && !options.manualCommit && !readOnly && !session.inTransaction && !slot.ownSaving && statements.length <= MOST_WITH_UNDO ? undoableSql(s.sql, engine) : null
           const detail = look && (await options.undoIn!(look.table))
           const kept = detail ? await this.withUndo(session, slot, s.sql, look!, detail, UNDO_ROWS, options.maxRows) : null
           if (kept?.undo) outcome.undo = { schema: detail!.schema, table: detail!.name, changes: kept.undo }
@@ -553,10 +553,11 @@ export class Workspace {
    * Runs several statements that change rows in one transaction. Gives what puts all of them back,
    * the last one first, or null when that cannot be told for each.
    */
-  runTogether(key: string, database: string, items: { sql: string; look: AffectedSql | null; detail: TableDetail | null }[], limit: number): Promise<{ results: ResultSet[]; undo: RowsBack[] | null }> {
+  runTogether(key: string, database: string, items: { sql: string; look: AffectedSql | InsertedSql | null; detail: TableDetail | null }[], limit: number): Promise<{ results: ResultSet[]; undo: RowsBack[] | null }> {
     const { engine, readOnly } = this.profile
     if (readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    return this.use(key, database, async (session) => {
+    let asked = false
+    const job = this.use(key, database, async (session) => {
       const results: ResultSet[] = []
       let back: RowsBack[] | null = []
       await session.execute('BEGIN', { maxRows: 0 })
@@ -564,7 +565,16 @@ export class Workspace {
         for (const { sql, look, detail } of items) {
           let undo: Undo | null = null
           let none = false
-          if (back && look && detail && this.canLook(look, detail)) {
+          if (back && look?.verb === 'INSERT' && detail && this.canLook(look, detail) && look.rows <= limit) {
+            asked = true
+            const { result, changes } = await this.insertWithKeys(session, sql, look, detail)
+            if (result.cancelled) throw new DbError('This was stopped.')
+            if (changes) back.unshift({ detail, changes }); else back = null
+            asked = false
+            results.push(result)
+            continue
+          }
+          if (back && look && look.verb !== 'INSERT' && detail && this.canLook(look, detail)) {
             const keys = await this.keysOf(session, look, detail, limit)
             none = keys?.length === 0
             if (keys?.length) { undo = new Undo(session, detail, engine); await undo.beforeMany(keys) }
@@ -573,7 +583,7 @@ export class Workspace {
           if (sets.some((s) => s.cancelled)) throw new DbError('This was stopped.')
           if (!session.inTransaction) throw new DbError('A statement ended the transaction, so what came before it may be saved.', { code: 'TRANSACTION_ENDED' })
           const matched = sets.find((r) => r.affected !== null)?.affected ?? null
-          await undo?.afterMany(look!.verb, matched)
+          await undo?.afterMany((look as AffectedSql).verb, matched)
           const changes = undo?.changes()
           if (changes) back?.unshift({ detail: detail!, changes })
           // A statement that changed nothing needs nothing to be put back.
@@ -590,9 +600,63 @@ export class Workspace {
       }
       return { results, undo: back?.length ? back : null }
     })
+    // Asking for the new keys may be what failed, such as without the right to read the table. Nothing was saved.
+    return job.catch((error: unknown) => {
+      if (!asked || !this.slots.get(key)?.session?.alive || this.slots.get(key)?.stopped) throw error
+      return this.runTogether(key, database, items.map((i) => ({ ...i, detail: null })), limit)
+    })
   }
-  private canLook(look: AffectedSql, detail: TableDetail): boolean {
+
+  /** Runs an INSERT in a transaction that is open, and gives what takes its rows out again. */
+  private async insertWithKeys(session: DbSession, sql: string, look: InsertedSql, detail: TableDetail): Promise<{ result: ResultSet; changes: RowChange[] | null }> {
     const { engine } = this.profile
+    const sets = await session.execute(look.withKeys(detail), { maxRows: look.rows + 1 })
+    const [first] = sets
+    const stopped = sets.find((s) => s.cancelled)
+    if (stopped) return { result: stopped, changes: null }
+    let keys: (Cell | undefined)[][] | null = null
+    if (engine === 'mysql') {
+      const written = look.keys(detail)
+      const id = first!.insertId
+      if (first!.affected !== look.rows) keys = null
+      else if (written) keys = written.map((k) => detail.rowKey.map((name) => k[name]))
+      else if (id && /^\d+$/.test(id) && detail.rowKey.length === 1 && detail.columns.some((c) => c.name === detail.rowKey[0] && c.autoIncrement)) {
+        // The numbers of one such statement come one after the other.
+        const step = look.rows > 1 ? (await session.execute('SELECT @@auto_increment_increment', { maxRows: 1 }))[0]!.rows[0]![0] : '1'
+        keys = Array.from({ length: look.rows }, (_, i) => [String(BigInt(id) + BigInt(i) * BigInt(step as string))])
+      }
+    } else if (engine === 'oracle') {
+      const key = look.rows === 1 && first!.rowid ? await session.keyAt?.(first!.rowid, detail, detail.rowKey) : null
+      keys = key ? [key as string[]] : null
+    } else keys = sets.at(-1)!.rows
+    const plain = keys?.every((k) => k.every((v) => typeof v === 'string')) ? keys.map((k) => Object.fromEntries(detail.rowKey.map((name, i) => [name, k[i] as string]))) : null
+    const undo = new Undo(session, detail, engine)
+    if (plain?.length) await undo.added(plain)
+    const last = plain?.at(-1)?.[detail.rowKey[0]!]
+    const result: ResultSet = {
+      ...emptyResult(sql), durationMs: first!.durationMs, notices: first!.notices, affected: engine === 'mysql' || engine === 'oracle' ? first!.affected : keys!.length,
+      insertId: first!.insertId ?? (engine === 'sqlite' && detail.rowKey.length === 1 && last && /^\d+$/.test(last) ? last : null),
+    }
+    return { result, changes: plain?.length ? undo.changes() : null }
+  }
+  private async insertWithUndo(session: DbSession, slot: Slot, sql: string, look: InsertedSql, detail: TableDetail): Promise<{ results: ResultSet[]; undo: RowChange[] | null } | null> {
+    try {
+      await session.execute('BEGIN', { maxRows: 0 })
+      const { result, changes } = await this.insertWithKeys(session, sql, look, detail)
+      if (!result.cancelled) await session.execute('COMMIT', { maxRows: 0 })
+      return { results: [result], undo: changes }
+    } catch (error) {
+      // When the connection is gone, nobody knows whether the rows were saved.
+      if (!session.alive) throw error
+      // Nothing was saved. The statement runs as it was written, and says itself what is wrong with it.
+      return this.unlessStopped(slot, sql)
+    } finally {
+      if (session.alive && session.inTransaction) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+    }
+  }
+  private canLook(look: AffectedSql | InsertedSql, detail: TableDetail): boolean {
+    const { engine } = this.profile
+    if (look.verb === 'INSERT') return detail.rowKey.length > 0
     return isSql(engine) && engine !== 'clickhouse' && detail.rowKey.length > 0 && !detail.rowKey.some((c) => look.sets(c)) && !aiReadObjection(look.pick(detail.rowKey), engine)
   }
   /** The keys of the rows that a statement reaches, or null when there are too many or some cannot be told. */
@@ -662,14 +726,15 @@ export class Workspace {
    * Runs one UPDATE or DELETE like any other statement, and also gives the changes that would put its rows
    * back, or null when that cannot be told. `look` finds the rows, of which there can be up to `limit`.
    */
-  async runWithUndo(key: string, database: string, sql: string, look: AffectedSql, detail: TableDetail, limit: number): Promise<{ results: ResultSet[]; undo: RowChange[] | null }> {
+  async runWithUndo(key: string, database: string, sql: string, look: AffectedSql | InsertedSql, detail: TableDetail, limit: number): Promise<{ results: ResultSet[]; undo: RowChange[] | null }> {
     const saved = await this.use(key, database, (session, slot) => this.withUndo(session, slot, sql, look, detail, limit, 100))
     return saved ?? { results: await this.runOne(key, database, sql), undo: null }
   }
 
   /** Null when nothing was run, because the rows could not be read, or there are too many. The statement can still run, and says itself what is wrong with it. */
-  private async withUndo(session: DbSession, slot: Slot, sql: string, look: AffectedSql, detail: TableDetail, limit: number, maxRows: number): Promise<{ results: ResultSet[]; undo: RowChange[] | null } | null> {
+  private async withUndo(session: DbSession, slot: Slot, sql: string, look: AffectedSql | InsertedSql, detail: TableDetail, limit: number, maxRows: number): Promise<{ results: ResultSet[]; undo: RowChange[] | null } | null> {
     if (!this.canLook(look, detail)) return null
+    if (look.verb === 'INSERT') return look.rows > limit ? null : this.insertWithUndo(session, slot, sql, look, detail)
     let started = false
     let late: Promise<void> | null = null
     // The person waits for the statement, and not for a look at its rows.
