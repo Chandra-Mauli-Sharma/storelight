@@ -3,6 +3,7 @@ import { isFile, type AiStatus, type DbObject, type HistoryEntry, type ProfileSu
 import { ActivityTab } from './ActivityTab'
 import { DescribeTab } from './DescribeTab'
 import { askApproval, McpTab } from './AiAccess'
+import { BringDialog } from './BringDialog'
 import { closeTabs, connect, openFile, openSample, queryFiles, reopenTab } from './actions'
 import { sendCommand, useCommands } from './commands'
 import { CompareRowsTab } from './CompareRowsTab'
@@ -31,7 +32,7 @@ import { attempt, dismissToast, getState, newQuery, openMcp, objectsKey, openDas
 import { TableTab } from './TableTab'
 import { UsersTab } from './UsersTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'notebooks' | 'schedules' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'bring' | 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'notebooks' | 'schedules' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -180,7 +181,7 @@ export function App(): ReactElement {
       if (id && getState().tabs.length > 1) openBeside(id)
     },
     'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
-    'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': () => setDialog({ type: 'connection', profile: null }),
+    'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': () => setDialog({ type: 'connection', profile: null }), 'bring-connections': () => setDialog({ type: 'bring' }),
     settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), notebooks: () => setDialog({ type: 'notebooks' }), schedules: () => setDialog({ type: 'schedules' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
     'ask-ai': () => {
       // A query tab opens the panel on its own.
@@ -284,6 +285,7 @@ export function App(): ReactElement {
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}
       </main>
       {dialog?.type === 'connection' && <ConnectionDialog existing={dialog.profile} {...(dialog.copied ? { copied: dialog.copied } : {})} onClose={() => setDialog(null)} />}
+      {dialog?.type === 'bring' && <BringDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'history' && <HistoryDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'dashboards' && <DashboardsDialog onClose={() => setDialog(null)} />}
@@ -353,6 +355,7 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
       )}
       <div className="starts">
         <button data-main={first ? '' : undefined} onClick={onNew}><Icon name="plus" size={18} /><strong>New connection</strong><span>MySQL, PostgreSQL, SQL Server, Oracle, SQLite, MongoDB, Redis and more</span></button>
+        <button onClick={() => sendCommand('bring-connections')}><Icon name="download" size={18} /><strong>Bring over connections</strong><span>From DBeaver, TablePlus, DataGrip, MySQL Workbench or pgAdmin</span></button>
         <button onClick={() => void queryFiles()}><Icon name="table" size={18} /><strong>Query a file</strong><span>Use SQL on CSV, Excel and JSON files. The files are only read</span></button>
         <button disabled={making} onClick={() => { setMaking(true); void openSample().finally(() => setMaking(false)) }}>{making ? <span className="spinner" /> : <Icon name="spark" size={18} />}<strong>Try sample data</strong><span>A small made-up shop with 1,500 orders, kept on this computer</span></button>
       </div>

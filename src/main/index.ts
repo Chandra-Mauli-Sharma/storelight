@@ -156,6 +156,7 @@ function buildMenu(): void {
       submenu: [
         { label: 'New Query', accelerator: 'CmdOrCtrl+T', click: send('new-query') },
         { label: 'New Connection…', accelerator: 'CmdOrCtrl+N', click: send('new-connection') },
+        { label: 'Bring Over Connections…', click: send('bring-connections') },
         { type: 'separator' },
         { label: 'Open SQL File…', accelerator: 'CmdOrCtrl+O', click: send('open-file') },
         { label: 'Query Data Files…', accelerator: 'CmdOrCtrl+Shift+O', click: send('query-files') },

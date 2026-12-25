@@ -30,6 +30,10 @@ import { Keys } from './shortcuts'
 import { Icon } from './icons'
 import { FasterDialog } from './FasterDialog'
 import { PlanView } from './PlanView'
+import { PivotView } from './PivotView'
+import { ResultCompare, type OtherResult } from './ResultCompare'
+import { ContextMenu } from './menu'
+import { suggestPivot, type PivotConfig } from '../../shared/pivot'
 import { withParams } from './params'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
@@ -76,6 +80,14 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (yes) setDrafts(new Map())
     return yes !== null
   }
+  /** The last results with rows, newest first, to compare a later one with. */
+  const [earlier, setEarlier] = useState<OtherResult[]>([])
+  const ranAt = useRef('')
+  const clock = (): string => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const keep = (gone: Result[]): void => {
+    const more = gone.flatMap((r) => (r.set?.columns.length && r.set.rows.length * r.set.columns.length <= MOST_KEPT ? [{ label: `${ranAt.current}, ${formatCount(r.set.rows.length)} ${r.set.rows.length === 1 ? 'row' : 'rows'} on ${profile?.name ?? ''}: ${cutSql(r.sql)}`, set: r.set }] : []))
+    if (more.length) setEarlier((all) => [...more.reverse(), ...all].slice(0, 5))
+  }
   /** The chart stays when a query runs again and returns the same columns. */
   const [chart, setChart] = useState<ChartMemory | null>(null)
 
@@ -109,6 +121,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         ...o.results.map((set) => ({ sql: o.sql, set, ...(asWritten ? { written: written[i]! } : {}) })),
         ...(o.error ? [{ sql: o.sql, error: o.error }] : []),
       ])
+      keep(results)
+      ranAt.current = clock()
       setResults(next)
       setSkipped(report.skipped)
       const failed = next.findIndex((r) => r.error)
@@ -317,6 +331,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       const report = await api.run(profile.id, { tab: tab.id, database: tab.database, script: sql, maxRows: getState().settings.maxRows, manualCommit: false, ...(repeated ? { repeated } : {}) })
       const outcome = report.outcomes[0]
       const set = outcome?.results[0]
+      if (!repeated && set) { keep(results.slice(index, index + 1)); ranAt.current = clock() }
       setResults((all) => all.map((r, i) => (i !== index ? r : outcome?.error ? { sql, error: outcome.error } : set ? { ...r, sql, set, error: undefined, plan: undefined } : r)))
     } catch (error) {
       toast(errorInfo(error).message, 'bad')
@@ -331,6 +346,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (tab.connectionId) void api.closeTab(tab.connectionId, tab.id).catch(() => {})
     lastBuilt.current = null
     updateQuery(tab.id, { connectionId: id, database: connected[id]?.database ?? '' })
+    keep(results)
     setResults([])
     void connect(id)
   }
@@ -401,7 +417,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle'].includes(planStyle(info.flavor, info.version)))} />
-            : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} tab={tab} engine={engine} chart={chart} setChart={setChart}
+            : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={(repeated) => reload(shown, result.sql, repeated)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
@@ -443,6 +459,10 @@ export function ErrorPanel({ error, sql, engine, onFix }: { error: DbErrorInfo; 
   )
 }
 
+/** Larger results are not kept for comparing, so that memory stays free. */
+const MOST_KEPT = 500_000
+const cutSql = (sql: string): string => { const line = sql.replace(/\s+/g, ' ').trim(); return line.length > 48 ? `${line.slice(0, 47)}…` : line }
+
 type Draft = Record<number, string | null>
 /** Changed values by row and column of the result as it came from the server. */
 interface RowDrafts { edits: Record<number, Draft>; deleted: ReadonlySet<number>; added: Draft[] }
@@ -461,15 +481,24 @@ interface ResultProps {
   locked: boolean
   chart: ChartMemory | null
   setChart: (chart: ChartMemory | null) => void
+  /** Results from before, and the others of the same run. */
+  others: OtherResult[]
   drafts: RowDrafts
   setDrafts: (drafts: RowDrafts) => void
   reload: (repeated?: boolean) => Promise<void>
 }
-interface ChartMemory { columns: string; config: ChartConfig }
+/** How the last result with these columns was looked at. */
+interface ChartMemory { columns: string; config: ChartConfig | null; pivot?: PivotConfig }
 const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c) => c.name))
 
-function ResultView({ set, sql, written, tab, engine, profile, locked, chart, setChart, drafts, setDrafts, reload }: ResultProps): ReactElement {
-  const drawn = chart?.columns === columnsOf(set) && set.rows.length > 0 ? chart.config : null
+function ResultView({ set, sql, written, tab, engine, profile, locked, chart, setChart, others, drafts, setDrafts, reload }: ResultProps): ReactElement {
+  const kept = chart?.columns === columnsOf(set) && set.rows.length > 0 ? chart : null
+  const [against, setAgainst] = useState<OtherResult | null>(null)
+  const [choosing, setChoosing] = useState<{ x: number; y: number } | null>(null)
+  const pivoted = against ? null : kept?.pivot ?? null
+  const drawn = against || pivoted ? null : kept?.config ?? null
+  /** The rows as they came, which can be edited. */
+  const plain = !against && !pivoted && !drawn
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
   const [sort, setSort] = useState<{ index: number; descending: boolean } | null>(null)
@@ -643,7 +672,7 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
   }
   return (
     <>
-      {drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
+      {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
         <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
           {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})}
           editing={{
@@ -665,6 +694,7 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
         {inspect && !(column && focus) && <NothingPicked onClose={() => setInspect(false)} />}
         {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)} />}
       </div>}
+      {choosing && <ContextMenu x={choosing.x} y={choosing.y} close={() => setChoosing(null)} items={others.map((o) => ({ label: o.label, checked: against?.set === o.set, run: () => setAgainst(o) }))} />}
       {scheduling && profile && <ScheduleDialog schedule={newSchedule({ name: /^Query \d+$/.test(tab.title) ? '' : tab.title, connectionId: profile.id, database: tab.database, sql })} onClose={() => setScheduling(false)} />}
       {pinning && profile && <PinDialog set={set} sql={sql} written={written} engine={engine} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}
       {pending > 0 && (
@@ -680,18 +710,20 @@ function ResultView({ set, sql, written, tab, engine, profile, locked, chart, se
         {set.truncated && <span className="warn" title="There are more rows. Export to get every row, or raise the limit in Settings.">More rows not shown</span>}
         {set.cancelled && <span className="warn">Stopped early</span>}
         {set.notices.length > 0 && <span className="notice" title={set.notices.join('\n')}>{set.notices[0]}</span>}
-        {!drawn && from && !locked && <button className="quiet" disabled={saving} onClick={() => { setDrafts({ ...drafts, added: [...drafts.added, {}] }); const at = { row: rows.length, col: 0 }; setSelection({ anchor: at, focus: at }) }}><Icon name="plus" />Add row</button>}
-        {!drawn && hiddenColumns.size > 0 && <button className="link" onClick={() => setHiddenColumns(new Set())}>Show {hiddenColumns.size} hidden</button>}
-        {!drawn && <SelectionSummary hidden={hiddenColumns} columns={set.columns} rows={rows} selection={selection} />}
-        {!drawn && !pending && !isBlock(selection) && (from && !locked ? <span className="hint">Double-click to edit {from.detail.name}</span> : why && <span className="hint" title={why}><Icon name="lock" size={12} /> {why}</span>)}
+        {plain && from && !locked && <button className="quiet" disabled={saving} onClick={() => { setDrafts({ ...drafts, added: [...drafts.added, {}] }); const at = { row: rows.length, col: 0 }; setSelection({ anchor: at, focus: at }) }}><Icon name="plus" />Add row</button>}
+        {plain && hiddenColumns.size > 0 && <button className="link" onClick={() => setHiddenColumns(new Set())}>Show {hiddenColumns.size} hidden</button>}
+        {plain && <SelectionSummary hidden={hiddenColumns} columns={set.columns} rows={rows} selection={selection} />}
+        {plain && !pending && !isBlock(selection) && (from && !locked ? <span className="hint">Double-click to edit {from.detail.name}</span> : why && <span className="hint" title={why}><Icon name="lock" size={12} /> {why}</span>)}
         <span className="grow" />
         {repeats && !locked && <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Run this query again every few seconds, and mark what changed" />}
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />
         {repeats && !locked && profile && <button className="quiet" title="Put this on a dashboard" onClick={() => setPinning(true)}><Icon name="dashboards" />Pin</button>}
         {repeats && !locked && profile && <button className="icon-button" aria-label="Run on a schedule" title="Run this on a schedule" onClick={() => setScheduling(true)}><Icon name="schedule" /></button>}
-        <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => setChart(drawn ? null : { columns: columnsOf(set), config: suggestChart(set.columns, set.rows) })}><Icon name="chart" />Chart</button>
-        {!drawn && <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>}
+        {others.length > 0 && <button className="quiet" aria-pressed={against !== null} aria-haspopup="menu" disabled={pending > 0} title={pending ? 'Save or discard your changes first' : 'See what is different from an earlier run, or from another result'} onClick={(e) => { const box = e.currentTarget.getBoundingClientRect(); setChoosing({ x: box.left, y: box.top - 40 - others.length * 30 }) }}><Icon name="compare" />Compare</button>}
+        <button className="quiet" aria-pressed={pivoted !== null} disabled={!set.rows.length || pending > 0} title="Group the rows, with the values of a column across the top" onClick={() => { setAgainst(null); setChart(pivoted ? null : { columns: columnsOf(set), config: null, pivot: suggestPivot(set.columns, set.rows) }) }}><Icon name="table" />Pivot</button>
+        <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => { setAgainst(null); setChart(drawn ? null : { columns: columnsOf(set), config: suggestChart(set.columns, set.rows) }) }}><Icon name="chart" />Chart</button>
+        {plain && <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>}
       </div>
     </>
   )

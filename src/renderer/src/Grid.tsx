@@ -17,7 +17,7 @@ export interface CellRef {
 export interface GridEditing {
   canEdit: (row: number, col: number) => boolean
   isDirty: (row: number, col: number) => boolean
-  rowState: (row: number) => 'new' | 'deleted' | null
+  rowState: (row: number) => 'new' | 'deleted' | 'total' | null
   onEdit: (row: number, col: number, value: string | null) => void
   /** Writes a block of values from the clipboard, starting at a cell. */
   onPaste: (at: CellRef, block: (string | null)[][]) => void
@@ -344,7 +344,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
                 e.preventDefault()
                 scroller.current?.focus({ preventScroll: true })
                 onSelect({ anchor: { row: e.shiftKey && selection ? selection.anchor.row : r.index, col: 0 }, focus: { row: r.index, col: columns.length - 1 } })
-              }}>{state === 'new' ? 'new' : firstRowNumber + r.index}</div>
+              }}>{state === 'new' ? 'new' : state === 'total' ? '' : firstRowNumber + r.index}</div>
               {cols.map((v) => {
                 const cell = rows[r.index]![v.index]
                 const kind = columns[v.index]!.kind

@@ -43,9 +43,11 @@ No database at hand? Choose **Try sample data** when it opens, or **Query a file
 
 ## Features
 
+Coming from DBeaver, TablePlus, DataGrip, MySQL Workbench or pgAdmin? Bring your connections over in a few clicks.
+
 ### SQL editor and charts
 
-Autocomplete suggests your own tables, columns, functions and enum values, and writes whole joins from your foreign keys. Get several results per run, saved queries and history. Turn any result into a line or bar chart, and pin numbers, charts and tables from all your databases to a dashboard that refreshes by itself. Or say what you want to see, and let AI write the cards.
+Autocomplete suggests your own tables, columns, functions and enum values, and writes whole joins from your foreign keys. Get several results per run, saved queries and history. Turn any result into a line or bar chart or a pivot table, see what changed since an earlier run, and pin numbers, charts and tables from all your databases to a dashboard that refreshes by itself. Or say what you want to see, and let AI write the cards.
 
 <img src="https://chandra-mauli-sharma.github.io/storelight/img/chart.webp" alt="A SQL query in the editor with its result drawn as a line chart by month">
 

@@ -28,6 +28,7 @@ import { SharedFolder } from './sharedFolder'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import { checkUp } from '../core/checkup'
 import { changeClient, clientStates, configFiles } from './aiClients'
+import { bringFrom, findConnections } from './bring'
 import { shortProblem } from '../shared/snippets'
 import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
@@ -276,6 +277,11 @@ export class App {
       const own = ownDatabase(this.folder, this.profiles.get(id))
       await this.profiles.remove(id)
       if (own) await removeOwn(own)
+    },
+    findConnections: () => findConnections(),
+    openConnections: async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openFile', 'showHiddenFiles'], filters: [{ name: 'Connections', extensions: ['json', 'plist', 'xml', 'conf'] }, { name: 'All files', extensions: ['*'] }] })
+      return canceled || !filePaths[0] ? null : bringFrom(filePaths[0])
     },
     setFolder: async (ids, folder) => {
       for (const id of ids) await this.profiles.save(parseProfile({ ...this.profiles.get(id), folder }), {}, [])
