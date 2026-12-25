@@ -667,6 +667,43 @@ it('compares two databases and writes the SQL', async () => {
   await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
 })
 
+it('shows the places in a result on a map', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  const cities = [['Bengaluru', 12.97, 77.59, 'south'], ['Chennai', 13.08, 80.27, 'south'], ['Delhi', 28.61, 77.21, 'north'], ['Jaipur', 26.91, 75.79, 'north'], ['Mumbai', 19.08, 72.88, 'west'], ['Kolkata', 22.57, 88.36, 'east']]
+  await type(cities.map(([name, lat, lon, area]) => `SELECT '${name}' AS shop, ${lat} AS lat, ${lon} AS lon, '${area}' AS area`).join(' UNION ALL ') + " UNION ALL SELECT 'Online', NULL, NULL, 'none'")
+  await run()
+  await panel().getByRole('button', { name: 'Map', exact: true }).click()
+  await panel().getByText('6 places').waitFor()
+  await panel().getByText('1 row has no place that can be read.').waitFor()
+  await panel().getByLabel('Colour by').selectOption({ label: 'area' })
+  expect(await panel().locator('.legend li').allTextContents()).toEqual(['south', 'north', 'west', 'east'])
+  await page.waitForTimeout(500)
+  const map = panel().getByRole('img', { name: /A map of 6 places/ })
+  const box = (await map.boundingBox())!
+  // Zoomed out from the middle, then in again on one of them, found by its values.
+  const under = async (): Promise<string | null> => {
+    for (let y = 20; y < box.height; y += 12) for (let x = 20; x < box.width; x += 16) {
+      await page.mouse.move(box.x + x, box.y + y)
+      if (await panel().locator('.map-tip').count()) return panel().locator('.map-tip').innerText()
+    }
+    return null
+  }
+  expect(await under()).toMatch(/shop (?:Delhi|Jaipur)[^]*lat 2[68]/)
+  await shot('27-map')
+  await panel().getByRole('button', { name: 'Zoom out' }).click()
+  await panel().getByRole('button', { name: 'Zoom out' }).click()
+  await page.waitForTimeout(200)
+  await shot('27-map-out')
+  await panel().getByRole('button', { name: 'Fit' }).click()
+  expect(await panel().getByRole('button', { name: 'Fit' }).isDisabled()).toBe(true)
+  await panel().getByRole('button', { name: 'Copy image' }).click()
+  await page.getByText('Copied the map as an image').waitFor()
+  await panel().getByRole('button', { name: 'Map', exact: true }).click()
+  await panel().getByRole('gridcell', { name: 'Kolkata' }).waitFor()
+  await page.getByRole('button', { name: /^Close Query/ }).last().click()
+  await page.getByRole('button', { name: /^Discard|^Close without|^Don.t/ }).click({ timeout: 1500 }).catch(() => {})
+})
+
 it('draws a result as a chart and copies it as an image', async () => {
   await page.getByRole('button', { name: 'New query' }).click()
   await type("SELECT DATE(placed_at) AS day, status, total FROM orders ORDER BY day")

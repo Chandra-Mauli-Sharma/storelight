@@ -1,7 +1,7 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.56.0",
+  "version": "1.57.0",
   "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis",
   "private": true,
   "license": "MIT",
@@ -59,7 +59,8 @@
     "tedious": "20.6.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "world-atlas": "^2.0.2"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

@@ -30,9 +30,11 @@ import { Keys } from './shortcuts'
 import { Icon } from './icons'
 import { FasterDialog } from './FasterDialog'
 import { PlanView } from './PlanView'
+import { MapView } from './MapView'
 import { PivotView } from './PivotView'
 import { ResultCompare, type OtherResult } from './ResultCompare'
 import { ContextMenu } from './menu'
+import { suggestMap, type MapConfig } from '../../shared/geo'
 import { suggestPivot, type PivotConfig } from '../../shared/pivot'
 import { withParams } from './params'
 import { useShown } from './shown'
@@ -493,7 +495,7 @@ interface ResultProps {
   reload: (repeated?: boolean, maxRows?: number) => Promise<void>
 }
 /** How the last result with these columns was looked at. */
-interface ChartMemory { columns: string; config: ChartConfig | null; pivot?: PivotConfig }
+interface ChartMemory { columns: string; config: ChartConfig | null; pivot?: PivotConfig; map?: MapConfig }
 const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c) => c.name))
 
 function ResultView({ set, sql, written, undo, tab, engine, profile, locked, chart, setChart, others, drafts, setDrafts, reload }: ResultProps): ReactElement {
@@ -501,9 +503,11 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const [against, setAgainst] = useState<OtherResult | null>(null)
   const [choosing, setChoosing] = useState<{ x: number; y: number } | null>(null)
   const pivoted = against ? null : kept?.pivot ?? null
-  const drawn = against || pivoted ? null : kept?.config ?? null
+  const mapped = against || pivoted ? null : kept?.map ?? null
+  const places = useMemo(() => suggestMap(set.columns, set.rows), [set])
+  const drawn = against || pivoted || mapped ? null : kept?.config ?? null
   /** The rows as they came, which can be edited. */
-  const plain = !against && !pivoted && !drawn
+  const plain = !against && !pivoted && !drawn && !mapped
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
   const [sort, setSort] = useState<{ index: number; descending: boolean } | null>(null)
@@ -683,7 +687,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   }
   return (
     <>
-      {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
+      {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : mapped ? <MapView set={set} config={mapped} onChange={(map) => setChart({ columns: columnsOf(set), config: null, map })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
         <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
           {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})}
           editing={{
@@ -735,6 +739,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         {others.length > 0 && <button className="quiet" aria-pressed={against !== null} aria-haspopup="menu" disabled={pending > 0} title={pending ? 'Save or discard your changes first' : 'See what is different from an earlier run, or from another result'} onClick={(e) => { const box = e.currentTarget.getBoundingClientRect(); setChoosing({ x: box.left, y: box.top - 40 - others.length * 30 }) }}><Icon name="compare" />Compare</button>}
         <button className="quiet" aria-pressed={pivoted !== null} disabled={!set.rows.length || pending > 0} title="Group the rows, with the values of a column across the top" onClick={() => { setAgainst(null); setChart(pivoted ? null : { columns: columnsOf(set), config: null, pivot: suggestPivot(set.columns, set.rows) }) }}><Icon name="table" />Pivot</button>
         <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => { setAgainst(null); setChart(drawn ? null : { columns: columnsOf(set), config: suggestChart(set.columns, set.rows) }) }}><Icon name="chart" />Chart</button>
+        {(places || mapped) && <button className="quiet" aria-pressed={mapped !== null} title="Show the places in this result on a map" onClick={() => { setAgainst(null); setChart(mapped ? null : { columns: columnsOf(set), config: null, map: places! }) }}><Icon name="map" />Map</button>}
         {plain && <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>}
       </div>
     </>
