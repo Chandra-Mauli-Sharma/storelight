@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish: { description: Publish to npm, type: boolean, default: false }
+      trust: { description: Only ask npm which packages trust this workflow, type: boolean, default: false }
       # GitHub sometimes has no free Mac of one kind. The app is built for both kinds on either.
       mac: { description: Mac to build on, type: choice, options: [macos-15, macos-15-intel], default: macos-15 }
   push: { tags: ['v*'] }
@@ -14,7 +15,19 @@ on:
 permissions: { contents: read }
 
 jobs:
+  trust:
+    if: inputs.trust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v7
+        with: { sparse-checkout: npm }
+      - run: node npm/trust.mjs
+        env: { APP_SCOPE: '${{ vars.APP_SCOPE }}' }
+
   build:
+    if: ${{ !inputs.trust }}
     strategy:
       fail-fast: false
       matrix:
