@@ -38,7 +38,7 @@ No database at hand? Choose **Try sample data** when it opens, or **Query a file
 | **Cassandra and ScyllaDB** | Browse, filter and edit rows, write CQL, import and export |
 | **DynamoDB** | Browse, filter and edit items, write PartiQL or any DynamoDB operation, import and export |
 | **Elasticsearch and OpenSearch** | Browse and edit documents, run requests as in Kibana, SQL and ES\|QL, import and export |
-| **Redis** | Browse and edit keys, and run commands |
+| **Redis** | Browse and edit keys, run commands, and watch messages live |
 | **CSV, Excel and JSON files** | Open them as tables, join them and query them with SQL |
 
 ## Features
@@ -81,7 +81,7 @@ Draw a database with its foreign keys, and copy the diagram as Mermaid.
 
 **Ask AI** writes, explains, fixes and speeds up queries beside the editor. Use Claude or OpenAI with your own key, or a model on your own computer, such as one in Ollama or LM Studio. It sees the names of your tables and columns, and rows only if you allow it.
 
-**The MCP server** lets Claude Code, Claude Desktop, Cursor and other tools that speak the Model Context Protocol work with your databases. It is off until you turn it on. You choose the connections, and nothing is changed until you approve the exact statement in the app.
+**The MCP server** lets Claude Code, Claude Desktop, Cursor and other tools that speak the Model Context Protocol work with your databases. It is off until you turn it on. You choose the connections, and nothing is changed until you approve the exact statement in the app. For an update you see each old value beside the new one first.
 
 <img src="https://chandra-mauli-sharma.github.io/storelight/img/ask.webp" alt="Ask AI answering a question in plain words with a query, and its result below">
 

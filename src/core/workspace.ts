@@ -776,6 +776,18 @@ export class Workspace {
     }
   }
 
+  /** Listens on a connection of its own until `signal` says to stop. It ends with an error in any other case. */
+  async listen(database: string, channels: string[], signal: AbortSignal, ready: () => void, heard: (channel: string, text: string) => void): Promise<void> {
+    try {
+      await this.apart(database, signal, (session) => {
+        if (!session.listen) throw new DbError('This kind of database does not tell what happens in it.', { code: 'NOT_SUPPORTED' })
+        return session.listen(channels, ready, heard)
+      })
+    } catch (error) {
+      if (!signal.aborted) throw error
+    }
+  }
+
   /** Writes a script that builds a MySQL or SQL Server database, or an Oracle schema, again. Returns how many rows it holds. */
   backupScript(database: string, sink: BackupSink, signal: AbortSignal, schema = ''): Promise<number> {
     return this.apart(database, signal, (session) => (this.profile.engine === 'oracle' ? backupOracle(session, schema, sink, signal) : (this.profile.engine === 'mssql' ? backupMssql : backupMysql)(session, database, sink, signal)))

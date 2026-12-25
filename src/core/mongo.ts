@@ -419,6 +419,30 @@ export class MongoSession implements DbSession {
 
   useDatabase(name: string): Promise<void> { this.database = name; return Promise.resolve() }
 
+  /** Tells of each change to these collections, or to every one of the database. */
+  async listen(channels: string[], ready: () => void, heard: (channel: string, text: string) => void): Promise<never> {
+    if (!this.atomic) throw new DbError('MongoDB only tells of changes when it runs as a replica set. Atlas does, and a server on its own can be started as a set of one.', { code: 'NOT_SUPPORTED' })
+    const only = channels.filter((c) => c !== '*')
+    const stream = this.db().watch(only.length ? [{ $match: { 'ns.coll': { $in: only } } }] : [], { fullDocument: 'updateLookup', ...READ_AS })
+    try {
+      // The first answer shows that the server follows along.
+      await stream.tryNext()
+      ready()
+      for (;;) {
+        const change = await stream.next() as Document
+        const { _id: _token, operationType, ns, documentKey, fullDocument, updateDescription } = change
+        const changed = updateDescription as Document | undefined
+        heard(`${(ns as Document | undefined)?.['coll'] ?? ''} ${String(operationType)}`.trim(), jsonText({
+          ...(operationType === 'update' ? { ...(documentKey as Document), changed: changed?.['updatedFields'], ...((changed?.['removedFields'] as unknown[] | undefined)?.length ? { removed: changed!['removedFields'] } : {}) } : (fullDocument ?? documentKey ?? {})),
+        }))
+      }
+    } catch (error) {
+      throw friendly(error)
+    } finally {
+      void stream.close().catch(() => {})
+    }
+  }
+
   async close(): Promise<void> {
     this.closed = true
     await this.cancel()

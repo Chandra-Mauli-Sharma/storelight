@@ -40,6 +40,14 @@ export interface DiagramTab {
   database: string
   schema: string
 }
+export interface LiveTab {
+  type: 'live'
+  id: string
+  title: string
+  connectionId: string
+  database: string
+  channels?: string
+}
 export interface ActivityTab {
   type: 'activity'
   id: string
@@ -104,7 +112,7 @@ export interface McpTab {
   database: ''
 }
 export interface DescribeTab extends Omit<CheckupTab, 'type'> { type: 'describe' }
-export type Tab = NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | CompareTab
+export type Tab = NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | CompareTab
 
 export interface Toast {
   id: number
@@ -268,6 +276,11 @@ export function openActivity(connectionId: string): void {
   const existing = state.tabs.find((t) => t.type === 'activity' && t.connectionId === connectionId)
   if (existing) return setState({ activeTab: existing.id })
   const tab: ActivityTab = { type: 'activity', id: crypto.randomUUID(), title: `${profileOf(connectionId)?.name ?? ''} activity`, connectionId, database: '' }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openLive(connectionId: string, database = state.connected[connectionId]?.database ?? '', channels?: string): void {
+  const tab: LiveTab = { type: 'live', id: crypto.randomUUID(), title: `${profileOf(connectionId)?.name ?? ''} live`, connectionId, database, ...(channels ? { channels } : {}) }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

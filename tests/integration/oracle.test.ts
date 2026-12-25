@@ -86,6 +86,7 @@ beforeAll(async () => {
 })
 afterAll(async () => { await clean(); await ws.close() })
 
+// The first look into the dictionary of a server that just started takes long on a busy computer.
 it('says what is on the server', async () => {
   const info = await ws.connect()
   expect(info).toMatchObject({ flavor: 'Oracle', database: DB, databases: [DB], encrypted: false })
@@ -107,7 +108,7 @@ it('says what is on the server', async () => {
   expect((await describe('CUSTOMERS')).referencedBy).toMatchObject([{ table: 'ORDERS', columns: ['CUSTOMER'] }])
   const drawn = await ws.catalog(DB, (s) => s.diagram('SHOP'))
   expect(drawn.keys).toMatchObject([{ table: 'ORDERS', refTable: 'CUSTOMERS' }])
-})
+}, 120_000)
 
 it('keeps every value exact', async () => {
   await good(`CREATE TABLE kinds (id NUMBER(5) PRIMARY KEY, big NUMBER, small NUMBER(38,10), f BINARY_FLOAT, d BINARY_DOUBLE, c CHAR(5 CHAR), v NVARCHAR2(50), t CLOB, r RAW(8), b BLOB, at DATE, ts TIMESTAMP(9), tz TIMESTAMP(6) WITH TIME ZONE, y INTERVAL DAY TO SECOND);

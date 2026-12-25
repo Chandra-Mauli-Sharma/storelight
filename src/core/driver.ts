@@ -40,6 +40,8 @@ export interface DbSession {
   definition(schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>): Promise<string>
   /** For servers that are not asked with SQL. The others are in activity.ts. */
   processes?(): Promise<ServerProcess[]>
+  /** Tells what comes in on these channels or collections until the connection is closed. `ready` is called once it listens. */
+  listen?(channels: string[], ready: () => void, heard: (channel: string, text: string) => void): Promise<never>
   stopProcess?(now: ServerProcess, what: 'query' | 'connection'): Promise<void>
 }
 

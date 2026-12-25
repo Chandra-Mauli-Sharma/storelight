@@ -38,7 +38,7 @@ export interface AiHost {
   savedQueries(): SavedQuery[]
   addDashboard(dashboard: Dashboard): Promise<void>
   addNotebook(notebook: Notebook): Promise<void>
-  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard' | 'open-notebook' | 'open-schedules' | 'tool-question' | 'tool-question-ended' | 'schedules-changed', value: unknown): void
+  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard' | 'open-notebook' | 'open-schedules' | 'tool-question' | 'tool-question-ended' | 'schedules-changed' | 'live', value: unknown): void
   /** Brings the app to the front so that an approval is seen. */
   attention(): void
 }

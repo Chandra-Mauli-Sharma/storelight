@@ -259,6 +259,23 @@ export class RedisSession implements DbSession {
     this.database = number
   }
 
+  async listen(channels: string[], ready: () => void, heard: (channel: string, text: string) => void): Promise<never> {
+    if (this.closed) throw new DbError('The connection was closed.', { code: 'CONNECTION_LOST' })
+    const lost = new Promise<never>((_, reject) => { for (const event of ['end', 'error']) this.client.once(event, () => reject(new DbError('The server closed the connection.', { code: 'CONNECTION_LOST' }))) })
+    lost.catch(() => {})
+    const tell = (message: Buffer, channel: Buffer): void => heard(String(channel), textOf(message))
+    try {
+      // A name with a wildcard stands for every channel like it.
+      const [many, one] = [channels.filter((c) => /[*?[]/.test(c)), channels.filter((c) => !/[*?[]/.test(c))]
+      if (one.length) await this.client.subscribe(one, tell, true)
+      if (many.length) await this.client.pSubscribe(many, tell, true)
+    } catch (error) {
+      throw friendly(error)
+    }
+    ready()
+    return lost
+  }
+
   async close(): Promise<void> {
     if (this.closed) { this.door?.close(); return }
     this.running?.abort(new DbError('Cancelled.', { code: 'CANCELLED' }))

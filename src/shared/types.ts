@@ -351,6 +351,12 @@ export interface AiClient {
   /** Outdated means that it would start another copy of the app. */
   state: 'missing' | 'none' | 'added' | 'outdated'
 }
+/** Something that a server said while the app was listening. */
+export interface LiveMessage { at: number; channel: string; text: string }
+/** What came in since the last one of these. `ready` is sent once, when the server listens. */
+export interface LiveBatch { id: string; ready?: true; messages: LiveMessage[]; /** Too many came at once to show them all. */ missed: number }
+export const canListen = (engine: Engine): boolean => engine === 'redis' || engine === 'postgres' || engine === 'mongodb'
+
 export interface Affected {
   verb: 'UPDATE' | 'DELETE'
   rows: string

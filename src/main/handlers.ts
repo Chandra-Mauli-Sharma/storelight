@@ -36,7 +36,7 @@ import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type A
 import { dynamoColumn } from '../shared/dynamo'
 import { canBeOpen, hasSchemas, isFile } from '../shared/types'
 import type { Timing } from '../shared/speedup'
-import type { ExportFormat, ExportProgress, HistoryEntry, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
+import type { ExportFormat, ExportProgress, HistoryEntry, LiveBatch, LiveMessage, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -53,6 +53,8 @@ import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './v
 type Handlers = { [K in keyof Requests]: (...args: Parameters<Requests[K]>) => ReturnType<Requests[K]> | Promise<ReturnType<Requests[K]>> }
 
 const HISTORY_LIMIT = 2000
+/** Messages in a tenth of a second. A busy server can send more than anyone can read. */
+const MOST_LIVE = 500
 const DATA_FILES: FileFilter[] = [{ name: 'CSV, Excel or JSON', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson'] }, { name: 'All files', extensions: ['*'] }]
 
 const FORMAT_NAMES: Record<ExportFormat, string> = { csv: 'CSV', json: 'JSON', sql: 'SQL', markdown: 'Markdown', xlsx: 'Excel' }
@@ -62,6 +64,7 @@ const byName = <T extends { name: string }>(items: T[]): T[] => items.sort((a, b
 export class App {
   private readonly workspaces = new Map<string, Workspace>()
   private readonly exports = new Map<string, AbortController>()
+  private readonly listeners = new Map<string, { connection: string; job: AbortController }>()
   private readonly timers = new Map<string, AbortController>()
   private readonly historyFile: JsonFile<HistoryEntry[]>
   private readonly settingsFile: JsonFile<Settings>
@@ -147,6 +150,7 @@ export class App {
 
   async shutdown(): Promise<void> {
     for (const job of this.exports.values()) job.abort()
+    for (const { job } of this.listeners.values()) job.abort()
     this.assistant.stopAll()
     await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
@@ -323,6 +327,7 @@ export class App {
     },
     disconnect: async (id) => {
       const workspace = this.workspaces.get(id)
+      for (const l of this.listeners.values()) if (l.connection === id) l.job.abort()
       this.workspaces.delete(id)
       this.openSecrets.delete(id)
       await workspace?.close()
@@ -486,6 +491,34 @@ export class App {
     userRights: (id, database, account, dialect) => { const w = this.workspace(id); return w.catalog(database, (s) => readRights(s, w.profile.engine, account, dialect)) },
     checkUp: (id, database, schema) => { const w = this.workspace(id); return w.catalog(database, (s) => checkUp(s, w.profile.engine, schema)) },
     activity: (id, tab) => this.workspace(id).processes(tab),
+    listen: async (id, listener, database, channels) => {
+      const names = [...new Set(channels.map((c) => c.trim()).filter(Boolean))].slice(0, 100)
+      if (!names.length) throw new DbError('Say what to listen to first.')
+      const workspace = this.workspace(id)
+      this.listeners.get(listener)?.job.abort()
+      const job = new AbortController()
+      this.listeners.set(listener, { connection: id, job })
+      let batch: LiveMessage[] = []
+      let missed = 0
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const send = (): void => {
+        timer = null
+        if (!job.signal.aborted) this.ui.notify('live', { id: listener, messages: batch, missed } satisfies LiveBatch)
+        batch = []
+        missed = 0
+      }
+      try {
+        await workspace.listen(database, names, job.signal, () => this.ui.notify('live', { id: listener, ready: true, messages: [], missed: 0 } satisfies LiveBatch), (channel, text) => {
+          if (batch.length < MOST_LIVE) batch.push({ at: Date.now(), channel, text: text.length > 20_000 ? `${text.slice(0, 20_000)}…` : text })
+          else missed++
+          timer ??= setTimeout(send, 100)
+        })
+      } finally {
+        if (timer) { clearTimeout(timer); send() }
+        if (this.listeners.get(listener)?.job === job) this.listeners.delete(listener)
+      }
+    },
+    stopListening: (listener) => this.listeners.get(listener)?.job.abort(),
     stopProcess: async (id, tab, process, what) => {
       const workspace = this.workspace(id)
       const at = Date.now()

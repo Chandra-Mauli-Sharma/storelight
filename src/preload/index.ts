@@ -1,7 +1,7 @@
 import type { AssistantPiece } from '../shared/assistant'
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { Bridge, MenuCommand } from '../shared/api'
-import type { AiStatus, ApprovalRequest, ExportProgress } from '../shared/types'
+import type { AiStatus, ApprovalRequest, ExportProgress, LiveBatch } from '../shared/types'
 
 function listen<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, value: T): void => listener(value)
@@ -24,6 +24,7 @@ const bridge: Bridge = {
   onSchedulesChanged: (listener) => listen<null>('schedules-changed', listener),
   onAiChanged: (listener) => listen<AiStatus>('ai-changed', listener),
   onAssistantText: (listener) => listen<AssistantPiece>('assistant-text', listener),
+  onLive: (listener) => listen<LiveBatch>('live', listener),
   onMenu: (listener) => listen<MenuCommand>('menu', listener),
   platform: process.platform,
 }

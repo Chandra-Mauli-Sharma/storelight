@@ -292,6 +292,15 @@ export class PostgresSession implements DbSession {
     return Promise.reject(new DbError('PostgreSQL needs a new connection to change database.'))
   }
 
+  async listen(channels: string[], ready: () => void, heard: (channel: string, text: string) => void): Promise<never> {
+    const lost = new Promise<never>((_, reject) => this.client.once('end', () => reject(new DbError('The server closed the connection.', { code: 'CONNECTION_LOST' }))))
+    lost.catch(() => {})
+    this.client.on('notification', (n) => heard(n.channel, n.payload ?? ''))
+    await this.client.query(channels.map((c) => `LISTEN ${quoteIdent(c, 'postgres')}`).join('; '))
+    ready()
+    return lost
+  }
+
   async close(): Promise<void> {
     if (this.dead) return
     this.dead = true

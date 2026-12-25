@@ -5,7 +5,7 @@ import { createElastic } from '../../shared/elastic'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
 import { ALL_KEYS, groupOf } from '../../shared/redis'
 import { qualified } from '../../shared/sql'
-import { hasSchemas, isFile, isRelational, isSql, mainSchema, rowNoun, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
+import { hasSchemas, canListen, isFile, isRelational, isSql, mainSchema, rowNoun, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
@@ -16,7 +16,7 @@ import { ImportDialog } from './ImportDialog'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openCheckup, openDescribe, openCompare, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openDescribe, openCompare, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
 import { TestDataDialog } from './TestDataDialog'
 
 interface Row {
@@ -294,6 +294,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
         ...(isFile(p.engine) ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
+        ...(canListen(p.engine) ? [{ label: p.engine === 'mongodb' ? 'Live changes' : 'Live messages', run: () => void connect(p.id).then((ok) => { if (ok) openLive(p.id) }) }] : []),
         ...(isFile(p.engine) || !isRelational(p.engine) ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         { label: 'Edit', run: () => onEdit(p) },
         // Removing a connection to opened files deletes them, so there is only one for each.

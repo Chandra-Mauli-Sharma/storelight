@@ -3,7 +3,7 @@ import { loadSnippets } from './snippets'
 import type { Dashboard } from '../../shared/dashboard'
 import type { Notebook } from '../../shared/notebook'
 import { isRelation } from '../../shared/routines'
-import { isFile, isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
+import { canListen, isFile, isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
 import { sendCommand } from './commands'
 import { ask, Modal } from './dialogs'
@@ -13,7 +13,7 @@ import { Keys, type Shortcut, shortcutOf } from './shortcuts'
 import { Sql } from './Sql'
 import { missingName } from '../../shared/sharing'
 import { SharedFooter, ShareButton } from './Sharing'
-import { attempt, newQuery, openActivity, openCheckup, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
+import { attempt, newQuery, openActivity, openLive, openCheckup, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
 
 const dayOf = (at: number): string => {
   const date = new Date(at).toDateString()
@@ -187,6 +187,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
       return { key: `${key}/describe`, name: `${schema} descriptions`, note: profileOf(id)?.name ?? '', icon: 'describe', run: () => openDescribe(id, database, schema) }
     }),
     ...profiles.filter((p) => !isFile(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
+    ...profiles.filter((p) => canListen(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/live`, name: `${p.name} live`, note: p.engine === 'mongodb' ? 'Changes as they happen' : 'Messages as they come in', icon: 'live', run: () => void connect(p.id).then((ok) => { if (ok) openLive(p.id) }) })),
     ...profiles.filter((p) => !isFile(p.engine) && isRelational(p.engine) && p.engine !== 'oracle').map((p): PaletteItem => ({ key: `${p.id}/users`, name: `${p.name} users`, note: 'Users and rights', icon: 'users', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) })),
     ...boards.map((d): PaletteItem => ({ key: d.id, name: d.name, note: 'Dashboard', icon: 'dashboard', run: () => openDashboard(d) })),
     ...books.map((n): PaletteItem => ({ key: n.id, name: n.name, note: 'Notebook', icon: 'notebook', run: () => openNotebook(n) })),

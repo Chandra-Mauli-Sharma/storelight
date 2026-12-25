@@ -13,7 +13,7 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  Affected, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, Outcome, ProfileSummary,
+  Affected, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
   ResultSet,
 } from './types'
@@ -94,6 +94,9 @@ export interface Requests {
   userRights(id: string, database: string, account: Account, dialect: Dialect): UserRights
   checkUp(id: string, database: string, schema: string): CheckReport
   activity(id: string, tab: string): ServerProcess[]
+  /** Stays open until `stopListening`, and what comes in arrives through onLive. */
+  listen(id: string, listener: string, database: string, channels: string[]): void
+  stopListening(listener: string): void
   stopProcess(id: string, tab: string, process: ServerProcess, what: 'query' | 'connection'): void
   /** Changes the structure of the database. */
   applySchema(id: string, database: string, statements: string[]): void
@@ -221,6 +224,7 @@ export interface Bridge {
   onSchedulesChanged(listener: () => void): () => void
   onAiChanged(listener: (status: AiStatus) => void): () => void
   onAssistantText(listener: (piece: AssistantPiece) => void): () => void
+  onLive(listener: (batch: LiveBatch) => void): () => void
   onMenu(listener: (command: MenuCommand) => void): () => void
   readonly platform: string
 }

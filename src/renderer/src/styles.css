@@ -445,6 +445,15 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .activity .sql { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .activity tbody tr:hover:not([aria-selected='true']) { background: var(--hover); }
 .activity tr[aria-selected='true'] { background: var(--accent-wash); }
+.live-names { display: inline-flex; align-items: center; gap: 8px; }
+.live-names input { width: 230px; font-family: var(--mono); }
+.live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; background: var(--accent); border-radius: 50%; animation: listening 1.8s ease-in-out infinite; }
+@keyframes listening { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+.live-text { max-height: 240px; overflow: auto; white-space: pre-wrap; }
+.live-send { display: flex; align-items: center; gap: 6px; }
+.live-send input { width: 150px; }
+.live-send input + input { width: 230px; }
 .process { flex: none; padding-bottom: 8px; border-top: 1px solid var(--line); }
 .process code.block { margin: 0 12px; }
 
