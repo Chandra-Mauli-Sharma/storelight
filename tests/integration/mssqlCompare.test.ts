@@ -4,6 +4,9 @@ import { Workspace } from '../../src/core/workspace'
 import { compareSchemas, migrationScript } from '../../src/shared/compare'
 import type { Cell, ConnectionProfile } from '../../src/shared/types'
 
+/** A structure that was kept in a file must compare like one that was just read. */
+const kept = <T>(shape: T): T => JSON.parse(JSON.stringify(shape)) as T
+
 const profile: ConnectionProfile = {
   id: 'x', name: 'x', engine: 'mssql', host: '127.0.0.1', port: 14331, user: 'sa', database: 'master', environment: 'development', readOnly: false,
   tls: { mode: 'prefer', caPath: '', certPath: '', keyPath: '' }, ssh: { enabled: false, host: '', port: 22, user: '', auth: 'key', keyPath: '' }, connectTimeoutMs: 15_000, statementTimeoutMs: 0,
@@ -53,7 +56,7 @@ describe('comparing SQL Server databases', () => {
     await rows(`${start} ${TARGET}`, 'cmp_b')
   }, 60_000)
   afterAll(async () => { await clean(); await ws.close() }, 60_000)
-  const compare = async (from: [string, string], to: [string, string]) => compareSchemas(await ws.shape(...from), await ws.shape(...to))
+  const compare = async (from: [string, string], to: [string, string]) => compareSchemas(kept(await ws.shape(...from)), kept(await ws.shape(...to)))
 
   it('writes SQL that makes one like the other and keeps the rows', async () => {
     const both = () => compare(['cmp_a', 's'], ['cmp_b', 's'])

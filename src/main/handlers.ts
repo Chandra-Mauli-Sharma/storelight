@@ -1,11 +1,12 @@
 import { createWriteStream } from 'node:fs'
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { basename, extname } from 'node:path'
 import { app, clipboard, ClipboardItem, dialog, nativeTheme, Notification, shell, type BrowserWindow, type FileFilter } from 'electron'
 import { closeDuckdb, createDuckdb } from '../core/duckdb'
 import { DbError, toErrorInfo } from '../core/errors'
 import { compareRows } from '../core/compareRows'
+import { MAX_KEPT, type KeptShape, type SchemaShape } from '../shared/compare'
 import { copyTables } from '../core/copy'
 import { mongoColumn } from '../core/mongo'
 import { readRights, readUsers } from '../core/users'
@@ -72,6 +73,8 @@ export class App {
   private readonly queriesFile: JsonFile<SavedQuery[]>
   private readonly dashboardsFile: JsonFile<Dashboard[]>
   private readonly notebooksFile: JsonFile<Notebook[]>
+  /** What was kept of the structure of databases. Each one is a file of its own in the folder `structures`. */
+  private readonly keptFile: JsonFile<KeptShape[]>
   private readonly shared: SharedFolder
   /** CSV files picked in a dialog. The interface may read no others. */
   private readonly pickedImports = new Set<string>()
@@ -86,6 +89,12 @@ export class App {
   private readonly notes = new Set<Notification>()
   private readonly assistant: Assistant
   private readonly toolServers: ToolServers
+
+  /** Only for something in the list, so that no other file can be named. */
+  private keptPath(id: string): string {
+    if (!this.keptFile.get().some((k) => k.id === id)) throw new DbError('This kept structure is gone.')
+    return inFolder(this.folder, `structures/${id}.json`)
+  }
 
   constructor(
     private readonly folder: string,
@@ -128,6 +137,7 @@ export class App {
     this.queriesFile = new JsonFile<SavedQuery[]>(inFolder(folder, 'queries.json'), [], list<SavedQuery>)
     this.dashboardsFile = new JsonFile<Dashboard[]>(inFolder(folder, 'dashboards.json'), [], list<Dashboard>)
     this.notebooksFile = new JsonFile<Notebook[]>(inFolder(folder, 'notebooks.json'), [], list<Notebook>)
+    this.keptFile = new JsonFile<KeptShape[]>(inFolder(folder, 'structures.json'), [], list<KeptShape>)
     this.shared = new SharedFolder(folder, () => this.profiles.list())
     void this.shared.read().catch(() => {})
     nativeTheme.themeSource = this.settingsFile.get().theme
@@ -156,7 +166,7 @@ export class App {
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
     await closeDuckdb()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.keptFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -301,6 +311,7 @@ export class App {
       await this.assistant.setExploring(id, false)
       const own = ownDatabase(this.folder, this.profiles.get(id))
       await this.profiles.remove(id)
+      for (const k of this.keptFile.get().filter((k) => k.connectionId === id)) await this.handlers.removeKeptShape(k.id)
       if (own) await removeOwn(own)
     },
     findConnections: () => findConnections(),
@@ -509,6 +520,23 @@ export class App {
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
     diagram: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.diagram(schema)),
     shape: (id, database, schema) => this.workspace(id).shape(database, schema),
+    keptShapes: () => [...this.keptFile.get()].sort((a, b) => b.at - a.at),
+    keptShape: async (kept) => JSON.parse(await readFile(this.keptPath(kept), 'utf8')) as SchemaShape,
+    keepShape: async (id, database, schema, name) => {
+      if (this.keptFile.get().length >= MAX_KEPT) throw new DbError(`Storelight keeps up to ${MAX_KEPT} structures. Delete some of the old ones first.`)
+      const workspace = this.workspace(id)
+      const shape = await workspace.shape(hasSchemas(workspace.profile.engine) ? database : '', schema)
+      const kept: KeptShape = { id: crypto.randomUUID(), connectionId: id, database, schema, name: name.trim().slice(0, 100), at: Date.now(), tables: shape.tables.length }
+      await mkdir(inFolder(this.folder, 'structures'), { recursive: true })
+      await writeFile(inFolder(this.folder, `structures/${kept.id}.json`), JSON.stringify(shape), { mode: 0o600 })
+      await this.keptFile.set([...this.keptFile.get(), kept])
+      return kept
+    },
+    removeKeptShape: async (kept) => {
+      const path = this.keptPath(kept)
+      await this.keptFile.set(this.keptFile.get().filter((k) => k.id !== kept))
+      await rm(path, { force: true })
+    },
     users: (id, database) => { const w = this.workspace(id); return w.catalog(database, (s) => readUsers(s, w.profile.engine)) },
     userRights: (id, database, account, dialect) => { const w = this.workspace(id); return w.catalog(database, (s) => readRights(s, w.profile.engine, account, dialect)) },
     checkUp: (id, database, schema) => { const w = this.workspace(id); return w.catalog(database, (s) => checkUp(s, w.profile.engine, schema)) },

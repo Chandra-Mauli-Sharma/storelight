@@ -276,7 +276,7 @@ export function NotebookTab({ tab, active }: { tab: Tab; active: boolean }): Rea
           ))}
         </div>
         {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={book.database} current={() => current?.text.trim() ?? ''} result={set ? { sql: shown!.text, set } : null} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))}
-          onUse={useAnswer} onRun={(code, old) => { const id = useAnswer(code, old); if (id) void run([id]) }} tables={names.catalog.tables} keys={names.keys} onClose={() => setAsking(false)} />}
+          onUse={useAnswer} onRun={(code, old) => { const id = useAnswer(code, old); if (id) void run([id]) }} catalog={names.catalog} keys={names.keys} onClose={() => setAsking(false)} />}
       </div>
     </div>
   )

@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type ReactElement, type Ref } from 'react'
 import { describeRows, firstQuestions, readAnswer, SENT_ROWS, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantStep, type AssistantTurn } from '../../shared/assistant'
 import type { DiagramKey } from '../../shared/diagram'
-import type { KnownTable } from '../../shared/entities'
+import type { Catalog } from '../../shared/entities'
+import { unknownNames } from '../../shared/names'
 import type { Engine, DbErrorInfo, ResultSet } from '../../shared/types'
 import { ask } from './dialogs'
 import { Icon } from './icons'
@@ -41,13 +42,13 @@ interface Props {
   onUse: (code: string, old: string) => void
   /** The same, and runs it. */
   onRun: (code: string, old: string) => void
-  /** What the first questions are made up from. */
-  tables: KnownTable[]
+  /** What the first questions are made up from, and what the names in an answer are checked against. */
+  catalog: Catalog
   keys: DiagramKey[]
   onClose: () => void
 }
 
-export function AskPanel({ ref, connection, database, current, result, connect, onUse, onRun, tables, keys, onClose }: Props): ReactElement {
+export function AskPanel({ ref, connection, database, current, result, connect, onUse, onRun, catalog, keys, onClose }: Props): ReactElement {
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [setup, setSetup] = useState(false)
   const [tooling, setTooling] = useState(false)
@@ -102,7 +103,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
     void send(question, about)
   }, [status, setup])
 
-  const ideas = useMemo(() => (engine && engine !== 'redis' ? firstQuestions(tables.filter((t) => !t.view), keys) : []), [tables, keys, engine])
+  const ideas = useMemo(() => (engine && engine !== 'redis' ? firstQuestions(catalog.tables.filter((t) => !t.view), keys) : []), [catalog, keys, engine])
   const side = useRef<HTMLElement>(null)
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ask-width')) || 0)
   const resize = (): void => {
@@ -147,7 +148,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
                 {ideas.length > 0 && <div className="ask-ideas">{ideas.map((q) => <button key={q} onClick={() => void send(q)}>{q}</button>)}</div>}
               </div>
             )}
-            {log.map((e) => <Answer key={e.id} engine={engine} exchange={e} onUse={(code) => onUse(code, e.sql)} onRun={(code) => onRun(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
+            {log.map((e) => <Answer key={e.id} engine={engine} catalog={catalog} exchange={e} onFix={(code, fixed) => setLog((all) => all.map((x) => (x.id === e.id ? { ...x, answer: x.answer.replace(code, () => fixed) } : x)))} onUse={(code) => onUse(code, e.sql)} onRun={(code) => onRun(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
           </div>
           <div className="ask-quick">
             {quick('Explain query', 'Explain what this query does.')}
@@ -173,7 +174,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   )
 }
 
-function Answer({ exchange: e, engine, onUse, onRun, onRetry, onSetUp }: { exchange: Exchange; engine: Engine | undefined; onUse: (code: string) => void; onRun: (code: string) => void; onRetry: () => void; onSetUp: () => void }): ReactElement {
+function Answer({ exchange: e, engine, catalog, onFix, onUse, onRun, onRetry, onSetUp }: { exchange: Exchange; engine: Engine | undefined; catalog: Catalog; onFix: (code: string, fixed: string) => void; onUse: (code: string) => void; onRun: (code: string) => void; onRetry: () => void; onSetUp: () => void }): ReactElement {
   const parts = readAnswer(e.answer)
   const ran = e.steps.filter((s) => !s.error && !s.tool).length
   const used = e.steps.filter((s) => !s.error && s.tool).length
@@ -191,6 +192,7 @@ function Answer({ exchange: e, engine, onUse, onRun, onRetry, onSetUp }: { excha
         {parts.map((part, i) => (part.type === 'text' ? <p key={i}>{inline(part.text)}</p> : (
           <div key={i} className="ask-code">
             <Sql className="block tall" engine={engine} text={part.text} />
+            {(e.state !== 'writing' || i < parts.length - 1) && <Doubts code={part.text} engine={engine} catalog={catalog} onFix={(fixed) => onFix(part.text, fixed)} />}
             {(e.state !== 'writing' || i < parts.length - 1) && (
               <div>
                 <button onClick={() => onRun(part.text)}><Icon name="play" size={12} />Run it</button>
@@ -211,6 +213,20 @@ function Answer({ exchange: e, engine, onUse, onRun, onRetry, onSetUp }: { excha
         )}
       </div>
     </article>
+  )
+}
+
+/** Names in a suggested query that the database does not have. */
+function Doubts({ code, engine, catalog, onFix }: { code: string; engine: Engine | undefined; catalog: Catalog; onFix: (fixed: string) => void }): ReactElement | null {
+  const checks = useApp((s) => s.settings.checkNames)
+  const found = useMemo(() => (checks && engine ? unknownNames(code, engine, catalog) : []), [checks, code, engine, catalog])
+  if (!found.length) return null
+  return (
+    <ul className="ask-doubts" role="note">
+      {found.slice(0, 5).map((n) => (
+        <li key={n.from}><span>{n.message}</span>{n.instead && <button className="link" onClick={() => onFix(code.slice(0, n.from) + n.instead + code.slice(n.to))}>Change to {n.instead}</button>}</li>
+      ))}
+    </ul>
   )
 }
 

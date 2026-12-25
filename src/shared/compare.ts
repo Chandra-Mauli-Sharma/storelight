@@ -50,6 +50,13 @@ export interface SchemaShape {
   code?: CodeShape[]
 }
 
+/** What a schema looked like at some moment, kept on this computer to compare with later. */
+export interface KeptShape { id: string; connectionId: string; database: string; schema: string; name: string; at: number; tables: number }
+export const MAX_KEPT = 500
+
+/** Notes are written from the side of the older version, and are read as news. */
+export const asNews = (note: string): string => note.replace(/ is missing$/, ' is new').replace(/ is extra(?=$|,)/, ' is gone')
+
 export interface TableDiff {
   name: string
   kind: 'table' | 'type' | CodeKind

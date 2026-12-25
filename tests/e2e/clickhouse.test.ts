@@ -218,6 +218,16 @@ it('sends rows only when they are chosen, and only for that result', async () =>
   await vi.waitFor(async () => expect(await box.isChecked()).toBe(false))
 })
 
+it('marks names in an answer that the database does not have, and puts them right', async () => {
+  next = 'Try this:\n\n```sql\nSELECT countri, count() FROM visits GROUP BY countri\n```'
+  await question('Visits per country?')
+  const doubts = ask().getByRole('note').last()
+  await doubts.getByText(/countri/).first().waitFor()
+  await shot('ask-doubts')
+  while (await ask().getByRole('note').count()) await ask().getByRole('note').last().getByRole('button', { name: 'Change to country' }).first().click()
+  await ask().locator('.ask-code').last().getByText('SELECT country, count() FROM visits GROUP BY country').waitFor()
+})
+
 it('explains a plan', async () => {
   await panel().getByRole('button', { name: 'Explain', exact: true }).click()
   next = 'It reads everything.'

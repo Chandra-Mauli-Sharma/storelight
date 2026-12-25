@@ -9,6 +9,20 @@ export type WrittenKind = 'view' | 'function' | 'procedure' | 'trigger' | 'event
 type Named = Pick<DbObject, 'name' | 'kind' | 'signature' | 'table' | 'rows'>
 
 /** Has rows that can be read. */
+/** The lines of some SQL that hold these words, in any case. */
+export function codeLines(sql: string, words: string, whole: boolean): { line: number; text: string }[] {
+  const escaped = words.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (!escaped) return []
+  const find = new RegExp(whole ? `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])` : escaped, 'iu')
+  return sql.split('\n').flatMap((text, i) => {
+    const at = text.search(find)
+    if (at < 0) return []
+    // A view can be one very long line.
+    const from = text.length > 200 ? Math.max(0, at - 60) : 0
+    return [{ line: i + 1, text: `${from > 0 ? '…' : ''}${text.slice(from, from + 200).trim()}` }]
+  })
+}
+
 export const isRelation = (kind: ObjectKind): boolean => kind === 'table' || kind === 'view' || kind === 'materialized view'
 
 export function dropSql(engine: Engine, schema: string, object: Named): string {

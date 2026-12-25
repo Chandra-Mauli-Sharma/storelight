@@ -135,7 +135,7 @@ it('makes a table from a file and drops it, and offers only what works', async (
   const file = join(folder, 'products.csv')
   await writeFile(file, 'sku,price,tags\nA1,12.5,"[""new"",""red""]"\nA2,3,\n')
   await app.evaluate(({ dialog: d }, path) => { d.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] }) }, file)
-  expect((await menuOn('e2e_shop')).join()).not.toMatch(/Back up|Compare|diagram|New view|Find a value|Copy tables/)
+  expect((await menuOn('e2e_shop')).join()).not.toMatch(/Back up|Compare|diagram|New view|Find…|Copy tables/)
   await shot('menu')
   await page.getByRole('menuitem', { name: 'New table from a file…' }).click()
   const d = dialog('Import products.csv into a new table')

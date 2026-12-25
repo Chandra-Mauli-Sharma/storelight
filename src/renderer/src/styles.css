@@ -607,6 +607,8 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .ask-answer p code { padding: 1px 4px; font: 12px var(--mono); background: var(--well); border-radius: 4px; }
 .ask-code { min-width: 0; }
 .ask-code code.block { margin: 0 0 6px; }
+.ask-doubts { display: grid; gap: 3px; margin: 0 0 6px; padding: 7px 10px; font-size: 12px; list-style: none; background: var(--dirty); border-radius: 7px; }
+.ask-doubts button.link { margin-left: 6px; font-size: inherit; }
 .ask-code > div { display: flex; align-items: center; gap: 6px; }
 .ask-wait { display: flex; align-items: center; gap: 8px; }
 .ask-problem { display: grid; gap: 6px; justify-items: start; }

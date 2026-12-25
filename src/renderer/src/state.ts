@@ -64,6 +64,8 @@ export interface CompareTab {
   schema: string
   /** Compares the rows of this table, rather than what the whole schema looks like. */
   table?: string
+  /** Shows what changed since the newest kept structure. */
+  since?: true
 }
 export interface UsersTab {
   type: 'users'
@@ -315,6 +317,11 @@ export function openDescribe(connectionId: string, database: string, schema: str
 
 export function openCompare(connectionId: string, database: string, schema: string, table?: string): void {
   const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Compare ${table ?? schema}`, connectionId, database, schema, ...(table === undefined ? {} : { table }) }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openSince(connectionId: string, database: string, schema: string): void {
+  const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Changes in ${schema}`, connectionId, database, schema, since: true }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

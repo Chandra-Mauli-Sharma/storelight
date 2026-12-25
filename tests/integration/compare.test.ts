@@ -3,6 +3,9 @@ import { Workspace } from '../../src/core/workspace'
 import { compareSchemas, migrationScript } from '../../src/shared/compare'
 import type { ConnectionProfile } from '../../src/shared/types'
 
+/** A structure that was kept in a file must compare like one that was just read. */
+const kept = <T>(shape: T): T => JSON.parse(JSON.stringify(shape)) as T
+
 const SOURCE = {
   mysql: `
     CREATE TABLE parent (id bigint unsigned AUTO_INCREMENT PRIMARY KEY, code varchar(100) NOT NULL DEFAULT 'a, b\`' COMMENT 'it''s, here', body text, twice int GENERATED ALWAYS AS (length(code) * 2) STORED, UNIQUE KEY by_code (code(20)), FULLTEXT KEY words (body)) COMMENT='Parents' AUTO_INCREMENT=500;
@@ -55,7 +58,7 @@ describe.each([['MySQL', 'mysql', 33061], ['MariaDB', 'mysql', 33062], ['Postgre
   }
   const enter = (schema: string): string => (pg ? `SET search_path TO ${schema};` : `USE ${schema};`)
   const clean = pg ? 'DROP SCHEMA IF EXISTS cmp_a CASCADE; DROP SCHEMA IF EXISTS cmp_b CASCADE;' : 'DROP DATABASE IF EXISTS cmp_a; DROP DATABASE IF EXISTS cmp_b;'
-  const compare = async () => compareSchemas(await ws.shape('', 'cmp_a'), await ws.shape('', 'cmp_b'))
+  const compare = async () => compareSchemas(kept(await ws.shape('', 'cmp_a')), kept(await ws.shape('', 'cmp_b')))
   beforeAll(async () => {
     await run(`${clean} CREATE ${pg ? 'SCHEMA' : 'DATABASE'} cmp_a; CREATE ${pg ? 'SCHEMA' : 'DATABASE'} cmp_b;`)
     // MySQL needs the table a key points at first, so the script turns that check off.

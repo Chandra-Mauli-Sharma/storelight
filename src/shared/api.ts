@@ -7,7 +7,7 @@ import type { SharedKind } from './sharing'
 import type { ToolQuestion, ToolServer, ToolServerState } from './askTools'
 import type { Schedule, ScheduleRun } from './schedule'
 import type { CheckReport } from './checkup'
-import type { SchemaShape } from './compare'
+import type { KeptShape, SchemaShape } from './compare'
 import type { Timing } from './speedup'
 import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
@@ -87,6 +87,12 @@ export interface Requests {
   diagram(id: string, database: string, schema: string): Diagram
   /** Every table of a schema in full, for comparing two of them. */
   shape(id: string, database: string, schema: string): SchemaShape
+  /** What schemas looked like before, newest first. */
+  keptShapes(): KeptShape[]
+  keptShape(kept: string): SchemaShape
+  /** Reads a schema and keeps what it looks like now. No rows are kept. */
+  keepShape(id: string, database: string, schema: string, name: string): KeptShape
+  removeKeptShape(kept: string): void
   /** Finds how the rows of another table differ from those of this one. Null when it was stopped. */
   compareRows(id: string, database: string, schema: string, table: string, request: RowsRequest): RowsReport | null
   users(id: string, database: string): UsersInfo

@@ -27,6 +27,9 @@ import { guessPlan, rowMaker, random } from '../../src/shared/testData'
 import type { Cell, ConnectionProfile, FilterOp, RowChange } from '../../src/shared/types'
 import { allOf, blankUser, draftOf, dropUserSql, presetOf, userSql } from '../../src/shared/users'
 
+/** A structure that was kept in a file must compare like one that was just read. */
+const kept = <T>(shape: T): T => JSON.parse(JSON.stringify(shape)) as T
+
 const DB = 'FREEPDB1'
 const profile = (extra: Partial<ConnectionProfile> = {}): ConnectionProfile => ({
   id: 'o', name: 'test', engine: 'oracle', host: '127.0.0.1', port: 11521, user: 'shop', database: DB, environment: 'development', readOnly: false,
@@ -475,7 +478,7 @@ it('compares two schemas, and makes one like the other', async () => {
     }
   }
   const drop = async (): Promise<void> => { for (const u of ['CMP_A', 'CMP_B']) await all(`DROP USER ${u} CASCADE`).catch(() => {}) }
-  const diffs = async (from: string, to: string) => compareSchemas(await admin.shape(DB, from), await admin.shape(DB, to))
+  const diffs = async (from: string, to: string) => compareSchemas(kept(await admin.shape(DB, from)), kept(await admin.shape(DB, to)))
   try {
     await drop()
     for (const u of ['CMP_A', 'CMP_B']) await all(`CREATE USER ${u} IDENTIFIED BY x QUOTA UNLIMITED ON users; GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE VIEW TO ${u}`)

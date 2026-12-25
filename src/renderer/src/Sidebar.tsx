@@ -16,7 +16,8 @@ import { ImportDialog } from './ImportDialog'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openDescribe, openCompare, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { keepStructure } from './CompareTab'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openDescribe, openCompare, openSince, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
 import { TestDataDialog } from './TestDataDialog'
 
 interface Row {
@@ -355,11 +356,11 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         }))),
         ...(owner.engine === 'redis' ? [] : ['line' as const]),
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
-        ...(owner.engine === 'redis' || owner.engine === 'cassandra' || owner.engine === 'dynamo' ? [] : [{ label: 'Find a value…', run: () => openFind(id, database, schema) }]),
+        ...(owner.engine === 'redis' || owner.engine === 'cassandra' || owner.engine === 'dynamo' ? [] : [{ label: 'Find…', run: () => openFind(id, database, schema) }]),
         ...(isRelational(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }, { label: 'Check up…', run: () => openCheckup(id, database, schema) }] : []),
         ...(owner.engine === 'redis' || system ? [] : [{ label: owner.engine === 'mongodb' ? 'Describe collections…' : owner.engine === 'elastic' ? 'Describe indices…' : 'Describe tables…', run: () => openDescribe(id, database, schema) }]),
         ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
-        ...(isFile(owner.engine) || !isRelational(owner.engine) || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }]),
+        ...(isFile(owner.engine) || !isRelational(owner.engine) || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }, { label: 'Keep this structure…', run: () => void keepStructure({ connectionId: id, database, schema }) }, { label: 'See what changed…', run: () => openSince(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
         ...(owner.engine === 'oracle' ? (system ? [] : backups(id, database, schema)) : hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),

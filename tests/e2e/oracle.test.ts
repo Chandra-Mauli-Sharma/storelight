@@ -182,7 +182,7 @@ it('draws, builds, finds and checks up', async () => {
   await panel().getByText(/CUSTOMER_ID points at E2E_CUSTOMERS/).waitFor()
   await shot('checkup')
   await menuOn('SHOP')
-  await page.getByRole('menuitem', { name: 'Find a value…' }).click()
+  await page.getByRole('menuitem', { name: 'Find…' }).click()
   await panel().getByRole('textbox').first().fill('Asha Rao 3')
   await page.keyboard.press('Enter')
   await panel().getByText('Searched 4 tables').waitFor()
