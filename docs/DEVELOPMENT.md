@@ -38,7 +38,7 @@ Sign the two Mac apps before the second step. `npx storelight@latest` then insta
 
 ## GitHub
 
-`check.yml` runs every test on each push to `main`. `release.yml` builds the packages on macOS, Windows and Linux, installs one on each and opens it. Start it by hand under Actions to try that without publishing.
+`check.yml` runs every test on each push to `main`. `release.yml` builds the packages on macOS, Windows and Linux, installs one on each and opens it. It then makes a `.dmg`, an `.exe`, a `.deb` and an `.AppImage`, installs one on each system and opens it. When it publishes, those go to a release on GitHub, with what `CHANGELOG.md` says about the version. A version that is missing there cannot be released. Start it by hand under Actions to try that without publishing.
 
 To publish, set the repository variable `NPM_TARGET` to `public` or `@my-team`, and start `release.yml` by hand with **Publish to npm** ticked, or push a tag such as `v1.22.0` that matches the version in `package.json`.
 

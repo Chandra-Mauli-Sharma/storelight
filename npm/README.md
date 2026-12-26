@@ -7,7 +7,7 @@
 **One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis.**<br>
 SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, Windows and Linux.
 
-[Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions)
+[Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions) · [Compare](https://chandra-mauli-sharma.github.io/storelight/compare/) · [What is new](https://chandra-mauli-sharma.github.io/storelight/news/)
 
 <img src="https://chandra-mauli-sharma.github.io/storelight/img/table.webp" alt="Storelight, a database GUI, showing the orders table of a PostgreSQL database with one row opened as a form">
 
@@ -19,7 +19,7 @@ SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, 
 npx storelight@latest
 ```
 
-This installs the Storelight desktop app, without an administrator, and opens it. Run the same command again to update. Your connections stay. It needs [Node.js](https://nodejs.org) 20.6 or later.
+This installs the Storelight desktop app, without an administrator, and opens it. Run the same command again to update. Your connections stay. It needs [Node.js](https://nodejs.org) 20.6 or later. Without it, [download the app](https://chandra-mauli-sharma.github.io/storelight/download/).
 
 No database at hand? Choose **Try sample data** when it opens, or **Query a file** to use SQL on a CSV, Excel or JSON file.
 
