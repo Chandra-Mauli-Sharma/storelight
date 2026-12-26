@@ -71,7 +71,7 @@ jobs:
             linux) make --linux deb AppImage --x64 --prepackaged release/linux-unpacked; make --linux deb AppImage --arm64 --prepackaged release/linux-arm64-unpacked ;;
           esac
           mkdir installers && mv release/Storelight-*.{dmg,exe,deb,AppImage} installers/ 2>/dev/null || true
-          ls -l installers && test "$(ls installers | wc -l)" = ${{ matrix.system == 'linux' && 4 || 2 }}
+          ls -l installers && test "$(ls installers | wc -l)" -eq ${{ matrix.system == 'linux' && 4 || 2 }}
       - name: Install from the installer and open it
         run: |
           case ${{ matrix.system }} in
