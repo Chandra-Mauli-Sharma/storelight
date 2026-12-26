@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
 import { linter } from '@codemirror/lint'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, Prec } from '@codemirror/state'
 import { Decoration, drawSelection, EditorView, WidgetType, crosshairCursor, highlightActiveLine, highlightActiveLineGutter, keymap, rectangularSelection, lineNumbers, hoverTooltip, placeholder } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } from 'react'
@@ -15,7 +15,10 @@ import { sqlLanguage, type Known } from './dialects'
 import { mongoLanguage } from './mongoEditor'
 import { elasticLanguage } from './elasticEditor'
 import { redisLanguage } from './redisEditor'
+import { commandFor, pressed } from '../../shared/keys'
+import { keysText } from './shortcuts'
 import { snippetSource } from './snippets'
+import { getState } from './state'
 
 export interface EditorHandle {
   text(): string
@@ -46,7 +49,7 @@ class Offer extends WidgetType {
     const button = document.createElement('button')
     button.className = 'offer'
     button.tabIndex = -1
-    button.textContent = `${this.change ? 'Change it' : 'Write it'} with AI  ${window.bridge.platform === 'darwin' ? '⇧⌘I' : 'Ctrl Shift I'}`
+    button.textContent = `${this.change ? 'Change it' : 'Write it'} with AI  ${keysText('write-query')}`
     button.onpointerdown = (e) => { e.preventDefault(); sendCommand('write-query') }
     return button
   }
@@ -143,10 +146,20 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
           EditorState.allowMultipleSelections.of(true), rectangularSelection(), crosshairCursor(), lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
           autocompletion({ activateOnTyping: true }), highlightSelectionMatches(), search({ top: true }), syntaxHighlighting(highlight), placeholder(engine === 'mongodb' ? 'Write a command here, such as db.orders.find({ status: "paid" })' : engine === 'redis' ? 'Write a command on each line, such as HGETALL user:42' : engine === 'elastic' ? 'Write a request here, such as GET /orders/_search with its body below, or SQL' : engine === 'dynamo' ? `Write PartiQL here, such as SELECT * FROM "orders" WHERE "customer" = 'Asha', or an operation such as DescribeTable { "TableName": "orders" }` : engine === 'cassandra' ? 'Write CQL here' : 'Write SQL here'),
           EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' }),
-          keymap.of([
+          Prec.highest(EditorView.domEventHandlers({
             // The menu never sees a key that the editor handles, so these are sent on by hand.
-            { key: 'Mod-i', run: () => (sendCommand('ask-ai'), true), shift: () => (sendCommand('write-query'), true) },
-            { key: 'Mod-Enter', run: (v) => (closeCompletion(v), sendCommand('run'), true), shift: (v) => (closeCompletion(v), sendCommand('run-all'), true) },
+            keydown: (e, v) => {
+              const mac = window.bridge.platform === 'darwin'
+              const { keys: custom } = getState().settings
+              const keys = pressed(e, mac)
+              const command = keys && commandFor(keys, custom, mac)
+              if (!command || (custom[command] === undefined && !['run', 'run-all', 'ask-ai', 'write-query'].includes(command))) return false
+              closeCompletion(v)
+              sendCommand(command)
+              return true
+            },
+          })),
+          keymap.of([
             ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
           ]),
           EditorState.languageData.of(() => snippets),

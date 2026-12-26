@@ -151,7 +151,7 @@ export interface AppState {
 
 let state: AppState = {
   profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, beside: null, status: {},
-  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true }, sharedFolder: null, toasts: [], saves: {},
+  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, keys: {} }, sharedFolder: null, toasts: [], saves: {},
 }
 const listeners = new Set<() => void>()
 

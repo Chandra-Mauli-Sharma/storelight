@@ -152,6 +152,10 @@ export class App {
 
   /** Set by whoever has to know that the settings are different. */
   settingsChanged = (): void => {}
+  keysChanged = (): void => {}
+  get keys(): Settings['keys'] {
+    return this.settingsFile.get().keys
+  }
   get keepRunning(): boolean {
     return this.settingsFile.get().keepRunning
   }
@@ -1140,6 +1144,7 @@ export class App {
       nativeTheme.themeSource = settings.theme
       await this.settingsFile.set(settings)
       this.settingsChanged()
+      this.keysChanged()
     },
     getTabs: () => this.tabsFile.get().tabs,
     saveTabs: (tabs) => this.tabsFile.set({ ...this.tabsFile.get(), tabs: tabs.map((t) => ({ ...t, title: t.title || basename(t.filePath ?? 'Query') })) }),

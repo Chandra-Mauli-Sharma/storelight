@@ -27,7 +27,7 @@ import { HistoryDialog, Palette, SavedQueriesDialog, SettingsDialog } from './pa
 import { ContextMenu, type MenuItem } from './menu'
 import { QueryTab } from './QueryTab'
 import { api } from './request'
-import { Keys, ShortcutsDialog } from './shortcuts'
+import { KeysFor, keysText, shortcutOf, ShortcutsDialog } from './shortcuts'
 import { EngineTile, Sidebar } from './Sidebar'
 import { attempt, dismissToast, getState, newQuery, openMcp, objectsKey, openDashboard, openNotebook, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
@@ -264,7 +264,7 @@ export function App(): ReactElement {
           {tabs.length > 5 && <button className="icon-button" aria-label="List all tabs" title="List all tabs" onClick={(e) => { const { left, bottom } = e.currentTarget.getBoundingClientRect(); setTabMenu({ x: left, y: bottom + 4, items: tabs.map((t) => ({ label: [t.title, profiles.find((x) => x.id === t.connectionId)?.name].filter(Boolean).join(', '), checked: t.id === activeTab, run: () => setState({ activeTab: t.id }) })) }) }}><Icon name="chevron" size={13} className="down" /></button>}
           <button className="icon-button" aria-label="New query" title="New query" onClick={() => newQuery()}><Icon name="plus" /></button>
           <span className="grow" />
-          <button className="palette-button" aria-label="Search" title="Search tables, connections and actions" onClick={() => setDialog({ type: 'go-to' })}><Icon name="search" size={14} /><span>Search</span><kbd>{window.bridge.platform === 'darwin' ? '⌘K' : 'Ctrl K'}</kbd></button>
+          <button className="palette-button" aria-label="Search" title="Search tables, connections and actions" onClick={() => setDialog({ type: 'go-to' })}><Icon name="search" size={14} /><span>Search</span>{shortcutOf('go-to', settings.keys) && <kbd>{keysText('go-to')}</kbd>}</button>
           {profile && (
             <span className="where" data-env={profile.environment} title={`${profile.name}${info ? `, ${`${info.flavor} ${info.version}`.trim()}` : ''}`}>
               {profile.environment === 'production' ? 'Production' : profile.environment === 'staging' ? 'Staging' : ''} <strong>{profile.name}</strong>
@@ -377,7 +377,7 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
           ))}
         </section>
       )}
-      <p className="muted tips"><Keys keys="Mod K" /> finds any table or action <span className="divider" /> <Keys keys="Mod /" /> lists every shortcut</p>
+      <p className="muted tips"><KeysFor command="go-to">finds any table or action</KeysFor> <span className="divider" /> <KeysFor command="shortcuts">lists every shortcut</KeysFor></p>
     </div>
   )
 }

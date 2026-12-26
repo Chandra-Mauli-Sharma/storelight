@@ -2,6 +2,7 @@ import { DbError } from '../core/errors'
 import { mongoOptions } from '../core/mongo'
 import { dynamoOptions, writeDynamoOptions } from '../shared/dynamo'
 import { redisDatabase } from '../core/redis'
+import { parseKeys } from '../shared/keys'
 import { isFile, isSql, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
 
 const text = (value: unknown, max = 1000): string => {
@@ -100,7 +101,7 @@ export function parseSecrets(raw: unknown): Secrets {
   return out
 }
 
-export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true }
+export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, keys: {} }
 
 export function parseSettings(raw: unknown): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(raw as Partial<Settings>) }
@@ -115,5 +116,6 @@ export function parseSettings(raw: unknown): Settings {
     keepRunning: s.keepRunning === true,
     keepUndo: s.keepUndo !== false,
     checkNames: s.checkNames !== false,
+    keys: parseKeys(s.keys, process.platform === 'darwin'),
   }
 }

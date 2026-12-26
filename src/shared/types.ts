@@ -1,3 +1,4 @@
+import type { CustomKeys } from './keys'
 export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'oracle'
 /** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. The languages of Cassandra and DynamoDB look like SQL and lack most of it. */
 export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo'
@@ -450,6 +451,8 @@ export interface Settings {
   keepUndo: boolean
   /** Marks table and column names in a query that the database does not have. */
   checkNames: boolean
+  /** Keyboard shortcuts that are not the usual ones. */
+  keys: CustomKeys
 }
 
 export interface SavedTab {

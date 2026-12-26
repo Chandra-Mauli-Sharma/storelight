@@ -12,6 +12,7 @@ import type { Known } from './dialects'
 import { Editor, type EditorHandle } from './Editor'
 import { Grid, type CellRef } from './Grid'
 import { Icon } from './icons'
+import { titled } from './shortcuts'
 import { useKnown } from './known'
 import { ContextMenu, type MenuItem } from './menu'
 import { withParams } from './params'
@@ -333,7 +334,7 @@ const Cell = memo(function Cell({ cell, act, ran, running, locked, first, last, 
     <>
       <section className="cell" aria-label={cell.kind === 'text' ? 'Text' : 'Query'} data-kind={cell.kind} data-current={current ? '' : undefined} onFocusCapture={() => act.focus(cell.id)}>
         <div className="cell-side">
-          {cell.kind === 'query' && <button className="icon-button" aria-label="Run this query" title={`Run (${window.bridge.platform === 'darwin' ? '⌘↩' : 'Ctrl Enter'})`} disabled={locked || !cell.text.trim()} onClick={() => act.run(cell.id)}>{running ? <span className="spinner" /> : <Icon name="play" size={14} />}</button>}
+          {cell.kind === 'query' && <button className="icon-button" aria-label="Run this query" title={titled('Run', 'run')} disabled={locked || !cell.text.trim()} onClick={() => act.run(cell.id)}>{running ? <span className="spinner" /> : <Icon name="play" size={14} />}</button>}
           <button className="icon-button" aria-label={`Options for this ${name}`} aria-haspopup="menu" title="Options" onClick={(e) => { const { left, bottom } = e.currentTarget.getBoundingClientRect(); setMenu({ x: left, y: bottom + 4 }) }}><Icon name="more" size={14} /></button>
         </div>
         <div className="cell-main">

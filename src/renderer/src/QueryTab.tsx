@@ -3,7 +3,7 @@ import { format } from 'sql-formatter'
 import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { extensionOf, formatter } from '../../shared/export'
 import { compactPlan, explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
-import { judge, splitStatements, statementAt, asScript } from '../../shared/sql'
+import { judge, splitStatements, statementAt, asScript, tokenize } from '../../shared/sql'
 import { isClipped, isRelational, isSql, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport, type StatementUndo } from '../../shared/types'
 import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { AskPanel, type AskHandle } from './AskPanel'
@@ -27,7 +27,8 @@ import { summariseRows } from '../../shared/columnSummary'
 import { changedCells } from '../../shared/watch'
 import { commentAt, queryFrom, writingQuestion } from '../../shared/assistant'
 import { optionsOf } from '../../shared/options'
-import { Keys } from './shortcuts'
+import { unknownNames } from '../../shared/names'
+import { KeysFor, titled } from './shortcuts'
 import { Icon } from './icons'
 import { FasterDialog } from './FasterDialog'
 import { PlanView } from './PlanView'
@@ -289,6 +290,35 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     await new Promise(requestAnimationFrame)
     asker.current?.ask('This query failed. Fix it.', { sql, error: [error.message, error.detail, error.hint].filter(Boolean).join('\n') })
   }
+  /** Names in a failed statement that the database does not have, and that look much like one it has. */
+  const meant = (sql: string): Meant[] => {
+    const out: Meant[] = []
+    for (const { from, to, instead } of engine ? unknownNames(sql, engine, names.catalog) : []) {
+      if (instead === undefined) continue
+      const was = sql.slice(from, to)
+      const same = out.find((m) => m.was === was && m.instead === instead)
+      if (same) same.places.push(from)
+      else out.push({ was, instead, places: [from] })
+    }
+    // The name of a table stands before its columns too.
+    if (out.length) tokenize(sql, engine).forEach((t, i, all) => {
+      const m = all[i + 1]?.text === '.' && all[i - 1]?.text !== '.' && out.find((o) => o.was === t.text)
+      if (m && !m.places.includes(t.start)) m.places.push(t.start)
+    })
+    for (const m of out) m.places.sort((a, b) => a - b)
+    return out
+  }
+  const mean = async (sql: string, { was, instead, places }: Meant): Promise<void> => {
+    const text = editor.current?.text() ?? ''
+    // The statement at the cursor is the one that ran, unless the cursor moved since.
+    const cursor = editor.current?.cursor() ?? 0
+    const at = text.lastIndexOf(sql, cursor)
+    const start = at >= 0 && at + sql.length >= cursor ? at : text.indexOf(sql)
+    if (start < 0) return toast('The query was changed since it ran, so change the name there.', 'bad')
+    for (const from of [...places].reverse()) editor.current!.put(instead, start + from, start + from + was.length)
+    editor.current!.reveal(start + places[0]! + instead.length)
+    await run(false)
+  }
   const opening = useRef(tab.question)
   useEffect(() => {
     if (!opening.current) return
@@ -375,7 +405,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         {isSql(engine) && <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>}
         {isSql(engine) && <button className="quiet" onClick={tidy}>Format</button>}
         {isSql(engine) && <button className="quiet" title="Make a query by clicking" onClick={() => void build()}>Build</button>}
-        <button className="quiet" aria-pressed={asking} title={`Get help with a query (${window.bridge.platform === 'darwin' ? '⌘I' : 'Ctrl I'})`} onClick={() => setAsking(!asking)}><Icon name="spark" />Ask AI</button>
+        <button className="quiet" aria-pressed={asking} title={titled('Get help with a query', 'ask-ai')} onClick={() => setAsking(!asking)}><Icon name="spark" />Ask AI</button>
         {writing && <button className="quiet" role="status" title="Stop" onClick={() => void api.stopAssistant(writing)}><span className="spinner" />Writing. Stop</button>}
         <button className="quiet" onClick={() => void saveForLater()}><Icon name="saved" />Save query</button>
         <span className="grow" />
@@ -417,8 +447,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
               {skipped > 0 && <span className="muted">{skipped} not run</span>}
             </div>
           )}
-          {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><Keys keys="Mod Enter" /> runs {tab.whole ? 'everything' : 'the statement at the cursor'}</p><p><Keys keys="Mod I" /> asks AI to write it</p></div>
-            : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} onFix={() => void fix(result.error, result.sql)} />
+          {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><KeysFor command="run">{tab.whole ? 'runs everything' : 'runs the statement at the cursor'}</KeysFor></p><p><KeysFor command="ask-ai">asks AI to write it</KeysFor></p></div>
+            : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} meant={meant(result.sql)} onMeant={(m) => void mean(result.sql, m)} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} undo={result.undo} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
@@ -450,7 +480,10 @@ function Running({ since }: { since: number }): ReactElement {
   return <p className="empty" role="status">{ms > 300 ? `Running, ${(ms / 1000).toFixed(1)} s` : ''}</p>
 }
 
-export function ErrorPanel({ error, sql, engine, onFix }: { error: DbErrorInfo; sql?: string; engine?: Engine; onFix?: () => void }): ReactElement {
+/** A name that is probably a slip of the pen, and the right one. */
+interface Meant { was: string; instead: string; places: number[] }
+
+export function ErrorPanel({ error, sql, engine, meant = [], onMeant, onFix }: { error: DbErrorInfo; sql?: string; engine?: Engine; meant?: Meant[]; onMeant?: (meant: Meant) => void; onFix?: () => void }): ReactElement {
   return (
     <div className="error-panel" role="alert">
       <h3>{error.message}</h3>
@@ -458,7 +491,12 @@ export function ErrorPanel({ error, sql, engine, onFix }: { error: DbErrorInfo; 
       {error.hint && <p>{error.hint}</p>}
       {error.code && <p className="muted">Code {error.code}</p>}
       {sql && <Sql engine={engine} text={sql.slice(0, 2000)} />}
-      {onFix && <p><button onClick={onFix}><Icon name="spark" />Fix with AI</button></p>}
+      {(onFix || meant.length > 0) && (
+        <p className="choices">
+          {meant.slice(0, 3).map((m) => <button key={m.was} title={`Writes ${m.instead} in the query and runs it again`} onClick={() => onMeant?.(m)}><Icon name="play" />Change {m.was} to {m.instead}</button>)}
+          {onFix && <button onClick={onFix}><Icon name="spark" />Fix with AI</button>}
+        </p>
+      )}
     </div>
   )
 }

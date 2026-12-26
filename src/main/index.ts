@@ -2,6 +2,7 @@ import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, utilityProcess, type MenuItemConstructorOptions } from 'electron'
 import type { MenuCommand } from '../shared/api'
+import { accelerator, keysOf } from '../shared/keys'
 import { setDuckdbProcess } from '../core/duckdb'
 import { setSqliteProcess } from '../core/sqlite'
 import { App } from './handlers'
@@ -140,14 +141,20 @@ function confirmLeaving(): boolean {
 }
 
 function buildMenu(): void {
+  const custom = state?.keys ?? {}
   const send = (command: MenuCommand) => (): void => window?.webContents.send('menu', command)
   const mac = process.platform === 'darwin'
+  /** What a menu item sends, and the keys that do the same. */
+  const does = (command: MenuCommand): Pick<MenuItemConstructorOptions, 'click' | 'accelerator'> => {
+    const keys = keysOf(command, custom, mac)
+    return { click: send(command), ...(keys ? { accelerator: accelerator(keys) } : {}) }
+  }
   const template: MenuItemConstructorOptions[] = [
     ...(mac
       ? [{
           label: APP_NAME,
           submenu: [
-            { role: 'about', label: `About ${APP_NAME}` }, { type: 'separator' }, { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') },
+            { role: 'about', label: `About ${APP_NAME}` }, { type: 'separator' }, { label: 'Settings…', ...does('settings') },
             { type: 'separator' }, { role: 'hide', label: `Hide ${APP_NAME}` }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit', label: `Quit ${APP_NAME}` },
           ],
         } satisfies MenuItemConstructorOptions]
@@ -155,59 +162,59 @@ function buildMenu(): void {
     {
       label: 'File',
       submenu: [
-        { label: 'New Query', accelerator: 'CmdOrCtrl+T', click: send('new-query') },
-        { label: 'New Connection…', accelerator: 'CmdOrCtrl+N', click: send('new-connection') },
-        { label: 'Bring Over Connections…', click: send('bring-connections') },
+        { label: 'New Query', ...does('new-query') },
+        { label: 'New Connection…', ...does('new-connection') },
+        { label: 'Bring Over Connections…', ...does('bring-connections') },
         { type: 'separator' },
-        { label: 'Open SQL File…', accelerator: 'CmdOrCtrl+O', click: send('open-file') },
-        { label: 'Query Data Files…', accelerator: 'CmdOrCtrl+Shift+O', click: send('query-files') },
-        { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send('save-file') },
+        { label: 'Open SQL File…', ...does('open-file') },
+        { label: 'Query Data Files…', ...does('query-files') },
+        { label: 'Save', ...does('save-file') },
         { type: 'separator' },
-        { label: 'Reopen Closed Tab', accelerator: 'CmdOrCtrl+Shift+T', click: send('reopen-tab') },
-        { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: send('close-tab') },
-        ...(mac ? [] : ([{ label: 'Settings…', click: send('settings') }, { role: 'quit' }] satisfies MenuItemConstructorOptions[])),
+        { label: 'Reopen Closed Tab', ...does('reopen-tab') },
+        { label: 'Close Tab', ...does('close-tab') },
+        ...(mac ? [] : ([{ label: 'Settings…', ...does('settings') }, { role: 'quit' }] satisfies MenuItemConstructorOptions[])),
       ],
     },
     { role: 'editMenu' },
     {
       label: 'Query',
       submenu: [
-        { label: 'Run Current Statement', accelerator: 'CmdOrCtrl+Enter', click: send('run') },
-        { label: 'Run All', accelerator: 'CmdOrCtrl+Shift+Enter', click: send('run-all') },
-        { label: 'Explain', accelerator: 'CmdOrCtrl+E', click: send('explain') },
-        { label: 'Ask AI', accelerator: 'CmdOrCtrl+I', click: send('ask-ai') },
-        { label: 'Write Query from Comment', accelerator: 'CmdOrCtrl+Shift+I', click: send('write-query') },
-        { label: 'Stop', accelerator: 'CmdOrCtrl+.', click: send('cancel') },
+        { label: 'Run Current Statement', ...does('run') },
+        { label: 'Run All', ...does('run-all') },
+        { label: 'Explain', ...does('explain') },
+        { label: 'Ask AI', ...does('ask-ai') },
+        { label: 'Write Query from Comment', ...does('write-query') },
+        { label: 'Stop', ...does('cancel') },
         { type: 'separator' },
-        { label: 'Format SQL', accelerator: 'CmdOrCtrl+Shift+F', click: send('format') },
+        { label: 'Format SQL', ...does('format') },
         { type: 'separator' },
-        { label: 'Save Query…', accelerator: 'CmdOrCtrl+Shift+S', click: send('save-query') },
-        { label: 'Saved Queries…', accelerator: 'CmdOrCtrl+Shift+D', click: send('saved-queries') },
+        { label: 'Save Query…', ...does('save-query') },
+        { label: 'Saved Queries…', ...does('saved-queries') },
       ],
     },
     {
       label: 'View',
       submenu: [
-        { label: 'Search…', accelerator: 'CmdOrCtrl+K', click: send('go-to') },
-        { label: 'History', accelerator: mac ? 'Cmd+Y' : 'Ctrl+H', click: send('history') },
-        { label: 'Dashboards…', click: send('dashboards') },
-        { label: 'Notebooks…', click: send('notebooks') },
-        { label: 'Schedules…', click: send('schedules') },
-        { label: 'MCP for AI Tools', click: send('ai-access') },
-        { label: 'Show or Hide Sidebar', accelerator: 'CmdOrCtrl+B', click: send('sidebar') },
-        { label: 'Two Tabs Side by Side', accelerator: 'CmdOrCtrl+\\', click: send('beside') },
+        { label: 'Search…', ...does('go-to') },
+        { label: 'History', ...does('history') },
+        { label: 'Dashboards…', ...does('dashboards') },
+        { label: 'Notebooks…', ...does('notebooks') },
+        { label: 'Schedules…', ...does('schedules') },
+        { label: 'MCP for AI Tools', ...does('ai-access') },
+        { label: 'Show or Hide Sidebar', ...does('sidebar') },
+        { label: 'Two Tabs Side by Side', ...does('beside') },
         { type: 'separator' },
-        { label: 'Next Tab', accelerator: 'Ctrl+Tab', click: send('next-tab') },
-        { label: 'Previous Tab', accelerator: 'Ctrl+Shift+Tab', click: send('previous-tab') },
+        { label: 'Next Tab', ...does('next-tab') },
+        { label: 'Previous Tab', ...does('previous-tab') },
         { type: 'separator' },
-        { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: send('refresh') },
+        { label: 'Refresh', ...does('refresh') },
         { type: 'separator' },
         { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { type: 'separator' }, { role: 'togglefullscreen' },
         ...(app.isPackaged ? [] : ([{ role: 'toggleDevTools' }] satisfies MenuItemConstructorOptions[])),
       ],
     },
     { role: 'windowMenu' },
-    { role: 'help', submenu: [{ label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: send('shortcuts') }, { type: 'separator' },
+    { role: 'help', submenu: [{ label: 'Keyboard Shortcuts', ...does('shortcuts') }, { type: 'separator' },
       ...([['Guide', 'guide'], ['What’s New', 'news'], ['Report a Problem…', 'problem']] as const).map(([label, page]) => ({ label, click: () => void shell.openExternal(pageUrl(page)) })),
     ] },
   ]
@@ -261,6 +268,7 @@ else {
     void state.ai.start()
     state.schedules.start()
     state.settingsChanged = updateTray
+    state.keysChanged = buildMenu
     ipcMain.handle('request', (event, name: string, args: unknown[]) => {
       if (event.senderFrame !== event.sender.mainFrame || !isOurs(event.senderFrame?.url ?? '')) throw new Error('Refused')
       return state!.handle(name, args)

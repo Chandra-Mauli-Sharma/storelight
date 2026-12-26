@@ -96,6 +96,9 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .shortcuts dl { margin: 6px 0 0; }
 .shortcuts dl > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; border-bottom: 1px solid var(--line-soft); }
 .shortcuts dd { margin: 0; }
+.shortcuts dd > .keys { padding-right: 7px; }
+.shortcuts dd button { min-height: 28px; padding: 0 6px; }
+.shortcuts dd button[data-changed] kbd { color: var(--accent); border-color: var(--accent); }
 .badge { display: inline-block; padding: 0 6px; margin-right: 6px; border-radius: 5px; color: var(--accent); background: var(--accent-wash); }
 .tile { display: inline-grid; place-items: center; flex: none; color: var(--tint); background: color-mix(in oklab, var(--tint) 16%, transparent); border-radius: 28%; --tint: var(--development); }
 .tile[data-env='production'] { --tint: var(--production); }
@@ -217,6 +220,7 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .result-tabs [data-bad] { color: var(--production); }
 .error-panel, .message-panel { display: grid; gap: 6px; align-content: start; padding: 20px 24px; overflow: auto; user-select: text; overflow-wrap: anywhere; }
 .error-panel h3 { color: var(--production); font-size: 14px; }
+.error-panel .choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .modal .error-panel { padding: 0; }
 .message-panel h3 { font-size: 14px; }
 
