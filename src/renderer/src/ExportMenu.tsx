@@ -19,7 +19,7 @@ export function ExportMenu({ onPick, onCombine, disabled, engine }: { engine: En
       <button className="quiet" disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="download" />Export</button>
       {open && (
         <div className="menu" role="menu">
-          {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra' || engine === 'dynamo').map(([format, label]) => (
+          {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['jsonl', 'JSON Lines'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table'], ['html', 'HTML page'], ['xml', 'XML']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra' || engine === 'dynamo').map(([format, label]) => (
             <button key={format} role="menuitem" onClick={() => { setOpen(false); onPick(format) }}>{label}</button>
           ))}
           {onCombine && <><hr /><button role="menuitem" onClick={() => { setOpen(false); onCombine() }}>Combine with other data…</button></>}

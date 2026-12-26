@@ -51,6 +51,10 @@ function jsonValue(value: string | null, column: ResultColumn): string {
   return JSON.stringify(value)
 }
 
+/** XML has no way to write most control characters, and HTML shows none of them. */
+const marked = (value: string): string => value.toWellFormed().replace(/[\0-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '\ufffd').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+const PAGE_STYLE = `:root { color-scheme: light dark; } body { margin: 24px; font: 14px/1.45 system-ui, sans-serif; } h1 { font-size: 18px; } table { border-collapse: collapse; } th, td { padding: 6px 12px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; } thead th { position: sticky; top: 0; background: Canvas; } .n { text-align: right; font-variant-numeric: tabular-nums; } i { opacity: .55; }`
+
 export const extensionOf = (format: ExportFormat): string => (format === 'markdown' ? 'md' : format)
 
 export function formatter(format: TextFormat, engine: Engine, table: { schema: string; name: string } | null): RowFormatter {
@@ -70,6 +74,38 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
     return {
       open: (c) => line(c.map((x) => x.name)) + line(c.map((x) => (x.kind === 'number' ? '---:' : '---'))),
       rows: (rows) => rows.map((r) => line(r.map((v) => text(v) ?? 'NULL'))).join(''),
+      close: () => '',
+    }
+  }
+  if (format === 'html') {
+    const name = marked(table?.name ?? 'Rows')
+    const side = (i: number): string => (columns[i]!.kind === 'number' ? ' class="n"' : '')
+    return {
+      open: (c) => {
+        columns = c
+        return `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width">\n<title>${name}</title>\n<style>${PAGE_STYLE}</style>\n</head>\n<body>\n<h1>${name}</h1>\n<table>\n<thead><tr>${c.map((x, i) => `<th scope="col"${side(i)}>${marked(x.name)}</th>`).join('')}</tr></thead>\n<tbody>\n`
+      },
+      rows: (rows) => rows.map((r) => `<tr>${r.map((v, i) => { const value = text(v); return `<td${side(i)}>${value === null ? '<i>NULL</i>' : marked(value)}</td>` }).join('')}</tr>\n`).join(''),
+      close: () => '</tbody>\n</table>\n</body>\n</html>\n',
+    }
+  }
+  if (format === 'xml') {
+    return {
+      // A column can have any name, which an element cannot.
+      open: (c) => { names = c.map((x) => marked(x.name).replace(/[\t\n\r]/g, (k) => `&#${k.charCodeAt(0)};`)); return `<?xml version="1.0" encoding="UTF-8"?>\n<rows${table ? ` table="${marked(table.name)}"` : ''}>\n` },
+      rows: (rows) => rows.map((r) => `  <row>${r.map((v, i) => { const value = text(v); return value === null ? `<field name="${names[i]}" null="true"/>` : `<field name="${names[i]}">${marked(value).replaceAll('\r', '&#13;')}</field>` }).join('')}</row>\n`).join(''),
+      close: () => '</rows>\n',
+    }
+  }
+  if (format === 'jsonl') {
+    return {
+      open: (c) => {
+        columns = c
+        names = uniqueNames(c).map((n) => JSON.stringify(n))
+        return ''
+      },
+      // A JSON value can be written on several lines, and here a line is a row.
+      rows: (rows) => rows.map((r) => `{${r.map((v, i) => `${names[i]}: ${jsonValue(text(v), columns[i]!).replace(/[\r\n]+/g, ' ')}`).join(', ')}}\n`).join(''),
       close: () => '',
     }
   }

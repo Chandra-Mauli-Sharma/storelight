@@ -273,7 +273,7 @@ export interface SavedRows {
 }
 
 /** Excel files are made by src/core/xlsxWrite.ts, and the others by src/shared/export.ts. */
-export type TextFormat = 'csv' | 'json' | 'sql' | 'markdown'
+export type TextFormat = 'csv' | 'json' | 'jsonl' | 'sql' | 'markdown' | 'html' | 'xml'
 export type ExportFormat = TextFormat | 'xlsx'
 export interface ExportRequest {
   jobId: string

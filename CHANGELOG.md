@@ -2,6 +2,13 @@
 
 Newest first. Small fixes are left out.
 
+## 1.59 (26 December 2026)
+
+- Compare two SQLite files, get the SQL that makes them alike, and see what changed in a file since you kept its structure
+- Choose your own keyboard shortcuts
+- When a query fails over a misspelled table or column, one click corrects it and runs the query again
+- Export as an HTML page, XML or JSON Lines
+
 ## 1.58 (26 December 2026)
 
 - Join tables of different databases, such as MySQL with MongoDB, in one query

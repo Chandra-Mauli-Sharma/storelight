@@ -62,7 +62,7 @@ const HISTORY_LIMIT = 2000
 const MOST_LIVE = 500
 const DATA_FILES: FileFilter[] = [{ name: 'CSV, Excel or JSON', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson'] }, { name: 'All files', extensions: ['*'] }]
 
-const FORMAT_NAMES: Record<ExportFormat, string> = { csv: 'CSV', json: 'JSON', sql: 'SQL', markdown: 'Markdown', xlsx: 'Excel' }
+const FORMAT_NAMES: Record<ExportFormat, string> = { csv: 'CSV', json: 'JSON', jsonl: 'JSON Lines', sql: 'SQL', markdown: 'Markdown', html: 'HTML', xml: 'XML', xlsx: 'Excel' }
 
 const byName = <T extends { name: string }>(items: T[]): T[] => items.sort((a, b) => a.name.localeCompare(b.name))
 
