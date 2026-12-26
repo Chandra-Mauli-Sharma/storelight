@@ -6,7 +6,7 @@ import { useCommands } from './commands'
 import { ask } from './dialogs'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
-import { attempt, catalogDatabase, newQuery, openSince, toast, useApp, type CompareTab as Tab } from './state'
+import { attempt, catalogDatabase, newQuery, openSince, placeName, toast, useApp, type CompareTab as Tab } from './state'
 
 export interface Side { connectionId: string; database: string; schema: string; /** A kept structure, rather than what is there now. */ kept?: string }
 const STATUS = { missing: 'Missing', different: 'Different', extra: 'Extra' }
@@ -18,7 +18,7 @@ const isOf = (k: KeptShape, s: Side): boolean => k.connectionId === s.connection
 /** Asks for a name and keeps what a schema looks like now. */
 export async function keepStructure(side: Side): Promise<KeptShape | null> {
   const answer = await ask({
-    title: `Keep the structure of ${side.schema}`, confirm: 'Keep', input: { label: 'Name (optional)', value: '' },
+    title: `Keep the structure of ${placeName(side.connectionId, side.schema)}`, confirm: 'Keep', input: { label: 'Name (optional)', value: '' },
     body: <p className="muted">Keeps what its tables, views, routines and triggers look like now, on this computer and without any rows. Later you can see what changed since.</p>,
   })
   if (!answer) return null
@@ -35,8 +35,9 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<DbErrorInfo | null>(null)
-  const engine = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId)?.engine)
-  const targetName = useApp((s) => s.profiles.find((p) => p.id === target.connectionId)?.name)
+  const profiles = useApp((s) => s.profiles)
+  const engine = profiles.find((p) => p.id === tab.connectionId)?.engine
+  const targetName = profiles.find((p) => p.id === target.connectionId)?.name
   const [kept, setKept] = useState<KeptShape[]>([])
   const load = async (): Promise<KeptShape[]> => { const all = (await attempt(() => api.keptShapes())) ?? []; setKept(all); return all }
   useEffect(() => { void load().then((all) => {
@@ -46,7 +47,8 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
     setTarget(since)
     void compare(source, since)
   }) }, [])
-  const things = engine === 'oracle' ? 'schemas' : 'databases'
+  const things = engine === 'oracle' ? 'schemas' : engine === 'sqlite' ? 'files' : 'databases'
+  const called = (s: { connectionId: string; schema: string }): string => placeName(s.connectionId, s.schema)
 
   const id = (d: TableDiff): string => `${d.kind}/${d.name}`
   const ready = source.schema !== '' && target.schema !== '' && JSON.stringify(source) !== JSON.stringify(target)
@@ -76,11 +78,11 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const open = async (): Promise<void> => {
     if (!found) return
     if (news) {
-      const path = await attempt(() => api.saveText(`${found.target.schema}-changes.sql`, migrationScript(picked, found.target.schema, found.flavor)))
+      const path = await attempt(() => api.saveText(`${called(found.target).replace(/[\\/:*?"<>|]+/g, '-')}-changes.sql`, migrationScript(picked, found.target.schema, found.flavor)))
       if (path) toast(`Saved ${path}`, 'good')
       return
     }
-    newQuery({ title: `Update ${found.target.schema}`, connectionId: found.target.connectionId, database: found.target.database, whole: true, sql: migrationScript(picked, found.target.schema, found.flavor) })
+    newQuery({ title: `Update ${called(found.target)}`, connectionId: found.target.connectionId, database: found.target.database, whole: true, sql: migrationScript(picked, found.target.schema, found.flavor) })
   }
   const toggle = (d: TableDiff): void => setChosen((s) => { const next = new Set(s); if (!next.delete(id(d))) next.add(id(d)); return next })
   const choose = (set: (s: Side) => void) => (s: Side): void => { set(s); reset() }
@@ -91,7 +93,7 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
     choose(setTarget)({ connectionId: source.connectionId, database: source.database, schema: source.schema, kept: made.id })
   }
   const forget = async (k: KeptShape): Promise<void> => {
-    if (!await ask({ title: 'Delete this kept structure?', confirm: 'Delete', danger: true, body: <p>{keptName(k)} of {k.schema} is deleted from this computer. The database stays as it is.</p> })) return
+    if (!await ask({ title: 'Delete this kept structure?', confirm: 'Delete', danger: true, body: <p>{keptName(k)} of {called(k)} is deleted from this computer. The database stays as it is.</p> })) return
     await attempt(() => api.removeKeptShape(k.id))
     await load()
     for (const [side, set] of [[source, setSource], [target, setTarget]] as const) if (side.kept === k.id) choose(set)({ connectionId: side.connectionId, database: side.database, schema: side.schema })
@@ -110,9 +112,9 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
         <button className="primary" disabled={!ready || busy} onClick={() => void compare(source, target)}>{busy ? 'Comparing' : 'Compare'}</button>
       </div>
       {error && <ErrorPanel error={error} />}
-      {none && !found ? !error && <div className="empty"><p>Nothing is kept of {tab.schema} yet. Keep its structure now, and later you can see here what changed since.</p><button className="primary" onClick={() => void keep()}>Keep this structure…</button></div>
+      {none && !found ? !error && <div className="empty"><p>Nothing is kept of {called(source)} yet. Keep its structure now, and later you can see here what changed since.</p><button className="primary" onClick={() => void keep()}>Keep this structure…</button></div>
         : !found ? !error && <p className="empty">{busy ? `Reading both ${things}` : target.kept ? `Press Compare to see what changed.` : `Choose two ${things}. Tables, views, routines and triggers are compared, not rows. Nothing changes until you run the SQL.`}</p>
-        : !found.diffs.length ? <p className="empty">{news ? 'Nothing changed.' : 'They are the same.'} {counted(found.same, 'table')} and {formatCount(found.code)} views, routines and triggers compared.</p> : (
+        : !found.diffs.length ? <p className="empty">{news ? 'Nothing changed.' : 'They are the same.'} {counted(found.same, 'table')} and {found.code === 1 ? '1 view, routine or trigger' : `${formatCount(found.code)} views, routines and triggers`} compared.</p> : (
           <>
             <div className="differences">
               {found.diffs.map((d) => (
@@ -154,8 +156,8 @@ export function SidePicker({ label, side, engine: only, busy, kept, onForget, on
     return () => { current = false }
   }, [side.connectionId, side.database, Boolean(info)])
   // With only one database there is nothing to choose.
-  const single = schemed && !side.database && info?.databases.length === 1 ? info.databases[0]! : null
-  useEffect(() => { if (single !== null) onChange({ ...side, database: single }) }, [single])
+  const single = (schemed || engine === 'sqlite') && !side.database && info?.databases.length === 1 ? info.databases[0]! : null
+  useEffect(() => { if (single !== null) onChange({ ...side, database: single, ...(schemed ? {} : { schema: single }) }) }, [single, side.connectionId])
   const select = (name: string, value: string, options: [string, string][], set: (v: string) => void): ReactElement => (
     <select aria-label={`${label}: ${name}`} value={value} disabled={busy} onChange={(e) => set(e.target.value)}>
       {!options.some(([v]) => v === value) && <option value={value}>{value || `Choose a ${name}`}</option>}
@@ -166,7 +168,7 @@ export function SidePicker({ label, side, engine: only, busy, kept, onForget, on
     <div className="side">
       <span className="muted">{label}</span>
       {select('connection', side.connectionId, profiles.filter((p) => (only ? p.engine === only : isRelational(p.engine))).map((p) => [p.id, p.name]), (id) => void connect(id).then((ok) => { if (ok) onChange({ connectionId: id, database: '', schema: '' }) }))}
-      {select('database', side.database, (info?.databases ?? []).map((d) => [d, d]), (d) => onChange({ connectionId: side.connectionId, database: d, schema: schemed ? '' : d }))}
+      {!(engine === 'sqlite' && info?.databases.length === 1) && select('database', side.database, (info?.databases ?? []).map((d) => [d, d]), (d) => onChange({ connectionId: side.connectionId, database: d, schema: schemed ? '' : d }))}
       {schemed && select('schema', side.schema, schemas.map((x) => [x, x]), (x) => onChange({ connectionId: side.connectionId, database: side.database, schema: x }))}
       {own.length > 0 && select('moment', side.kept ?? '', [['', 'As it is now'], ...own.map((k): [string, string] => [k.id, keptName(k)])], (id) => onChange({ connectionId: side.connectionId, database: side.database, schema: side.schema, ...(id ? { kept: id } : {}) }))}
       {older && <button disabled={busy} onClick={() => onForget?.(older)}>Delete…</button>}

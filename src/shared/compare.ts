@@ -1,6 +1,7 @@
 /** Finds how the tables of two databases differ, and writes the SQL that makes the second like the first. */
 import { compareCode, type CodeKind, type CodeShape } from './compareCode'
 import { oracleDiff } from './compareOracle'
+import { sqliteDiff, sqliteScript } from './compareSqlite'
 import { unitOf } from './oracle'
 import { literal, quoteIdent } from './sql'
 import type { ServerInfo } from './types'
@@ -549,6 +550,7 @@ function mssqlDiff(source: SchemaShape, target: SchemaShape): TableDiff[] {
 
 /** What has to change in `target` to make it like `source`. */
 export function compareSchemas(source: SchemaShape, target: SchemaShape): TableDiff[] {
+  if (source.flavor === 'SQLite') return sqliteDiff(source, target)
   const tables = source.flavor === 'Oracle' ? oracleDiff(source, target) : source.flavor === 'SQL Server' ? mssqlDiff(source, target) : source.flavor === 'PostgreSQL' ? postgresDiff(source, target) : mysqlDiff(source, target)
   return [...tables, ...compareCode(source, target, tables)]
 }
@@ -571,6 +573,7 @@ export function migrationScript(diffs: TableDiff[], schema: string, flavor: Serv
     ...diffs.flatMap((d) => d.first), ...diffs.flatMap((d) => d.main), ...diffs.flatMap((d) => d.last),
     ...code, ...back.flatMap((d) => d.after ?? []), ...(whole ? ['COMMIT'] : []),
   ])]
+  if (flavor === 'SQLite') return sqliteScript(statements)
   // A view or routine must be alone in its batch, and keeps every character of it.
   if (flavor === 'SQL Server') return statements.map((s) => `${s}\nGO\n`).join('\n')
   // Only a slash ends what has PL/SQL inside.

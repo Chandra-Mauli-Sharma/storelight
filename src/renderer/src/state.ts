@@ -299,29 +299,33 @@ export function openFind(connectionId: string, database: string, schema: string)
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
+/** Every SQLite file calls its database main, so the name of the connection says more. */
+export function placeName(connectionId: string, schema: string): string {
+  const profile = profileOf(connectionId)
+  return profile?.engine === 'sqlite' ? profile.name : schema
+}
+
 export function openCheckup(connectionId: string, database: string, schema: string): void {
   const existing = state.tabs.find((t) => t.type === 'checkup' && t.connectionId === connectionId && t.database === database && t.schema === schema)
   if (existing) return setState({ activeTab: existing.id })
-  const profile = profileOf(connectionId)
-  const tab: CheckupTab = { type: 'checkup', id: crypto.randomUUID(), title: `Check-up of ${profile?.engine === 'sqlite' ? profile.name : schema}`, connectionId, database, schema }
+  const tab: CheckupTab = { type: 'checkup', id: crypto.randomUUID(), title: `Check-up of ${placeName(connectionId, schema)}`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
 export function openDescribe(connectionId: string, database: string, schema: string): void {
   const existing = state.tabs.find((t) => t.type === 'describe' && t.connectionId === connectionId && t.database === database && t.schema === schema)
   if (existing) return setState({ activeTab: existing.id })
-  const profile = profileOf(connectionId)
-  const tab: DescribeTab = { type: 'describe', id: crypto.randomUUID(), title: `Descriptions of ${profile?.engine === 'sqlite' ? profile.name : schema}`, connectionId, database, schema }
+  const tab: DescribeTab = { type: 'describe', id: crypto.randomUUID(), title: `Descriptions of ${placeName(connectionId, schema)}`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
 export function openCompare(connectionId: string, database: string, schema: string, table?: string): void {
-  const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Compare ${table ?? schema}`, connectionId, database, schema, ...(table === undefined ? {} : { table }) }
+  const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Compare ${table ?? placeName(connectionId, schema)}`, connectionId, database, schema, ...(table === undefined ? {} : { table }) }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
 export function openSince(connectionId: string, database: string, schema: string): void {
-  const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Changes in ${schema}`, connectionId, database, schema, since: true }
+  const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Changes in ${placeName(connectionId, schema)}`, connectionId, database, schema, since: true }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

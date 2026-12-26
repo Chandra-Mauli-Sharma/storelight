@@ -2,6 +2,8 @@ import { parseMysqlTable, type PartShape, type SchemaShape, type TableShape } fr
 import { literal, quoteIdent, qualified } from '../shared/sql'
 import { isFile, type Engine } from '../shared/types'
 import type { DbSession } from './driver'
+import type { CodeShape } from '../shared/compareCode'
+import { parseSqliteTable } from '../shared/compareSqlite'
 import { readCode } from './codeShape'
 import { oracleTables } from './oracleShape'
 import { DbError } from './errors'
@@ -16,12 +18,23 @@ export async function readShape(session: DbSession, engine: Engine, schema: stri
   }
   // Names of this schema then come without it, so that two schemas can be compared.
   if (code && engine === 'mysql') await read(`USE ${quoteIdent(schema, engine)}`)
+  if (engine === 'sqlite') {
+    // Tables that belong to a virtual one come and go with it, and those of SQLite itself cannot be changed.
+    const all = await read(
+      `SELECT m.type, m.name, m.tbl_name, m.sql FROM ${quoteIdent(schema, engine)}.sqlite_schema m WHERE m.sql IS NOT NULL AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+         AND m.tbl_name NOT IN (SELECT name FROM pragma_table_list WHERE type = 'shadow' AND schema = ${literal(schema, 'text', engine)}) ORDER BY m.name COLLATE NOCASE`,
+    )
+    const tables = all.filter(([type]) => type === 'table').map(([, name, , sql]) => parseSqliteTable(name!, sql!))
+    for (const [type, name, table, sql] of all) if (type === 'index') tables.find((t) => t.name.toLowerCase() === table!.toLowerCase())?.parts.push({ kind: 'index', name: name!, sql: sql! })
+    const made = all.filter(([type]) => type === 'view' || type === 'trigger').sort((x, y) => Number(x[0] === 'trigger') - Number(y[0] === 'trigger'))
+    return { flavor: 'SQLite', tables, enums: [], schema, ...(code ? { code: made.map(([type, name, table, sql]): CodeShape => ({ kind: type as 'view' | 'trigger', name: name!, ...(type === 'trigger' ? { table: table! } : {}), parts: [sql!], form: '', needs: [] })) } : {}) }
+  }
   const shape = await readTables(session, engine, schema)
   return code ? { ...shape, schema, code: await readCode(read, engine, schema, shape.tables.map((t) => t.name)) } : shape
 }
 
 async function readTables(session: DbSession, engine: Engine, schema: string): Promise<SchemaShape> {
-  if (isFile(engine)) throw new DbError('SQLite and DuckDB files cannot be compared yet.')
+  if (isFile(engine)) throw new DbError('DuckDB files cannot be compared yet.')
   const { flavor } = await session.serverInfo()
   const read = async (sql: string): Promise<(string | null)[][]> => {
     const [set] = await session.execute(sql, { maxRows: 500_000 })
