@@ -9,6 +9,7 @@ import { ask } from './dialogs'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
+import { generatePassword } from '../../shared/password'
 import { attempt, catalogDatabase, setStatus, toast, useApp, type UsersTab as Tab } from './state'
 
 const PRESETS: [Preset, string][] = [['none', 'No access'], ['read', 'Read only'], ['write', 'Read and write'], ['all', 'Everything']]
@@ -175,11 +176,7 @@ function AccountForm({ draft, isNew, self, info, dialect: d, change }: { draft: 
   const mssql = d.engine === 'mssql'
   const oracle = d.engine === 'oracle'
   const generate = (): void => {
-    // Letters and digits that are not mistaken for each other. 58 symbols, so bytes above the last full round are thrown away.
-    const symbols = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789'
-    let password = ''
-    while (password.length < 24) for (const b of crypto.getRandomValues(new Uint8Array(32))) if (b < 232 && password.length < 24) password += symbols[b % 58]
-    change({ password })
+    change({ password: generatePassword() })
     setVisible(true)
   }
   // An account cannot be a member of itself.

@@ -8,6 +8,7 @@ Newest first. Small fixes are left out.
 - Choose your own keyboard shortcuts
 - When a query fails over a misspelled table or column, one click corrects it and runs the query again
 - Export as an HTML page, XML or JSON Lines
+- Generated passwords always hold small and large letters, digits and a sign, which some servers insist on
 
 ## 1.58 (26 December 2026)
 

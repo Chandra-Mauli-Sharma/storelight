@@ -617,7 +617,7 @@ it('creates a user, changes its rights and removes it', async () => {
   await panel().getByLabel('Name', { exact: true }).fill('reporter')
   await panel().getByRole('button', { name: 'Generate' }).click()
   const password = await panel().getByLabel('Password', { exact: true }).inputValue()
-  expect(password).toMatch(/^\w{24}$/)
+  expect(password).toMatch(/^\w{6}(-\w{6}){3}$/)
   await panel().getByLabel('Give rights on').selectOption('e2e')
   await panel().getByRole('button', { name: 'Add the whole database' }).click()
   await panel().getByRole('button', { name: 'Review and create' }).click()
@@ -1096,7 +1096,8 @@ it('copies tables from MySQL into a SQLite file', async () => {
   await page.getByRole('menuitem', { name: 'Copy tables to…' }).click()
   const d = dialog('Copy tables from e2e')
   await d.getByLabel('To: connection').selectOption({ label: 'Notes' })
-  await d.getByLabel('To: database').selectOption('main')
+  // A file has only one database, so there is nothing to choose.
+  await d.getByLabel('To: database').waitFor({ state: 'detached' })
   await d.getByText('These are two kinds of database').waitFor()
   await shot('29-copy')
   await d.getByRole('button', { name: /^Copy \d tables/ }).click()
