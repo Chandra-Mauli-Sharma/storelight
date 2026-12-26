@@ -12,6 +12,7 @@ Newest first. Small fixes are left out.
 - Pictures in cells are shown, and any value can be saved as a file
 - Several cursors in the editor. ⌘D now selects the next same word, and ⇧⌘S saves a query
 - The guide, this list and a way to report a problem are in the Help menu
+- Dialogs start where you type, and nothing is cut off in a narrow window
 
 ## 1.57 (25 December 2026)
 

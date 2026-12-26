@@ -72,7 +72,7 @@ export async function connect(id: string): Promise<boolean> {
           return false
         }
         const trusted = await ask({
-          title: 'Trust this SSH server?', confirm: 'Trust and connect',
+          title: 'Trust this SSH server?', confirm: 'Trust and connect', deliberate: true,
           body: (
             <>
               <p>This is your first connection to <strong>{profile.ssh.host}</strong>. Check that its fingerprint is the one you expect.</p>

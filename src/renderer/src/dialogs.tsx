@@ -13,7 +13,12 @@ export function Modal({ title, onClose, children, footer, width = 480, bare = fa
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
-    if (!dialog.open) dialog.showModal()
+    if (dialog.open) return
+    const chosen = document.activeElement
+    dialog.showModal()
+    // The browser would pick the Close button, as the first one there is. Typing or Enter should do what the dialog is for.
+    if (chosen instanceof HTMLElement && dialog.contains(chosen)) chosen.focus()
+    else if (document.activeElement?.matches('.modal > header button')) (dialog.querySelector<HTMLElement>('.modal-body input:not([type=checkbox], [type=radio], :disabled)') ?? dialog.querySelector<HTMLElement>('footer .primary:not(:disabled, [data-deliberate])') ?? dialog).focus()
   }, [])
   // Closed while it is still in the page, so that focus goes back to where it was.
   useLayoutEffect(() => {
@@ -21,7 +26,7 @@ export function Modal({ title, onClose, children, footer, width = 480, bare = fa
     return () => dialog.close()
   }, [])
   return (
-    <dialog ref={ref} className={bare ? 'modal bare' : 'modal'} style={{ width }} aria-label={title} onPointerDown={(e) => { if (bare && e.target === e.currentTarget) onClose() }} onCancel={(e) => { e.preventDefault(); onClose() }}>
+    <dialog ref={ref} tabIndex={-1} className={bare ? 'modal bare' : 'modal'} style={{ width }} aria-label={title} onPointerDown={(e) => { if (bare && e.target === e.currentTarget) onClose() }} onCancel={(e) => { e.preventDefault(); onClose() }}>
       {!bare && (
         <header>
           <h2>{title}</h2>
@@ -40,6 +45,8 @@ export interface Question {
   confirm: string
   dismiss?: string
   danger?: boolean
+  /** Enter does not agree by itself. For questions about trust, and those that appear while someone types. */
+  deliberate?: boolean
   /** The person must type this before they can continue. */
   typeToConfirm?: string
   input?: { label: string; password?: boolean; checkbox?: string; value?: string }
@@ -100,7 +107,7 @@ function QuestionDialog({ question: q, finish }: { question: Question; finish: (
     <Modal title={q.title} width={q.width ?? 440} onClose={() => finish(null)} footer={
       <>
         <button onClick={() => finish(null)}>{q.dismiss ?? 'Cancel'}</button>
-        <button className={q.danger ? 'danger' : 'primary'} disabled={blocked} onClick={submit} autoFocus={!q.danger && !q.input}>{q.confirm}</button>
+        <button className={q.danger ? 'danger' : 'primary'} disabled={blocked} onClick={submit} data-deliberate={q.deliberate || undefined}>{q.confirm}</button>
       </>
     }>
       <div className="question" onKeyDown={enter}>{q.body}</div>

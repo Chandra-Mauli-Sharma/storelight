@@ -118,7 +118,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   const allow = async (yes: boolean): Promise<void> => {
     if (!connection) return
     if (yes && !(await ask({
-      title: 'Let Ask AI run queries here?', confirm: 'Allow', width: 480,
+      title: 'Let Ask AI run queries here?', confirm: 'Allow', deliberate: true, width: 480,
       body: <><p>It can then look at your data to answer a question, on this connection only. Each query is shown with the answer and kept in History.</p><p>The rows those queries return are sent to {service}{status?.service === 'ollama' ? ', on the computer where it runs' : ''}. It decides by itself which tables to read.</p><p className="muted">Storelight refuses statements that change data. For a hard guarantee, connect with a database user that can only read.</p></>,
     }))) return
     try { setStatus(await api.setExploring(connection, yes)) } catch (error) { toast(errorInfo(error).message, 'bad') }

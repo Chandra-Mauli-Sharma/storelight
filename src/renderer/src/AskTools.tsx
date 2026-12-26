@@ -11,7 +11,7 @@ export function askTool(q: ToolQuestion): void {
   const stop = window.bridge.onToolQuestionEnded((id) => { if (id === q.id) ended.abort() })
   let always = false
   void ask({
-    title: `Ask AI wants to use ${q.tool}`, confirm: 'Allow', dismiss: 'Decline', width: 560, signal: ended.signal,
+    title: `Ask AI wants to use ${q.tool}`, confirm: 'Allow', dismiss: 'Decline', width: 560, deliberate: true, signal: ended.signal,
     body: (
       <>
         <p>This is a tool of {q.server}. It gets:</p>

@@ -195,3 +195,17 @@ it('deletes its copy with the connection, and never the files', async () => {
   expect(await readFile(join(folder, 'people.json'), 'utf8')).toBe(before)
   expect(problems).toEqual([])
 })
+
+it('puts the cursor where a dialog needs it, and leaves the words of the app alone', async () => {
+  const menu = (command: string) => app.evaluate(({ BrowserWindow }, c) => BrowserWindow.getAllWindows()[0]!.webContents.send('menu', c), command)
+  const focused = () => page.evaluate('document.activeElement.getAttribute("aria-label") || document.activeElement.textContent')
+  await menu('history')
+  await expect.poll(focused).toBe('Search history')
+  await page.keyboard.press('Escape')
+  await menu('notebooks')
+  await expect.poll(focused).toBe('New notebook')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().focus()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
+  expect(await page.evaluate('getSelection().toString()')).toBe('')
+})

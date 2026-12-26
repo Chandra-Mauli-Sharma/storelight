@@ -148,8 +148,14 @@ export function App(): ReactElement {
       e.preventDefault()
       setState({ activeTab: tab.id })
     }
+    /** Select All belongs to the field or the rows in use, and not to the words of the app. */
+    const selectAll = (e: KeyboardEvent): void => {
+      const at = e.target as HTMLElement
+      if ((window.bridge.platform === 'darwin' ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && !at.isContentEditable && !at.matches('input, textarea')) e.preventDefault()
+    }
     window.addEventListener('keydown', pick)
-    return () => window.removeEventListener('keydown', pick)
+    window.addEventListener('keydown', selectAll)
+    return () => { window.removeEventListener('keydown', pick); window.removeEventListener('keydown', selectAll) }
   }, [])
   /** Puts the tab that is being dragged in the place of another. */
   const moveTab = (to: string): void => {

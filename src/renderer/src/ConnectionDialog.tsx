@@ -110,7 +110,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         const info = errorInfo(error)
         const fingerprint = info.data?.['fingerprint']
         if (info.code === 'SSH_HOST_KEY_UNKNOWN' && fingerprint) {
-          const yes = await ask({ title: 'Trust this SSH server?', confirm: 'Trust it', body: <><p>Check that this fingerprint is the one you expect for <strong>{profile.ssh.host}</strong>.</p><code className="block">{fingerprint}</code></> })
+          const yes = await ask({ title: 'Trust this SSH server?', confirm: 'Trust it', deliberate: true, body: <><p>Check that this fingerprint is the one you expect for <strong>{profile.ssh.host}</strong>.</p><code className="block">{fingerprint}</code></> })
           if (yes) {
             profile = { ...profile, ssh: { ...profile.ssh, trustedFingerprint: fingerprint } }
             setP(profile)
