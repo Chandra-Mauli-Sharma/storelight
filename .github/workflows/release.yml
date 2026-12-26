@@ -37,7 +37,7 @@ jobs:
           - { system: win, runner: windows-2025 }
           - { system: linux, runner: ubuntu-24.04 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7
