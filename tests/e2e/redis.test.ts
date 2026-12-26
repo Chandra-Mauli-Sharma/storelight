@@ -217,7 +217,7 @@ it('says when a new version is out', async () => {
 
 it('only offers what fits Redis, and leaves no errors behind', async () => {
   await page.getByRole('treeitem', { name: /^user:\*/ }).first().click({ button: 'right' })
-  expect(await page.getByRole('menuitem').allTextContents()).toEqual(['Open', 'Pin to the top', 'Copy name'])
+  expect(await page.getByRole('menuitem').allTextContents()).toEqual(['Open', 'Pin to the top', 'Copy name', 'Combine with other data…'])
   await page.keyboard.press('Escape')
   expect(problems).toEqual([])
 })

@@ -9,7 +9,9 @@
 MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite · DuckDB · ClickHouse · MongoDB · Cassandra · ScyllaDB · DynamoDB · Elasticsearch · OpenSearch · Redis<br>
 macOS · Windows · Linux
 
-[Install](#install) · [Features](#features) · [AI](#ai) · [Guide](docs/GUIDE.md) · [Development](docs/DEVELOPMENT.md)
+[![Newest version](https://img.shields.io/npm/v/storelight?label=version&color=0d6f66)](CHANGELOG.md) [![Tests](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml/badge.svg)](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml) [![MIT License](https://img.shields.io/badge/license-MIT-0d6f66)](LICENSE)
+
+[Install](#install) · [Features](#features) · [AI](#ai) · [Guide](docs/GUIDE.md) · [What is new](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/table-dark.png">
@@ -26,7 +28,11 @@ With [Node.js](https://nodejs.org) 20.6 or later:
 npx storelight@latest
 ```
 
-This installs Storelight without an administrator and opens it. Run it again to update. Your connections stay. To look around first, choose *Try sample data* when it opens.
+This installs Storelight without an administrator and opens it. Run it again to update. Your connections stay.
+
+Without Node.js, [download it](https://chandra-mauli-sharma.github.io/storelight/download/) for macOS, Windows or Linux.
+
+To look around first, choose *Try sample data* when it opens.
 
 ## Features
 
@@ -34,9 +40,9 @@ This installs Storelight without an administrator and opens it. Run it again to 
 <tr>
 <td width="50%" valign="top">
 
-**Query and chart**
+**From a query to a dashboard**
 
-SQL on CSV, Excel and JSON files, several results per run, snippets, saved queries and history. A check-up lists missing, duplicate and unused indexes with the SQL that fixes them, and AI suggests faster ways to run a slow query that are timed before you trust them. Turn any result into a chart or a pivot table, compare it with an earlier run, and pin numbers, charts and tables from all your databases to a dashboard that refreshes by itself. Or say what you want to see, and let AI write the cards. Notebooks keep text, queries and results on one page that you can run again. Share queries, notebooks and dashboards with others as plain files in a folder or Git repository.
+Run several statements at once, and turn a result into a chart, a pivot table or a map. Pin numbers and charts from all your databases to a dashboard that refreshes by itself, or keep text and queries together in a notebook.
 
 <img src="docs/images/chart.png" alt="A query with its result drawn as a line chart">
 
@@ -76,18 +82,19 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 
 **Do the whole job**
 
+- Join tables of different databases in one query, such as MySQL with MongoDB
 - Edit rows in tables and query results
 - Create and change tables, views, routines and triggers
-- Compare two databases, or the rows of two tables, and get the SQL that makes them alike
-- See the places in a result on a map, without sending them to a map service
-- Keep the structure of a database, see later what changed, and save the changes as a migration
-- Back up and restore
-- Copy tables between different kinds of database
-- Import CSV, Excel and JSON
+- Compare two databases, and get the SQL that makes them alike
+- See what changed in a database, and save it as a migration
+- Find missing, duplicate and unused indexes
+- Back up, restore, and copy tables between kinds of database
+- Import and export CSV, Excel and JSON, or query the files with SQL
+- Run queries on a schedule, with alerts
 - Fill tables with realistic test data
-- Manage users and rights
-- See and stop what the server is running
-- Connect through SSH and TLS
+- Manage users and rights, and stop what the server is running
+- Share queries and dashboards through a folder or Git
+- Connect through SSH, TLS, a proxy or AWS IAM
 
 </td>
 </tr>
@@ -124,7 +131,7 @@ npm install
 npm run dev
 ```
 
-Built with Electron, React and TypeScript. See [how to test, package and publish it](docs/DEVELOPMENT.md).
+Built with Electron, React and TypeScript. See [how to test, package and publish it](docs/DEVELOPMENT.md), and [how to help](CONTRIBUTING.md).
 
 ## Credits
 

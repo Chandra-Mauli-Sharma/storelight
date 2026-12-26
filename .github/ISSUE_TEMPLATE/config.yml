@@ -1,0 +1,4 @@
+blank_issues_enabled: true
+contact_links:
+  - { name: Read the guide, url: 'https://chandra-mauli-sharma.github.io/storelight/guide/', about: Every feature and its limits }
+  - { name: Report a safety problem in private, url: 'https://github.com/Chandra-Mauli-Sharma/storelight/security/advisories/new', about: Only the maintainer can read it }

@@ -310,7 +310,8 @@ async function explainUpdate(version: string): Promise<void> {
   const command = 'npx storelight@latest'
   const copy = await ask({
     title: `Storelight ${version} is out`, confirm: 'Copy command', width: 460,
-    body: <><p>Close Storelight, then run this in a terminal. Your connections and queries stay as they are.</p><code className="block">{command}</code></>,
+    body: <><p>Close Storelight, then run this in a terminal. Your connections and queries stay as they are.</p><code className="block">{command}</code>
+      <p>If you installed it from a file, <button type="button" className="link" onClick={() => void attempt(() => api.openPage('downloads'))}>download the new one</button> instead. You can also <button type="button" className="link" onClick={() => void attempt(() => api.openPage('news'))}>see what is new</button>.</p></>,
   })
   if (copy && await attempt(async () => { await api.copy(command); return true })) toast('Copied. Close Storelight and run it in a terminal.', 'good')
 }

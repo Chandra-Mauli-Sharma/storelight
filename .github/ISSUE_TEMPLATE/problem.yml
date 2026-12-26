@@ -1,0 +1,19 @@
+name: Something does not work
+description: The app fails, shows something wrong, or is slow
+labels: [bug]
+body:
+  - type: textarea
+    id: steps
+    attributes: { label: What happened, description: 'What you did, what you expected, and what came instead. A picture helps. Please leave out passwords and real data.' }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version of Storelight, placeholder: '1.58.0' }
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes: { label: System, options: [macOS with Apple silicon, macOS with Intel, Windows, Linux] }
+    validations: { required: true }
+  - type: input
+    id: database
+    attributes: { label: Kind and version of the database, placeholder: PostgreSQL 17 }

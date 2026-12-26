@@ -1,5 +1,6 @@
 // Installs the packed app for this computer the way npx does, opens it and uses it once.
 //   node npm/check.mjs <folder with the .tgz files> [screenshot.png]
+//   node npm/check.mjs --installed <program> [screenshot.png]      only opens one that an installer put there
 // It installs for real, so it is meant for a build machine. It stops if Storelight is already there.
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
@@ -8,23 +9,25 @@ import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 
 const { platform, arch, env } = process
-const [folder = '.', screenshot] = process.argv.slice(2)
-const file = readdirSync(folder).find((f) => f.startsWith(`storelight-${platform}-${arch}-`))
-if (!file) throw new Error(`There is no package for ${platform}-${arch} in ${folder}`)
+const args = process.argv.slice(2)
+const installed = args[0] === '--installed' ? args.splice(0, 2)[1] : ''
+const [folder, screenshot] = installed ? ['', args[0]] : [args[0] ?? '.', args[1]]
+const file = !installed && readdirSync(folder).find((f) => f.startsWith(`storelight-${platform}-${arch}-`))
+if (!file && !installed) throw new Error(`There is no package for ${platform}-${arch} in ${folder}`)
 
 const [place, program] = {
   darwin: [join(homedir(), 'Applications', 'Storelight.app'), 'Contents/MacOS/Storelight'],
   win32: [join(env.LOCALAPPDATA ?? '', 'Programs', 'Storelight'), 'Storelight.exe'],
   linux: [join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'storelight'), 'storelight'],
 }[platform]
-if (existsSync(place)) throw new Error(`${place} is already there`)
+if (!installed && existsSync(place)) throw new Error(`${place} is already there`)
 
 const work = mkdtempSync(join(tmpdir(), 'storelight-check-'))
 const install = () => execFileSync('npx', ['--yes', `--package=${resolve(folder, file)}`, `storelight-${platform}-${arch}`, '--no-open'], { cwd: work, encoding: 'utf8', shell: platform === 'win32' })
-console.log(install().trim())
-if (!install().includes('already installed')) throw new Error('The second run did not see the installed app')
+if (!installed) console.log(install().trim())
+if (!installed && !install().includes('already installed')) throw new Error('The second run did not see the installed app')
 
-const app = spawn(join(place, program), ['--remote-debugging-port=9444', ...(platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], { stdio: 'inherit' })
+const app = spawn(installed || join(place, program), ['--remote-debugging-port=9444', ...(platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], { stdio: 'inherit' })
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 async function until(what, attempt) {
   const end = Date.now() + 60_000
@@ -43,19 +46,19 @@ try {
   try {
     const database = join(work, 'check.sqlite')
     writeFileSync(database, '')
-    await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: 'New connection' }).click()
     const dialog = page.getByRole('dialog', { name: 'New connection' })
     await dialog.getByRole('radio', { name: 'SQLite', exact: true }).click()
     await dialog.getByLabel('Database file').fill(database)
     await dialog.getByRole('button', { name: 'Save and connect' }).click()
-    await page.getByRole('treeitem', { name: 'main', exact: true }).waitFor()
+    await page.getByRole('treeitem', { name: 'main', exact: true }).last().waitFor()
     // DuckDB is compiled for each system, so this shows that the right one came along.
     copyFileSync(join(import.meta.dirname, 'check.duckdb'), join(work, 'check.duckdb'))
     await page.getByRole('navigation').getByRole('button', { name: 'New connection' }).click()
     await dialog.getByRole('radio', { name: 'DuckDB', exact: true }).click()
     await dialog.getByLabel('Database file').fill(join(work, 'check.duckdb'))
     await dialog.getByRole('button', { name: 'Save and connect' }).click()
-    await page.getByRole('treeitem', { name: /^pets/ }).click()
+    await page.getByRole('treeitem', { name: /^pets/ }).last().click()
     await page.getByRole('gridcell', { name: 'Rex' }).waitFor()
     console.log(`${await page.title()} opened both kinds of file on ${platform}-${arch}`)
   } finally {

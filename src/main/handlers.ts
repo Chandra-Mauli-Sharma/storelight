@@ -52,7 +52,7 @@ import { newDatabase, ownDatabase, readFiles, removeOwn } from './openFiles'
 import { FIRST_QUERY, SAMPLE } from './sample'
 import { inFolder, JsonFile } from './store'
 import { Scheduler } from './scheduler'
-import { newerVersion } from './updates'
+import { newerVersion, pageUrl } from './updates'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
 
 type Handlers = { [K in keyof Requests]: (...args: Parameters<Requests[K]>) => ReturnType<Requests[K]> | Promise<ReturnType<Requests[K]>> }
@@ -1133,6 +1133,7 @@ export class App {
     clearHistory: () => this.historyFile.set([]),
     getSettings: () => this.settingsFile.get(),
     // A copy that is being worked on has no newer version to install.
+    openPage: async (page) => { await shell.openExternal(pageUrl(page)) },
     newerVersion: async () => (this.settingsFile.get().checkUpdates && (app.isPackaged || process.env['DB_CLIENT_CHECK_UPDATES']) ? newerVersion() : null),
     saveSettings: async (raw) => {
       const settings = parseSettings(raw)

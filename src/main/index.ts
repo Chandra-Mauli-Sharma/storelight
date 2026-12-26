@@ -1,12 +1,13 @@
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, Tray, utilityProcess, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, utilityProcess, type MenuItemConstructorOptions } from 'electron'
 import type { MenuCommand } from '../shared/api'
 import { setDuckdbProcess } from '../core/duckdb'
 import { setSqliteProcess } from '../core/sqlite'
 import { App } from './handlers'
 import { runBridge } from '../mcp/bridge'
 import { log, startLog } from './log'
+import { pageUrl } from './updates'
 import { Profiles } from './profiles'
 import { showSplash } from './splash'
 
@@ -206,7 +207,9 @@ function buildMenu(): void {
       ],
     },
     { role: 'windowMenu' },
-    { role: 'help', submenu: [{ label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: send('shortcuts') }] },
+    { role: 'help', submenu: [{ label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: send('shortcuts') }, { type: 'separator' },
+      ...([['Guide', 'guide'], ['What’s New', 'news'], ['Report a Problem…', 'problem']] as const).map(([label, page]) => ({ label, click: () => void shell.openExternal(pageUrl(page)) })),
+    ] },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

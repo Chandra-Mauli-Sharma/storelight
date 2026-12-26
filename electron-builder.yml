@@ -17,6 +17,8 @@ extraResources:
   - { from: 'release/duckdb/${platform}-${arch}', to: node_modules }
 asar: true
 npmRebuild: false
+# The names have no version, so that a link to the newest file never changes.
+artifactName: 'Storelight-${os}-${arch}.${ext}'
 publish: null
 electronFuses:
   runAsNode: false
@@ -38,3 +40,9 @@ linux:
   category: Development
   target: [dir]
   extraResources: [{ from: build/icon.png, to: icon.png }]
+  maintainer: Chandra Mauli Sharma <75089529+Chandra-Mauli-Sharma@users.noreply.github.com>
+  synopsis: Client for SQL databases, MongoDB, Redis and more
+deb: { packageName: storelight }
+dmg: { title: Storelight, sign: false, writeUpdateInfo: false }
+# Installs for one person, without an administrator.
+nsis: { oneClick: true, perMachine: false, differentialPackage: false, shortcutName: Storelight }

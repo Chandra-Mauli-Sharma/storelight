@@ -35,6 +35,9 @@ export interface ExportResult {
   /** What the file leaves out, when it does. */
   note?: string
 }
+/** A page about Storelight that the app can open. */
+export type AboutPage = 'guide' | 'downloads' | 'news' | 'problem'
+
 export type FileKind = 'key' | 'certificate' | 'database' | 'new-database' | 'duckdb' | 'new-duckdb' | 'backup'
 
 /** Every request the interface can make. Each one is a method in src/main/handlers.ts. */
@@ -179,6 +182,8 @@ export interface Requests {
   saveSettings(settings: Settings): void
   /** The version that is out, if it is newer than this one. */
   newerVersion(): string | null
+  /** Opens a page about Storelight in the browser. */
+  openPage(page: AboutPage): void
   getTabs(): SavedTab[]
   saveTabs(tabs: SavedTab[]): void
   setUnsavedEdits(count: number): void

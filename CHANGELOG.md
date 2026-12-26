@@ -1,0 +1,80 @@
+# What is new in Storelight
+
+Newest first. Small fixes are left out.
+
+## 1.58 (26 December 2026)
+
+- Join tables of different databases, such as MySQL with MongoDB, in one query
+- Installers for macOS, Windows and Linux that need no Node.js
+- Sign in to MySQL, MariaDB and PostgreSQL on Amazon RDS and Aurora with AWS (IAM) instead of a password
+- Connect through a SOCKS5 or HTTP proxy, also to an SSH server
+- Start-up SQL for every new session of a connection
+- Pictures in cells are shown, and any value can be saved as a file
+- Several cursors in the editor. ⌘D now selects the next same word, and ⇧⌘S saves a query
+- The guide, this list and a way to report a problem are in the Help menu
+
+## 1.57 (25 December 2026)
+
+- Show the places in a result on a map, without sending them to a map service
+
+## 1.56 (25 December 2026)
+
+- Keep the structure of a database, see later what changed, and save the changes as a migration
+- Find words in the names of tables and columns, and in the code of views and routines
+- Names in the answers of Ask AI are checked against your database
+
+## 1.55 (25 December 2026)
+
+- The editor marks tables and columns that your database does not have, and fixes them with one click
+- Hold the pointer over a name to see what it stands for
+
+## 1.54 (25 December 2026)
+
+- Undo also takes out added rows
+- A report of what AI tools did
+
+## 1.53 (25 December 2026)
+
+- Undo an `UPDATE` or `DELETE` that you ran in a query tab
+- Several changes of an AI tool with one approval
+
+## 1.52 (25 December 2026)
+
+- Live messages of Redis, PostgreSQL and MongoDB
+
+## 1.51 (25 December 2026)
+
+- Bring connections over from DBeaver, TablePlus, DataGrip, MySQL Workbench and pgAdmin
+- Pivot tables
+- Compare a result with an earlier one, or with another server
+
+## 1.44 to 1.50 (24 December 2026)
+
+- Oracle, DynamoDB, Cassandra, ScyllaDB, Elasticsearch, OpenSearch and DuckDB
+
+## 1.43 (24 December 2026)
+
+- Share queries, notebooks and dashboards through a folder or Git repository
+- Build a query by clicking
+- Notebooks
+
+## 1.42 (24 December 2026)
+
+- Two tabs side by side
+- Limits and undo for AI tools, and other MCP tools in Ask AI
+
+## 1.41 (24 December 2026)
+
+- Schedules, descriptions of tables, and columns that AI tools cannot see
+- Undo after saving
+
+## 1.35 to 1.40 (23 and 24 December 2026)
+
+- Dashboards with filters, alerts and PDF, and cards that AI writes
+- Check-up of keys and indexes, and snippets
+- Faster queries with AI, timed before you trust them
+
+## Before 1.35 (December 2026)
+
+- MySQL, MariaDB, PostgreSQL, SQLite, SQL Server, MongoDB, Redis, Valkey and ClickHouse
+- Ask AI, and an MCP server that asks before a change

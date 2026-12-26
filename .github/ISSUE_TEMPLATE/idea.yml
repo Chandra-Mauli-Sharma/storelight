@@ -1,0 +1,8 @@
+name: An idea
+description: Something Storelight should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes: { label: What do you want to get done, description: 'If another app does it well, say which one.' }
+    validations: { required: true }

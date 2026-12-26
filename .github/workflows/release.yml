@@ -1,4 +1,5 @@
 # Builds the npm packages on the system each one is for, installs one there and opens it.
+# Makes installers too, which go to the releases of this repository.
 # Started by hand, it stops after that, unless "Publish to npm" is ticked. A tag such as v1.22.0 publishes too.
 # The repository variable NPM_TARGET says who may install it: "public", or an npm organization such as "@my-team".
 name: Release
@@ -61,6 +62,33 @@ jobs:
         with: { name: 'screenshot-${{ matrix.system }}', path: check.png, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v7
         with: { name: 'packages-${{ matrix.system }}', path: 'packages/*.tgz', compression-level: 0, retention-days: 7 }
+      - name: Make the installers
+        run: |
+          make() { npx electron-builder --publish never "$@"; }
+          case ${{ matrix.system }} in
+            mac) make --mac dmg --arm64 --prepackaged release/mac-arm64/Storelight.app; make --mac dmg --x64 --prepackaged release/mac/Storelight.app ;;
+            win) make --win nsis --x64 --prepackaged release/win-unpacked; make --win nsis --arm64 --prepackaged release/win-arm64-unpacked ;;
+            linux) make --linux deb AppImage --x64 --prepackaged release/linux-unpacked; make --linux deb AppImage --arm64 --prepackaged release/linux-arm64-unpacked ;;
+          esac
+          mkdir installers && mv release/Storelight-*.{dmg,exe,deb,AppImage} installers/ 2>/dev/null || true
+          ls -l installers && test "$(ls installers | wc -l)" = ${{ matrix.system == 'linux' && 4 || 2 }}
+      - name: Install from the installer and open it
+        run: |
+          case ${{ matrix.system }} in
+            mac) hdiutil attach -quiet -nobrowse -mountpoint /tmp/dmg installers/Storelight-mac-$(uname -m | sed s/x86_64/x64/).dmg
+              mkdir -p /tmp/from-dmg && cp -R /tmp/dmg/Storelight.app /tmp/from-dmg/ && codesign --verify --deep --strict /tmp/from-dmg/Storelight.app
+              node npm/check.mjs --installed /tmp/from-dmg/Storelight.app/Contents/MacOS/Storelight installer.png ;;
+            win) cmd //c 'installers\Storelight-win-x64.exe /S'
+              program=$(find "$LOCALAPPDATA/Programs" -iname Storelight.exe -not -path '*/Storelight/Storelight.exe'); echo "$program"
+              node npm/check.mjs --installed "$(cygpath -w "$program")" installer.png ;;
+            linux) sudo apt-get install -yqq ./installers/Storelight-linux-amd64.deb
+              xvfb-run -a node npm/check.mjs --installed /opt/Storelight/storelight installer.png ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'installer-screenshot-${{ matrix.system }}', path: installer.png, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v7
+        with: { name: 'installers-${{ matrix.system }}', path: installers, compression-level: 0, retention-days: 7 }
 
   publish:
     needs: build
@@ -83,3 +111,21 @@ jobs:
           # npm itself reads the token from the environment, so it is never written down.
           if [ -n "$NPM_TOKEN" ]; then echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > ~/.npmrc; fi
           node npm/publish.mjs "$NPM_TARGET"
+
+  # The same apps as installers, for people without Node.js, with what CHANGELOG.md says about the version.
+  downloads:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: 'installers-*', path: files, merge-multiple: true }
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          version=$(node -p "require('./package.json').version")
+          node npm/notes.mjs "$version" > notes.md
+          (cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release create "v$version" files/* --target "$GITHUB_SHA" --title "Storelight $version" --notes-file notes.md --latest
