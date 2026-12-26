@@ -8,7 +8,7 @@ export const isFile = (engine: Engine | undefined): boolean => engine === 'sqlit
 /** What one row is called. */
 export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' || engine === 'elastic' ? 'document' : engine === 'redis' ? 'key' : engine === 'dynamo' ? 'item' : 'row')
 /** Whether these servers can be used without a user name or password. */
-export const canBeOpen = (profile: { engine: Engine; user: string }): boolean => isFile(profile.engine) || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'elastic' || profile.engine === 'dynamo' || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
+export const canBeOpen = (profile: { engine: Engine; user: string; aws?: object }): boolean => isFile(profile.engine) || profile.aws !== undefined || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'elastic' || profile.engine === 'dynamo' || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
 export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql' || engine === 'duckdb' || engine === 'oracle'
 /** In Oracle each user has a schema of their own, which is the first in the list. */
@@ -25,6 +25,14 @@ export interface SshConfig {
   keyPath: string
   /** SHA256 fingerprint the user accepted on first connect. */
   trustedFingerprint?: string
+}
+
+/** What stands between this computer and the server, as in many offices. */
+export interface ProxyConfig {
+  type: 'socks5' | 'http'
+  host: string
+  port: number
+  user: string
 }
 
 export interface ConnectionProfile {
@@ -47,6 +55,11 @@ export interface ConnectionProfile {
   readOnly: boolean
   tls: { mode: TlsMode; caPath: string; certPath: string; keyPath: string }
   ssh: SshConfig
+  proxy?: ProxyConfig
+  /** Signs in to MySQL or PostgreSQL on Amazon RDS with the keys of an AWS profile, in place of a password. An empty region is read from the host. */
+  aws?: { profile: string; region: string }
+  /** Statements that every new session runs first. */
+  startSql?: string
   connectTimeoutMs: number
   /** 0 disables the server-side statement timeout. */
   statementTimeoutMs: number
@@ -56,6 +69,7 @@ export interface Secrets {
   password?: string
   sshPassword?: string
   sshPassphrase?: string
+  proxyPassword?: string
 }
 export type SecretName = keyof Secrets
 

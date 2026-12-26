@@ -12,7 +12,7 @@ const LIST: [string, [string, Shortcut, MenuCommand?][]][] = [
   ]],
   ['Queries', [
     ['New query', 'Mod T', 'new-query'], ['Run the statement at the cursor', 'Mod Enter', 'run'], ['Run all', 'Mod Shift Enter', 'run-all'], ['Stop', 'Mod .', 'cancel'], ['Explain', 'Mod E', 'explain'], ['Ask AI', 'Mod I', 'ask-ai'], ['Write the query that a comment asks for', 'Mod Shift I', 'write-query'],
-    ['Format SQL', 'Mod Shift F', 'format'], ['Save query', 'Mod D', 'save-query'], ['Saved queries', 'Mod Shift D', 'saved-queries'],
+    ['Format SQL', 'Mod Shift F', 'format'], ['Save query', 'Mod Shift S', 'save-query'], ['Select the same word again, to change both', 'Mod D'], ['A cursor on the line above or below', 'Mod Alt Arrows'], ['Select a block of text', 'Alt drag'], ['Saved queries', 'Mod Shift D', 'saved-queries'],
   ]],
   ['Rows', [['Edit a cell', 'Enter'], ['Select more cells', 'Shift Arrows'], ['Select every cell', 'Mod A'], ['Copy the selection', 'Mod C'], ['Find in the rows shown', 'Mod F'], ['Undo an edit', 'Mod Z'], ['Review and save changes', 'Mod S', 'save-file']]],
   ['Files and connections', [['New connection', 'Mod N', 'new-connection'], ['Open SQL file', 'Mod O', 'open-file'], ['Query data files', 'Mod Shift O', 'query-files']]],

@@ -6,6 +6,10 @@ import { app, clipboard, ClipboardItem, dialog, nativeTheme, Notification, shell
 import { closeDuckdb, createDuckdb } from '../core/duckdb'
 import { DbError, toErrorInfo } from '../core/errors'
 import { compareRows } from '../core/compareRows'
+import type { StreamSink } from '../core/driver'
+import { bytesOf } from '../shared/picture'
+import { tableName, type CombinedTable } from '../shared/combine'
+import { fillFrom } from './combine'
 import { MAX_KEPT, type KeptShape, type SchemaShape } from '../shared/compare'
 import { copyTables } from '../core/copy'
 import { mongoColumn } from '../core/mongo'
@@ -19,7 +23,7 @@ import { extensionOf } from '../shared/export'
 import { SheetWriter } from '../core/xlsxWrite'
 import { browseSql } from '../shared/rows'
 import { changeRedis, rowToKey } from '../shared/redis'
-import { redact } from '../shared/sql'
+import { judge, quoteIdent, redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
 import { createHash } from 'node:crypto'
 import { CARD_ROWS, MAX_CARDS, type Dashboard } from '../shared/dashboard'
@@ -37,7 +41,7 @@ import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type A
 import { dynamoColumn } from '../shared/dynamo'
 import { canBeOpen, hasSchemas, isFile, mainSchema } from '../shared/types'
 import type { Timing } from '../shared/speedup'
-import type { ExportFormat, ExportProgress, HistoryEntry, LiveBatch, LiveMessage, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
+import type { ExportFormat, ExportProgress, ExportRequest, HistoryEntry, LiveBatch, LiveMessage, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -75,6 +79,8 @@ export class App {
   private readonly notebooksFile: JsonFile<Notebook[]>
   /** What was kept of the structure of databases. Each one is a file of its own in the folder `structures`. */
   private readonly keptFile: JsonFile<KeptShape[]>
+  /** Where the tables come from that were copied to be joined. */
+  private readonly combinedFile: JsonFile<CombinedTable[]>
   private readonly shared: SharedFolder
   /** CSV files picked in a dialog. The interface may read no others. */
   private readonly pickedImports = new Set<string>()
@@ -138,6 +144,7 @@ export class App {
     this.dashboardsFile = new JsonFile<Dashboard[]>(inFolder(folder, 'dashboards.json'), [], list<Dashboard>)
     this.notebooksFile = new JsonFile<Notebook[]>(inFolder(folder, 'notebooks.json'), [], list<Notebook>)
     this.keptFile = new JsonFile<KeptShape[]>(inFolder(folder, 'structures.json'), [], list<KeptShape>)
+    this.combinedFile = new JsonFile<CombinedTable[]>(inFolder(folder, 'combined.json'), [], list<CombinedTable>)
     this.shared = new SharedFolder(folder, () => this.profiles.list())
     void this.shared.read().catch(() => {})
     nativeTheme.themeSource = this.settingsFile.get().theme
@@ -166,7 +173,7 @@ export class App {
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
     await closeDuckdb()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.keptFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.keptFile.settled(), this.combinedFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -191,6 +198,31 @@ export class App {
   }
   private describe(id: string, database: string, schema: string, table: string): Promise<TableDetail> {
     return this.workspace(id).describe(database, schema, table)
+  }
+
+  /** Reads every row of a table with its filters, or of a query. */
+  private async reader(id: string, database: string, source: ExportRequest['source']): Promise<(sink: StreamSink, signal: AbortSignal) => Promise<void>> {
+    const workspace = this.workspace(id)
+    if ('sql' in source) return (sink, signal) => workspace.export(database, source.sql, sink, signal)
+    const { browse } = source
+    const detail = await this.describe(id, database, browse.schema, browse.table)
+    if (workspace.profile.engine === 'redis') return (sink, signal) => workspace.exportKeys(database, browse, detail, sink, signal)
+    const sql = browseSql(browse, detail, workspace.profile.engine, false)
+    return (sink, signal) => workspace.export(database, sql, sink, signal)
+  }
+
+  /** Copies rows into a table of a database for combining. */
+  private async copyInto(target: string, table: string, from: CombinedTable['from'], jobId: string, signal: AbortSignal, before = 0): Promise<{ rows: number; cut: boolean }> {
+    const { engine } = this.workspace(from.connectionId).profile
+    if ('sql' in from.source && judge(from.source.sql, engine).effect !== 'read') throw new DbError('Only a query that reads can be combined with others.')
+    const read = await this.reader(from.connectionId, from.database, from.source)
+    const into = this.workspace(target)
+    let reported = 0
+    return fillFrom(into, table, `${into.profile.file}.${crypto.randomUUID()}.rows`, signal, (sink) => read(sink, signal), (rows) => {
+      if (Date.now() - reported < 200) return
+      reported = Date.now()
+      this.progress({ jobId, rows: before + rows })
+    })
   }
 
   private aiEntries(): HistoryEntry[] {
@@ -313,6 +345,7 @@ export class App {
       await this.profiles.remove(id)
       for (const k of this.keptFile.get().filter((k) => k.connectionId === id)) await this.handlers.removeKeptShape(k.id)
       if (own) await removeOwn(own)
+      if (this.combinedFile.get().some((c) => c.connection === id)) await this.combinedFile.set(this.combinedFile.get().filter((c) => c.connection !== id))
     },
     findConnections: () => findConnections(),
     openConnections: async () => {
@@ -417,11 +450,7 @@ export class App {
       const workspace = this.workspace(id)
       const { engine } = workspace.profile
       const table = 'browse' in request.source ? { schema: request.source.browse.schema, name: request.source.browse.table } : null
-      const keys = engine === 'redis' && 'browse' in request.source ? { browse: request.source.browse, detail: await this.describe(id, database, table!.schema, table!.name) } : null
-      const sql = keys ? '' :
-        'browse' in request.source
-          ? browseSql(request.source.browse, await this.describe(id, database, table!.schema, table!.name), engine, false)
-          : request.source.sql
+      const read = await this.reader(id, database, request.source)
       const path = await this.askWhereToSave(`${request.suggestedName}.${extensionOf(request.format)}`, [
         { name: FORMAT_NAMES[request.format], extensions: [extensionOf(request.format)] },
       ])
@@ -431,7 +460,7 @@ export class App {
       this.exports.set(request.jobId, job)
       try {
         const done = await writeExport({ path, format: request.format, engine, table, jobId: request.jobId }, job,
-          (sink) => (keys ? workspace.exportKeys(database, keys.browse, keys.detail, sink, job.signal) : workspace.export(database, sql, sink, job.signal)),
+          (sink) => read(sink, job.signal),
           (rows) => this.progress({ jobId: request.jobId, rows }))
         return { path, ...done }
       } finally {
@@ -656,6 +685,87 @@ export class App {
         this.exports.delete(jobId)
       }
     },
+    combinedTables: () => this.combinedFile.get(),
+    combine: async (id, database, request) => {
+      const { name: fromName } = this.workspace(id).profile
+      const job = new AbortController()
+      this.exports.set(request.jobId, job)
+      this.progress({ jobId: request.jobId, rows: 0 })
+      let fresh: string | null = null
+      try {
+        if (request.into !== null && !ownDatabase(this.folder, this.profiles.get(request.into))) throw new DbError('Choose a place that Storelight made for combined data.')
+        let target = request.into
+        if (target === null) {
+          const profile = await newDatabase(this.folder, request.name.trim().slice(0, 100) || 'Combined data')
+          await this.profiles.save(profile, {}, [])
+          target = fresh = profile.id
+        }
+        await this.handlers.connect(target, {}, false)
+        const into = this.workspace(target)
+        const table = tableName(request.table)
+        const taken = (await into.catalog('', (s) => s.listObjects('main'))).some((o) => o.name.toLowerCase() === table)
+        if (taken) throw new DbError(`There is already a table called ${table}. Choose another name.`, { code: 'TAKEN' })
+        const from: CombinedTable['from'] = { connectionId: id, name: fromName, database, source: request.source }
+        const { rows, cut } = await this.copyInto(target, table, from, request.jobId, job.signal)
+        const made: CombinedTable = { connection: target, table, from, at: Date.now(), rows, ...(cut ? { cut } : {}) }
+        await this.combinedFile.set([...this.combinedFile.get(), made])
+        const columns = await into.catalog('', (s) => s.columnNames('main'))
+        return { profile: this.profiles.list().find((p) => p.id === target)!, made, tables: Object.entries(columns).map(([name, all]) => ({ name, columns: all })) }
+      } catch (error) {
+        if (fresh) await this.handlers.removeProfile(fresh)
+        throw job.signal.aborted ? new DbError('Stopped. Nothing was added.', { code: 'CANCELLED' }) : error
+      } finally {
+        this.exports.delete(request.jobId)
+      }
+    },
+    combineAgain: async (connection, jobId) => {
+      const into = this.workspace(connection)
+      const there = new Set((await into.catalog('', (s) => s.listObjects('main'))).filter((o) => o.kind === 'table').map((o) => o.name))
+      const mine = this.combinedFile.get().filter((c) => c.connection === connection && there.has(c.table))
+      if (!mine.length) throw new DbError('No table here was read from another database.')
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      const done = new Map<CombinedTable, CombinedTable>()
+      const problems: { table: string; message: string }[] = []
+      let rows = 0
+      try {
+        for (const c of mine) {
+          // The table stays as it is until its rows are all there.
+          const next = `storelight_next_${crypto.randomUUID().slice(0, 8)}`
+          const [now, later] = [quoteIdent(c.table, 'sqlite'), quoteIdent(next, 'sqlite')]
+          try {
+            const read = await this.copyInto(connection, next, c.from, jobId, job.signal, rows)
+            const [old, made] = [await into.describe('', 'main', c.table), await into.describe('', 'main', next)]
+            const same = JSON.stringify(old.columns.map((x) => [x.name, x.type])) === JSON.stringify(made.columns.map((x) => [x.name, x.type]))
+            // A view on the table would not outlive it, so the table itself is only replaced when it has to be.
+            await into.applySchema('', same ? [`DELETE FROM ${now}`, `INSERT INTO ${now} SELECT * FROM ${later}`, `DROP TABLE ${later}`] : [`DROP TABLE ${now}`, `ALTER TABLE ${later} RENAME TO ${now}`])
+              .catch(async (error: unknown) => { await into.applySchema('', [`DROP TABLE ${later}`]).catch(() => {}); throw error })
+            rows += read.rows
+            const { cut: _cut, ...rest } = c
+            done.set(c, { ...rest, at: Date.now(), rows: read.rows, ...(read.cut ? { cut: true } : {}) })
+          } catch (error) {
+            if (job.signal.aborted) throw new DbError('Stopped. The tables that were not read again stay as they were.', { code: 'CANCELLED' })
+            problems.push({ table: c.table, message: toErrorInfo(error).message })
+          }
+        }
+        return { tables: done.size, rows, problems }
+      } finally {
+        await this.combinedFile.set(this.combinedFile.get().map((c) => done.get(c) ?? c))
+        this.exports.delete(jobId)
+      }
+    },
+    wholeValue: async (id, database, request, column) => {
+      const workspace = this.workspace(id)
+      const sql = browseSql({ ...request, limit: 2, offset: 0 }, await this.describe(id, database, request.schema, request.table), workspace.profile.engine)
+      let at = -1
+      const found: (string | null)[] = []
+      await workspace.export(database, sql, {
+        columns: (columns) => { at = columns.findIndex((c) => c.name === column) },
+        rows: async (rows) => { for (const row of rows) found.push(row[at] as string | null) },
+      }, AbortSignal.timeout(60_000))
+      if (at < 0 || found.length !== 1) throw new DbError('This row is no longer there as it was. Refresh, and try again.')
+      return found[0]!
+    },
     previewImport: (path, choice) => previewFile(this.importPath(path), {
       ...(choice.separator === undefined ? {} : { separator: String(choice.separator).slice(0, 1) }), ...(choice.sheet === undefined ? {} : { sheet: Number(choice.sheet) }),
     }),
@@ -788,6 +898,14 @@ export class App {
       const extension = extname(name).slice(1) || 'txt'
       const path = await this.askWhereToSave(name, [{ name: extension.toUpperCase(), extensions: [extension] }])
       if (path) await writeFile(path, content, { mode: 0o600 })
+      return path
+    },
+    saveBytes: async (name, value) => {
+      const bytes = bytesOf(String(value)) ?? Buffer.from(/^data:[^,]*;base64,(.*)$/s.exec(String(value))?.[1] ?? '', 'base64')
+      if (!bytes.length) throw new DbError('This value holds no file.')
+      const extension = extname(name).slice(1) || 'bin'
+      const path = await this.askWhereToSave(name, [{ name: extension.toUpperCase(), extensions: [extension] }])
+      if (path) await writeFile(path, bytes, { mode: 0o600 })
       return path
     },
     openSql: async () => {

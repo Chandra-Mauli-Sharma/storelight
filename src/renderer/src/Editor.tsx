@@ -4,7 +4,7 @@ import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } fr
 import { linter } from '@codemirror/lint'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState } from '@codemirror/state'
-import { Decoration, drawSelection, EditorView, WidgetType, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, hoverTooltip, placeholder } from '@codemirror/view'
+import { Decoration, drawSelection, EditorView, WidgetType, crosshairCursor, highlightActiveLine, highlightActiveLineGutter, keymap, rectangularSelection, lineNumbers, hoverTooltip, placeholder } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } from 'react'
 import { commentAt } from '../../shared/assistant'
@@ -140,7 +140,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
       state: EditorState.create({
         doc: initial,
         extensions: [
-          lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
+          EditorState.allowMultipleSelections.of(true), rectangularSelection(), crosshairCursor(), lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
           autocompletion({ activateOnTyping: true }), highlightSelectionMatches(), search({ top: true }), syntaxHighlighting(highlight), placeholder(engine === 'mongodb' ? 'Write a command here, such as db.orders.find({ status: "paid" })' : engine === 'redis' ? 'Write a command on each line, such as HGETALL user:42' : engine === 'elastic' ? 'Write a request here, such as GET /orders/_search with its body below, or SQL' : engine === 'dynamo' ? `Write PartiQL here, such as SELECT * FROM "orders" WHERE "customer" = 'Asha', or an operation such as DescribeTable { "TableName": "orders" }` : engine === 'cassandra' ? 'Write CQL here' : 'Write SQL here'),
           EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' }),
           keymap.of([

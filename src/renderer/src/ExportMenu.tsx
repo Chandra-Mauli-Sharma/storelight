@@ -5,7 +5,7 @@ import { Icon } from './icons'
 import { api } from './request'
 import { attempt, toast } from './state'
 
-export function ExportMenu({ onPick, disabled, engine }: { engine: Engine | undefined; onPick: (format: ExportFormat) => void; disabled?: boolean }): ReactElement {
+export function ExportMenu({ onPick, onCombine, disabled, engine }: { engine: Engine | undefined; onPick: (format: ExportFormat) => void; onCombine?: (() => void) | undefined; disabled?: boolean }): ReactElement {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -22,6 +22,7 @@ export function ExportMenu({ onPick, disabled, engine }: { engine: Engine | unde
           {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra' || engine === 'dynamo').map(([format, label]) => (
             <button key={format} role="menuitem" onClick={() => { setOpen(false); onPick(format) }}>{label}</button>
           ))}
+          {onCombine && <><hr /><button role="menuitem" onClick={() => { setOpen(false); onCombine() }}>Combine with other data…</button></>}
         </div>
       )}
     </div>

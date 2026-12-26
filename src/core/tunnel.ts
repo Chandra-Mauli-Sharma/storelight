@@ -20,7 +20,8 @@ export class SshTunnel {
     return !this.closed
   }
 
-  static async open(profile: ConnectionProfile, secrets: Secrets): Promise<SshTunnel> {
+  /** `through` is a connection to the SSH server that is open already, when a proxy leads there. */
+  static async open(profile: ConnectionProfile, secrets: Secrets, through?: Duplex): Promise<SshTunnel> {
     const { ssh } = profile
     const config: ConnectConfig = {
       host: ssh.host,
@@ -29,6 +30,7 @@ export class SshTunnel {
       readyTimeout: profile.connectTimeoutMs,
       keepaliveInterval: 15_000,
       keepaliveCountMax: 4,
+      ...(through ? { sock: through } : {}),
     }
     if (ssh.auth === 'password') config.password = secrets.sshPassword ?? ''
     else if (ssh.auth === 'key') {
@@ -100,7 +102,7 @@ export class SshTunnel {
 }
 
 /** The database drivers expect the socket methods that an SSH channel lacks. */
-function asSocket(channel: Duplex): Duplex {
+export function asSocket(channel: Duplex): Duplex {
   const self = (): Duplex => channel
   return Object.assign(channel, {
     connect: () => {

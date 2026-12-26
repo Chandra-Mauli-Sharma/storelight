@@ -2,7 +2,7 @@ import { DbError } from '../core/errors'
 import { mongoOptions } from '../core/mongo'
 import { dynamoOptions, writeDynamoOptions } from '../shared/dynamo'
 import { redisDatabase } from '../core/redis'
-import { isFile, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
+import { isFile, isSql, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
 
 const text = (value: unknown, max = 1000): string => {
   if (typeof value !== 'string' || value.length > max || value.includes('\0')) throw new DbError('A connection setting is not valid text.')
@@ -52,6 +52,8 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const folder = text(p.folder ?? '', 100).trim()
   if (folder) profile.folder = folder
   if (p.ssh?.trustedFingerprint) profile.ssh.trustedFingerprint = text(p.ssh.trustedFingerprint, 200)
+  const startSql = text(p.startSql ?? '', 10_000).trim()
+  if (startSql && isSql(profile.engine)) profile.startSql = startSql
   if (isFile(profile.engine)) {
     profile.file = text(p.file ?? '').trim()
     if (!profile.file) throw new DbError('Choose a database file.')
@@ -59,6 +61,17 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     profile.ssh.enabled = false
     if (!profile.name) profile.name = profile.file.split(/[\\/]/).at(-1)!
     return profile
+  }
+  if (p.proxy) {
+    const host = text(p.proxy.host).trim()
+    if (!host) throw new DbError('Enter the host of the proxy.')
+    profile.proxy = { type: oneOf(p.proxy.type, ['socks5', 'http']), host, port: whole(p.proxy.port, 1, 65535, 'Proxy port'), user: text(p.proxy.user) }
+  }
+  if (p.aws && (profile.engine === 'mysql' || profile.engine === 'postgres')) {
+    try {
+      const { profile: name = '', region = '' } = dynamoOptions(writeDynamoOptions({ profile: text(p.aws.profile), region: text(p.aws.region) }))
+      profile.aws = { profile: name, region: region.toLowerCase() }
+    } catch (error) { throw new DbError((error as Error).message) }
   }
   if (profile.engine === 'mongodb') {
     if (p.srv === true) profile.srv = true
@@ -80,7 +93,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
 
 export function parseSecrets(raw: unknown): Secrets {
   const out: Secrets = {}
-  for (const name of ['password', 'sshPassword', 'sshPassphrase'] as const) {
+  for (const name of ['password', 'sshPassword', 'sshPassphrase', 'proxyPassword'] as const) {
     const value = (raw as Secrets | null)?.[name]
     if (value !== undefined) out[name] = text(value, 10_000)
   }

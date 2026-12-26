@@ -42,6 +42,15 @@ export async function connect(id: string): Promise<boolean> {
       remember = remember && answer.checked
       return true
     }
+    if (profile.proxy?.user && !profile.savedSecrets.includes('proxyPassword')) {
+      const answer = await ask({
+        title: `Proxy password for ${profile.name}`, confirm: 'Continue',
+        input: { label: `Password for ${profile.proxy.user}@${profile.proxy.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
+      })
+      if (!answer) return false
+      secrets.proxyPassword = answer.text
+      remember = remember && answer.checked
+    }
     if (!canBeOpen(profile) && !profile.savedSecrets.includes('password') && !(await askPassword())) return false
     for (;;) {
       try {

@@ -20,7 +20,7 @@ import { backupMssql } from './backupMssql'
 import { backupOracle } from './backupOracle'
 import { clip, emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
-import { columnsFor, DynamoSession } from './dynamo'
+import { columnsFor, dynamoServer, DynamoSession } from './dynamo'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
 import { CassandraSession } from './cassandra'
 import { columnsIn, ElasticSession } from './elastic'
@@ -37,7 +37,9 @@ import { plainColumns, schemaRead } from '../shared/oracle'
 import { PostgresSession } from './postgres'
 import { readShape } from './shape'
 import { SqliteSession } from './sqlite'
-import { SshTunnel } from './tunnel'
+import { asSocket, SshTunnel } from './tunnel'
+import { dialThrough } from './proxy'
+import { awsProfileKeys, rdsRegion, rdsToken } from './aws'
 
 interface Slot {
   session: DbSession | null
@@ -116,16 +118,62 @@ export class Workspace {
   ) {}
 
   private async dial(): Promise<Duplex> {
+    const { ssh, proxy, connectTimeoutMs, engine } = this.profile
+    const { host, port } = engine === 'dynamo' ? dynamoServer(this.profile) : this.profile
+    const goal = { ...this.profile, host, port }
+    const through = (host: string, port: number): Promise<Duplex> => dialThrough(proxy!, this.secrets.proxyPassword ?? '', host, port, connectTimeoutMs)
+    if (!ssh.enabled) return asSocket(await through(host, port))
     const current = await this.tunnel?.catch(() => null)
-    if (!current?.alive) this.tunnel = SshTunnel.open(this.profile, this.secrets)
+    if (!current?.alive) this.tunnel = proxy ? through(ssh.host, ssh.port).then((socket) => SshTunnel.open(goal, this.secrets, socket)) : SshTunnel.open(goal, this.secrets)
     return (await this.tunnel!).dial()
   }
+  /** Whether the server is reached in another way than straight. */
+  private get around(): boolean {
+    return this.profile.ssh.enabled || this.profile.proxy !== undefined
+  }
 
-  private open(database: string): Promise<DbSession> {
-    const options: OpenOptions = { profile: this.profile, secrets: this.secrets, database }
-    if (this.profile.ssh.enabled) options.dial = () => this.dial()
+  /** The profile and the secrets to sign in with. AWS wants neither a saved password nor a connection that others can read. */
+  private async signIn(): Promise<{ profile: ConnectionProfile; secrets: Secrets }> {
+    const { profile, secrets } = this
+    if (!profile.aws) return { profile, secrets }
+    const region = profile.aws.region || rdsRegion(profile.host)
+    if (!region) throw new DbError('The region cannot be told from this host. Enter it below the AWS profile, such as ap-south-1.', { code: 'NO_REGION' })
+    const keys = await awsProfileKeys(profile.aws.profile || 'default')
+    const { host, port, user, tls } = profile
+    return {
+      profile: { ...profile, tls: { ...tls, mode: tls.mode === 'verify' ? 'verify' : 'require' } },
+      // Made anew each time, because a session can connect again long after it was opened.
+      secrets: { ...secrets, get password() { return rdsToken(keys, { host, port, user, region }) } },
+    }
+  }
+
+  private async open(database: string): Promise<DbSession> {
+    const options: OpenOptions = { ...(await this.signIn()), database }
+    if (this.around) options.dial = () => this.dial()
     const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession }[this.profile.engine]
-    return session.open(options)
+    const opened: DbSession = await session.open(options)
+    try {
+      await this.prepare(opened)
+      return opened
+    } catch (error) {
+      await opened.close()
+      throw error
+    }
+  }
+
+  private async prepare(session: DbSession): Promise<void> {
+    const { startSql, engine, readOnly } = this.profile
+    if (!startSql) return
+    for (const { sql } of splitStatements(startSql, engine)) {
+      const objection = readOnly ? readOnlyObjection(sql, engine) : null
+      try {
+        if (objection) throw new DbError(objection)
+        await session.execute(sql, { maxRows: 1 })
+      } catch (error) {
+        const { position: _position, message, ...info } = toErrorInfo(error)
+        throw new DbError(`The start-up SQL of this connection failed. ${message}`, { ...info, code: 'START_SQL', detail: sql.slice(0, 300) })
+      }
+    }
   }
 
   private slot(key: string): Slot {
@@ -984,7 +1032,7 @@ export class Workspace {
     const server = Number.parseInt((await this.info(database)).version.replace(/^\D+/, ''), 10)
     let door: Server | null = null
     try {
-      if (this.profile.ssh.enabled) {
+      if (this.around) {
         door = createServer((socket) => {
           socket.on('error', () => {})
           this.dial().then((channel) => {
@@ -996,7 +1044,7 @@ export class Workspace {
         })
         await new Promise<void>((resolve, reject) => { door!.once('error', reject); door!.listen(0, '127.0.0.1', resolve) })
       }
-      await work({ profile: this.profile, secrets: this.secrets, database, port: door ? (door.address() as AddressInfo).port : null, server, signal })
+      await work({ ...(await this.signIn()), database, port: door ? (door.address() as AddressInfo).port : null, server, signal })
     } finally {
       door?.close()
     }

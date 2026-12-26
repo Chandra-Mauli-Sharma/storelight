@@ -90,7 +90,7 @@ export class MongoSession implements DbSession {
     const options = mongoOptions(profile.options ?? '')
     const own = mongoOptions(profile.options ?? '')
     const tls = await tlsOptions(profile)
-    if (dial && profile.srv) throw new DbError('An SSH tunnel leads to one server, so use the name of that server instead of an SRV record.')
+    if (dial && profile.srv) throw new DbError('An SSH tunnel or a proxy leads to one server, so use the name of that server instead of an SRV record.')
     const [host, port] = hostAndPort(profile.host.split(',')[0]!, profile.port)
     const door = dial ? await openDoor(dial) : null
     let client: MongoClient | null = null

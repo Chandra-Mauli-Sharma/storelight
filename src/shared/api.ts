@@ -1,6 +1,7 @@
 import type { Brought } from './bring'
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
+import type { Combined, CombinedAgain, CombinedTable, CombineRequest } from './combine'
 import type { Dashboard } from './dashboard'
 import type { Notebook } from './notebook'
 import type { SharedKind } from './sharing'
@@ -69,6 +70,8 @@ export interface Requests {
   /** Counts what a column holds, in the rows that pass the filters. */
   summarizeColumn(id: string, tab: string, database: string, request: BrowseRequest, column: string): ColumnSummary
   count(id: string, tab: string, database: string, request: BrowseRequest): string
+  /** One value of the row that passes the filters, however large it is. */
+  wholeValue(id: string, database: string, request: BrowseRequest, column: string): string | null
   applyChanges(id: string, tab: string, database: string, schema: string, table: string, changes: RowChange[]): SavedRows
 
   export(id: string, database: string, request: ExportRequest): ExportResult | null
@@ -82,6 +85,12 @@ export interface Requests {
   openSample(): { profile: ProfileSummary; sql: string }
   /** Asks for data files, and makes a database with a table for each. */
   queryFiles(jobId: string): OpenedFiles | null
+  /** Where every table comes from that was read into one database with others. */
+  combinedTables(): CombinedTable[]
+  /** Copies the rows of a table or query to a database on this computer, next to those of other databases. */
+  combine(id: string, database: string, request: CombineRequest): Combined
+  /** Reads all tables of such a database again. */
+  combineAgain(connection: string, jobId: string): CombinedAgain
   previewImport(path: string, choice: Partial<ImportSource>): FilePreview
   /** Every table of a schema with its columns and links. */
   diagram(id: string, database: string, schema: string): Diagram
@@ -120,6 +129,8 @@ export interface Requests {
   /** Saves rows that are here already as an Excel file. */
   saveSheet(suggestedName: string, columns: ResultColumn[], rows: Cell[][]): ExportResult | null
   saveText(suggestedName: string, content: string): string | null
+  /** Saves a binary value that is given as text. */
+  saveBytes(suggestedName: string, value: string): string | null
   openSql(): { path: string; content: string } | null
   saveSql(path: string | null, suggestedName: string, content: string): string | null
   pickFile(kind: FileKind): string | null

@@ -33,6 +33,25 @@ export function signAws(keys: AwsKeys, { region, service, body, headers, now = n
   return { ...all, authorization: `AWS4-HMAC-SHA256 Credential=${keys.id}/${scope}, SignedHeaders=${signed}, Signature=${signature}` }
 }
 
+const encode = (text: string): string => encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+
+/** What Amazon RDS takes in place of a password, for the next 15 minutes. */
+export function rdsToken(keys: AwsKeys, { host, port, user, region, now = new Date() }: { host: string; port: number; user: string; region: string; now?: Date }): string {
+  const time = now.toISOString().replace(/[-:]|\.\d+/g, '')
+  const day = time.slice(0, 8)
+  const scope = `${day}/${region}/rds-db/aws4_request`
+  const query = Object.entries({
+    Action: 'connect', DBUser: user, 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': `${keys.id}/${scope}`, 'X-Amz-Date': time, 'X-Amz-Expires': '900',
+    ...(keys.token ? { 'X-Amz-Security-Token': keys.token } : {}), 'X-Amz-SignedHeaders': 'host',
+  }).map(([name, value]) => `${encode(name)}=${encode(value)}`).sort().join('&')
+  const request = ['GET', '/', query, `host:${host}:${port}`, '', 'host', sha('')].join('\n')
+  const key = mac(mac(mac(mac(`AWS4${keys.secret}`, day), region), 'rds-db'), 'aws4_request')
+  return `${host}:${port}/?${query}&X-Amz-Signature=${mac(key, `AWS4-HMAC-SHA256\n${time}\n${scope}\n${sha(request)}`).toString('hex')}`
+}
+
+/** The region in the name of a database server of Amazon RDS. */
+export const rdsRegion = (host: string): string | null => /\.([a-z]{2,3}(?:-[a-z]+)+-\d+)\.rds\.amazonaws\.com(?:\.cn)?$/i.exec(host)?.[1]?.toLowerCase() ?? null
+
 /** The settings below [name] in a file of the AWS tools. */
 export function awsSection(text: string, name: string): Record<string, string> {
   const out: Record<string, string> = {}

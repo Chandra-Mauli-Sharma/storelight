@@ -21,7 +21,7 @@ function same(a: Place, b: Place): boolean {
   const [p, q] = [a.workspace.profile, b.workspace.profile]
   if (p.engine !== q.engine) return false
   if (isFile(p.engine)) return p.file === q.file && a.schema === b.schema
-  return p.host === q.host && p.port === q.port && (!p.ssh.enabled ? !q.ssh.enabled : q.ssh.enabled && p.ssh.host === q.ssh.host && p.ssh.port === q.ssh.port)
+  return p.host === q.host && p.proxy?.host === q.proxy?.host && p.port === q.port && (!p.ssh.enabled ? !q.ssh.enabled : q.ssh.enabled && p.ssh.host === q.ssh.host && p.ssh.port === q.ssh.port)
     && (!hasSchemas(p.engine) || (a.database || p.database) === (b.database || q.database)) && a.schema === b.schema
 }
 

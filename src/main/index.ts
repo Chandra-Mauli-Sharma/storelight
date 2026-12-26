@@ -180,7 +180,7 @@ function buildMenu(): void {
         { type: 'separator' },
         { label: 'Format SQL', accelerator: 'CmdOrCtrl+Shift+F', click: send('format') },
         { type: 'separator' },
-        { label: 'Save Query…', accelerator: 'CmdOrCtrl+D', click: send('save-query') },
+        { label: 'Save Query…', accelerator: 'CmdOrCtrl+Shift+S', click: send('save-query') },
         { label: 'Saved Queries…', accelerator: 'CmdOrCtrl+Shift+D', click: send('saved-queries') },
       ],
     },

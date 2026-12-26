@@ -69,6 +69,12 @@ export function columnsFor(items: Item[], keys: string[], types = new Map<string
 }
 
 /** A connection to DynamoDB, in a region of AWS or on this computer. The server keeps nothing between requests. */
+/** Where DynamoDB is, when only its region is given. */
+export function dynamoServer({ host, port }: { host: string; port: number }): { host: string; port: number } {
+  const region = regionOf(host)
+  return region ? { host: `dynamodb.${region}.amazonaws.com${region.startsWith('cn-') ? '.cn' : ''}`, port: 443 } : { host, port }
+}
+
 export class DynamoSession implements DbSession {
   private closed = false
   private running: AbortController | null = null
@@ -85,9 +91,7 @@ export class DynamoSession implements DbSession {
     const { profile } = options
     const region = regionOf(profile.host)
     const extra = dynamoOptions(profile.options ?? '')
-    const there: OpenOptions = region
-      ? { ...options, profile: { ...profile, host: `dynamodb.${region}.amazonaws.com${region.startsWith('cn-') ? '.cn' : ''}`, port: 443, tls: { ...profile.tls, mode: 'verify' } } }
-      : options
+    const there: OpenOptions = region ? { ...options, profile: { ...profile, ...dynamoServer(profile), tls: { ...profile.tls, mode: 'verify' } } } : options
     const { door, encrypted } = await openDoor(there, 'DynamoDB on your own computer has none, so choose no encryption for it.')
     const signedFor = region ?? extra.region ?? /(?:^|\.)([a-z]{2,3}(?:-[a-z]+)+-\d+)\./i.exec(profile.host)?.[1] ?? 'us-east-1'
     const session = new DynamoSession(there, door, encrypted, signedFor, profile.user ? null : extra.profile ?? (region ? 'default' : null))

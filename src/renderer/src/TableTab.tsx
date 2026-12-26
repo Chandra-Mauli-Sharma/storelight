@@ -8,8 +8,9 @@ import { connect, formatCount, formatDuration, keepEditsFirst } from './actions'
 import { useCommands } from './commands'
 import { Designer } from './Designer'
 import { ask } from './dialogs'
+import { CombineDialog } from './CombineDialog'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
-import { Grid, Inspector, NothingPicked, type CellRef, SelectionSummary } from './Grid'
+import { Grid, Inspector, NothingPicked, wholeValue, type CellRef, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import { useUndo } from './undo'
 import { ColumnPanel } from './ColumnPanel'
@@ -115,6 +116,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const [added, setAdded] = useState<Draft[]>([])
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState<FilePreview | null>(null)
+  const [combining, setCombining] = useState(false)
   const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const [summed, setSummed] = useState<string | null>(null)
   const [every, setEvery] = useState<number | null>(null)
@@ -397,10 +399,12 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
           {inspect && !(focus && columns[focus.col]) && <NothingPicked onClose={() => setInspect(false)} />}
           {inspect && focus && columns[focus.col] && (
             <Inspector columns={columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)}
-              canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)} />
+              canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)}
+              {...(isRelational(profile?.engine) && focus.row < loaded.length ? { load: wholeValue(tab.connectionId, database, detail, columns.map((c) => c.name), loaded[focus.row]) } : {})} />
           )}
         </div>
       )}
+      {combining && <CombineDialog from={{ connectionId: tab.connectionId, database, source: { browse: request }, name: tab.table }} onClose={() => setCombining(false)} />}
       {importing && profile && <ImportDialog schema={tab.schema} table={redis ? (/^[^*]*:(?=\*$)/.exec(tab.table)?.[0] ?? '') : tab.table} database={database} detail={redis ? null : detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
       {pending > 0 && (
         <div className="savebar" role="status">
@@ -421,7 +425,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         <span className="grow" />
         <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Read these rows again every few seconds, and mark what changed" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
-        <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} />
+        <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} onCombine={() => setCombining(true)} />
         <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>
       </div>
     </>

@@ -106,6 +106,8 @@ async function dialServer(options: OpenOptions): Promise<{ connection: Connectio
       flags: ['-LOCAL_FILES'],
     }
     if (database) config.database = database
+    // The token of AWS goes as it is, which is only safe when it is encrypted on the way.
+    if (profile.aws && tls) config.enableCleartextPlugin = true
     if (stream) config.stream = stream
     if (tls) config.ssl = { ...tls, verifyIdentity: tls.rejectUnauthorized } as NonNullable<ConnectionOptions['ssl']>
     return connect(config)

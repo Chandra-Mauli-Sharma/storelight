@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
-import { isClipped, type Cell, type Engine, type ResultColumn, type TextFormat } from '../../shared/types'
+import { pictureIn, pictureUrl } from '../../shared/picture'
+import { isClipped, type Cell, type Engine, type ResultColumn, type TableDetail, type TextFormat } from '../../shared/types'
 import { formatter } from '../../shared/export'
 import { readCsv } from '../../shared/csv'
 import { summarise } from '../../shared/summary'
@@ -8,7 +9,7 @@ import { cellText } from './actions'
 import { Icon } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
-import { toast, useApp } from './state'
+import { attempt, toast, useApp } from './state'
 
 export interface CellRef {
   row: number
@@ -415,6 +416,8 @@ interface InspectorProps {
   onChange: (col: number, value: string | null) => void
   onPick: (col: number) => void
   onClose: () => void
+  /** Reads a value of this row that was too large to come with the others. */
+  load?: ((column: number) => Promise<string>) | undefined
 }
 
 export function NothingPicked({ onClose }: { onClose: () => void }): ReactElement {
@@ -427,7 +430,14 @@ export function NothingPicked({ onClose }: { onClose: () => void }): ReactElemen
 }
 
 /** Shows one value in full, or every value of its row below each other. */
-export function Inspector({ columns, row, col, canEdit, onChange, onPick, onClose }: InspectorProps): ReactElement {
+/** Reads one value again without its limit. The row is found by its key. */
+export function wholeValue(connection: string, database: string, detail: TableDetail, names: (string | null)[], row: Cell[] | undefined): ((column: number) => Promise<string>) | undefined {
+  const keys = detail.rowKey.map((name) => ({ name, cell: row?.[names.indexOf(name)] }))
+  if (!keys.length || keys.some((k) => typeof k.cell !== 'string')) return undefined
+  return async (column) => (await api.wholeValue(connection, database, { schema: detail.schema, table: detail.name, filters: keys.map((k) => ({ column: k.name, op: '=', value: k.cell as string })), rawWhere: '', sort: null, limit: 1, offset: 0 }, names[column]!)) ?? ''
+}
+
+export function Inspector({ columns, row, col, canEdit, onChange, onPick, onClose, load }: InspectorProps): ReactElement {
   const [whole, setWhole] = useState(() => localStorage.getItem('inspect') === 'row')
   const column = columns[col]!
   const show = (all: boolean): void => { setWhole(all); localStorage.setItem('inspect', all ? 'row' : 'value') }
@@ -442,12 +452,12 @@ export function Inspector({ columns, row, col, canEdit, onChange, onPick, onClos
         <button className="icon-button" aria-label="Close value panel" onClick={onClose}><Icon name="close" /></button>
       </header>
       {whole ? <RowForm columns={columns} row={row} col={col} canEdit={canEdit} onChange={onChange} onPick={onPick} />
-        : <OneValue column={column} cell={row?.[col]} {...(canEdit(col) ? { onChange: (value: string | null) => onChange(col, value) } : {})} />}
+        : <OneValue column={column} cell={row?.[col]} {...(load ? { load: () => load(col) } : {})} {...(canEdit(col) ? { onChange: (value: string | null) => onChange(col, value) } : {})} />}
     </aside>
   )
 }
 
-function RowForm({ columns, row, col, canEdit, onChange, onPick }: Omit<InspectorProps, 'onClose'>): ReactElement {
+function RowForm({ columns, row, col, canEdit, onChange, onPick }: Omit<InspectorProps, 'onClose' | 'load'>): ReactElement {
   const [search, setSearch] = useState('')
   const list = useRef<HTMLDivElement>(null)
   // Keeps up with the grid, but does not move while the person types here.
@@ -479,8 +489,24 @@ function RowForm({ columns, row, col, canEdit, onChange, onPick }: Omit<Inspecto
   )
 }
 
-function OneValue({ column, cell, onChange }: { column: ResultColumn; cell: Cell | undefined; onChange?: ((value: string | null) => void) | undefined }): ReactElement {
-  const text = cellText(cell)
+function OneValue({ column, cell, onChange, load }: { column: ResultColumn; cell: Cell | undefined; onChange?: ((value: string | null) => void) | undefined; load?: () => Promise<string> }): ReactElement {
+  const [loaded, setLoaded] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const current = useRef(cell)
+  useEffect(() => { current.current = cell; setLoaded(null); setLoading(false) }, [cell, column.name])
+  const short = cellText(cell)
+  const text = loaded ?? short
+  const clipped = isClipped(cell) && loaded === null
+  const picture = useMemo(() => pictureIn(short), [short])
+  const shown = useMemo(() => (picture && !clipped ? pictureUrl(text, picture) : null), [picture, clipped, text])
+  const [size, setSize] = useState('')
+  const loadAll = async (): Promise<void> => {
+    setLoading(true)
+    const value = await attempt(load!)
+    if (current.current !== cell) return
+    setLoading(false)
+    if (value !== undefined) setLoaded(value)
+  }
   const [draft, setDraft] = useState<string | null>(null)
   useEffect(() => setDraft(null), [cell, column.name])
   const pretty = useMemo(() => {
@@ -492,16 +518,20 @@ function OneValue({ column, cell, onChange }: { column: ResultColumn; cell: Cell
       return null
     }
   }, [text, draft, column.kind])
-  const clipped = isClipped(cell)
+  const binary = column.kind === 'binary' || picture !== null
+  /** Two letters for each byte, after 0x. */
+  const hex = binary && /^(?:0x|\\x)[\da-f]+$/i.test(short)
   return (
     <>
       <div className="value-name"><strong>{column.name}</strong><span className="muted">{column.type}</span></div>
       {cell === null && draft === null && <p className="muted pad">NULL</p>}
-      {clipped && <p className="muted pad">This value is too large to show in full. Export it to get all of it.</p>}
-      <textarea spellCheck={false} aria-label={`Value of ${column.name}`} readOnly={!onChange || clipped} value={draft ?? pretty ?? text} placeholder={cell === undefined ? 'The default will be used' : ''} onChange={(e) => setDraft(e.target.value)} />
+      {clipped && <p className="muted pad">{load ? <>This is only its start. <button className="link" disabled={loading} onClick={() => void loadAll()}>{loading ? 'Loading' : picture ? 'Show the picture' : 'Load all of it'}</button></> : 'This value is too large to show in full. Export it to get all of it.'}</p>}
+      {shown && draft === null && <figure><img src={shown} alt={`Picture in ${column.name}`} onLoad={(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} /><figcaption>{picture!.extension.toUpperCase()}{size && `, ${size}`}</figcaption></figure>}
+      <textarea data-below={shown ? '' : undefined} spellCheck={false} aria-label={`Value of ${column.name}`} readOnly={!onChange || isClipped(cell)} value={draft ?? pretty ?? (binary && text.length > 20_000 ? `${text.slice(0, 20_000)}…` : text)} placeholder={cell === undefined ? 'The default will be used' : ''} onChange={(e) => setDraft(e.target.value)} />
       <footer>
-        <span className="muted">{(clipped ? cell.bytes : text.length).toLocaleString('en-US')} {clipped ? 'bytes' : 'characters'}</span>
-        {onChange && !clipped && (
+        <span className="muted">{(clipped && isClipped(cell) ? (hex ? cell.bytes / 2 - 1 : cell.bytes) : hex ? text.length / 2 - 1 : text.length).toLocaleString('en-US')} {clipped || hex ? 'bytes' : 'characters'}</span>
+        {binary && !clipped && text !== '' && <button onClick={() => void attempt(() => api.saveBytes(`${column.name}.${picture?.extension ?? 'bin'}`, text)).then((path) => path && toast('Saved', 'good'))}>Save as a file</button>}
+        {onChange && !isClipped(cell) && !(binary && text.length > 20_000) && (
           <>
             <button onClick={() => onChange(null)} disabled={cell === null}>Set NULL</button>
             <button className="primary" disabled={draft === null} onClick={() => draft !== null && onChange(draft)}>Apply</button>

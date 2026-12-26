@@ -5,10 +5,12 @@ import { createElastic } from '../../shared/elastic'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
 import { ALL_KEYS, groupOf } from '../../shared/redis'
 import { qualified } from '../../shared/sql'
+import type { CombinedTable } from '../../shared/combine'
 import { hasSchemas, canListen, isFile, isRelational, isSql, mainSchema, rowNoun, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
+import { CombineDialog, combineAgain, type CombineSource } from './CombineDialog'
 import { CopyDialog, type CopySource } from './CopyDialog'
 import { Designer, type DesignTarget } from './Designer'
 import { ask } from './dialogs'
@@ -79,6 +81,10 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
   const [backup, setBackup] = useState<BackupTarget | null>(null)
   const [filling, setFilling] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [copying, setCopying] = useState<CopySource | null>(null)
+  const [combining, setCombining] = useState<CombineSource | null>(null)
+  /** The tables that were copied here to be joined, to read them again. */
+  const [combined, setCombined] = useState<CombinedTable[]>([])
+  useEffect(() => { void api.combinedTables().then(setCombined, () => {}) }, [objects, profiles])
   const scroller = useRef<HTMLDivElement>(null)
 
   const toggle = (key: string, force?: boolean): void => setOpen((o) => {
@@ -294,6 +300,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
       return [
         connected[p.id] ? { label: 'Disconnect', run: () => void disconnect(p.id) } : { label: 'Connect', run: () => void openProfile(p) },
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
+        ...(combined.some((c) => c.connection === p.id) ? [{ label: 'Read its tables again', run: () => void combineAgain(p, combined.filter((c) => c.connection === p.id)) }] : []),
         ...(isFile(p.engine) ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
         ...(canListen(p.engine) ? [{ label: p.engine === 'mongodb' ? 'Live changes' : 'Live messages', run: () => void connect(p.id).then((ok) => { if (ok) openLive(p.id) }) }] : []),
         ...(isFile(p.engine) || !isRelational(p.engine) ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
@@ -317,6 +324,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(relation ? [{ label: row.pinned ? 'Unpin' : 'Pin to the top', run: () => pin(`${objectsKey(id, database, schema)}/${object.kind}/${object.name}`) }] : []),
         { label: 'Copy name', run: () => void api.copy(object.name) },
         ...(owner.engine === 'redis' ? [] : [{ label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) }]),
+        ...(relation ? [{ label: 'Combine with other data…', run: () => setCombining({ connectionId: id, database: catalogDatabase(id, database), name: object.name === ALL_KEYS ? 'keys' : object.name, source: { browse: { schema, table: object.name, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 } } }) }] : []),
         ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
         ...(owner.readOnly || owner.engine === 'redis' ? [] : [
           'line' as const,
@@ -409,6 +417,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         </div>
       </div>
       {backup && <BackupDialog target={backup} onClose={() => setBackup(null)} />}
+      {combining && <CombineDialog from={combining} onClose={() => setCombining(null)} />}
       {copying && <CopyDialog source={copying} onClose={() => setCopying(null)} />}
       {filling && <TestDataDialog {...filling} onClose={() => setFilling(null)} onDone={() => { const { profile, database, schema, table } = filling; void tableChanged(profile.id, database, schema, table, table).then(() => openTable(profile.id, database, schema, table)) }} />}
       {importing && (

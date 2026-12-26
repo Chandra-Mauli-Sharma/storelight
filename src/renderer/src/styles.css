@@ -251,6 +251,10 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .inspector { display: flex; flex-direction: column; width: 320px; flex: none; border-left: 1px solid var(--line); }
 .inspector header, .inspector footer { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
 
+.inspector figure { margin: 0 10px 8px; padding: 8px; display: grid; gap: 6px; justify-items: center; border-radius: 6px; background: repeating-conic-gradient(var(--well) 0 25%, var(--panel) 0 50%) 0 0 / 16px 16px; }
+.inspector img { max-width: 100%; max-height: 45vh; object-fit: contain; }
+.inspector figcaption { padding: 1px 7px; border-radius: 4px; background: var(--panel); font-size: 12px; }
+.inspector textarea[data-below] { flex: 0 1 90px; }
 .inspector footer .muted { flex: 1; font-size: 12px; }
 .inspector textarea { flex: 1; margin: 0 10px; padding: 8px 10px; resize: none; font: 12px/1.55 var(--mono); background: var(--well); border: 0; }
 .pad { padding: 0 14px 8px; }

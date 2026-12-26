@@ -13,8 +13,9 @@ import { ChartView } from './ChartView'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
 import { Editor, type EditorHandle } from './Editor'
+import { CombineDialog } from './CombineDialog'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
-import { Grid, Inspector, NothingPicked, type CellRef, isBlock, SelectionSummary } from './Grid'
+import { Grid, Inspector, wholeValue, NothingPicked, type CellRef, isBlock, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import { useKnown } from './known'
 import { useUndo } from './undo'
@@ -517,6 +518,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const [summed, setSummed] = useState<number | null>(null)
   const [every, setEvery] = useState<number | null>(null)
   const [pinning, setPinning] = useState(false)
+  const [combining, setCombining] = useState(false)
   const [scheduling, setScheduling] = useState(false)
   /** The rows before the last run, when that was a repeated one. */
   const before = useRef<{ set: ResultSet; from: string } | null>(null)
@@ -707,10 +709,12 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
           }} />
         {summed !== null && set.columns[summed] && <ColumnPanel column={set.columns[summed]} load={summary} of={set.truncated ? ' shown. The query has more' : ''} onClose={() => setSummed(null)} />}
         {inspect && !(column && focus) && <NothingPicked onClose={() => setInspect(false)} />}
-        {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)} />}
+        {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)}
+          {...(from && profile && newAt(focus.row) < 0 ? { load: wholeValue(profile.id, catalogDatabase(profile.id, tab.database) || (engine === 'mysql' ? from.detail.schema : ''), from.detail, from.columns, set.rows[order[focus.row]!]) } : {})} />}
       </div>}
       {choosing && <ContextMenu x={choosing.x} y={choosing.y} close={() => setChoosing(null)} items={others.map((o) => ({ label: o.label, checked: against?.set === o.set, run: () => setAgainst(o) }))} />}
       {scheduling && profile && <ScheduleDialog schedule={newSchedule({ name: /^Query \d+$/.test(tab.title) ? '' : tab.title, connectionId: profile.id, database: tab.database, sql })} onClose={() => setScheduling(false)} />}
+      {combining && profile && <CombineDialog from={{ connectionId: profile.id, database: catalogDatabase(profile.id, tab.database) || tab.database, source: { sql }, name: from?.detail.name ?? (/^Query \d+$/.test(tab.title) ? 'result' : tab.title) }} onClose={() => setCombining(false)} />}
       {pinning && profile && <PinDialog set={set} sql={sql} written={written} engine={engine} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}
       {pending > 0 && (
         <div className="savebar" role="status">
@@ -733,7 +737,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         {undoButton}
         {repeats && !locked && <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Run this query again every few seconds, and mark what changed" />}
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
-        <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} disabled={exporter.running !== null} />
+        <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} onCombine={repeats && !locked && profile ? () => setCombining(true) : undefined} disabled={exporter.running !== null} />
         {repeats && !locked && profile && <button className="quiet" title="Put this on a dashboard" onClick={() => setPinning(true)}><Icon name="dashboards" />Pin</button>}
         {repeats && !locked && profile && <button className="icon-button" aria-label="Run on a schedule" title="Run this on a schedule" onClick={() => setScheduling(true)}><Icon name="schedule" /></button>}
         {others.length > 0 && <button className="quiet" aria-pressed={against !== null} aria-haspopup="menu" disabled={pending > 0} title={pending ? 'Save or discard your changes first' : 'See what is different from an earlier run, or from another result'} onClick={(e) => { const box = e.currentTarget.getBoundingClientRect(); setChoosing({ x: box.left, y: box.top - 40 - others.length * 30 }) }}><Icon name="compare" />Compare</button>}

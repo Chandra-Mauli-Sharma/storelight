@@ -1,7 +1,7 @@
 import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/dynamo'
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
-import { isFile, type ConnectionProfile, type Engine, type ProfileSummary, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
+import { isFile, isSql, type ConnectionProfile, type Engine, type ProfileSummary, type ProxyConfig, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
 import { parseConnectionUrl, PORTS } from '../../shared/url'
 import { closeTabs, connect, forgetConnection } from './actions'
 import { ask, Modal } from './dialogs'
@@ -58,6 +58,9 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   const cassandra = p.engine === 'cassandra'
   const dynamo = p.engine === 'dynamo'
   const oracle = p.engine === 'oracle'
+  const rds = p.engine === 'mysql' || p.engine === 'postgres'
+  const setProxy = (change: Partial<ProxyConfig>): void => set({ proxy: { type: 'socks5', host: '', port: 1080, user: '', ...p.proxy, ...change } })
+  const without = (name: 'proxy' | 'aws'): void => { setP(({ [name]: _gone, ...rest }) => rest as ConnectionProfile); setOutcome(null) }
   const region = dynamo ? regionOf(p.host) : null
   const aws = new URLSearchParams(dynamo ? p.options ?? '' : '')
   const setHost = (host: string): void => {
@@ -129,7 +132,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     }
     setBusy('save')
     try {
-      const forget: SecretName[] = remember ? [] : ['password', 'sshPassword', 'sshPassphrase']
+      const forget: SecretName[] = remember ? [] : ['password', 'sshPassword', 'sshPassphrase', 'proxyPassword']
       // With nothing typed, a new connection asks for its password when it opens.
       await api.saveProfile(p, remember ? secrets : {}, forget)
       forgetConnection(p.id)
@@ -142,6 +145,11 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     }
   }
 
+  const startSql = isSql(p.engine) && (
+    <label className="field"><span>Start-up SQL, run by every new session of this connection</span>
+      <textarea className="mono" rows={2} spellCheck={false} value={p.startSql ?? ''} placeholder={p.engine === 'mysql' ? "SET time_zone = '+05:30';" : p.engine === 'postgres' ? 'SET search_path TO shop, public; SET ROLE reader;' : p.engine === 'oracle' ? 'ALTER SESSION SET CURRENT_SCHEMA = SHOP;' : p.engine === 'sqlite' ? 'PRAGMA foreign_keys = ON;' : p.engine === 'mssql' ? 'SET LOCK_TIMEOUT 5000;' : ''} onChange={(e) => set({ startSql: e.target.value })} />
+    </label>
+  )
   const file = (label: string, value: string, kind: FileKind, change: (path: string) => void, more?: ReactElement): ReactElement => (
     <label className="field">
       <span>{label}</span>
@@ -200,6 +208,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
               {file('Database file', p.file ?? '', p.engine === 'duckdb' ? 'duckdb' : 'database', (path) => set({ file: path }), <button type="button" onClick={() => void attempt(() => api.pickFile(p.engine === 'duckdb' ? 'new-duckdb' : 'new-database')).then((path) => path && set({ file: path }))}>Create new</button>)}
             </div>
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
+            <details open={Boolean(existing?.startSql)}><summary>Start-up SQL</summary>{startSql}</details>
           </>
         )}
         {!onFile && (<>
@@ -211,16 +220,19 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         </div>
         <div className="row">
           <label className="field"><span>{dynamo ? 'Access key ID' : 'User'}</span><input value={p.user} placeholder={dynamo ? (region ? 'Empty to use an AWS profile' : 'Any, or empty') : redis ? 'Usually empty' : elastic ? 'Empty for an API key' : cassandra ? 'Empty if there are no users' : ''} onChange={(e) => set({ user: e.target.value })} /></label>
-          <label className="field"><span>{dynamo ? 'Secret access key' : elastic && !p.user ? 'API key' : 'Password'}</span><span className="with-button">
+          {!p.aws && <label className="field"><span>{dynamo ? 'Secret access key' : elastic && !p.user ? 'API key' : 'Password'}</span><span className="with-button">
             <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (dynamo ? '' : redis || click || elastic || cassandra ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
             {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
-          </span></label>
+          </span></label>}
+          {p.aws && <label className="field"><span>AWS profile</span><input value={p.aws.profile} placeholder="default" title="The name of a profile of the AWS command line tool, also one that signs in through a browser" onChange={(e) => set({ aws: { ...p.aws!, profile: e.target.value } })} /></label>}
+          {p.aws && <label className="field narrow"><span>Region</span><input value={p.aws.region} placeholder="From the host" onChange={(e) => set({ aws: { ...p.aws!, region: e.target.value } })} /></label>}
         </div>
         <div className="row">
           {dynamo && region && <label className="field"><span>AWS profile</span><input value={p.user ? '' : aws.get('profile') ?? ''} disabled={p.user !== ''} placeholder={p.user ? 'Not used with a key' : 'default'} title="The name of a profile of the AWS command line tool, also one that signs in through a browser" onChange={(e) => setAws({ profile: e.target.value })} /></label>}
           {dynamo && !region && <label className="field"><span>Region it stands for</span><input value={aws.get('region') ?? ''} placeholder="us-east-1" onChange={(e) => setAws({ region: e.target.value })} /></label>}
           {!elastic && !dynamo && <label className="field"><span>{cassandra ? 'Keyspace' : oracle ? 'Service name or SID' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : oracle ? 'FREEPDB1' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
           <div className="field checks">
+            {rds && <label className="check" title="For MySQL, MariaDB and PostgreSQL on Amazon RDS and Aurora, with IAM database authentication"><input type="checkbox" checked={p.aws !== undefined} onChange={(e) => (e.target.checked ? set({ aws: { profile: '', region: '' } }) : without('aws'))} />Sign in with AWS (IAM) instead of a password</label>}
             <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {dynamo ? 'secret key' : 'password'} {SAVED_IN}</label>
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
           </div>
@@ -263,8 +275,29 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
             </>
           )}
         </details>
-        <details open={p.tls.mode === 'verify' && !region}>
-          <summary>Encryption and timeouts</summary>
+        <details open={p.proxy !== undefined}>
+          <summary>Proxy</summary>
+          <label className="check"><input type="checkbox" checked={p.proxy !== undefined} onChange={(e) => (e.target.checked ? setProxy({}) : without('proxy'))} />Connect through a proxy{p.ssh.enabled ? ', which leads to the SSH server' : ''}</label>
+          {p.proxy && (
+            <>
+              <div className="row">
+                <label className="field narrow"><span>Kind</span>
+                  <select value={p.proxy.type} onChange={(e) => { const type = e.target.value as ProxyConfig['type']; setProxy({ type, port: p.proxy!.port === 1080 && type === 'http' ? 8080 : p.proxy!.port === 8080 && type === 'socks5' ? 1080 : p.proxy!.port }) }}>
+                    <option value="socks5">SOCKS5</option><option value="http">HTTP</option>
+                  </select>
+                </label>
+                <label className="field wide"><span>Proxy host</span><input value={p.proxy.host} onChange={(e) => setProxy({ host: e.target.value })} /></label>
+                <label className="field narrow"><span>Proxy port</span><input type="number" min={1} max={65535} value={p.proxy.port} onChange={(e) => setProxy({ port: e.target.valueAsNumber || 0 })} /></label>
+              </div>
+              <div className="row">
+                <label className="field"><span>Proxy user</span><input value={p.proxy.user} placeholder="If it asks for one" onChange={(e) => setProxy({ user: e.target.value })} /></label>
+                <label className="field"><span>Proxy password</span><input type="password" value={secrets.proxyPassword ?? ''} placeholder={saved('proxyPassword')} onChange={(e) => setSecrets({ ...secrets, proxyPassword: e.target.value })} /></label>
+              </div>
+            </>
+          )}
+        </details>
+        <details open={(p.tls.mode === 'verify' && !region) || Boolean(existing?.startSql)}>
+          <summary>{isSql(p.engine) ? 'Encryption, timeouts and start-up SQL' : 'Encryption and timeouts'}</summary>
           <label className="field"><span>Encryption (TLS)</span>
             <select value={p.tls.mode} onChange={(e) => setTls({ mode: e.target.value as ConnectionProfile['tls']['mode'] })}>
               <option value="prefer">Use it when the server supports it</option>
@@ -286,6 +319,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
             <label className="field"><span>Give up connecting after (seconds)</span><input type="number" min={1} max={120} value={p.connectTimeoutMs / 1000} onChange={(e) => set({ connectTimeoutMs: Math.round((e.target.valueAsNumber || 1) * 1000) })} /></label>
             <label className="field"><span>Stop statements after (seconds, 0 for never)</span><input type="number" min={0} value={p.statementTimeoutMs / 1000} onChange={(e) => set({ statementTimeoutMs: Math.round((e.target.valueAsNumber || 0) * 1000) })} /></label>
           </div>
+          {startSql}
         </details>
         </>)}
         {outcome && <p className="outcome" data-good={outcome.good} role="status">{outcome.text}</p>}
