@@ -50,7 +50,7 @@ function friendly(error: unknown): Error {
   if (error instanceof MongoServerError) {
     const code = error.codeName ?? String(error.code ?? '')
     if (error.code === 18) return new DbError('The user name or password is wrong, or the user belongs to another database. Set that one with authSource in the options, such as authSource=admin.', { code })
-    if (error.code === 50) return new DbError('Stopped, because it took longer than the limit set for this connection.', { code: 'TIMEOUT' })
+    if (Number(error.code) === 50 || code === 'MaxTimeMSExpired' || code === 'ExceededTimeLimit') return new DbError('Stopped, because it took longer than the limit set for this connection.', { code: 'TIMEOUT' })
     return new DbError(error.message, code ? { code } : {})
   }
   return error instanceof Error ? error : new Error(String(error))
