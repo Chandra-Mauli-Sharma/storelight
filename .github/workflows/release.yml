@@ -60,6 +60,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: 'screenshot-${{ matrix.system }}', path: check.png, if-no-files-found: ignore }
+      # The small package is the same from every system. Three copies written into one folder at the same time can leave a broken file.
+      - name: Only one system hands on the small package
+        if: matrix.system != 'linux'
+        shell: bash
+        run: rm packages/storelight-[0-9]*.tgz && ls packages
       - uses: actions/upload-artifact@v7
         with: { name: 'packages-${{ matrix.system }}', path: 'packages/*.tgz', compression-level: 0, retention-days: 7 }
       - name: Make the installers
