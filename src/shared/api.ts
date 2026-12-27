@@ -19,7 +19,7 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  Affected, AiStep, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
+  Affected, AiStep, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, BackupTested, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, SlowQueries, Settings, TableDetail,
   ResultSet,
 } from './types'
@@ -101,6 +101,8 @@ export interface Requests {
   backup(id: string, database: string, jobId: string, schema?: string): ExportResult | null
   /** Runs a backup into a database. Returns the number of statements, or null when that is not known. */
   restore(id: string, database: string, path: string, jobId: string, schema?: string): number | null
+  /** Restores a backup into a database made for this, compares it with `database`, and deletes it again. */
+  testBackup(id: string, database: string, path: string, jobId: string): BackupTested
   cancelExport(jobId: string): void
   openImport(): FilePreview | null
   /** Makes a small database to try the app with, and a first query for it. */

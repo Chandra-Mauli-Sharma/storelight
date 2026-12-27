@@ -1292,3 +1292,6 @@ code.plain { font: inherit; }
     .toasts { left: 12px; width: calc(100% - 24px) !important; }
   }
 }
+.backup-tested { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.backup-tested p { margin: 0 0 6px; }
+.backup-tested ul { margin: 0 0 6px; padding-left: 18px; max-height: 180px; overflow: auto; }

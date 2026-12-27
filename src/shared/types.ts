@@ -663,6 +663,22 @@ export interface CopyRequest {
   /** Changes nothing, and only says what would be made and what cannot be carried over. */
   plan?: true
 }
+/** What a trial restore of a backup found. */
+export interface BackupTested {
+  /** The database that was made for the trial, and deleted again. */
+  trial: string
+  tables: number
+  views: number
+  rows: number
+  ms: number
+  /** Tables whose number of rows in the backup is not the number in the database now. `now` is null when the database has no such table. */
+  differs: { table: string; backup: number; now: number | null }[]
+  /** Tables of the database now that the backup does not have. */
+  missing: string[]
+  /** Set when the trial database could not be deleted, with the reason. */
+  left?: string
+}
+
 export interface CopyResult {
   table: string
   kind?: 'view'

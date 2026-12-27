@@ -659,6 +659,25 @@ export class App {
         this.exports.delete(jobId)
       }
     },
+    testBackup: async (id, database, path, jobId) => {
+      if (!this.pickedBackups.has(path)) throw new DbError('Choose the file again.')
+      const workspace = this.workspace(id)
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      let reported = 0
+      try {
+        return await workspace.testBackup(database, { bytes: () => openBackup(path), text: () => backupText(path) }, job.signal, (n) => {
+          if (Date.now() - reported < 200) return
+          reported = Date.now()
+          this.progress({ jobId, rows: n })
+        })
+      } catch (error) {
+        if (job.signal.aborted) throw new DbError('Stopped. The database that was made for the test is deleted.', { code: 'STOPPED' })
+        throw error
+      } finally {
+        this.exports.delete(jobId)
+      }
+    },
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
     diagram: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.diagram(schema)),
     shape: (id, database, schema) => this.workspace(id).shape(database, schema),

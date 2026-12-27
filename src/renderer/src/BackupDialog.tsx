@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { isFile, type DbErrorInfo, type ProfileSummary } from '../../shared/types'
+import { isFile, type BackupTested, type DbErrorInfo, type ProfileSummary } from '../../shared/types'
 import { formatCount } from './actions'
 import { Modal } from './dialogs'
 import { ErrorPanel } from './QueryTab'
@@ -7,7 +7,7 @@ import { api, errorInfo } from './request'
 import { refreshObjects, toast } from './state'
 
 export interface BackupTarget {
-  kind: 'backup' | 'restore'
+  kind: 'backup' | 'restore' | 'test'
   profile: ProfileSummary
   database: string
   /** For Oracle, which has no smaller databases, one schema. */
@@ -20,8 +20,10 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
   const [typed, setTyped] = useState('')
   const [progress, setProgress] = useState<string | null>(null)
   const [error, setError] = useState<DbErrorInfo | null>(null)
+  const [tested, setTested] = useState<BackupTested | null>(null)
   const job = useRef('')
-  const restore = kind === 'restore'
+  const test = kind === 'test'
+  const restore = kind === 'restore' || test
   const { engine } = profile
   const production = profile.environment === 'production'
   const label = isFile(engine) ? profile.name : schema ?? database
@@ -34,6 +36,11 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
     setError(null)
     setProgress('')
     try {
+      if (test) {
+        setTested(null)
+        setTested(await api.testBackup(profile.id, database, file!, job.current))
+        return setProgress(null)
+      }
       if (restore) {
         const count = await api.restore(profile.id, database, file!, job.current, schema)
         toast(count === null ? `Restored into ${label}` : `Restored into ${label}, ${formatCount(count)} statements`, 'good')
@@ -49,7 +56,7 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
       if (info.code === 'CANCELLED') toast(info.message)
       else setError(info)
     } finally {
-      if (restore) void refreshObjects(profile.id)
+      if (restore && !test) void refreshObjects(profile.id)
     }
   }
   const choose = async (): Promise<void> => {
@@ -63,17 +70,43 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
 
   const busy = progress !== null
   return (
-    <Modal title={restore ? `Restore into ${label}` : `Back up ${label}`} width={540} onClose={() => { if (!busy) onClose() }} footer={
+    <Modal title={test ? `Test a backup of ${label}` : restore ? `Restore into ${label}` : `Back up ${label}`} width={540} onClose={() => { if (!busy) onClose() }} footer={
       <>
-        {busy && <span className="exporting" role="status"><span className="spinner" /> {progress || (restore ? 'Restoring' : 'Backing up')}</span>}
+        {busy && <span className="exporting" role="status"><span className="spinner" /> {progress || (test ? 'Restoring into a trial database' : restore ? 'Restoring' : 'Backing up')}</span>}
         <span className="grow" />
-        {busy ? <button onClick={() => void api.cancelExport(job.current)}>Stop</button> : <button onClick={onClose}>Cancel</button>}
-        <button className={restore && production ? 'danger' : 'primary'} disabled={busy || (restore && (!file || (production && typed !== profile.name)))} onClick={() => void start()}>
-          {restore ? 'Restore' : 'Choose where to save'}
+        {busy ? <button onClick={() => void api.cancelExport(job.current)}>Stop</button> : <button onClick={onClose}>{tested ? 'Close' : 'Cancel'}</button>}
+        <button className={restore && !test && production ? 'danger' : 'primary'} disabled={busy || (restore && (!file || (!test && production && typed !== profile.name)))} onClick={() => void start()}>
+          {test ? (tested ? 'Test again' : 'Test') : restore ? 'Restore' : 'Choose where to save'}
         </button>
       </>
     }>
-      {restore ? (
+      {test ? (
+        <>
+          <p>This restores a SQL file into a new, empty database on <strong>{profile.name}</strong>, counts what arrived, compares it with <strong>{label}</strong> as it is now, and deletes the new database again. <strong>{label}</strong> itself is only read.</p>
+          <div className="with-button file-choice">
+            <button disabled={busy} onClick={() => void choose()}>Choose file</button>
+            <span className={file ? '' : 'muted'}>{file ? file.split(/[\\/]/).at(-1) : 'A .sql or .sql.gz file'}</span>
+          </div>
+          {!tested && <p className="muted small">Your account has to be allowed to make a database, and the server needs room for a second copy for a moment. Only test files that you trust.</p>}
+          {tested && (
+            <div className="backup-tested" role="status">
+              <p><strong>This backup can be restored.</strong> {formatCount(tested.tables)} {tested.tables === 1 ? 'table' : 'tables'}{tested.views ? ` and ${formatCount(tested.views)} ${tested.views === 1 ? 'view' : 'views'}` : ''} with {formatCount(tested.rows)} {tested.rows === 1 ? 'row' : 'rows'} arrived in {tested.ms < 1000 ? `${tested.ms} ms` : `${(tested.ms / 1000).toFixed(1)} s`}.</p>
+              {tested.differs.length === 0 && tested.missing.length === 0
+                ? <p>Every table has as many rows as {label} has now.</p>
+                : (
+                  <>
+                    <p>It is not the same as {label} now. That is expected if rows changed after the backup was made.</p>
+                    <ul>
+                      {tested.differs.slice(0, 50).map((d) => <li key={d.table}><code>{d.table}</code>: {formatCount(d.backup)} in the backup, {d.now === null ? 'no such table now' : `${formatCount(d.now)} now`}</li>)}
+                      {tested.missing.slice(0, 50).map((t) => <li key={t}><code>{t}</code>: not in the backup</li>)}
+                    </ul>
+                  </>
+                )}
+              {tested.left && <p className="warn">The database {tested.trial} could not be deleted, so delete it yourself: {tested.left}</p>}
+            </div>
+          )}
+        </>
+      ) : restore ? (
         <>
           <p>This runs a SQL file into <strong>{label}</strong> on <strong>{profile.name}</strong>. Use an empty {schema ? 'schema' : 'database'}, because tables that already exist are not replaced.</p>
           <div className="with-button file-choice">

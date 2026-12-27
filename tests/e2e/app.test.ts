@@ -922,6 +922,19 @@ it('backs up a database and restores it into another', async () => {
   await page.getByText(/^Restored into e2e_copy/).waitFor()
   expect(await value('SELECT COUNT(*) FROM e2e_copy.orders')).toBe(await value('SELECT COUNT(*) FROM orders'))
   await db.run('seed', 'DROP DATABASE e2e_copy', { database: '', maxRows: 1, manualCommit: false })
+
+  // The same file, tried out in a database that exists only for the test.
+  await page.getByRole('treeitem', { name: 'e2e', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Test a backup…' }).click()
+  const t = dialog('Test a backup of e2e')
+  await t.getByRole('button', { name: 'Choose file' }).click()
+  await t.getByText('e2e.sql').waitFor()
+  await t.getByRole('button', { name: 'Test', exact: true }).click()
+  await t.getByText('This backup can be restored.').waitFor()
+  await t.getByText('Every table has as many rows as e2e has now.').waitFor()
+  await shot('24-backup-tested')
+  expect(await value("SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name LIKE 'storelight\\_trial\\_%'")).toBe('0')
+  await t.getByRole('button', { name: 'Close', exact: true }).last().click()
   await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
 })
 

@@ -353,6 +353,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         'line',
         { label: 'Back up…', run: () => setBackup({ kind: 'backup', profile: owner, database, ...(schema ? { schema } : {}) }) },
         { label: 'Restore from a file…', disabled: owner.readOnly, run: () => setBackup({ kind: 'restore', profile: owner, database, ...(schema ? { schema } : {}) }) },
+        ...(owner.engine === 'mysql' || owner.engine === 'postgres' || owner.engine === 'mssql' ? [{ label: 'Test a backup…', disabled: owner.readOnly, run: () => setBackup({ kind: 'test', profile: owner, database }) }] : []),
       ]
     }
     if (row.catalog) {

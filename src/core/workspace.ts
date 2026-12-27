@@ -9,7 +9,7 @@ import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
 import { isHashTable, redisColumns, redisWord } from '../shared/redis'
 import { judge, literal, quoteIdent, readOnlyObjection, aiReadObjection, splitStatements } from '../shared/sql'
-import type {
+import type { BackupTested,
   BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, SlowQueries, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
 import { elasticColumn, jsonText } from '../shared/elastic'
@@ -1128,6 +1128,67 @@ export class Workspace {
   restorePostgres(database: string, input: Readable, signal: AbortSignal): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
     return this.withPgJob(database, signal, (job) => pgRestore(job, input))
+  }
+
+  /**
+   * Restores a backup into a database that is made for this and deleted afterwards, and compares what arrived with `database`.
+   * `open` gives the file: as bytes for PostgreSQL's psql, as text for the others.
+   */
+  async testBackup(database: string, open: { bytes: () => Readable; text: () => AsyncIterable<string> }, signal: AbortSignal, progress: (statements: number) => void): Promise<BackupTested> {
+    const { engine, readOnly } = this.profile
+    if (engine !== 'mysql' && engine !== 'postgres' && engine !== 'mssql') throw new DbError('A backup can be tested on MySQL, MariaDB, PostgreSQL and SQL Server.')
+    if (readOnly) throw new DbError('This connection is read-only, and the test has to make a database for a moment.', { code: 'READ_ONLY' })
+    const trial = `storelight_trial_${crypto.randomUUID().slice(0, 8)}`
+    const name = quoteIdent(trial, engine)
+    const home = engine === 'mssql' ? 'master' : engine === 'postgres' ? database : ''
+    const at = Date.now()
+    const count = (where: string): Promise<{ tables: Map<string, number>; views: number }> => this.apart(where, signal, async (session) => {
+      const system = engine === 'postgres' ? "NOT IN ('pg_catalog', 'information_schema')" : engine === 'mssql' ? "NOT IN ('sys', 'INFORMATION_SCHEMA')" : '= DATABASE()'
+      const [found] = await session.execute(`SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema ${system} ORDER BY 1, 2`, { maxRows: 100_000 })
+      const tables = new Map<string, number>()
+      let views = 0
+      for (const [schema, table, kind] of found!.rows as string[][]) {
+        if (kind !== 'BASE TABLE') { if (kind === 'VIEW') views++; continue }
+        signal.throwIfAborted()
+        const [set] = await session.execute(`SELECT COUNT(*) FROM ${engine === 'mysql' ? quoteIdent(table!, engine) : `${quoteIdent(schema!, engine)}.${quoteIdent(table!, engine)}`}`, { maxRows: 1 })
+        tables.set(engine === 'mysql' || schema === (engine === 'mssql' ? 'dbo' : 'public') ? table! : `${schema}.${table}`, Number(set!.rows[0]![0]))
+      }
+      return { tables, views }
+    })
+    await this.apart(home, signal, (session) => session.execute(`CREATE DATABASE ${name}`, { maxRows: 0 }))
+    let result: BackupTested
+    let failure: unknown
+    try {
+      if (engine === 'postgres') await this.withPgJob(trial, signal, (job) => pgRestore(job, open.bytes()))
+      else await this.restoreScript(trial, open.text(), signal, progress)
+      const [there, here] = await Promise.all([count(trial), count(database)])
+      const differs = [...there.tables].flatMap(([table, backup]) => {
+        const now = here.tables.get(table) ?? null
+        return now === backup ? [] : [{ table, backup, now }]
+      })
+      result = {
+        trial, tables: there.tables.size, views: there.views, rows: [...there.tables.values()].reduce((a, b) => a + b, 0), ms: Date.now() - at,
+        differs, missing: [...here.tables.keys()].filter((t) => !there.tables.has(t)),
+      }
+    } catch (error) {
+      failure = error
+    }
+    // The trial database goes away also when the test was stopped, so this does not listen to `signal`.
+    const left = await this.apart(home, new AbortController().signal, async (session) => {
+      if (engine === 'mssql') await session.execute(`ALTER DATABASE ${name} SET SINGLE_USER WITH ROLLBACK IMMEDIATE`, { maxRows: 0 }).catch(() => {})
+      await session.execute(`DROP DATABASE ${name}${engine === 'postgres' ? ' WITH (FORCE)' : ''}`, { maxRows: 0 }).catch((error: unknown) => {
+        if (engine !== 'postgres') throw error
+        // Before version 13 there is no FORCE.
+        return session.execute(`DROP DATABASE ${name}`, { maxRows: 0 })
+      })
+      return undefined
+    }).catch((error: unknown) => toErrorInfo(error).message)
+    if (failure !== undefined) {
+      if (!left) throw failure
+      const { message, ...info } = toErrorInfo(failure)
+      throw new DbError(message, { ...info, detail: `${info.detail ? `${info.detail}\n` : ''}The database ${trial} that was made for the test could not be deleted: ${left}` })
+    }
+    return left ? { ...result!, left } : result!
   }
 
   /** Gives PostgreSQL's own programs a way in, through the SSH tunnel when the connection has one. */
