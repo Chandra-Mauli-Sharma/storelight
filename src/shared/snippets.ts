@@ -39,8 +39,15 @@ const ORACLE: Snippet[] = [
   ...SQL.map((s) => ({ ...s, text: s.text.replace('LIMIT 100', 'FETCH FIRST 100 ROWS ONLY') })),
   { short: 'blk', name: 'Block of PL/SQL', text: "BEGIN\n  ${statement};\n  DBMS_OUTPUT.PUT_LINE('${done}');\nEND;\n/" },
 ]
+const INFLUX: Snippet[] = [
+  { short: 'sel', name: 'Newest points', text: 'SELECT *\nFROM ${table}\nWHERE time > now() - 1h\nORDER BY time DESC\nLIMIT 100;' },
+  { short: 'avg', name: 'Average for each span of time', text: 'SELECT mean(${field})\nFROM ${table}\nWHERE time > now() - 24h\nGROUP BY time(15m), ${tag} fill(none);' },
+  { short: 'last', name: 'Last value of each', text: 'SELECT last(${field})\nFROM ${table}\nGROUP BY ${tag};' },
+  { short: 'ins', name: 'Write a point', text: 'INSERT ${table},${tag}=${name} ${field}=${value}' },
+  { short: 'tags', name: 'Values of a tag', text: 'SHOW TAG VALUES FROM ${table} WITH KEY = ${tag};' },
+]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

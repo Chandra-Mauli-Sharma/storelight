@@ -5,6 +5,7 @@ Newest first. Small fixes are left out.
 ## 1.64 (27 December 2026)
 
 - Trino: browse every catalog, run queries that join several databases, read plans, make and change tables, import files, see and stop what runs, and use it with Ask AI and MCP
+- InfluxDB 1, 2 and 3: see measurements as tables with the newest points first, write InfluxQL, Flux or SQL, draw charts, change and import points, and use it with Ask AI and MCP
 
 ## 1.63 (27 December 2026)
 

@@ -4,7 +4,7 @@ import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowfl
 import { regionOf, writeDynamoOptions } from './dynamo'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -210,6 +210,19 @@ function dynamoUrl(url: string): ParsedUrl | null {
   }
 }
 
+/** influxdb://user:password@host:port/database, and without a user the password is a token. */
+function influxUrl(url: string): ParsedUrl | null {
+  const parts = /^influx(?:db)?(?:\+(https?))?:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@]+)(?::(\d+))?(?:\/([^/?#]*))?\/?(?:\?(.*))?$/i.exec(url)
+  if (!parts) return null
+  const [, web, user, secret, host, given, path, query] = parts
+  const asked = new URLSearchParams(query ?? '')
+  const secure = web?.toLowerCase() === 'https' || asked.get('ssl') === 'true' || /\.influxdata\.com$|\.influxdb\.io$/i.test(host!)
+  const port = Number(given ?? (/\.influxdata\.com$|\.influxdb\.io$/i.test(host!) ? 443 : PORTS.influx))
+  if (port < 1 || port > 65535) return null
+  const password = secret ? decode(secret) : asked.get('token') ?? ''
+  return { engine: 'influx', host: host!.replace(/^\[|\]$/g, ''), port, database: decode(path ?? '') || (asked.get('db') ?? asked.get('bucket') ?? ''), user: user ? decode(user) : '', ...(password ? { password } : {}), tls: { mode: secure ? 'verify' : 'prefer' } }
+}
+
 /** The two usual ways to write a BigQuery connection: bigquery://project/dataset, and the one for JDBC. */
 function bigqueryUrl(url: string): ParsedUrl | null {
   const jdbc = /^jdbc:bigquery:\/\/[^;]*;(.*)$/i.exec(url)
@@ -314,6 +327,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^(?:jdbc:oracle:(?:thin|oci):|oracle(?:\+\w+)?:\/\/)|^(?:[^\s@]+@)?\(\s*DESCRIPTION\s*=|^[^\s/@:]+\/[^\s]*@(?:\/\/)?[^\s/@:]+:\d+\/[\w.$#]+$/i.test(bare)) return oracleUrl(bare)
   if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
   if (/^(?:jdbc:)?snowflake:\/\//i.test(bare)) return snowflakeUrl(bare)
+  if (/^influx(?:db)?(?:\+https?)?:\/\//i.test(bare)) return influxUrl(bare)
   if (/^(?:jdbc:)?trino(?:\+\w+)?:\/\//i.test(bare)) return trinoUrl(bare)
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
   if (/^(?:jdbc:)?(?:clickhouses?|ch|clickhouse\+\w+)(?::https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:8123|8443)(?:[/?]|$)|\.clickhouse\.cloud(?:[:/?]|$))/i.test(bare)) return clickhouseUrl(bare)

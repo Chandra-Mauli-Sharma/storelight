@@ -45,6 +45,12 @@ const Cassandra = SQLDialect.define({
   doubleDollarQuotedStrings: true, doubleQuotedStrings: false, identifierQuotes: '"', slashComments: true, caseInsensitiveIdentifiers: true,
 })
 
+const InfluxQL = SQLDialect.define({
+  keywords: 'all and as asc by create database databases delete desc drop duration explain field fill from group in insert into key keys kill limit measurement measurements none null offset or order policies previous query queries retention select series show slimit soffset tag time tz user users values where with join on inner left case when then else end over partition having union interval cast between like is not distinct',
+  types: 'true false', builtin: 'count distinct integral mean median mode spread stddev sum bottom first last max min percentile sample top abs ceil floor round sqrt pow log cumulative_sum derivative difference elapsed moving_average non_negative_derivative non_negative_difference now holt_winters linear date_bin date_trunc avg selector_last selector_first',
+  doubleQuotedStrings: false, identifierQuotes: '"', caseInsensitiveIdentifiers: false, backslashEscapes: true,
+})
+
 const DynamoDB = SQLDialect.define({
   keywords: 'all and as asc begin between by commit delete desc exists from in insert into is missing modified new not old or order remove returning rollback select set update value where',
   types: 'true false null', builtin: 'attribute_type begins_with contains size BatchGetItem BatchWriteItem CreateTable DeleteItem DeleteTable DescribeTable GetItem ListTables PutItem Query Scan TransactWriteItems UpdateItem UpdateTable',
@@ -57,7 +63,7 @@ const Oracle = SQLDialect.define({
   types: PLSQL.spec.types ?? '', builtin: PLSQL.spec.builtin ?? '', doubleDollarQuotedStrings: false, doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~:', caseInsensitiveIdentifiers: true, plsqlQuotingMechanism: true, unquotedBitLiterals: false,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery, snowflake: Snowflake, trino: Trino }
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery, snowflake: Snowflake, trino: Trino, influx: InfluxQL }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -81,7 +87,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

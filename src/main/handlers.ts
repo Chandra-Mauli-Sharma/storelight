@@ -17,7 +17,7 @@ import { readRights, readUsers } from '../core/users'
 import { testDataContext, testRows } from '../core/testData'
 import { Workspace } from '../core/workspace'
 import type { Requests } from '../shared/api'
-import { createTableSql, draftProblem } from '../shared/ddl'
+import { createTableSql, draftProblem, type ColumnDraft } from '../shared/ddl'
 import { TableGuess } from '../shared/guess'
 import { extensionOf } from '../shared/export'
 import { SheetWriter } from '../core/xlsxWrite'
@@ -39,6 +39,7 @@ import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
 import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { dynamoColumn } from '../shared/dynamo'
+import { influxFields } from '../shared/influx'
 import { canBeOpen, hasSchemas, isFile, mainSchema } from '../shared/types'
 import type { Timing } from '../shared/speedup'
 import type { ExportFormat, ExportProgress, ExportRequest, HistoryEntry, LiveBatch, LiveMessage, OpenedFiles, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
@@ -789,7 +790,7 @@ export class App {
       this.exports.set(request.jobId, job)
       const read = fileRows({ ...request, path }, job.signal)
       let booleans: boolean[] = []
-      let fields: { name: string; type: string; primaryKey: boolean; autoIncrement: boolean }[] | null = null
+      let fields: ColumnDraft[] | null = null
       const batches = async function* () {
         let line = 0
         for await (const rows of read()) {
@@ -848,12 +849,13 @@ export class App {
           const draft = guess.draft(table)
           const problem = draftProblem(draft)
           if (problem) throw new DbError(problem)
-          await workspace.applySchema(database, createTableSql(schema, draft, engine))
-          made = true
+          const statements = createTableSql(schema, draft, engine)
+          if (statements.length) await workspace.applySchema(database, statements)
+          made = statements.length > 0
           booleans = guess.booleans
           fields = draft.columns
         }
-        let detail = await this.describe(id, database, schema, table)
+        let detail: TableDetail = engine === 'influx' && fields ? { schema, name: table, kind: 'table', indexes: [], foreignKeys: [], referencedBy: [], rowKey: [], columns: influxFields({ columns: fields }) } : await this.describe(id, database, schema, table)
         // An empty collection cannot say what its fields hold, so the file does.
         if (engine === 'mongodb' && fields) detail = { ...detail, columns: fields.map((f) => mongoColumn(f.name, f.type, '')) }
         if (engine === 'dynamo' && fields) detail = { ...detail, columns: fields.map((f) => dynamoColumn(f.name, f.type, { primaryKey: f.primaryKey, autoIncrement: f.autoIncrement })) }

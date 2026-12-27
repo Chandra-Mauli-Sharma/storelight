@@ -6,7 +6,7 @@
 
 **A fast, careful desktop client for your databases.**
 
-MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite · DuckDB · ClickHouse · BigQuery · Snowflake · Trino · MongoDB · Cassandra · ScyllaDB · DynamoDB · Elasticsearch · OpenSearch · Redis<br>
+MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite · DuckDB · ClickHouse · BigQuery · Snowflake · Trino · InfluxDB · MongoDB · Cassandra · ScyllaDB · DynamoDB · Elasticsearch · OpenSearch · Redis<br>
 macOS · Windows · Linux
 
 [![Newest version](https://img.shields.io/npm/v/storelight?label=version&color=0d6f66)](CHANGELOG.md) [![Tests](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml/badge.svg)](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml) [![MIT License](https://img.shields.io/badge/license-MIT-0d6f66)](LICENSE) [![Storelight MCP on mcprush](https://mcprush.com/badge/chandra-mauli-sharma-storelight-mcp/score.svg)](https://mcprush.com/to/chandra-mauli-sharma-storelight-mcp?ref=badge)

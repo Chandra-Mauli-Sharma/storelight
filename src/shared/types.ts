@@ -1,8 +1,8 @@
 import { mssqlSignIn, signsInElsewhere } from './mssql'
 import type { CustomKeys } from './keys'
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'oracle' | 'bigquery' | 'snowflake' | 'trino'
-/** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. The languages of Cassandra and DynamoDB look like SQL and lack most of it. */
-export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'oracle' | 'bigquery' | 'snowflake' | 'trino' | 'influx'
+/** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. The languages of Cassandra, DynamoDB and InfluxDB look like SQL and lack most of it. */
+export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'influx'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx'
 /** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse, BigQuery, Snowflake and Trino have none of those that hold. */
 export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse' && !isStateless(engine)
 /** Is asked over the web and keeps nothing between two requests: no transaction, variable or temporary table. */
@@ -14,7 +14,7 @@ export const hasLinks = (engine: Engine | undefined): boolean => isRelational(en
 /** One file on this computer, without a server. */
 export const isFile = (engine: Engine | undefined): boolean => engine === 'sqlite' || engine === 'duckdb'
 /** What one row is called. */
-export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' || engine === 'elastic' ? 'document' : engine === 'redis' ? 'key' : engine === 'dynamo' ? 'item' : 'row')
+export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' || engine === 'elastic' ? 'document' : engine === 'redis' ? 'key' : engine === 'dynamo' ? 'item' : engine === 'influx' ? 'point' : 'row')
 /** Whether these servers can be used without a user name or password. */
 export const canBeOpen = (profile: { engine: Engine; user: string; aws?: object; options?: string; before?: { use: string } }): boolean => profile.before?.use === 'password' || isFile(profile.engine) || profile.aws !== undefined || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'bigquery' || (profile.engine === 'snowflake' && new URLSearchParams(profile.options ?? '').has('key')) || profile.engine === 'elastic' || profile.engine === 'dynamo' || profile.engine === 'trino' || (profile.engine === 'mssql' && signsInElsewhere(mssqlSignIn(profile.options))) || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
@@ -228,7 +228,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle' | 'BigQuery' | 'Snowflake' | 'Trino'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle' | 'BigQuery' | 'Snowflake' | 'Trino' | 'InfluxDB'
   encrypted: boolean
   database: string
   databases: string[]

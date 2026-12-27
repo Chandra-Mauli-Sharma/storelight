@@ -90,7 +90,7 @@ async function copyList(from: Copyable, col: number): Promise<void> {
 }
 
 function insertsOf(engine: Engine): string {
-  return engine === 'mongodb' ? 'Copy as insertMany' : engine === 'elastic' ? 'Copy as a _bulk request' : engine === 'cassandra' ? 'Copy as CQL inserts' : engine === 'dynamo' ? 'Copy as PartiQL inserts' : 'Copy as SQL inserts'
+  return engine === 'mongodb' ? 'Copy as insertMany' : engine === 'elastic' ? 'Copy as a _bulk request' : engine === 'influx' ? 'Copy as line protocol' : engine === 'cassandra' ? 'Copy as CQL inserts' : engine === 'dynamo' ? 'Copy as PartiQL inserts' : 'Copy as SQL inserts'
 }
 
 /** The ways to copy, for a menu. `now` copies through the grid, which keeps NULL for a paste into another one. */
@@ -102,7 +102,7 @@ export function copyItems(from: Copyable, col: number | null, more: () => void, 
     { label: 'Copy', run: () => (now ? now(false) : void copyValues(from, 'plain')) },
     { label: 'Copy with column names', run: () => (now ? now(true) : void copyValues(from, 'names')) },
     'line',
-    ...(col !== null && columns[col] && engine !== 'redis' ? [{ label: isSql(engine) || engine === 'cassandra' || engine === 'dynamo' ? 'Copy as a list for IN (…)' : 'Copy as a list', run: () => void copyList(from, col) }] : []),
+    ...(col !== null && columns[col] && engine !== 'redis' ? [{ label: isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'influx' ? 'Copy as a list for IN (…)' : 'Copy as a list', run: () => void copyList(from, col) }] : []),
     as('Copy as CSV', 'csv'), as('Copy as JSON', 'json'),
     ...(engine === 'redis' ? [] : [as(insertsOf(engine), 'sql')]), ...(updates ? [as('Copy as SQL updates', 'updates')] : []),
     as('Copy as a Markdown table', 'markdown'),

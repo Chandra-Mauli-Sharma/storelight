@@ -134,3 +134,19 @@ services:
     ports: ['127.0.0.1:18081:8080']
     mem_limit: 2300m
     healthcheck: { test: ['CMD', '/usr/lib/trino/bin/health-check'], interval: 3s, timeout: 5s, retries: 60, start_period: 10s }
+
+  influx1:
+    image: influxdb:1.8
+    environment: { INFLUXDB_DB: shop, INFLUXDB_ADMIN_USER: root, INFLUXDB_ADMIN_PASSWORD: testpw, INFLUXDB_HTTP_AUTH_ENABLED: 'true' }
+    ports: ['127.0.0.1:18086:8086']
+
+  influx2:
+    image: influxdb:2
+    environment: { DOCKER_INFLUXDB_INIT_MODE: setup, DOCKER_INFLUXDB_INIT_USERNAME: root, DOCKER_INFLUXDB_INIT_PASSWORD: testpw123, DOCKER_INFLUXDB_INIT_ORG: shop, DOCKER_INFLUXDB_INIT_BUCKET: shop, DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: testtoken }
+    ports: ['127.0.0.1:18087:8086']
+
+  # Its database is made by the first point that is written to it.
+  influx3:
+    image: influxdb:3-core
+    command: ['influxdb3', 'serve', '--node-id', 'test', '--object-store', 'memory', '--without-auth']
+    ports: ['127.0.0.1:18088:8181']

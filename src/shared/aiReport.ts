@@ -27,7 +27,7 @@ export function chosen(all: HistoryEntry[], choice: ReportChoice, engineOf: Engi
 
 /** The statement with a question mark for each value. */
 export function withoutValues(sql: string, engine: Engine | undefined): string {
-  if (engine && !isSql(engine) && engine !== 'cassandra' && engine !== 'dynamo') {
+  if (engine && !isSql(engine) && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx') {
     // The words of a Redis command are values without quotes.
     if (engine === 'redis') return `${/^\S+/.exec(sql.trim())?.[0] ?? ''} …`
     return sql.replace(/"(?:[^"\\]|\\.)*"(?!\s*:)|'(?:[^'\\]|\\.)*'(?!\s*:)/g, '?').replace(/(?<![\w$.])-?\d[\d.]*(?![\w$])/g, '?')

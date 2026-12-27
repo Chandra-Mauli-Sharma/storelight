@@ -1,4 +1,5 @@
 import { rowCql } from './cassandra'
+import { influxColumn, rowLine } from './influx'
 import { rowDynamo } from './dynamo'
 import { elasticColumn, elasticLines, insertElastic } from './elastic'
 import { insertMongo, mongoKey, mongoLiteral } from './mongo'
@@ -159,6 +160,17 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
       rows: (rows) => {
         const detail = { schema: table?.schema ?? '', name: table?.name ?? 'exported_rows', columns: columns.map((c): TableColumn => ({ ...c, nullable: true, default: null, primaryKey: false, generated: false, autoIncrement: false, comment: '' })) }
         return rows.map((r) => `${(engine === 'dynamo' ? rowDynamo : rowCql)(r.map(text), columns.map((c) => c.name), detail)};\n`).join('')
+      },
+      close: () => '',
+    }
+  }
+  if (engine === 'influx') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        // Whoever reads the result of a query cannot tell a tag from a text any more.
+        const detail = { name: table?.name ?? 'exported_rows', columns: columns.map((c) => influxColumn(c.name, /^(?:time|tag|float|integer|unsigned|boolean)$/.test(c.type) ? c.type : c.kind === 'number' ? 'float' : c.kind === 'boolean' ? 'boolean' : c.name === 'time' ? 'time' : 'string')) }
+        return rows.map((r) => `${rowLine(r.map(text), columns.map((c) => c.name), detail)}\n`).join('')
       },
       close: () => '',
     }

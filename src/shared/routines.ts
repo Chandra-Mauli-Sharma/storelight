@@ -32,6 +32,7 @@ export function dropSql(engine: Engine, schema: string, object: Named): string {
   if (engine === 'mongodb') return `${mongoCollection(object.name)}.drop()`
   if (engine === 'elastic') return dropElastic(object)
   if (engine === 'dynamo') return dropDynamo(object.name)
+  if (engine === 'influx') return `DROP MEASUREMENT ${quoteIdent(object.name, engine)}`
   const name = object.kind === 'trigger' && engine === 'postgres' ? quoteIdent(object.name, engine) : routineName(engine, schema, object)
   const routine = object.kind === 'function' || object.kind === 'procedure'
   if (engine === 'clickhouse') return `DROP ${object.kind === 'table' ? 'TABLE' : 'VIEW'} ${name}`

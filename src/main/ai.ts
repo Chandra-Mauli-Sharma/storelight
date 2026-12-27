@@ -323,7 +323,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', oracle: 'Oracle Database', bigquery: 'BigQuery, which is paid for by what a query reads, so name only the columns you need', snowflake: 'Snowflake, whose warehouse is paid for while it runs, so name only the columns you need', trino: 'Trino, which reads several databases and files through one server, each as a catalog' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', influx: 'InfluxDB, asked in InfluxQL', oracle: 'Oracle Database', bigquery: 'BigQuery, which is paid for by what a query reads, so name only the columns you need', snowflake: 'Snowflake, whose warehouse is paid for while it runs, so name only the columns you need', trino: 'Trino, which reads several databases and files through one server, each as a catalog' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
       ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query. SELECT * works on one table, and leaves them out.' } : {}),
     }))
@@ -431,7 +431,7 @@ export class AiAccessServer implements Gateway {
     const { profile } = this.find(connection)
     const { cells } = fromMarkdown(markdown, profile.engine)
     const queries = cells.filter((c) => c.kind === 'query').length
-    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : profile.engine === 'elastic' ? 'es' : profile.engine === 'cassandra' ? 'cql' : profile.engine === 'dynamo' ? 'partiql' : 'sql'}.`)
+    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : profile.engine === 'elastic' ? 'es' : profile.engine === 'cassandra' ? 'cql' : profile.engine === 'influx' ? 'influxql' : profile.engine === 'dynamo' ? 'partiql' : 'sql'}.`)
     await this.host.addNotebook({ id: crypto.randomUUID(), name, connectionId: profile.id, database, cells })
     return { name, queries }
   }
@@ -485,6 +485,7 @@ export class AiAccessServer implements Gateway {
     const { engine } = profile
     if (engine === 'cassandra') throw new DbError('explain_query does not work for Cassandra. A query is fast when it names the whole partition key.')
     if (engine === 'dynamo') throw new DbError('explain_query does not work for DynamoDB. A query is fast and cheap when it names the partition key of the table or of an index.')
+    if (engine === 'influx') throw new DbError('explain_query does not work for InfluxDB. Use run_query with EXPLAIN before the SELECT.')
     if (!isSql(engine)) throw new DbError('explain_query is only for SQL databases. For MongoDB, add .explain() to the command and use run_query.')
     const [statement] = splitStatements(sql, engine)
     // Whatever stands first would otherwise become an option of EXPLAIN, and ANALYZE runs the query.
@@ -504,6 +505,7 @@ export class AiAccessServer implements Gateway {
     if (profile.engine === 'redis') throw new DbError('find_value does not work for Redis. Use run_query with SCAN.')
     if (profile.engine === 'dynamo') throw new DbError('find_value does not work for DynamoDB, because AWS charges for every item it looks at. Use run_query with the column you expect.')
     if (profile.engine === 'cassandra') throw new DbError('find_value does not work for Cassandra, which cannot look inside every column. Use run_query with the column you expect, and ALLOW FILTERING if the table is small.')
+    if (profile.engine === 'influx') throw new DbError('find_value does not work for InfluxDB. Use run_query with SHOW TAG VALUES, or a SELECT on the field you expect.')
     const workspace = await this.workspace(profile, 'read')
     const name = await this.schemaFor(profile, database, schema)
     const started = performance.now()

@@ -9,6 +9,7 @@ import { bigqueryLiteral, bigqueryOutside, bigqueryTyped, datasetParts, judgeBig
 import { splitBlocks } from './blocks'
 import { trinoLiteral, trinoOutside, trinoTyped } from './trino'
 import { judgeSnowflake, snowflakeLiteral, snowflakeOutside, splitSnowflake } from './snowflake'
+import { influxAiObjection, influxLiteral, influxName, judgeInflux, splitInflux } from './influx'
 import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
 import { dynamoLiteral, judgeDynamo, splitDynamo } from './dynamo'
 import { elasticAiObjection, elasticLiteral, judgeElastic, redactElastic, splitElastic } from './elastic'
@@ -47,6 +48,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const big = engine === 'bigquery'
   const snow = engine === 'snowflake'
   const trino = engine === 'trino'
+  const influx = engine === 'influx'
   const starts = oracle ? ORACLE_START : WORD_START
   const inside = oracle ? ORACLE_WORD : WORD
   let i = from
@@ -111,14 +113,14 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (c === "'") {
-      push('string', i, quoted(i, "'", mysql || click || snow))
+      push('string', i, quoted(i, "'", mysql || click || snow || influx))
       continue
     }
     if (c === '"') {
-      push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql || click))
+      push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql || click || influx))
       continue
     }
-    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino) {
+    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino && !influx) {
       push('ident', i, quoted(i, '`', click || big))
       continue
     }
@@ -149,6 +151,16 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       if (own) {
         const close = sql.indexOf(`${ORACLE_QUOTE[own[1]!] ?? own[1]!}'`, i + own[0].length)
         push('string', i, close < 0 ? n : close + 2)
+        continue
+      }
+    }
+    if (influx && c === '/') {
+      // A pattern stands where a value or a name would. Elsewhere it divides.
+      const before = tokens.findLast((t) => t.kind !== 'comment')
+      if (before && (/^[~,(=]$/.test(before.text) || (before.kind === 'word' && /^(?:from|select|by|in|distinct|and|or|where)$/i.test(before.text)))) {
+        let p = i + 1
+        while (p < n && sql[p] !== '/') p += sql[p] === '\\' ? 2 : 1
+        push('string', i, Math.min(n, p + 1))
         continue
       }
     }
@@ -196,6 +208,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'elastic') return splitElastic(script)
   if (engine === 'cassandra') return splitCql(script)
   if (engine === 'dynamo') return splitDynamo(script)
+  if (engine === 'influx') return splitInflux(script)
   if (engine === 'bigquery') return splitBigquery(script)
   if (engine === 'snowflake') return splitSnowflake(script)
   if (engine === 'trino') return splitBlocks(script, engine, () => false)
@@ -444,6 +457,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'elastic') return judgeElastic(sql)
   if (engine === 'cassandra') return judgeCql(sql)
   if (engine === 'dynamo') return judgeDynamo(sql)
+  if (engine === 'influx') return judgeInflux(sql)
   const special = engine === 'oracle' ? judgeOracle(sql) : engine === 'bigquery' ? judgeBigquery(sql) : engine === 'snowflake' ? judgeSnowflake(sql) : null
   if (special) return special
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
@@ -578,6 +592,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (engine === 'elastic') return elasticAiObjection(sql)
   if (engine === 'cassandra') return cqlAiObjection(sql)
   if (engine === 'dynamo') return null
+  if (engine === 'influx') return influxAiObjection(sql)
   return outsideObjection(sql, engine)
 }
 
@@ -602,6 +617,7 @@ export function outsideObjection(sql: string, engine: Engine): string | null {
 
 export function quoteIdent(name: string, engine: Engine): string {
   if (engine === 'clickhouse' || engine === 'bigquery') return `\`${name.replaceAll('\\', '\\\\').replaceAll('`', '\\`')}\``
+  if (engine === 'influx') return influxName(name)
   const q = engine === 'mysql' ? '`' : '"'
   if (engine === 'mssql') return `[${name.replaceAll(']', ']]')}]`
   if (name.includes('\0')) throw new Error('A name cannot contain a NUL character.')
@@ -611,8 +627,8 @@ export function quoteIdent(name: string, engine: Engine): string {
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
 
 export function qualified(schema: string, name: string, engine: Engine): string {
-  // DynamoDB has nothing around its tables.
-  if (engine === 'dynamo') return quoteIdent(name, engine)
+  // DynamoDB has nothing around its tables, and what stands before a measurement of InfluxDB is something else.
+  if (engine === 'dynamo' || engine === 'influx') return quoteIdent(name, engine)
   if (engine === 'bigquery') {
     const { project, dataset } = datasetParts(schema)
     return [...(project ? [project] : []), dataset, name].map((part) => quoteIdent(part, engine)).join('.')
@@ -632,6 +648,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'elastic') return elasticLiteral(value, kind)
   if (engine === 'cassandra') return cqlLiteral(value, kind)
   if (engine === 'dynamo') return dynamoLiteral(value, kind)
+  if (engine === 'influx') return influxLiteral(value, kind)
   if (engine === 'oracle') return oracleLiteral(value, kind, readable)
   if (engine === 'bigquery') return bigqueryLiteral(value, kind)
   if (engine === 'snowflake') return snowflakeLiteral(value, kind)

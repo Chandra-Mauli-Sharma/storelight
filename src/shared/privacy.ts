@@ -5,6 +5,7 @@
  * naming them. That is stricter than it has to be, so that a rename or a subquery cannot get around it.
  */
 import { dynamoPrivacyObjection } from './dynamo'
+import { influxPrivacyObjection } from './influx'
 import { decoded, elasticPrivacyObjection } from './elastic'
 import { plainName } from './affected'
 import { quoteIdent, splitStatements, tokenize } from './sql'
@@ -42,6 +43,10 @@ export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): s
   }
   if (engine === 'dynamo') {
     const objection = dynamoPrivacyObjection(sql)
+    if (objection) return objection
+  }
+  if (engine === 'influx') {
+    const objection = influxPrivacyObjection(sql)
     if (objection) return objection
   }
   const tokens = tokenize(splitStatements(sql, engine)[0]?.sql ?? sql, engine).filter((t) => t.kind !== 'comment')
