@@ -6,7 +6,7 @@ import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/s
 import { app } from 'electron'
 import { checkUp } from '../core/checkup'
 import { DbError, toErrorInfo } from '../core/errors'
-import { backOf, countOf, reportOf, sameOutcome, type Rehearsed } from '../core/rehearse'
+import { changedBy, backOf, countOf, reportOf, sameOutcome, type Rehearsed } from '../core/rehearse'
 import { UNDO_ROWS, Workspace, type RowsBack } from '../core/workspace'
 import { socketPath } from '../mcp/bridge'
 import { createServer, type Caller, type Gateway, type NewCard, type ValueSearch } from '../mcp/server'
@@ -24,7 +24,7 @@ import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
 import { dynamoPlace } from '../shared/dynamo'
-import { hasSchemas, type AiStep, type Cell, type RehearsedRow, type RehearsedTable, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiRule, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type Rehearsal, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { hasSchemas, type AiStep, type Cell, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiRule, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type Rehearsal, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -69,24 +69,6 @@ function parseAi(raw: unknown): AiSettings {
 }
 
 /** A change of a few rows outside production, which a person may choose not to be asked about for a while. */
-/** Turns what puts rows back into what was done to them. */
-function changedBy(back: RowsBack[]): RehearsedTable[] {
-  const tables = new Map<string, RehearsedTable>()
-  for (const { detail, changes } of back) {
-    const names = detail.columns.map((c) => c.name).filter((n) => changes.some((c) => (c.type === 'insert' ? n in c.values : n in c.key || (c.type === 'update' && n in c.set) || (c.type === 'delete' && n in (c.before ?? {})))))
-    const cells = (row: Record<string, Cell | undefined>): (string | null)[] => names.map((n) => { const v = row[n]; return v === undefined || v === null ? null : isClipped(v) ? v.preview : v })
-    const rows = changes.map((c): RehearsedRow => (c.type === 'insert' ? { kind: 'removed', before: cells(c.values), after: null } : c.type === 'delete' ? { kind: 'added', before: null, after: cells({ ...c.key, ...c.before }) } : { kind: 'changed', before: cells({ ...c.key, ...c.set }), after: cells({ ...c.key, ...c.before }) }))
-    const count = (kind: RehearsedRow['kind']): number => rows.filter((r) => r.kind === kind).length
-    const at = JSON.stringify([detail.schema, detail.name, names])
-    const old = tables.get(at)
-    tables.set(at, {
-      schema: detail.schema, name: detail.name, columns: names, changed: count('changed') + (old?.changed ?? 0), added: count('added') + (old?.added ?? 0), removed: count('removed') + (old?.removed ?? 0),
-      rows: [...(old?.rows ?? []), ...rows].slice(0, 200),
-    })
-  }
-  return [...tables.values()]
-}
-
 function isSmall(sql: string, profile: ConnectionProfile, dangers: string[], affects: Affected | undefined): boolean {
   if (profile.environment === 'production' || dangers.length || !isSql(profile.engine)) return false
   const { effect, verb } = judge(sql, profile.engine)

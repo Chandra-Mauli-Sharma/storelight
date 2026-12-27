@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { hasSchemas, isFile, type ColumnFilter, type DbObject, type ProfileSummary, type RowChange, type ServerInfo, type Settings } from '../../shared/types'
+import type { TeamConnection, TeamStatus } from '../../shared/team'
 import { api, errorInfo } from './request'
 
 export interface QueryTab {
@@ -116,7 +117,9 @@ export interface McpTab {
 }
 export interface DescribeTab extends Omit<CheckupTab, 'type'> { type: 'describe' }
 export interface PeopleTab extends Omit<CheckupTab, 'type'> { type: 'people' }
-export type Tab = PeopleTab | NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | CompareTab
+/** Only on the page of a team server, and at most one. */
+export interface TeamTab extends Omit<McpTab, 'type'> { type: 'team'; look: 'requests' | 'record' | 'connections' | 'people' | 'you' }
+export type Tab = TeamTab | PeopleTab | NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | CompareTab
 
 export interface Toast {
   id: number
@@ -151,11 +154,15 @@ export interface AppState {
   saves: Record<string, RowChange[][]>
   /** A change that is being rehearsed. */
   rehearsing: { connection: string; database: string; sql: string } | null
+  /** On the page of a team server: who this is, and what they may do. */
+  team: TeamStatus | null
+  /** What an administrator of a team is filling in. */
+  sharing: { type: 'edit'; connection: TeamConnection | null } | { type: 'access'; connection: TeamConnection } | { type: 'invite' } | null
 }
 
 let state: AppState = {
   profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, beside: null, status: {},
-  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }, sharedFolder: null, toasts: [], saves: {}, rehearsing: null,
+  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }, sharedFolder: null, toasts: [], saves: {}, rehearsing: null, team: null, sharing: null,
 }
 const listeners = new Set<() => void>()
 

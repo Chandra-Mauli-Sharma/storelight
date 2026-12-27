@@ -1,7 +1,7 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.67.0",
+  "version": "1.68.0",
   "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Snowflake, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis",
   "private": true,
   "license": "MIT",
@@ -15,6 +15,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "build:server": "vite build --config vite.server.config.ts && vite build --config web/team/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",

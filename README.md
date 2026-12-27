@@ -11,7 +11,7 @@ macOS · Windows · Linux
 
 [![Newest version](https://img.shields.io/npm/v/storelight?label=version&color=0d6f66)](CHANGELOG.md) [![Tests](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml/badge.svg)](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml) [![MIT License](https://img.shields.io/badge/license-MIT-0d6f66)](LICENSE) [![Storelight MCP on mcprush](https://mcprush.com/badge/chandra-mauli-sharma-storelight-mcp/score.svg)](https://mcprush.com/to/chandra-mauli-sharma-storelight-mcp?ref=badge)
 
-[Try it in your browser](https://chandra-mauli-sharma.github.io/storelight/try/) · [Install](#install) · [Features](#features) · [AI](#ai) · [Guide](docs/GUIDE.md) · [What is new](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
+[Try it in your browser](https://chandra-mauli-sharma.github.io/storelight/try/) · [Install](#install) · [Features](#features) · [AI](#ai) · [For teams](#for-teams) · [Guide](docs/GUIDE.md) · [What is new](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/table-dark.png">
@@ -114,6 +114,19 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 </table>
 
 The [guide](docs/GUIDE.md) describes each one, with its limits.
+
+## For teams
+
+<img src="docs/images/team-request.png" alt="A change that waits for a second person, with its reason and the row before and after">
+
+Run Storelight on a server, and your team opens it in a browser. Nobody needs a database password. You say who may read, who may change, and whose changes need a yes from someone else, who sees every row before and after. Everything is written down, and changes can be taken back.
+
+```sh
+docker run -d --name storelight -p 127.0.0.1:8420:8420 -v storelight:/data ghcr.io/chandra-mauli-sharma/storelight
+docker logs storelight   # shows the link for the first administrator
+```
+
+The [guide for teams](docs/TEAMS.md) covers people, https and backups.
 
 ## Careful with your data
 

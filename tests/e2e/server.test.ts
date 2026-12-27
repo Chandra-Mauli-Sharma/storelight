@@ -1,0 +1,203 @@
+import { existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { createConnection, type Connection } from 'mysql2/promise'
+import { chromium, type Browser, type Page } from 'playwright-core'
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
+import { startServer } from '../../src/server/index'
+
+const SHOTS = process.env['SHOTS']
+const PASSWORD = 'a long password'
+let browser: Browser
+let running: Awaited<ReturnType<typeof startServer>>
+let folder: string
+let mysql: Connection
+let admin: Page
+let asha: Page
+let at: string
+let told = ''
+const problems: string[] = []
+const shot = async (page: Page, name: string): Promise<void> => {
+  if (!SHOTS) return
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: join(SHOTS, `team-${name}.png`), style: '.toasts { display: none !important }' })
+}
+const visit = async (path: string): Promise<Page> => {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] })
+  const page = await context.newPage()
+  page.setDefaultTimeout(8000)
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
+  page.on('pageerror', (e) => problems.push(e.message))
+  await page.goto(at + path)
+  return page
+}
+const panel = (page: Page) => page.locator('.tab-panel:not([hidden])')
+const write = async (page: Page, sql: string): Promise<void> => {
+  await panel(page).locator('.cm-content').click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText(sql)
+}
+const city = async (id: number): Promise<string> => ((await mysql.query('SELECT city FROM storefront.customers WHERE id = ?', [id]))[0] as { city: string }[])[0]!.city
+
+beforeAll(async () => {
+  mysql = await createConnection({ host: '127.0.0.1', port: 33061, user: 'root', password: 'testpw', multipleStatements: true })
+  await mysql.query(`DROP DATABASE IF EXISTS storefront; CREATE DATABASE storefront; USE storefront; CREATE TABLE customers (id INT PRIMARY KEY, name VARCHAR(40), email VARCHAR(60), city VARCHAR(40));
+    INSERT INTO customers VALUES (1, 'Asha', 'asha@shop.in', 'Pune'), (2, 'Ravi', 'ravi@shop.in', 'Goa'), (3, 'Meera', 'meera@shop.in', 'Delhi')`)
+  folder = await mkdtemp(join(tmpdir(), 'storelight-team-page-'))
+  running = await startServer({ folder, host: '127.0.0.1', port: 0, url: '', key: '', pages: resolve('out/team'), version: '9.9.9', tell: (t) => { told += `${t}\n` } })
+  at = `http://127.0.0.1:${running.port}`
+  browser = await chromium.launch(existsSync('/opt/pw-browsers/chromium') ? { executablePath: '/opt/pw-browsers/chromium' } : { channel: 'chrome' })
+})
+afterAll(async () => {
+  await browser?.close()
+  await running?.stop()
+  await mysql?.query('DROP DATABASE IF EXISTS storefront')
+  await mysql?.end()
+  await rm(folder, { recursive: true, force: true })
+})
+
+afterEach(async ({ task }) => { if (SHOTS && task.result?.state === 'fail') for (const [name, page] of Object.entries({ admin, asha })) if (page) { await shot(page, `failed-${name}`); console.log(name, await page.locator('.toasts').allInnerTexts(), problems) } })
+
+it('lets the first administrator in with the link, and shares a connection without its password', async () => {
+  admin = await visit(`/#invite=${/#invite=([\w-]+)/.exec(told)![1]!}`)
+  await admin.getByRole('heading', { name: 'Welcome, Administrator' }).waitFor()
+  await shot(admin, '1-welcome')
+  await admin.getByLabel('Password').fill(PASSWORD)
+  await admin.getByRole('button', { name: 'Save and go in' }).click()
+  await admin.getByRole('heading', { name: 'No connections yet' }).waitFor()
+  await admin.getByRole('main').getByRole('button', { name: /^Add a connection/ }).click()
+  const d = admin.getByRole('dialog', { name: 'New connection' })
+  expect(await d.getByRole('radio', { name: 'SQLite' }).count()).toBe(0)
+  await d.getByLabel('Paste a connection URL').fill('mysql://root:testpw@127.0.0.1:33061/storefront')
+  await d.getByLabel('Paste a connection URL').press('Enter')
+  await d.getByLabel('Name', { exact: true }).fill('Shop')
+  await d.getByRole('button', { name: 'Test' }).click()
+  await d.getByText(/^Connected to MySQL/).waitFor()
+  await d.getByRole('button', { name: 'Save', exact: true }).click()
+  await admin.getByRole('dialog', { name: 'Who may use Shop' }).getByRole('button', { name: 'Cancel' }).click()
+  await admin.getByRole('treeitem', { name: 'Shop', exact: true }).waitFor()
+  expect(await readFile(join(folder, 'connections.json'), 'utf8')).not.toContain('testpw')
+})
+
+it('invites someone who may only ask for changes', async () => {
+  await admin.getByRole('button', { name: 'Team', exact: true }).click()
+  await panel(admin).getByRole('button', { name: 'People' }).click()
+  await panel(admin).getByRole('button', { name: 'Invite someone' }).click()
+  const d = admin.getByRole('dialog', { name: 'Invite someone' })
+  await d.getByLabel('Name', { exact: true }).fill('Asha')
+  await d.getByLabel(/^Email address/).fill('asha@shop.in')
+  await d.getByRole('button', { name: 'Make a link' }).click()
+  const l = admin.getByRole('dialog', { name: 'A link for Asha' })
+  const link = await l.locator('code').innerText()
+  await l.getByRole('button', { name: 'Copy link' }).click()
+  await admin.getByText('Copied').waitFor()
+  expect(await admin.evaluate(() => navigator.clipboard.readText())).toBe(link)
+  await panel(admin).getByRole('listitem', { name: 'Asha' }).getByText('Has not signed in yet').waitFor()
+
+  asha = await visit(new URL(link).hash.replace('#', '/#'))
+  await asha.getByLabel('Password').fill(PASSWORD)
+  await asha.getByRole('button', { name: 'Save and go in' }).click()
+  await asha.getByText('An administrator chooses which databases you may use').waitFor()
+
+  await panel(admin).getByRole('button', { name: 'Connections' }).click()
+  await panel(admin).getByRole('listitem', { name: 'Shop' }).getByRole('button', { name: 'Who may use it' }).click()
+  const w = admin.getByRole('dialog', { name: 'Who may use Shop' })
+  await w.getByLabel('What Asha may do').selectOption('ask')
+  await w.getByRole('group', { name: 'Asha' }).getByRole('button', { name: 'Hide some' }).click()
+  await w.getByLabel('Columns, in any table').fill('email')
+  await shot(admin, '2-access')
+  await w.getByRole('button', { name: 'Save' }).click()
+  await w.waitFor({ state: 'detached' })
+  // It shows up on the other screen by itself.
+  await asha.getByRole('main').getByText('You may read, and ask for changes').waitFor()
+})
+
+it('shows rows without what is hidden, and offers nothing that a page cannot do', async () => {
+  await asha.getByRole('main').getByRole('button', { name: /^Shop/ }).click()
+  await panel(asha).locator('.cm-content').waitFor()
+  expect(await panel(asha).getByRole('button', { name: 'Ask AI' }).isVisible()).toBe(false)
+  expect(await asha.getByRole('button', { name: 'MCP' }).isVisible()).toBe(false)
+  await write(asha, 'SELECT * FROM customers ORDER BY id')
+  await panel(asha).getByRole('button', { name: 'Run', exact: true }).click()
+  await panel(asha).getByText('an administrator keeps some columns private. Open the table to see the others.').waitFor()
+  await write(asha, 'SELECT id, name, city FROM customers ORDER BY id')
+  await panel(asha).getByRole('button', { name: 'Run', exact: true }).click()
+  await panel(asha).getByRole('gridcell', { name: 'Meera' }).waitFor()
+  await asha.getByRole('treeitem', { name: /^customers/ }).click()
+  await panel(asha).getByRole('gridcell', { name: 'Meera' }).waitFor()
+  expect(await panel(asha).getByText('meera@shop.in').count()).toBe(0)
+  await asha.getByRole('tab', { name: 'Query 1' }).click()
+  await asha.getByRole('treeitem', { name: 'Shop', exact: true }).click({ button: 'right' })
+  expect(await asha.getByRole('menuitem').allInnerTexts()).toEqual(['Disconnect', 'New query'])
+  await asha.keyboard.press('Escape')
+})
+
+it('asks for a change, which a second person sees row by row and saves', async () => {
+  await write(asha, "UPDATE customers SET city = 'Mumbai' WHERE id = 1")
+  await panel(asha).getByRole('button', { name: 'Run', exact: true }).click()
+  const d = asha.getByRole('dialog', { name: 'Ask for this change' })
+  await d.getByLabel('Why is it needed?').fill('Asha moved in December')
+  await shot(asha, '3-ask')
+  await d.getByRole('button', { name: 'Ask', exact: true }).click()
+  const sent = asha.getByRole('dialog', { name: 'Sent' })
+  await sent.getByText('Mumbai').last().waitFor()
+  await sent.getByRole('button', { name: 'Close' }).last().click()
+  expect(await city(1)).toBe('Pune')
+
+  await admin.getByText('Someone asks for a change').waitFor()
+  await admin.getByRole('button', { name: 'Look' }).click()
+  const request = panel(admin).getByRole('article', { name: 'Change by Asha' })
+  await request.getByText('Asha moved in December').waitFor()
+  await request.getByRole('region', { name: 'customers' }).getByText('Mumbai').waitFor()
+  await shot(admin, '4-request')
+  await request.getByRole('button', { name: 'Yes, save it' }).click()
+  await asha.getByText('Administrator saved your change to Shop').waitFor()
+  expect(await city(1)).toBe('Mumbai')
+})
+
+it('keeps a record, and takes a change back', async () => {
+  await panel(admin).getByRole('button', { name: 'Record' }).click()
+  const entry = panel(admin).getByRole('listitem').filter({ hasText: 'Asha in Shop' })
+  await entry.getByText(/Administrator said yes/).click()
+  await entry.getByText('Why: Asha moved in December').waitFor()
+  await shot(admin, '5-record')
+  await entry.getByRole('button', { name: 'Undo' }).click()
+  await admin.getByRole('dialog', { name: 'Take this change back?' }).getByRole('button', { name: 'Take it back' }).click()
+  await admin.getByText('Put back 1 row').waitFor()
+  expect(await city(1)).toBe('Pune')
+})
+
+it('changes data on its own where that is allowed, and saves files', async () => {
+  await admin.getByRole('treeitem', { name: 'Shop', exact: true }).click()
+  await admin.getByRole('treeitem', { name: /^customers/ }).click()
+  await panel(admin).getByRole('gridcell', { name: 'Goa' }).dblclick()
+  await admin.keyboard.press('Control+a')
+  await admin.keyboard.type('Panaji')
+  await admin.keyboard.press('Enter')
+  await panel(admin).getByRole('button', { name: 'Review and save' }).click()
+  await admin.getByRole('dialog', { name: /^Save 1/ }).getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => city(2)).toBe('Panaji')
+  await panel(admin).getByRole('button', { name: 'Export' }).click()
+  const [file] = await Promise.all([admin.waitForEvent('download'), admin.getByRole('menuitem', { name: 'CSV' }).click()])
+  expect(file.suggestedFilename()).toBe('customers.csv')
+  expect(await readFile(await file.path(), 'utf8')).toContain('Panaji')
+  await shot(admin, '6-table')
+})
+
+it('remembers open tabs, and goes back to the sign-in when someone is turned off', async () => {
+  await write(asha, 'SELECT 42')
+  await asha.waitForTimeout(900)
+  await asha.reload()
+  await panel(asha).locator('.cm-content').getByText('42').waitFor()
+  await admin.getByRole('tab', { name: 'Team' }).click()
+  await panel(admin).getByRole('button', { name: 'People' }).click()
+  await panel(admin).getByRole('listitem', { name: 'Asha' }).getByRole('button', { name: 'Turn off' }).click()
+  await asha.getByRole('heading', { name: 'Sign in to Storelight' }).waitFor()
+  await shot(asha, '7-sign-in')
+  await asha.getByLabel('Email address').fill('asha@shop.in')
+  await asha.getByLabel('Password').fill(PASSWORD)
+  await asha.getByRole('button', { name: 'Sign in' }).click()
+  await asha.getByText('is not right').waitFor()
+  expect(problems.filter((p) => !p.includes('401'))).toEqual([])
+})

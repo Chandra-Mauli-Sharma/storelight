@@ -18,7 +18,7 @@ import { elasticAiObjection, elasticLiteral, judgeElastic, redactElastic, splitE
 import { judgeMongo, mongoAiObjection, mongoLiteral, splitMongo } from './mongo'
 import { judgeOracle, oracleLiteral, oracleOutside, splitOracle } from './oracle'
 import { judgeRedis, redactRedis, redisAiObjection, redisWord, splitRedis } from './redis'
-import { isSql, type ColumnKind, type Engine } from './types'
+import { isRelational, isSql, type ColumnKind, type Engine } from './types'
 
 type TokenKind = 'word' | 'string' | 'ident' | 'comment' | 'hint' | 'semicolon' | 'symbol'
 export interface Token {
@@ -754,4 +754,11 @@ export function redact(sql: string, engine?: Engine): string {
     .replace(/(["']?\bpwd["']?\s*:\s*)(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/g, "$1'***'")
     .replace(/(\bidentified\s+(?:with\s+\S+\s+)?(?:by|as)\s+(?:password\s+)?)(?:'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
     .replace(/((?:\b|_)(?:password|secret\s*=)\s*(?:=\s*|\(\s*)?)(?:[EN]?'(?:[^'\\]|\\.|'')*'|N?'(?:[^']|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
+}
+
+/** Whether every statement is a change of rows that can be taken back, or only a read. */
+export function rehearsable(script: string, engine: Engine): boolean {
+  if (!isRelational(engine)) return false
+  const all = splitStatements(script, engine).map((s) => judge(s.sql, engine))
+  return all.length > 0 && all.length <= 50 && all.some((j) => j.effect === 'write') && all.every((j) => j.effect === 'read' || (j.effect === 'write' && /^(?:INSERT|UPDATE|DELETE|MERGE|REPLACE|WITH)$/.test(j.verb)))
 }

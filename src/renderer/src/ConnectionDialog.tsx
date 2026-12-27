@@ -11,6 +11,8 @@ import { ask, Modal, withKeychain } from './dialogs'
 import { api, errorInfo, SAVED_IN } from './request'
 import { EngineLogo } from './icons'
 import { attempt, getState, setState } from './state'
+import { teamApi } from './team'
+import type { TeamConnection, TeamGrant } from '../../shared/team'
 
 const blank = (): ConnectionProfile => ({
   id: crypto.randomUUID(), name: '', engine: 'mysql', host: '127.0.0.1', port: 3306, user: 'root', database: '', environment: 'development', readOnly: false,
@@ -25,7 +27,10 @@ const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'Po
 
 const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j']
 
-export function ConnectionDialog({ existing, copied, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; onClose: () => void }): ReactElement {
+/** For a connection of a whole team, which lives on its server. */
+interface Shared { grants: TeamGrant[] | null; done: (connection: TeamConnection) => void }
+
+export function ConnectionDialog({ existing, copied, team, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; team?: Shared; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
     if (copied) {
       // Passwords stay with the connection they were saved for.
@@ -126,7 +131,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     let profile = p
     for (;;) {
       try {
-        const answered = await withKeychain(() => api.testProfile(profile, secrets))
+        const answered = await withKeychain(() => (team ? teamApi.testTeamConnection : api.testProfile)(profile, secrets))
         if (!answered) break
         const info: ServerInfo = answered.value
         setOutcome({ good: true, text: isFile(profile.engine) ? `The file opens with ${info.flavor} ${info.version}.` : `Connected to ${`${info.flavor} ${info.version}`.trim()}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
@@ -157,6 +162,13 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     }
     setBusy('save')
     try {
+      if (team) {
+        const me = getState().team!.me.id
+        const saved = await teamApi.saveTeamConnection(p, secrets, team.grants ?? [{ person: me, access: 'write', approves: true, hidden: { tables: [], columns: [] } }])
+        forgetConnection(p.id)
+        onClose()
+        return team.done(saved)
+      }
       const forget: SecretName[] = remember ? [] : ['password', 'sshPassword', 'sshPassphrase', 'proxyPassword']
       // With nothing typed, a new connection asks for its password when it opens.
       if (!(await withKeychain(() => api.saveProfile(p, remember ? secrets : {}, forget)))) return setBusy(null)
@@ -178,10 +190,10 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   )
   const file = (label: string, value: string, kind: FileKind, change: (path: string) => void, more?: ReactElement): ReactElement => (
     <label className="field">
-      <span>{label}</span>
+      <span>{label}{team && ', a path on the server'}</span>
       <span className="with-button">
         <input value={value} onChange={(e) => change(e.target.value)} />
-        <button type="button" onClick={() => void attempt(() => api.pickFile(kind)).then((path) => path && change(path))}>Choose</button>
+        <button data-app-only type="button" onClick={() => void attempt(() => api.pickFile(kind)).then((path) => path && change(path))}>Choose</button>
         {more}
       </span>
     </label>
@@ -193,7 +205,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         <button onClick={() => void test()} disabled={busy !== null || urlNote?.good === false}>{busy === 'test' ? 'Testing' : 'Test'}</button>
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file : !p.host || (big && !cloud.get('project') && !cloud.get('key'))) || urlNote?.good === false}>Save and connect</button>
+        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file : !p.host || (big && !cloud.get('project') && !cloud.get('key'))) || urlNote?.good === false}>{team ? 'Save' : 'Save and connect'}</button>
       </>
     }>
       <form className="connection-form" onSubmit={(e) => { e.preventDefault(); if (urlNote?.good !== false) void save() }}>
@@ -213,14 +225,14 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         </label>
         <div className="row">
           <div className="engines" role="radiogroup" aria-label="Database type">
-            {ENGINES.map((e) => (
+            {ENGINES.filter((e) => !team || !isFile(e)).map((e) => (
               <button key={e} type="button" role="radio" aria-checked={p.engine === e} onClick={() => setEngine(e)}><EngineLogo engine={e} size={22} /><span>{e === 'mysql' ? 'MySQL, MariaDB' : e === 'elastic' ? 'Elastic, OpenSearch' : e === 'cassandra' ? 'Cassandra, Scylla' : NAMES[e]}</span></button>
             ))}
           </div>
         </div>
         <div className="row">
           <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={onFile ? p.file?.split(/[\\/]/).at(-1) : big ? cloud.get('project') || 'BigQuery' : snow ? snowflakeHost(p.host).host.split('.')[0] : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
-          <label className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
+          <label data-app-only className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
             <select value={p.environment} onChange={(e) => set({ environment: e.target.value as ConnectionProfile['environment'] })}>
@@ -281,7 +293,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           </div>
           <div className="row">
             <div className="field checks"><label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
-              <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {flake.get('key') ? 'passphrase' : 'access token'} {SAVED_IN}</label></div>
+              <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {flake.get('key') ? 'passphrase' : 'access token'} {SAVED_IN}</label></div>
             {!hosted && <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>}
           </div>
         </>) : (<>
@@ -293,7 +305,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         </div>
         {ms && <div className="row">
           <label className="field"><span>Sign in with</span><select value={signin} onChange={(e) => { const way = e.target.value as MssqlSignIn; setMs({ signin: way }); set({ user: way === 'sql' ? DEFAULT_USER.mssql : '' }) }}>
-            {Object.entries(MSSQL_SIGN_INS).map(([way, name]) => <option key={way} value={way}>{name}</option>)}
+            {Object.entries(MSSQL_SIGN_INS).filter(([way]) => !team || !signsInElsewhere(way as MssqlSignIn)).map(([way, name]) => <option key={way} value={way}>{name}</option>)}
           </select></label>
           {(signin === 'app' || signsInElsewhere(signin)) && <label className="field"><span>Directory (tenant)</span><input value={msOptions.tenant ?? ''} placeholder={signin === 'app' ? 'Its ID, or a domain such as shop.example' : 'Optional'} onChange={(e) => setMs({ tenant: e.target.value })} /></label>}
         </div>}
@@ -314,7 +326,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           {trino && <label className="field"><span>Schema</span><input value={new URLSearchParams(p.options ?? '').get('schema') ?? ''} placeholder="Optional" onChange={(e) => set({ options: e.target.value ? new URLSearchParams({ schema: e.target.value }).toString() : '' })} /></label>}
           <div className="field checks">
             {rds && <label className="check" title="For MySQL, MariaDB and PostgreSQL on Amazon RDS and Aurora, with IAM database authentication"><input type="checkbox" checked={p.aws !== undefined} onChange={(e) => (e.target.checked ? set({ aws: { profile: '', region: '' } }) : without('aws'))} />Sign in with AWS (IAM) instead of a password</label>}
-            {!signsInElsewhere(signin) && <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {signin === 'app' ? 'secret' : dynamo ? 'secret key' : 'password'} {SAVED_IN}</label>}
+            {!signsInElsewhere(signin) && <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {signin === 'app' ? 'secret' : dynamo ? 'secret key' : 'password'} {SAVED_IN}</label>}
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
           </div>
         </div>
@@ -358,7 +370,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
             </>
           )}
         </details>}
-        <details open={existing?.before !== undefined}>
+        <details data-app-only open={existing?.before !== undefined}>
           <summary>Command before connecting</summary>
           <label className="field"><span>Runs on this computer, in your shell</span>
             <textarea className="mono" rows={2} spellCheck={false} value={p.before?.command ?? ''} placeholder={{ password: 'op read "op://Work/Shop/password"', once: 'wg-quick up office', beside: `ssh -N -L ${p.port}:db.internal:${p.port} bastion` }[p.before?.use ?? 'password']} onChange={(e) => (e.target.value ? set({ before: { use: p.before?.use ?? 'password', command: e.target.value } }) : without('before'))} />

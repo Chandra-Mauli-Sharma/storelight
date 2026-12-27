@@ -35,6 +35,8 @@ import { KeysFor, keysText, shortcutOf, ShortcutsDialog } from './shortcuts'
 import { EngineTile, Sidebar } from './Sidebar'
 import { attempt, dismissToast, getState, newQuery, openMcp, objectsKey, openDashboard, openNotebook, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
+import { APP_ONLY, inTeam, loadTeam, mustAsk, openTeam } from './team'
+import { AskTeamDialog, SharingDialogs, TeamTab } from './TeamTab'
 import { UsersTab } from './UsersTab'
 
 type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'bring' | 'found' | 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'notebooks' | 'schedules' } | null
@@ -43,6 +45,7 @@ export function App(): ReactElement {
   const [ready, setReady] = useState(false)
   const tabs = useApp((s) => s.tabs)
   const rehearsing = useApp((s) => s.rehearsing)
+  const team = useApp((s) => s.team)
   const activeTab = useApp((s) => s.activeTab)
   const beside = useApp((s) => s.beside)
   const profiles = useApp((s) => s.profiles)
@@ -72,7 +75,8 @@ export function App(): ReactElement {
     }).finally(() => setReady(true))
   }, [])
   useEffect(() => { if (ready) window.bridge.ready() }, [ready])
-  useEffect(() => window.bridge.onMenu(sendCommand), [])
+  useEffect(() => window.bridge.onMenu((c) => { if (!inTeam || !APP_ONLY.has(c)) sendCommand(c) }), [])
+  useEffect(() => { if (inTeam) { void loadTeam(); return window.bridge.onTeam!(() => void loadTeam()) } }, [])
   const [ai, setAi] = useState<AiStatus | null>(null)
   useEffect(() => {
     void loadSnippets().catch(() => {})
@@ -183,6 +187,7 @@ export function App(): ReactElement {
       { label: 'Close all', run: () => void closeTabs(tabs.map((x) => x.id)) },
     ]
   }
+  const newConnection = (): void => { if (!inTeam) setDialog({ type: 'connection', profile: null }); else if (team?.me.admin) setState({ sharing: { type: 'edit', connection: null } }) }
   useCommands({
     sidebar: () => setHidden(!hidden),
     beside: () => {
@@ -193,7 +198,7 @@ export function App(): ReactElement {
       if (id && getState().tabs.length > 1) openBeside(id)
     },
     'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
-    'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': () => setDialog({ type: 'connection', profile: null }), 'find-servers': () => setDialog({ type: 'found' }), 'bring-connections': () => setDialog({ type: 'bring' }),
+    'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': newConnection, 'find-servers': () => setDialog({ type: 'found' }), 'bring-connections': () => setDialog({ type: 'bring' }),
     settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), notebooks: () => setDialog({ type: 'notebooks' }), schedules: () => setDialog({ type: 'schedules' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
     'ask-ai': () => {
       // A query tab opens the panel on its own.
@@ -234,15 +239,16 @@ export function App(): ReactElement {
       <div className="titlebar" hidden={hidden}>
         <span className="grow" />
         {newer && <button className="newer" title={`Storelight ${newer} is out`} onClick={() => void explainUpdate(newer)}>Update</button>}
-        <button className="icon-button" aria-label="MCP" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'MCP is on') : 'MCP, for Claude and other AI tools'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={openMcp}><Icon name="mcp" /></button>
+        {inTeam && <button className="icon-button" aria-label="Team" title={team?.waiting ? `Team. ${team.waiting === 1 ? 'One change waits' : `${team.waiting} changes wait`} for you` : 'Team'} data-waiting={team?.waiting || undefined} onClick={() => openTeam()}><Icon name="team" /></button>}
+        <button data-app-only className="icon-button" aria-label="MCP" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'MCP is on') : 'MCP, for Claude and other AI tools'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={openMcp}><Icon name="mcp" /></button>
         <button className="icon-button" aria-label="Dashboards" title="Dashboards" onClick={() => setDialog({ type: 'dashboards' })}><Icon name="dashboards" /></button>
         <button className="icon-button" aria-label="Notebooks" title="Notebooks" onClick={() => setDialog({ type: 'notebooks' })}><Icon name="notebooks" /></button>
-        <button className="icon-button" aria-label="Schedules" title="Schedules" onClick={() => setDialog({ type: 'schedules' })}><Icon name="schedule" /></button>
+        <button data-app-only className="icon-button" aria-label="Schedules" title="Schedules" onClick={() => setDialog({ type: 'schedules' })}><Icon name="schedule" /></button>
         <button className="icon-button" aria-label="Saved queries" title="Saved queries" onClick={() => setDialog({ type: 'saved-queries' })}><Icon name="saved" /></button>
         <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
         <button className="icon-button" aria-label="Settings" title="Settings" onClick={() => setDialog({ type: 'settings' })}><Icon name="settings" /></button>
       </div>
-      <Sidebar hidden={hidden} onNew={() => setDialog({ type: 'connection', profile: null })} onEdit={(p) => setDialog({ type: 'connection', profile: p })} onCopy={(copied) => setDialog({ type: 'connection', profile: null, copied })} />
+      <Sidebar hidden={hidden} onNew={newConnection} onEdit={(p) => setDialog({ type: 'connection', profile: p })} onCopy={(copied) => setDialog({ type: 'connection', profile: null, copied })} />
       <div className="sidebar-grip" hidden={hidden} style={{ left: sidebar - 6 }} onPointerDown={drag} />
       <main data-env={profile?.environment}>
         <div className="tabs" data-crowded={tabs.length > 5 ? '' : undefined}>
@@ -287,7 +293,7 @@ export function App(): ReactElement {
               <section key={t.id} className="tab-panel" hidden={!shown} data-side={t.id === right?.id ? 'right' : undefined} data-active={t.id === activeTab ? '' : undefined}
                 {...(right ? { onPointerDownCapture: () => focusPane(t.id), onFocusCapture: () => focusPane(t.id) } : {})}>
                 <Shown value={shown && !dialog}>
-                  {t.type === 'query' ? <QueryTab tab={t} active={active} /> : t.type === 'describe' ? <DescribeTab tab={t} /> : t.type === 'mcp' ? <McpTab status={ai} onChange={setAi} active={active} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={active} /> : t.type === 'people' ? <PeopleTab tab={t} active={active} /> : t.type === 'notebook' ? <NotebookTab tab={t} active={active} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={active} /> : t.type === 'users' ? <UsersTab tab={t} active={active} /> : t.type === 'find' ? <FindTab tab={t} active={active} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={active} /> : t.type === 'compare' ? <CompareTab tab={t} active={active} /> : t.type === 'activity' ? <ActivityTab tab={t} active={active} /> : t.type === 'live' ? <LiveTab tab={t} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={active} /> : <TableTab tab={t} active={active} />}
+                  {t.type === 'query' ? <QueryTab tab={t} active={active} /> : t.type === 'describe' ? <DescribeTab tab={t} /> : t.type === 'team' ? <TeamTab tab={t} active={active} /> : t.type === 'mcp' ? <McpTab status={ai} onChange={setAi} active={active} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={active} /> : t.type === 'people' ? <PeopleTab tab={t} active={active} /> : t.type === 'notebook' ? <NotebookTab tab={t} active={active} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={active} /> : t.type === 'users' ? <UsersTab tab={t} active={active} /> : t.type === 'find' ? <FindTab tab={t} active={active} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={active} /> : t.type === 'compare' ? <CompareTab tab={t} active={active} /> : t.type === 'activity' ? <ActivityTab tab={t} active={active} /> : t.type === 'live' ? <LiveTab tab={t} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={active} /> : <TableTab tab={t} active={active} />}
                 </Shown>
               </section>
             )
@@ -295,10 +301,11 @@ export function App(): ReactElement {
           {right && <div className="pane-grip" title="Drag to resize. Double-click for equal halves." onPointerDown={resizePanes} onDoubleClick={() => setShare(50)} />}
           {dragged && tabs.length > 1 && dragged !== right?.id && <div className="drop-side" data-over={overSide ? '' : undefined} onDragOver={(e) => { e.preventDefault(); setOverSide(true) }} onDragLeave={() => setOverSide(false)} onDrop={(e) => { e.preventDefault(); setOverSide(false); setDragged(null); openBeside(dragged) }}><span>Show it on this side</span></div>}
         </div>
-        {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}
+        {!tabs.length && <Welcome profiles={profiles} onNew={newConnection} />}
       </main>
       {dialog?.type === 'connection' && <ConnectionDialog existing={dialog.profile} {...(dialog.copied ? { copied: dialog.copied } : {})} onClose={() => setDialog(null)} />}
-      {rehearsing && <RehearseDialog key={rehearsing.sql} {...rehearsing} onClose={() => setState({ rehearsing: null })} />}
+      {inTeam && <SharingDialogs />}
+      {rehearsing && (mustAsk(rehearsing.connection) ? <AskTeamDialog key={rehearsing.sql} {...rehearsing} onClose={() => setState({ rehearsing: null })} /> : <RehearseDialog key={rehearsing.sql} {...rehearsing} onClose={() => setState({ rehearsing: null })} />)}
       {dialog?.type === 'found' && <FoundDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'bring' && <BringDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
@@ -349,11 +356,12 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
   }, [profiles])
   const [making, setMaking] = useState(false)
   const first = !profiles.length
+  const team = useApp((s) => s.team)
   return (
     <div className="welcome">
       <header>
-        <h1>{first ? 'Connect to a database' : 'Connections'}</h1>
-        <p className="muted">{first ? 'Or open a file, or look around with sample data first.' : 'Open one to browse its tables or write a query.'}</p>
+        <h1>{first ? (inTeam ? 'No connections yet' : 'Connect to a database') : 'Connections'}</h1>
+        <p className="muted">{first ? (inTeam ? (team?.me.admin ? 'Add one, and choose who may do what with it.' : 'An administrator chooses which databases you may use. They show up here by themselves.') : 'Or open a file, or look around with sample data first.') : 'Open one to browse its tables or write a query.'}</p>
       </header>
       {!first && (
         <div className="cards">
@@ -362,14 +370,19 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
               <EngineTile profile={p} size={34} />
               <span className="card-text">
                 <strong>{p.name}</strong>
-                <span className="muted">{isFile(p.engine) ? (/[\\/]opened-files[\\/]/.test(p.file ?? '') ? 'Kept in Storelight' : p.file) : <>{p.user && `${p.user}@`}{p.host}{p.database ? `/${p.database}` : ''}</>}</span>
+                <span className="muted">{isFile(p.engine) ? (/[\\/]opened-files[\\/]/.test(p.file ?? '') ? 'Kept in Storelight' : p.file) : inTeam ? ({ read: 'You may read', ask: 'You may read, and ask for changes', write: 'You may read and change' }[team?.access[p.id]?.access ?? 'read']) : <>{p.user && `${p.user}@`}{p.host}{p.database ? `/${p.database}` : ''}</>}</span>
               </span>
               {connecting[p.id] ? <span className="spinner" /> : <span className="card-state" data-env={p.environment}>{connected[p.id] ? 'Connected' : p.environment === 'development' ? '' : p.environment}</span>}
             </button>
           ))}
         </div>
       )}
-      <div className="starts">
+      {inTeam && team?.me.admin && <div className="starts">
+        <button data-main={first ? '' : undefined} onClick={onNew}><Icon name="plus" size={18} /><strong>Add a connection</strong><span>Its password stays on the server, and nobody sees it</span></button>
+        <button onClick={() => setState({ sharing: { type: 'invite' } })}><Icon name="users" size={18} /><strong>Invite someone</strong><span>You get a link to pass on</span></button>
+        <button onClick={() => openTeam('record')}><Icon name="history" size={18} /><strong>See the record</strong><span>Who changed what, with a way back</span></button>
+      </div>}
+      <div className="starts" data-app-only>
         <button data-main={first ? '' : undefined} onClick={onNew}><Icon name="plus" size={18} /><strong>New connection</strong><span>MySQL, PostgreSQL, SQL Server, Oracle, SQLite, MongoDB, Redis and more</span></button>
         <button onClick={() => sendCommand('find-servers')}><Icon name="search" size={18} /><strong>Find databases</strong><span>Servers that run on this computer or in Docker, ready with one click</span></button>
         <button onClick={() => sendCommand('bring-connections')}><Icon name="download" size={18} /><strong>Bring over connections</strong><span>From DBeaver, TablePlus, DataGrip, MySQL Workbench or pgAdmin</span></button>

@@ -1,0 +1,12 @@
+# Storelight for teams. Start it with: docker compose up -d, then look for the first link with: docker compose logs
+services:
+  storelight:
+    image: ghcr.io/chandra-mauli-sharma/storelight
+    restart: unless-stopped
+    ports: ["127.0.0.1:8420:8420"]
+    volumes: ["storelight:/data"]
+    environment:
+      # The address that people type, once something with https stands before it.
+      # STORELIGHT_URL: https://db.example.com
+volumes:
+  storelight:

@@ -12,6 +12,7 @@ import { Icon, type IconName } from './icons'
 import { api } from './request'
 import { Keys, type Shortcut, shortcutOf } from './shortcuts'
 import { Sql } from './Sql'
+import { inTeam, APP_ONLY, openTeam } from './team'
 import { missingName } from '../../shared/sharing'
 import { SharedFooter, ShareButton } from './Sharing'
 import { attempt, newQuery, openActivity, openLive, openCheckup, openPeople, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
@@ -35,8 +36,8 @@ export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElemen
   return (
     <Modal title="History" width={760} onClose={onClose} footer={
       <>
-        <button disabled={!entries.length} onClick={() => void ask({ title: 'Clear history?', body: <p>Every statement in the history is removed.</p>, confirm: 'Clear', danger: true }).then(async (yes) => { if (yes) { await attempt(() => api.clearHistory()); load() } })}>Clear history</button>
-        <span className="grow" /><span className="muted">Kept only on this computer. Passwords in statements are hidden.</span>
+        <button data-app-only disabled={!entries.length} onClick={() => void ask({ title: 'Clear history?', body: <p>Every statement in the history is removed.</p>, confirm: 'Clear', danger: true }).then(async (yes) => { if (yes) { await attempt(() => api.clearHistory()); load() } })}>Clear history</button>
+        <span className="grow" /><span className="muted">{inTeam ? 'What you ran. The team sees it in the record. Passwords in statements are hidden.' : 'Kept only on this computer. Passwords in statements are hidden.'}</span>
       </>
     }>
       <div className="search"><Icon name="search" size={14} /><input autoFocus aria-label="Search history" placeholder="Search statements" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
@@ -140,8 +141,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
       {number('Text size in the editor and grid', 'fontSize', 10, 24)}
       <label className="check"><input type="checkbox" checked={draft.compactRows} onChange={(e) => setDraft({ ...draft, compactRows: e.target.checked })} />Lower rows, to fit more on the screen</label>
       <label className="check"><input type="checkbox" checked={draft.wrapLines} onChange={(e) => setDraft({ ...draft, wrapLines: e.target.checked })} />Wrap long lines in the editor</label>
-      <label className="check"><input type="checkbox" checked={draft.checkUpdates} onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })} />Tell me when a new version is out</label>
-      <label className="check"><input type="checkbox" checked={draft.keepRunning} onChange={(e) => setDraft({ ...draft, keepRunning: e.target.checked })} />Keep running in the {window.bridge.platform === 'darwin' ? 'menu bar' : 'tray'} when the window is closed, for schedules and AI tools</label>
+      <label data-app-only className="check"><input type="checkbox" checked={draft.checkUpdates} onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })} />Tell me when a new version is out</label>
+      <label data-app-only className="check"><input type="checkbox" checked={draft.keepRunning} onChange={(e) => setDraft({ ...draft, keepRunning: e.target.checked })} />Keep running in the {window.bridge.platform === 'darwin' ? 'menu bar' : 'tray'} when the window is closed, for schedules and AI tools</label>
       <label className="check"><input type="checkbox" checked={draft.keepUndo} onChange={(e) => setDraft({ ...draft, keepUndo: e.target.checked })} />Offer to undo an INSERT, UPDATE or DELETE of up to 1,000 rows</label>
       <label className="check"><input type="checkbox" checked={draft.checkNames} onChange={(e) => setDraft({ ...draft, checkNames: e.target.checked })} />Mark likely mistakes in a query, and names that the database does not have</label>
       <label className="check"><input type="checkbox" checked={draft.veil} onChange={(e) => setDraft({ ...draft, veil: e.target.checked })} />Hide personal data, such as names, email addresses and phone numbers</label>
@@ -173,7 +174,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
   useEffect(() => void attempt(() => api.dashboards()).then((d) => d && setBoards(d)), [])
   const [books, setBooks] = useState<Notebook[]>([])
   useEffect(() => void attempt(() => api.notebooks()).then((n) => n && setBooks(n)), [])
-  const items = useMemo<PaletteItem[]>(() => [
+  const items = useMemo<PaletteItem[]>(() => ([
     ...Object.entries(objects).flatMap(([key, found]) => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return found.filter((o) => isRelation(o.kind)).map((o): PaletteItem => ({
@@ -207,7 +208,8 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['find-servers', 'Find databases on this computer', 'search'], ['bring-connections', 'Bring over connections from another program', 'download'], ['open-file', 'Open SQL file', 'code'], ['query-files', 'Query data files', 'table'], ['schedules', 'Schedules', 'schedule'], ['saved-queries', 'Saved queries', 'saved'], ['dashboards', 'Dashboards', 'dashboards'], ['notebooks', 'Notebooks', 'notebooks'], ['history', 'History', 'history'], ['ai-access', 'MCP: connect Claude, Cursor and other AI tools', 'mcp'], ['sidebar', 'Show or hide the sidebar', 'panel'], ['beside', 'Two tabs side by side, or one', 'panel'], ['reopen-tab', 'Reopen closed tab', 'history'], ['shortcuts', 'Keyboard shortcuts', 'key'], ['settings', 'Settings', 'settings']] as const)
       .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, keys: shortcutOf(command), run: () => sendCommand(command) })),
     { key: 'veil', name: veil ? 'Show personal data' : 'Hide personal data', note: 'Action', icon: 'hidden', run: () => void setVeil(!veil) },
-  ], [objects, profiles, saved, boards, books, veil])
+    ...(inTeam ? [{ key: 'team', name: 'Team', note: 'Action', icon: 'team', run: () => openTeam() } as PaletteItem] : []),
+  ] as PaletteItem[]).filter((i) => !inTeam || !(APP_ONLY.has(i.key) || /\/(?:people|describe|activity|live|users|why)$/.test(i.key))), [objects, profiles, saved, boards, books, veil])
   const matches = useMemo(() => {
     const needle = search.trim().toLowerCase()
     if (!needle) return [...items.filter((i) => i.note === 'Action'), ...items.filter((i) => i.note !== 'Action')].slice(0, 60)

@@ -1198,3 +1198,30 @@ code.plain { font: inherit; }
 .activity .share .bar i { display: block; height: 100%; background: var(--accent); }
 .process .hint-line { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 4px 12px; }
 .process .hint-line svg { flex: none; margin-top: 2px; color: var(--accent); }
+
+/* The page of a team server is without what needs the computer of one person, or an AI service of theirs. */
+:root[data-team] :is([data-app-only], button:has(> :is([data-icon='spark'], [data-icon='upload'], [data-icon='schedule']))) { display: none; }
+.icon-button[data-waiting] { position: relative; }
+.icon-button[data-waiting]::after { content: attr(data-waiting); position: absolute; top: -3px; right: -6px; min-width: 14px; height: 14px; padding: 0 3px; color: light-dark(#fff, #240b06); font: 600 10px/14px var(--sans); text-align: center; background: var(--production); border-radius: 7px; }
+.team .segments .count { margin-left: 6px; }
+.team-request { margin-top: 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; }
+.team-request[data-env='production'] { border-color: color-mix(in oklab, var(--production), transparent 55%); }
+.team-request > :is(header, summary) { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+.team-request > footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.team-request > footer input { flex: 1; }
+.team-request .reason { margin: 6px 0; font-size: 14px; user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
+.team-filter { display: flex; align-items: center; gap: 14px; }
+.team-filter .search { flex: 1; }
+.checkup-page .team-record li { grid-template-columns: minmax(0, 1fr) auto; align-items: start; padding: 8px 0; }
+.team-record summary { display: grid; gap: 2px; }
+.team-record summary code { overflow: hidden; font: 12px/1.5 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.team-record summary .muted { font-size: 12px; }
+.team-record [data-bad] summary code { color: var(--production); }
+.checkup-page .team-list li { grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto; }
+.team-list .actions { display: flex; align-items: center; gap: 4px; }
+.team-password { display: grid; justify-items: start; gap: 12px; margin-top: 18px; }
+.team-password .field { width: min(320px, 100%); }
+.team-access { display: grid; margin: 10px 0; }
+.team-access > div { display: grid; grid-template-columns: minmax(0, 1fr) 220px 128px 104px; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line-soft); }
+.team-access > div > strong { overflow: hidden; text-overflow: ellipsis; }
+.team-hide { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 12px; padding-bottom: 12px; }

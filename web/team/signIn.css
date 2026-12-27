@@ -1,0 +1,5 @@
+.sign-in { display: grid; place-items: center; min-height: 100vh; padding: 24px; user-select: text; }
+.sign-in form { display: grid; gap: 14px; width: min(360px, 100%); padding: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--lift); }
+.sign-in h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+.sign-in .field, .sign-in .field input { width: 100%; }
+.sign-in button { height: 34px; }

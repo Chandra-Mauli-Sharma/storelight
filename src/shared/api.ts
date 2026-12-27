@@ -290,6 +290,10 @@ export interface Bridge {
   onLive(listener: (batch: LiveBatch) => void): () => void
   onMenu(listener: (command: MenuCommand) => void): () => void
   readonly platform: string
+  /** Only on the page of a team server: people, connections or requests have changed. */
+  onTeam?(listener: () => void): () => void
+  /** Signs out of a team server. */
+  leaveTeam?(): void
 }
 
 declare global {

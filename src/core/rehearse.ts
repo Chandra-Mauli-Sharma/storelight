@@ -5,7 +5,7 @@
 import { undoableSql, type AffectedSql, type InsertedSql } from '../shared/affected'
 import type { SqlEngine } from '../shared/rows'
 import { judge, qualified, quoteIdent, splitStatements, tokenize } from '../shared/sql'
-import { isClipped, type Rehearsal, type RehearsedRow, type RehearsedTable, type ResultSet, type RowChange, type TableDetail } from '../shared/types'
+import { isClipped, type Cell, type Rehearsal, type RehearsedRow, type RehearsedTable, type ResultSet, type RowChange, type TableDetail } from '../shared/types'
 import type { DbSession } from './driver'
 import { DbError, toErrorInfo } from './errors'
 import { conditionsFor } from './subset'
@@ -306,6 +306,24 @@ export function backOf(done: Rehearsed): { detail: TableDetail; changes: RowChan
   return all.length ? all : null
 }
 
+/** Turns what puts rows back into what was done to them. */
+export function changedBy(back: { detail: TableDetail; changes: RowChange[] }[]): RehearsedTable[] {
+  const tables = new Map<string, RehearsedTable>()
+  for (const { detail, changes } of back) {
+    const names = detail.columns.map((c) => c.name).filter((n) => changes.some((c) => (c.type === 'insert' ? n in c.values : n in c.key || (c.type === 'update' && n in c.set) || (c.type === 'delete' && n in (c.before ?? {})))))
+    const cells = (row: Record<string, Cell | undefined>): (string | null)[] => names.map((n) => { const v = row[n]; return v === undefined || v === null ? null : isClipped(v) ? v.preview : v })
+    const rows = changes.map((c): RehearsedRow => (c.type === 'insert' ? { kind: 'removed', before: cells(c.values), after: null } : c.type === 'delete' ? { kind: 'added', before: null, after: cells({ ...c.key, ...c.before }) } : { kind: 'changed', before: cells({ ...c.key, ...c.set }), after: cells({ ...c.key, ...c.before }) }))
+    const count = (kind: RehearsedRow['kind']): number => rows.filter((r) => r.kind === kind).length
+    const at = JSON.stringify([detail.schema, detail.name, names])
+    const old = tables.get(at)
+    tables.set(at, {
+      schema: detail.schema, name: detail.name, columns: names, changed: count('changed') + (old?.changed ?? 0), added: count('added') + (old?.added ?? 0), removed: count('removed') + (old?.removed ?? 0),
+      rows: [...(old?.rows ?? []), ...rows].slice(0, 200),
+    })
+  }
+  return [...tables.values()]
+}
+
 const SHOWN = 200
 /** What the person sees of it. */
 export function reportOf(done: Rehearsed, token: string): Rehearsal {
@@ -354,6 +372,14 @@ export class Rehearsals<W extends Changes> {
     if (!done.kept) return { ...this.keep({ ...one, done }), differs: true }
     const back = undoable ? backOf(done) : null
     return { ...this.keep({ ...one, done, ...(back ? { back } : {}) }), applied: true, rows: countOf(done), ...(back ? { canUndo: true } : {}) }
+  }
+  /** What puts the rows of a saved change back. */
+  back(token: string): { detail: TableDetail; changes: RowChange[] }[] | null { return this.kept.get(token)?.back ?? null }
+  /** Where a rehearsal or a saved change was made. */
+  place(token: string): W {
+    const one = this.kept.get(token)
+    if (!one) throw new DbError('This change can no longer be undone.')
+    return one.workspace
   }
   async undo(token: string): Promise<number> {
     const one = this.kept.get(token)

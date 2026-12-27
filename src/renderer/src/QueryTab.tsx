@@ -47,6 +47,7 @@ import { suggestPivot, type PivotConfig } from '../../shared/pivot'
 import { withParams } from './params'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
+import { mustAsk } from './team'
 import { madeUp, useVeil, useVeiledSet } from './veil'
 import { keepUndo, putRowsBack, saveRows, undoStatement, useCanUndo } from './saveRows'
 import { attempt, catalogDatabase, getState, openTable, refreshObjects, setState, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
@@ -354,7 +355,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!profile) return toast('Choose a connection first.', 'bad')
     const text = (editor.current?.selection()?.text ?? (tab.whole ? editor.current?.text() : undefined) ?? currentSql()).trim()
     if (!text) return toast('Write a change first.')
-    if (!canRehearse(text, profile)) return toast(profile.readOnly ? 'This connection is read-only.' : 'Only INSERT, UPDATE, DELETE and MERGE can be rehearsed.')
+    if (!mustAsk(profile.id) && !canRehearse(text, profile)) return toast(profile.readOnly ? 'This connection is read-only.' : 'Only INSERT, UPDATE, DELETE and MERGE can be rehearsed.')
     const script = await withParams(text, engine)
     if (script !== null && (await leaveEdits()) && (await connect(profile.id))) setState({ rehearsing: { connection: profile.id, database, sql: script } })
   }
@@ -443,7 +444,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             <button className="primary" disabled={running} onClick={() => void end('commit')}>Commit</button>
           </span>
         )}
-        {isRelational(engine) && <label className="check" title="Hold changes in a transaction until you commit them">
+        {isRelational(engine) && <label data-app-only className="check" title="Hold changes in a transaction until you commit them">
           <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />Commit manually
         </label>}
         <select aria-label="Connection" value={tab.connectionId ?? ''} disabled={running || status?.transaction} onChange={(e) => void switchConnection(e.target.value)}>
@@ -474,7 +475,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
               {skipped > 0 && <span className="muted">{skipped} not run</span>}
             </div>
           )}
-          {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><KeysFor command="run">{tab.whole ? 'runs everything' : 'runs the statement at the cursor'}</KeysFor></p><p><KeysFor command="ask-ai">asks AI to write it</KeysFor></p></div>
+          {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><KeysFor command="run">{tab.whole ? 'runs everything' : 'runs the statement at the cursor'}</KeysFor></p><p data-app-only><KeysFor command="ask-ai">asks AI to write it</KeysFor></p></div>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} meant={meant(result.sql)} onMeant={(m) => void mean(result.sql, m)} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={engine !== 'neo4j' && judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle', 'snowflake', 'trino'].includes(planStyle(info.flavor, info.version)))} />

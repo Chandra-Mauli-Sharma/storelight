@@ -4,15 +4,16 @@ import { definitionPath } from '../../shared/elastic'
 import { oracleWord } from '../../shared/oracle'
 import { mongoCollection } from '../../shared/mongo'
 import { reviewSql } from '../../shared/review'
-import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
+import { judge, qualified, quoteIdent, rehearsable, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
 import { renameSql } from '../../shared/ddl'
-import { canBeOpen, isClipped, isRelational } from '../../shared/types'
+import { canBeOpen, isClipped } from '../../shared/types'
 import { ask, withKeychain } from './dialogs'
 import { AffectsOf } from './Affects'
 import { Sql } from './Sql'
 import { mssqlSignIn } from '../../shared/mssql'
 import { api, errorInfo, SAVED_IN } from './request'
+import { inTeam, mustAsk } from './team'
 import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
 
 /** Connects, asking for a password or for trust in an SSH host when needed. */
@@ -23,6 +24,12 @@ export async function connect(id: string): Promise<boolean> {
   if (!profile) return false
   setState((s) => ({ connecting: { ...s.connecting, [id]: true } }))
   try {
+    if (inTeam) {
+      // The server keeps the passwords, so there is nothing to ask this person.
+      const info = await attempt(() => api.connect(id, {}, false))
+      if (info) setState((s) => ({ connected: { ...s.connected, [id]: info } }))
+      return info !== undefined
+    }
     const secrets: Secrets = {}
     let remember = true
     const sshSecret = profile.ssh.auth === 'password' ? 'sshPassword' : null
@@ -172,6 +179,10 @@ export async function removeProfile(profile: ProfileSummary): Promise<void> {
 
 /** Stops before statements that are destructive, and before any write to production. */
 export async function confirmRun(script: string, profile: ProfileSummary, database?: string): Promise<boolean> {
+  if (mustAsk(profile.id) && splitStatements(script, profile.engine).some((s) => judge(s.sql, profile.engine).effect !== 'read')) {
+    setState({ rehearsing: { connection: profile.id, database: database ?? '', sql: script } })
+    return false
+  }
   if (profile.readOnly) return true
   const judged = splitStatements(script, profile.engine).map((s) => {
     const { dangers, ...rest } = judge(s.sql, profile.engine)
@@ -212,11 +223,7 @@ export async function confirmRun(script: string, profile: ProfileSummary, databa
 }
 
 /** Whether every statement is a change of rows that can be taken back, or only reads. */
-export function canRehearse(script: string, { engine, readOnly }: Pick<ProfileSummary, 'engine' | 'readOnly'>): boolean {
-  if (!isRelational(engine) || readOnly) return false
-  const all = splitStatements(script, engine).map((s) => judge(s.sql, engine))
-  return all.length > 0 && all.length <= 50 && all.some((j) => j.effect === 'write') && all.every((j) => j.effect === 'read' || (j.effect === 'write' && /^(?:INSERT|UPDATE|DELETE|MERGE|REPLACE|WITH)$/.test(j.verb)))
-}
+export const canRehearse = (script: string, { engine, readOnly }: Pick<ProfileSummary, 'engine' | 'readOnly'>): boolean => !readOnly && rehearsable(script, engine)
 
 export function keepEditsFirst(connectionId: string, schema: string, table: string): boolean {
   if (!hasTableEdits(connectionId, schema, table)) return false

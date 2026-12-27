@@ -14,7 +14,7 @@ import {
   WarningIcon,
   LightningIcon,
   CalendarDotsIcon,
-  UsersIcon,
+  UsersIcon, UsersThreeIcon,
   GitDiffIcon,
   PulseIcon,
   ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, ArrowCounterClockwiseIcon, PlugsConnectedIcon, NotebookIcon, NotePencilIcon, CaretRightIcon, ClockCounterClockwiseIcon, AlarmIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, ShareNetworkIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon, EyeSlashIcon,
@@ -35,6 +35,7 @@ const icons = {
   schema: [FolderSimpleIcon, 'duotone'],
   query: [TerminalWindowIcon, 'duotone', '--kind-query'],
   diagram: [GraphIcon, 'duotone', '--kind-view'],
+  team: [UsersThreeIcon, 'duotone', '--kind-query'],
   users: [UsersIcon, 'duotone', '--kind-routine'],
   compare: [GitDiffIcon, 'duotone', '--kind-view'],
   activity: [PulseIcon, 'bold', '--kind-query'],
@@ -94,7 +95,7 @@ export type IconName = keyof typeof icons
 
 export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }): ReactElement {
   const [Shape, weight, colour]: [Glyph, IconWeight, string?] = icons[name]
-  return <Shape size={size} weight={weight} className={className} style={colour ? { color: `var(${colour})` } : undefined} mirrored={name === 'panel'} aria-hidden="true" />
+  return <Shape size={size} weight={weight} className={className} style={colour ? { color: `var(${colour})` } : undefined} mirrored={name === 'panel'} data-icon={name} aria-hidden="true" />
 }
 
 // The MySQL logo from simple-icons without the word below the dolphin, which is unreadable at this size.

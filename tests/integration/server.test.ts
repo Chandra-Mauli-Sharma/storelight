@@ -1,0 +1,232 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Workspace } from '../../src/core/workspace'
+import { startServer } from '../../src/server/index'
+import type { TeamConnection, TeamEntry, TeamGrant, TeamPerson, TeamRequest, TeamStatus } from '../../src/shared/team'
+import type { BrowsePage, ConnectionProfile, Engine, ProfileSummary, RunReport, SavedRows } from '../../src/shared/types'
+
+const base = (engine: Engine, port: number, user: string, password: string, database: string): { profile: ConnectionProfile; password: string } => ({
+  password,
+  profile: {
+    id: engine, name: `Shop on ${engine}`, engine, host: '127.0.0.1', port, user, database, environment: 'development', readOnly: false, tls: { mode: 'prefer', caPath: '', certPath: '', keyPath: '' },
+    ssh: { enabled: false, host: '', port: 22, user: '', auth: 'password', keyPath: '' }, connectTimeoutMs: 8000, statementTimeoutMs: 30_000,
+  },
+})
+const SERVERS = [base('postgres', 54321, 'postgres', 'testpw', 'shop'), base('mysql', 33061, 'root', 'testpw', 'shop'), base('mssql', 14331, 'sa', 'Test-pw-1', 'tempdb')]
+const NOTHING = { tables: [], columns: [] }
+const everyone = (access: TeamGrant['access'], more: Partial<TeamGrant> = {}): TeamGrant => ({ person: '*', access, approves: false, hidden: NOTHING, ...more })
+
+let folder: string
+let running: Awaited<ReturnType<typeof startServer>>
+let told = ''
+let at: string
+const start = async (reset = ''): Promise<void> => {
+  told = ''
+  running = await startServer({ folder, host: '127.0.0.1', port: 0, url: '', key: '', pages: join(folder, 'pages'), version: '9.9.9', reset, tell: (t) => { told += `${t}\n` } })
+  at = `http://127.0.0.1:${running.port}`
+}
+type Reply = { ok: boolean; value?: unknown; error?: { message: string; code?: string } }
+class Visitor {
+  cookie = ''
+  async post(path: string, body: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: Reply }> {
+    const r = await fetch(at + path, { method: 'POST', headers: { 'content-type': 'application/json', cookie: this.cookie, ...headers }, body: JSON.stringify(body) })
+    const set = r.headers.get('set-cookie')
+    if (set) { expect(set).toMatch(/HttpOnly; SameSite=Strict/); this.cookie = set.split(';')[0]! }
+    return { status: r.status, body: await r.json() as Reply }
+  }
+  async call<T>(name: string, ...args: unknown[]): Promise<T> {
+    const { body } = await this.post('/api/request', { name, args, page: 'p1' })
+    if (!body.ok) throw Object.assign(new Error(body.error!.message), { code: body.error!.code })
+    return body.value as T
+  }
+}
+const [admin, asha, ravi, nobody] = [new Visitor(), new Visitor(), new Visitor(), new Visitor()]
+const people: Record<string, TeamPerson> = {}
+const table = `team_${process.pid}`
+const own = SERVERS.map((s) => new Workspace(s.profile, { password: s.password }))
+const direct = async (i: number, sql: string): Promise<(string | null)[][]> => {
+  const { outcomes } = await own[i]!.run('t', sql, { database: SERVERS[i]!.profile.database, maxRows: 100, manualCommit: false })
+  const failed = outcomes.find((o) => o.error)
+  if (failed) throw new Error(failed.error!.message)
+  return outcomes.at(-1)!.results.at(-1)?.rows as (string | null)[][]
+}
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'storelight-team-'))
+  await mkdir(join(folder, 'pages'))
+  await writeFile(join(folder, 'pages', 'index.html'), 'the page')
+  await start()
+  expect(await (await fetch(at)).text()).toBe('the page')
+  for (const i of SERVERS.keys()) await direct(i, `CREATE TABLE ${table} (id int PRIMARY KEY, name varchar(40), email varchar(80)); INSERT INTO ${table} VALUES (1, 'Asha', 'asha@shop.in'), (2, 'Ravi', 'ravi@shop.in'), (3, 'Meera', 'meera@shop.in')`)
+})
+afterAll(async () => {
+  await running?.stop()
+  for (const i of SERVERS.keys()) { await direct(i, `DROP TABLE ${table}`).catch(() => {}); await own[i]!.close() }
+  await rm(folder, { recursive: true, force: true })
+})
+
+it('lets no one in without a password, and gives the first link to who started it', async () => {
+  expect((await nobody.post('/api/request', { name: 'listProfiles', args: [], page: 'x' })).status).toBe(401)
+  expect((await fetch(`${at}/api/events`)).status).toBe(401)
+  const token = /#invite=([\w-]+)/.exec(told)![1]!
+  expect((await admin.post('/api/accept', { token, password: 'short' })).body.error!.message).toContain('at least 10')
+  expect((await admin.post('/api/accept', { token, password: 'a long password' })).body.ok).toBe(true)
+  expect((await nobody.post('/api/accept', { token, password: 'another password' })).body.error!.message).toContain('has been used')
+  const { me } = await admin.call<TeamStatus>('teamStatus')
+  expect(me).toMatchObject({ admin: true, state: 'active' })
+  people['admin'] = me
+  for (const [visitor, name] of [[asha, 'Asha'], [ravi, 'Ravi']] as const) {
+    const made = await admin.call<{ person: TeamPerson; token: string }>('invitePerson', name, `${name}@shop.in`, false)
+    people[name] = made.person
+    await visitor.post('/api/accept', { token: made.token, password: `${name} has a password` })
+  }
+  expect((await nobody.post('/api/sign-in', { email: 'asha@shop.in', password: 'wrong password' })).body.error!.message).toContain('not right')
+  expect((await nobody.post('/api/sign-in', { email: 'who@shop.in', password: 'wrong password' })).body.error!.message).toContain('not right')
+})
+
+it('takes nothing from another site, and nothing that is not offered', async () => {
+  expect((await admin.post('/api/request', { name: 'teamPeople', args: [], page: 'x' }, { origin: 'https://evil.example' })).status).toBe(403)
+  expect((await fetch(`${at}/api/request`, { method: 'POST', headers: { cookie: admin.cookie, 'content-type': 'text/plain' }, body: '{}' })).status).toBe(403)
+  for (const name of ['saveAi', 'toString', '__proto__', 'constructor', 'backup']) await expect(admin.call(name)).rejects.toMatchObject({ code: 'NOT_OFFERED' })
+  for (const [name, ...args] of [['teamPeople'], ['invitePerson', 'x', 'x@y.z', true], ['teamConnections'], ['saveTeamConnection', SERVERS[0]!.profile, {}, []], ['changePerson', people['Asha']!.id, { admin: true }], ['testTeamConnection', SERVERS[0]!.profile, {}]] as [string, ...unknown[]][]) await expect(asha.call(name, ...args), name).rejects.toMatchObject({ code: 'NO_ACCESS' })
+  for (const path of ['/../people.json', '/%2e%2e/people.json', '/..%2fpeople.json']) expect((await fetch(at + path)).status).not.toBe(200)
+})
+
+it('keeps passwords on the server, encrypted, and sends them nowhere else', async () => {
+  for (const s of SERVERS) {
+    expect(await admin.call('testTeamConnection', s.profile, { password: s.password })).toHaveProperty('version')
+    const saved = await admin.call<TeamConnection>('saveTeamConnection', s.profile, { password: s.password }, [])
+    expect(JSON.stringify(saved)).not.toContain(s.password)
+  }
+  await running.stop()
+  for (const name of await readdir(folder)) if (name !== 'rows' && name !== 'own' && name !== 'pages') expect(await readFile(join(folder, name), 'utf8'), name).not.toMatch(/testpw|Test-pw-1|has a password/)
+  await start()
+  // The new place could be anyone's.
+  const [first] = SERVERS
+  await expect(admin.call('testTeamConnection', { ...first!.profile, host: 'localhost' }, {})).rejects.toMatchObject({ code: 'PASSWORD_AGAIN' })
+  await expect(admin.call('saveTeamConnection', { ...first!.profile, port: 1 }, {}, [])).rejects.toMatchObject({ code: 'PASSWORD_AGAIN' })
+  expect(await admin.call<ProfileSummary[]>('listProfiles')).toEqual([])
+  await expect(admin.call('run', first!.profile.id, { tab: 't', script: 'SELECT 1', database: 'shop', maxRows: 1, manualCommit: false })).rejects.toMatchObject({ code: 'NO_ACCESS' })
+})
+
+describe.each(SERVERS.map((s, i) => ({ i, engine: s.profile.engine, id: s.profile.id, profile: s.profile, database: s.profile.database })))('a team on $engine', ({ i, engine, id, profile, database }) => {
+  const schema = engine === 'postgres' ? 'public' : engine === 'mssql' ? 'dbo' : database
+  const run = (who: Visitor, script: string): Promise<RunReport> => who.call('run', id, { tab: 't', script, database, maxRows: 100, manualCommit: false })
+  const grant = (grants: TeamGrant[]): Promise<TeamConnection> => admin.call('saveTeamConnection', profile, {}, grants)
+  const names = async (): Promise<unknown> => (await direct(i, `SELECT name FROM ${table} ORDER BY id`)).map((r) => r[0])
+
+  it('lets a person only read, whatever they write', async () => {
+    await grant([everyone('read')])
+    const [seen] = await asha.call<ProfileSummary[]>('listProfiles')
+    expect(seen).toMatchObject({ readOnly: true, host: '', user: '' })
+    expect((await run(asha, `SELECT name FROM ${table} WHERE id = 1; SELECT 2`)).outcomes.map((o) => o.results[0]!.rows)).toEqual([[['Asha']], [['2']]])
+    const page = await asha.call<BrowsePage>('browse', id, 't', engine === 'mysql' ? '' : database, { schema, table, filters: [], rawWhere: 'id < 3', sort: null, limit: 10, offset: 0 })
+    expect(page.result.rows).toHaveLength(2)
+    for (const sql of [`DELETE FROM ${table}`, `SELECT 1; UPDATE ${table} SET name = 'x'`, `DROP TABLE ${table}`, 'BEGIN', ...(engine === 'postgres' ? ['SELECT pg_terminate_backend(1)', 'SET default_transaction_read_only = off'] : []), ...(engine === 'mssql' ? [`SELECT 1 DELETE FROM ${table}`] : [])]) await expect(run(asha, sql), sql).rejects.toMatchObject({ code: 'READ_ONLY' })
+    await expect(asha.call('browse', id, 't', engine === 'mysql' ? '' : database, { schema, table, filters: [], rawWhere: `1 = 1; DELETE FROM ${table}`, sort: null, limit: 10, offset: 0 })).rejects.toThrow()
+    await expect(asha.call('askTeam', id, database, `DELETE FROM ${table}`, 'I want to')).rejects.toMatchObject({ code: 'READ_ONLY' })
+    for (const [name, ...args] of [['applyChanges', id, 't', database, schema, table, []], ['applySchema', id, database, [`DROP TABLE ${table}`]], ['rehearse', id, database, `DELETE FROM ${table}`]] as [string, ...unknown[]][]) await expect(asha.call(name, ...args), name).rejects.toMatchObject({ code: 'READ_ONLY' })
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
+  })
+
+  it('saves a change only when someone else says yes, and exactly as it was seen', async () => {
+    await grant([everyone('read'), { person: people['Asha']!.id, access: 'ask', approves: true, hidden: NOTHING }, { person: people['Ravi']!.id, access: 'read', approves: true, hidden: NOTHING }])
+    const sql = `UPDATE ${table} SET name = 'Asha R' WHERE id = 1`
+    await expect(run(asha, sql)).rejects.toMatchObject({ code: 'NEEDS_APPROVAL' })
+    await expect(asha.call('askTeam', id, database, sql, ' ')).rejects.toThrow('Say why')
+    const asked = await asha.call<TeamRequest>('askTeam', id, database, sql, 'She has a new name')
+    expect(asked).toMatchObject({ state: 'waiting', mine: true, mayAnswer: false })
+    expect(asked.report!.tables[0]).toMatchObject({ changed: 1 })
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
+    // Not even someone who may say yes to others can say yes to their own.
+    await expect(asha.call('answerTeam', asked.id, true, '')).rejects.toMatchObject({ code: 'NO_ACCESS' })
+    await expect(admin.call('answerTeam', asked.id, true, '')).rejects.toMatchObject({ code: 'NO_ACCESS' })
+    expect(await ravi.call<TeamStatus>('teamStatus')).toMatchObject({ waiting: 1 })
+
+    // The data moves on while it waits, also through a restart.
+    await direct(i, `UPDATE ${table} SET name = 'Asha K' WHERE id = 1`)
+    await running.stop()
+    await start()
+    await expect(ravi.call('answerTeam', asked.id, true, '')).rejects.toMatchObject({ code: 'CHANGED_SINCE' })
+    expect(await names()).toEqual(['Asha K', 'Ravi', 'Meera'])
+    // Two clicks at once count as one.
+    const both = await Promise.allSettled([ravi.call<TeamRequest>('answerTeam', asked.id, true, 'Fine'), ravi.call<TeamRequest>('answerTeam', asked.id, true, 'Fine')])
+    expect(both.map((b) => b.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(await names()).toEqual(['Asha R', 'Ravi', 'Meera'])
+
+    const [entry] = await ravi.call<TeamEntry[]>('teamRecord', '', true)
+    expect(entry).toMatchObject({ personName: 'Asha', approvedBy: 'Ravi', reason: 'She has a new name', rows: 1, undo: 'possible' })
+    expect(entry!.changed![0]!.rows).toHaveLength(1)
+    await expect(asha.call('undoTeam', entry!.id)).resolves.toBe(1)
+    expect(await names()).toEqual(['Asha K', 'Ravi', 'Meera'])
+    await expect(ravi.call('undoTeam', entry!.id)).rejects.toThrow('no longer be undone')
+    await direct(i, `UPDATE ${table} SET name = 'Asha' WHERE id = 1`)
+  })
+
+  it('declines, and runs a change of a table itself only after a yes', async () => {
+    const no = await asha.call<TeamRequest>('askTeam', id, database, `DELETE FROM ${table} WHERE id = 2`, 'Clean up')
+    expect(await ravi.call('answerTeam', no.id, false, 'He is still here')).toMatchObject({ state: 'declined', note: 'He is still here', byName: 'Ravi' })
+    const ddl = await asha.call<TeamRequest>('askTeam', id, database, `ALTER TABLE ${table} ADD note varchar(10)`, 'For notes')
+    expect(ddl.report).toBeNull()
+    await expect(direct(i, `SELECT note FROM ${table}`)).rejects.toThrow()
+    expect(await ravi.call('answerTeam', ddl.id, true, '')).toMatchObject({ state: 'saved' })
+    expect(await direct(i, `SELECT note FROM ${table} WHERE id = 1`)).toEqual([[null]])
+    const wrong = await asha.call<TeamRequest>('askTeam', id, database, `ALTER TABLE ${table} DROP COLUMN nothing_here`, 'Oops')
+    expect(await ravi.call('answerTeam', wrong.id, true, '')).toMatchObject({ state: 'failed' })
+    if (engine === 'mssql') expect((await asha.call<TeamRequest>('askTeam', id, database, `UPDATE ${table} SET name = 'x' WHERE id = 9 EXEC sp_who`, 'Two in one')).report).toBeNull()
+  })
+
+  it('keeps columns from a person in every answer', async () => {
+    await grant([{ person: people['Asha']!.id, access: 'read', approves: false, hidden: { tables: [], columns: ['email'] } }, { person: people['Ravi']!.id, access: 'write', approves: false, hidden: NOTHING }])
+    const place = engine === 'mysql' ? '' : database
+    const page = await asha.call<BrowsePage>('browse', id, 't', place, { schema, table, filters: [], rawWhere: '', sort: null, limit: 10, offset: 0 })
+    expect(JSON.stringify(page)).not.toContain('@shop.in')
+    expect(JSON.stringify(await asha.call('table', id, place, schema, table))).not.toContain('email')
+    expect(JSON.stringify(await asha.call('columns', id, place, schema))).not.toContain('"email"')
+    for (const sql of [`SELECT email FROM ${table}`, `SELECT * FROM ${table}`, `SELECT id FROM ${table} WHERE email LIKE 'a%'`]) await expect(run(asha, sql), sql).rejects.toMatchObject({ code: 'PRIVATE' })
+    await expect(asha.call('browse', id, 't', place, { schema, table, filters: [{ column: 'email', op: 'starts with', value: 'a' }], rawWhere: '', sort: null, limit: 10, offset: 0 })).rejects.toMatchObject({ code: 'PRIVATE' })
+    await expect(asha.call('browse', id, 't', place, { schema, table, filters: [], rawWhere: "email LIKE 'a%'", sort: null, limit: 10, offset: 0 })).rejects.toMatchObject({ code: 'PRIVATE' })
+    const { path } = await asha.call<{ path: string }>('export', id, place, { jobId: 'j', format: 'csv', source: { browse: { schema, table, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 } }, suggestedName: 'people' })
+    expect((await fetch(`${at}/api/file/${path}`, { headers: { cookie: ravi.cookie } })).status).toBe(404)
+    const file = await fetch(`${at}/api/file/${path}`, { headers: { cookie: asha.cookie } })
+    const text = await file.text()
+    expect(text).toContain('Meera')
+    expect(text).not.toContain('@')
+    expect((await fetch(`${at}/api/file/${path}`, { headers: { cookie: asha.cookie } })).status).toBe(404)
+  })
+
+  it('writes down what a person changes alone, and takes it back', async () => {
+    const place = engine === 'mysql' ? '' : database
+    await run(ravi, `UPDATE ${table} SET name = 'Someone' WHERE id = 3`)
+    await ravi.call<SavedRows>('applyChanges', id, 't', place, schema, table, [{ type: 'update', key: { id: '2' }, set: { name: 'Ravi S' }, before: { name: 'Ravi' } }])
+    expect(await names()).toEqual(['Asha', 'Ravi S', 'Someone'])
+    const [edited, ran] = await admin.call<TeamEntry[]>('teamRecord', '', true)
+    expect(edited!.sql).toContain('Edited one row')
+    expect(ran!.sql).toContain('Someone')
+    // An administrator sees that something was done, but not the rows of a connection that they may not use.
+    expect(ran).not.toHaveProperty('changed')
+    for (const e of [edited!, ran!]) await ravi.call('undoTeam', e.id)
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
+    // Others see nothing of it.
+    expect((await asha.call<TeamEntry[]>('teamRecord', 'Someone', true))).toEqual([])
+  })
+})
+
+it('locks out someone who may no longer come, and slows down who guesses', async () => {
+  await admin.call('changePerson', people['Asha']!.id, { off: true })
+  expect((await asha.post('/api/request', { name: 'teamStatus', args: [], page: 'x' })).status).toBe(401)
+  await expect(admin.call('changePerson', people['admin']!.id, { off: true })).rejects.toThrow('at least one administrator')
+  let last = ''
+  for (let i = 0; i < 12; i++) last = (await nobody.post('/api/sign-in', { email: 'ravi@shop.in', password: `guess number ${i}` })).body.error!.message
+  expect(last).toContain('too often')
+})
+
+it('gives an administrator who forgot the password a new link at the start', async () => {
+  await running.stop()
+  await start('Admin@localhost')
+  const token = /for admin@localhost\. .*\n.*#invite=([\w-]+)/.exec(told)![1]!
+  expect((await nobody.post('/api/accept', { token, password: 'another long password' })).body.ok).toBe(true)
+  expect((await nobody.call<TeamStatus>('teamStatus')).me.admin).toBe(true)
+})

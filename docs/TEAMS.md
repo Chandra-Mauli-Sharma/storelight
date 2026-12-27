@@ -1,0 +1,78 @@
+# Storelight for teams
+
+One server with the databases of your team, which everyone opens in a browser. Nobody needs a database password, and you say who may read, who may change, and whose changes need a yes from someone else.
+
+![A change that waits for a second person, with the row before and after](images/team-request.png)
+
+## Start it
+
+```
+docker run -d --name storelight -p 127.0.0.1:8420:8420 -v storelight:/data --restart unless-stopped ghcr.io/chandra-mauli-sharma/storelight
+docker logs storelight
+```
+
+The log shows a link. Open it to choose the password of the first administrator, then sign in as `admin@localhost`. It works once, within 7 days. There is a [compose.yml](../compose.yml) too.
+
+A database on the same computer is not at `127.0.0.1` for a container. Use `host.docker.internal`, and on Linux also add `--add-host host.docker.internal:host-gateway` to the command.
+
+Without Docker, it runs on Node.js 22 or newer: `npm ci && npm run build:server && node out/server/start.mjs`.
+
+## Share a database
+
+1. Choose *Add a connection*, and fill in the server as in the app. The password is encrypted on the server and never sent to a browser.
+2. Choose *Team*, *People*, *Invite someone*. You get a link to send. Nothing is emailed.
+3. In *Connections*, choose *Who may use it*:
+
+| | Reads | Runs a change |
+| --- | --- | --- |
+| Read | yes | no |
+| Read, and ask for changes | yes | after someone else says yes |
+| Read and change | yes | at once |
+
+*Says yes to others* lets a person answer changes. Nobody can answer their own. *Hide some* keeps tables and columns from a person, also in queries, exports and the record.
+
+Give Storelight a database user that can do no more than the team needs. The rules here come on top of the rights of that user, and not in place of them.
+
+## Changes that need a second person
+
+Someone runs an `UPDATE`, `INSERT`, `DELETE` or `MERGE` as always, and Storelight asks why. The change then runs once and is taken back, so that the person who answers sees every row before and after, also in tables that foreign keys and triggers reach. A yes saves exactly that. If the data has changed in the meantime, nothing is saved and the new outcome is shown.
+
+A change of a table itself, such as `ALTER TABLE`, cannot be tried first. It runs when someone says yes.
+
+## The record
+
+*Team*, *Record* lists who ran what, when, why and who said yes. A change of up to 1,000 rows can be undone from there. Administrators see everything, and others see what they did and what they may answer.
+
+## Put it on the internet or a network
+
+Passwords must not travel unprotected, so put something with https before it, such as Caddy, nginx or a tunnel, and say which address people type:
+
+```
+docker run -d -e STORELIGHT_URL=https://db.example.com …
+```
+
+With Caddy, this is the whole configuration:
+
+```
+db.example.com {
+  reverse_proxy 127.0.0.1:8420
+}
+```
+
+## Settings
+
+| Variable | What it does |
+| --- | --- |
+| `STORELIGHT_URL` | The address that people type. Needed behind a proxy |
+| `STORELIGHT_KEY` | Encrypts the passwords. Without it, a key is made and kept in the data folder, next to what it protects |
+| `STORELIGHT_RESET` | An email address. A new link for that person is shown in the log at the start, for an administrator who forgot the password. Remove it afterwards |
+| `STORELIGHT_DATA` | The folder for everything it keeps. `/data` in the image |
+| `STORELIGHT_HOST`, `STORELIGHT_PORT` | Where it listens |
+
+## Good to know
+
+- Back up the data folder. If you lose the key, the passwords have to be typed again.
+- Statements in the record are plain text in the data folder, with passwords in them hidden. The rows that a change touched are encrypted.
+- Saved queries, dashboards and notebooks belong to the team. A person only sees those of connections that they may use.
+- SQLite and DuckDB files, Ask AI, MCP, schedules, imports and backups are only in the app for now.
+- For someone with hidden columns, `SELECT *`, diagrams and check-ups are not offered, because they would give the columns away.

@@ -2,6 +2,12 @@
 
 Newest first. Small fixes are left out.
 
+## 1.68 (28 December 2026)
+
+- Storelight for teams: a server that you run with Docker, which everyone opens in a browser. You add the databases once, and nobody else needs a password. Say for each person who may read, who may change, who has to ask first, and which tables and columns stay hidden
+- Changes that need a second person: a change runs once and is taken back, and someone else sees the reason and every row before and after. A yes saves exactly that, or nothing if the data has changed since
+- A record of who ran what, why, and who said yes, with a way to take a change back. Queries, dashboards and notebooks are shared by the team. The [guide](docs/TEAMS.md) says how to start it
+
 ## 1.67 (28 December 2026)
 
 - Rehearse a change: run an UPDATE, DELETE or INSERT, or several of them, and see every row before and after, also in the tables that foreign keys and triggers change along with it. It is taken back at once. *Save exactly this* then makes the change only if it still does the same, and it can be undone. When an AI tool asks to change something, you can rehearse it before you answer. For MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite and DuckDB

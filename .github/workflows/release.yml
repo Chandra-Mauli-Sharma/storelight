@@ -112,6 +112,25 @@ jobs:
           if [ -n "$NPM_TOKEN" ]; then echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > ~/.npmrc; fi
           node npm/publish.mjs "$NPM_TARGET"
 
+  # The server for teams, as a Docker image. Only its last part is made for each kind of processor, and that runs nothing.
+  image:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and push
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version=$(node -p "require('./package.json').version")
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build --push --platform linux/amd64,linux/arm64 -t "$image:$version" -t "$image:latest" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.version=$version" --label org.opencontainers.image.licenses=MIT \
+            --label "org.opencontainers.image.description=Storelight for teams: shared databases without shared passwords" .
+
   # The same apps as installers, for people without Node.js, with what CHANGELOG.md says about the version.
   downloads:
     needs: publish

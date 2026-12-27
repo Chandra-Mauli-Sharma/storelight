@@ -19,6 +19,7 @@ import { ImportDialog } from './ImportDialog'
 import { EngineLogo, Icon, type IconName } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
+import { inTeam, offered } from './team'
 import { keepStructure } from './CompareTab'
 import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openPeople, openDescribe, openCompare, openSince, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
 import { canTrace, LineageDialog } from './LineageDialog'
@@ -69,6 +70,7 @@ const isSystem = (engine: Engine | undefined, name: string): boolean => engine !
 
 export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; onEdit: (p: ProfileSummary) => void; onCopy: (p: ProfileSummary) => void; onNew: () => void }): ReactElement {
   const profiles = useApp((s) => s.profiles)
+  const admin = useApp((s) => s.team?.me.admin === true)
   const connected = useApp((s) => s.connected)
   const connecting = useApp((s) => s.connecting)
   const objects = useApp((s) => s.objects)
@@ -398,7 +400,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
             else if (e.key === 'Enter' && needle) rows.find((r) => r.object)?.action()
           }} />{filter && <button className="icon-button" aria-label="Clear the filter" title="Clear" onClick={() => setFilter('')}><Icon name="close" size={12} /></button>}</div>
         <button className="icon-button" aria-label="Refresh" title="Refresh" onClick={() => void refresh()}><Icon name="refresh" /></button>
-        <button className="icon-button" aria-label="New connection" title="New connection" onClick={onNew}><Icon name="plus" /></button>
+        {(!inTeam || admin) && <button className="icon-button" aria-label="New connection" title="New connection" onClick={onNew}><Icon name="plus" /></button>}
       </div>
       <div className="tree" ref={scroller} role="tree" onKeyDown={walk}>
         {!profiles.length && <p className="tree-empty">Your connections and their tables are listed here.</p>}
@@ -415,7 +417,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
                 className={p ? 'node connection' : 'node'} data-current={current ? '' : undefined} data-system={row.group || (row.schema && isSystem(profiles.find((x) => x.id === row.schema!.id)?.engine, row.label)) || (row.catalog && MS_SYSTEM.has(row.label)) ? '' : undefined} data-off={p && !connected[p.id] ? '' : undefined}
                 style={{ height: v.size, transform: `translateY(${v.start}px)`, paddingLeft: 8 + row.depth * 14 }}
                 onClick={row.action}
-                onContextMenu={(e) => { e.preventDefault(); const items = menuFor(row); if (items.length) setContext({ x: e.clientX, y: e.clientY, items }) }}>
+                onContextMenu={(e) => { e.preventDefault(); const items = offered(menuFor(row)); if (items.length) setContext({ x: e.clientX, y: e.clientY, items }) }}>
                 {row.expandable ? <Icon name="chevron" size={12} className={isOpen ? 'chevron open' : 'chevron'} /> : <span className="indent" />}
                 {p ? <EngineTile profile={p} /> : row.icon && <Icon name={row.icon} size={16} />}
                 <span className="label">{row.label}</span>
