@@ -114,6 +114,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     const single = statement && asScript(statement.sql, engine)
     const target = selection && !all ? selection : everything ? { text, start: 0 } : single && { text: single.text, start: statement.start - single.lead }
     if (!target?.text.trim()) return
+    editor.current.quiet()
     busy.current = true
     try {
       if (!(await leaveEdits()) || !(await connect(profile.id))) return

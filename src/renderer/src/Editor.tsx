@@ -51,6 +51,8 @@ export interface EditorHandle {
   put(text: string, from: number, to: number): void
   reveal(offset: number): void
   focus(): void
+  /** Takes away the suggestions, also those that are still on their way. */
+  quiet(): void
 }
 
 const highlight = HighlightStyle.define([
@@ -250,6 +252,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
       view.current!.focus()
     },
     focus: () => view.current?.focus(),
+    quiet: () => { if (view.current) closeCompletion(view.current) },
   }), [])
 
   return <div className="editor" ref={host} style={{ fontSize }} />

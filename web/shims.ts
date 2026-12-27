@@ -13,3 +13,5 @@ export const constants = { W_OK: 2 }
 export const access = async (): Promise<void> => {}
 export const createServer = (): never => { throw new Error('Not in a browser.') }
 export const createHash = createServer
+export const spawn = createServer
+export default { createServer, connect: createServer }
