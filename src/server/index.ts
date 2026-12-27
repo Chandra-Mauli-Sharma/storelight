@@ -6,6 +6,7 @@ import { DbError, toErrorInfo } from '../core/errors'
 import { startLog } from '../main/log'
 import type { TeamPerson } from '../shared/team'
 import { Server, type CallName } from './calls'
+import { Forms } from './forms'
 import { People } from './people'
 import { Team } from './team'
 import { Vault } from './vault'
@@ -40,7 +41,7 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
   startLog(folder)
   const people = new People(folder)
   const team = new Team(folder, vault, people)
-  const server = new Server(folder, team, options.version)
+  const server = new Server(folder, team, new Forms(folder, team), options.version)
   await rm(join(folder, 'files'), { recursive: true, force: true })
   const listening = new Set<{ person: string; response: ServerResponse }>()
   team.changed = () => { for (const { response } of listening) response.write('data: changed\n\n') }

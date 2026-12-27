@@ -1225,3 +1225,23 @@ code.plain { font: inherit; }
 .team-access > div { display: grid; grid-template-columns: minmax(0, 1fr) 220px 128px 104px; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line-soft); }
 .team-access > div > strong { overflow: hidden; text-overflow: ellipsis; }
 .team-hide { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 12px; padding-bottom: 12px; }
+
+/* Forms of a team */
+.checkup-page .team-forms li { grid-template-columns: minmax(140px, 260px) minmax(0, 1fr) auto; }
+.team-forms li > .link { overflow: hidden; font-weight: 600; text-align: left; text-overflow: ellipsis; }
+.team-form h2 { margin: 10px 0 2px; font-size: 19px; }
+.team-form .back { transform: rotate(180deg); }
+.team-form form { display: grid; justify-items: start; gap: 12px; margin-top: 16px; }
+.team-form form .field { width: min(420px, 100%); }
+.team-form textarea { height: auto; padding: 7px 9px; }
+.team-form .quiet { margin-left: -9px; }
+.form-result { margin-top: 20px; }
+.form-result .rehearsed + p { margin-top: 14px; }
+.form-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-bottom: 10px; }
+.form-sql { font: 12.5px/1.5 var(--mono); }
+.form-fields { display: grid; margin: 4px 0 12px; }
+.form-fields > div { display: grid; grid-template-columns: 110px minmax(0, 1fr) 140px 130px; align-items: center; gap: 6px 12px; padding: 7px 0; border-top: 1px solid var(--line-soft); }
+.form-fields code { overflow: hidden; text-overflow: ellipsis; }
+.form-fields .field { grid-column: 2 / -1; }
+.form-people { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 10px; padding: 0; border: 0; }
+.form-people legend { margin-bottom: 6px; }

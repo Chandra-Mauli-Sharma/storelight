@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { hasSchemas, isFile, type ColumnFilter, type DbObject, type ProfileSummary, type RowChange, type ServerInfo, type Settings } from '../../shared/types'
-import type { TeamConnection, TeamStatus } from '../../shared/team'
+import type { TeamConnection, TeamForm, TeamStatus } from '../../shared/team'
 import { api, errorInfo } from './request'
 
 export interface QueryTab {
@@ -118,7 +118,7 @@ export interface McpTab {
 export interface DescribeTab extends Omit<CheckupTab, 'type'> { type: 'describe' }
 export interface PeopleTab extends Omit<CheckupTab, 'type'> { type: 'people' }
 /** Only on the page of a team server, and at most one. */
-export interface TeamTab extends Omit<McpTab, 'type'> { type: 'team'; look: 'requests' | 'record' | 'connections' | 'people' | 'you' }
+export interface TeamTab extends Omit<McpTab, 'type'> { type: 'team'; form?: string; look: 'forms' | 'requests' | 'record' | 'connections' | 'people' | 'you' }
 export type Tab = TeamTab | PeopleTab | NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | CompareTab
 
 export interface Toast {
@@ -157,7 +157,7 @@ export interface AppState {
   /** On the page of a team server: who this is, and what they may do. */
   team: TeamStatus | null
   /** What an administrator of a team is filling in. */
-  sharing: { type: 'edit'; connection: TeamConnection | null } | { type: 'access'; connection: TeamConnection } | { type: 'invite' } | null
+  sharing: { type: 'edit'; connection: TeamConnection | null } | { type: 'access'; connection: TeamConnection } | { type: 'invite' } | { type: 'form'; form: TeamForm | null; from?: { sql: string; name: string; connectionId: string | null; database: string } } | null
 }
 
 let state: AppState = {

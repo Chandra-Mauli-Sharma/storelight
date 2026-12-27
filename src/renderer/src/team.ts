@@ -10,10 +10,11 @@ export const teamApi = api as unknown as { [K in TeamCall]: (...args: Parameters
 /** This person has to ask someone else before anything changes here. */
 export const mustAsk = (connection: string | null): boolean => connection !== null && getState().team?.access[connection]?.access === 'ask'
 
-export function openTeam(look: TeamTab['look'] = 'requests'): void {
+/** Opens the tab of the team, or one form in it. */
+export function openTeam(look: TeamTab['look'] = getState().team?.waiting || !getState().team?.forms ? 'requests' : 'forms', form?: string): void {
   const existing = getState().tabs.find((t) => t.type === 'team')
-  if (existing) return setState((s) => ({ activeTab: existing.id, tabs: s.tabs.map((t) => (t.id === existing.id ? { ...existing, look } as TeamTab : t)) }))
-  const tab: TeamTab = { type: 'team', id: crypto.randomUUID(), title: 'Team', connectionId: null, database: '', look }
+  if (existing) return setState((s) => ({ activeTab: existing.id, tabs: s.tabs.map((t) => (t.id === existing.id ? { ...existing, look, form } as TeamTab : t)) }))
+  const tab: TeamTab = { type: 'team', id: crypto.randomUUID(), title: 'Team', connectionId: null, database: '', look, ...(form ? { form } : {}) }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
@@ -26,6 +27,11 @@ export async function loadTeam(): Promise<TeamStatus | undefined> {
     const [team, profiles, requests] = await Promise.all([teamApi.teamStatus(), api.listProfiles(), teamApi.teamRequests()])
     const before = getState().team
     setState({ team, profiles })
+    if (!before) {
+      // A link to a form opens it. Who has nothing but forms sees them first.
+      const form = /^#form=([\w-]{1,100})$/.exec(location.hash)?.[1]
+      if (form) { history.replaceState(null, '', location.pathname); openTeam('forms', form) } else if (!profiles.length && team.forms) openTeam('forms')
+    }
     if (before && team.waiting > before.waiting) toast('Someone asks for a change', 'info', { label: 'Look', run: () => openTeam('requests') })
     for (const r of requests) if (mine?.get(r.id) === 'waiting' && r.mine && ANSWERS[r.state]) toast(`${r.byName} ${ANSWERS[r.state]} ${r.connectionName}`, r.state === 'saved' ? 'good' : 'bad', { label: 'Look', run: () => openTeam('requests') })
     mine = new Map(requests.filter((r) => r.mine).map((r) => [r.id, r.state]))

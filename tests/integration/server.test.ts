@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Workspace } from '../../src/core/workspace'
 import { startServer } from '../../src/server/index'
-import type { TeamConnection, TeamEntry, TeamGrant, TeamPerson, TeamRequest, TeamStatus } from '../../src/shared/team'
+import type { TeamConnection, TeamEntry, TeamForm, TeamFormResult, TeamGrant, TeamPerson, TeamRequest, TeamStatus } from '../../src/shared/team'
 import type { BrowsePage, ConnectionProfile, Engine, ProfileSummary, RunReport, SavedRows } from '../../src/shared/types'
 
 const base = (engine: Engine, port: number, user: string, password: string, database: string): { profile: ConnectionProfile; password: string } => ({
@@ -211,6 +211,103 @@ describe.each(SERVERS.map((s, i) => ({ i, engine: s.profile.engine, id: s.profil
     expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
     // Others see nothing of it.
     expect((await asha.call<TeamEntry[]>('teamRecord', 'Someone', true))).toEqual([])
+  })
+})
+
+describe.each(SERVERS.map((s, i) => ({ engine: s.profile.engine, i })))('forms on $engine', ({ engine, i }) => {
+  const profile = SERVERS[i]!.profile
+  const form = (change: Partial<TeamForm>): TeamForm => ({ id: '', name: 'Look up', about: '', connectionId: engine, engine, database: profile.database, sql: `SELECT name, email FROM ${table} WHERE name = :name`, fields: [], people: [people['Asha']!.id], approval: false, changes: false, ...change })
+  const names = async (): Promise<unknown[]> => (await direct(i, `SELECT name FROM ${table} ORDER BY id`)).map((r) => r[0])
+  const fill = (who: Visitor, id: string, values: object, reason = ''): Promise<TeamFormResult> => who.call('runForm', id, values, reason)
+  beforeAll(async () => {
+    const { savedSecrets: _saved, ...kept } = (await admin.call<TeamConnection[]>('teamConnections')).find((c) => c.profile.id === engine)!.profile
+    await admin.call('saveTeamConnection', kept, {}, [{ ...everyone('read', { approves: true }), person: people['Ravi']!.id }])
+  })
+
+  it('lets someone without any right to the connection read exactly what the form reads', async () => {
+    const { id, fields, changes } = await admin.call<TeamForm>('saveForm', form({}))
+    expect(changes).toBe(false)
+    expect(fields).toEqual([{ name: 'name', label: 'name', kind: 'text', choices: [], optional: false }])
+    await expect(asha.call('run', engine, { tab: 't', script: 'SELECT 1', database: '', maxRows: 1, manualCommit: false })).rejects.toMatchObject({ code: 'NO_ACCESS' })
+    expect((await asha.call<TeamForm[]>('teamForms'))).toMatchObject([{ id, sql: '', database: '', people: [] }])
+    expect((await fill(asha, id, { name: 'Asha' })).set!.rows).toEqual([['Asha', 'asha@shop.in']])
+    // What is typed stays a value.
+    for (const name of ["x' OR '1'='1", "x\\' OR 1=1 -- ", "'; DROP TABLE x; --", ':name']) expect((await fill(asha, id, { name })).set!.rows).toEqual([])
+    await expect(fill(asha, id, {})).rejects.toThrow('name: fill this in.')
+    await expect(fill(asha, id, { name: { toString: 'x' } })).rejects.toThrow('name: fill this in.')
+    await expect(fill(ravi, id, { name: 'Asha' })).rejects.toMatchObject({ code: 'NO_ACCESS' })
+    await expect(asha.call('saveForm', form({}))).rejects.toThrow('Only an administrator')
+    // The record of the person names the form, and does not show its query.
+    const [entry] = await asha.call<TeamEntry[]>('teamRecord', '', false)
+    expect(entry).toMatchObject({ sql: '-- Look up', form: 'Look up' })
+    expect((await admin.call<TeamEntry[]>('teamRecord', 'Look up', false)).length + (await admin.call<TeamEntry[]>('teamRecord', table, false)).length).toBeGreaterThan(0)
+    await admin.call('removeForm', id)
+    await expect(fill(asha, id, { name: 'Asha' })).rejects.toMatchObject({ code: 'NO_ACCESS' })
+  })
+
+  it('shows a change first, and saves exactly that', async () => {
+    const sql = `UPDATE ${table} SET name = :name WHERE id = :id`
+    const fields = [{ name: 'name', label: 'New name', kind: 'choice' as const, choices: ['Mina', 'Mira'], optional: false }, { name: 'id', label: 'Number', kind: 'number' as const, choices: [], optional: false }]
+    const one = await admin.call<TeamForm>('saveForm', form({ name: 'Rename', sql, fields }))
+    expect(one.changes).toBe(true)
+    await expect(fill(asha, one.id, { name: 'Other', id: '3' })).rejects.toThrow('New name: choose one of the list.')
+    await expect(fill(asha, one.id, { name: 'Mina', id: '3 OR 1=1' })).rejects.toThrow('Number: enter a number.')
+    const { report } = await fill(asha, one.id, { name: 'Mina', id: '3' })
+    // Without a right to the table, only the first column and what changes are told.
+    expect(report!.tables).toMatchObject([{ columns: ['id', 'name'], changed: 1, rows: [{ before: ['3', 'Meera'], after: ['3', 'Mina'] }] }])
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
+    await expect(asha.call('applyRehearsed', report!.token)).rejects.toThrow()
+    await expect(ravi.call('applyForm', one.id, report!.token)).rejects.toMatchObject({ code: 'NO_ACCESS' })
+    expect(await asha.call('applyForm', one.id, report!.token)).toMatchObject({ applied: true, tables: [{ columns: ['id', 'name'] }] })
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Mina'])
+    // Ravi says yes to others here, and takes it back.
+    const entry = (await ravi.call<TeamEntry[]>('teamRecord', '', true)).find((e) => e.form === 'Rename')!
+    expect(entry).toMatchObject({ personName: 'Asha', undo: 'possible' })
+    await ravi.call('undoTeam', entry.id)
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
+    // A form that was changed in the meantime does not save what the old one showed.
+    const { report: old } = await fill(asha, one.id, { name: 'Mina', id: '3' })
+    await admin.call('saveForm', { ...one, approval: true })
+    await expect(asha.call('applyForm', one.id, old!.token)).rejects.toThrow('This form has changed')
+    await admin.call('removeForm', one.id)
+  })
+
+  it('waits for a yes where the form says so', async () => {
+    const one = await admin.call<TeamForm>('saveForm', form({ name: 'Remove', sql: `DELETE FROM ${table} WHERE id = :id`, fields: [{ name: 'id', label: 'Number', kind: 'number', choices: [], optional: false }], approval: true }))
+    await expect(fill(asha, one.id, { id: '3' })).rejects.toThrow('Say why')
+    const { request } = await fill(asha, one.id, { id: '3' }, 'Meera asked')
+    expect(request).toMatchObject({ sql: '-- Remove', form: 'Remove', state: 'waiting', mine: true, report: { tables: [{ columns: ['id'], removed: 1 }] } })
+    expect(request).not.toHaveProperty('formId')
+    const seen = (await ravi.call<TeamRequest[]>('teamRequests')).find((r) => r.id === request!.id)!
+    expect(seen).toMatchObject({ mayAnswer: true, form: 'Remove', reason: 'Meera asked' })
+    expect(seen.sql).toContain('DELETE FROM')
+    expect(await ravi.call('answerTeam', request!.id, true, '')).toMatchObject({ state: 'saved' })
+    expect(await names()).toEqual(['Asha', 'Ravi'])
+    const entry = (await ravi.call<TeamEntry[]>('teamRecord', '', true)).find((e) => e.form === 'Remove')!
+    await ravi.call('undoTeam', entry.id)
+    // Who loses the form can no longer get a yes for it.
+    const { request: late } = await fill(asha, one.id, { id: '3' }, 'Again')
+    await admin.call('saveForm', { ...one, people: [] })
+    await expect(ravi.call('answerTeam', late!.id, true, '')).rejects.toThrow('may no longer change anything here')
+    await ravi.call('answerTeam', late!.id, false, '')
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
+    await admin.call('removeForm', one.id)
+  })
+
+  it('takes only queries that can be shown before they are saved', async () => {
+    for (const sql of [`DROP TABLE ${table}`, `ALTER TABLE ${table} ADD x int`, 'COMMIT', `UPDATE ${table} SET name = :name; COMMIT`]) await expect(admin.call('saveForm', form({ sql }))).rejects.toThrow('A form can read, or change rows')
+    await expect(admin.call('saveForm', form({ sql: 'SELECT 1; SELECT 2' }))).rejects.toThrow('holds one query')
+    await expect(admin.call('saveForm', form({ connectionId: 'other' }))).rejects.toThrow('connection is gone')
+  })
+
+  it('writes dates, yes or no and empty values as the database takes them', async () => {
+    const yes = engine === 'postgres' ? 'CASE WHEN :yes THEN 1 ELSE 0 END' : 'CASE WHEN :yes = 1 THEN 1 ELSE 0 END'
+    const one = await admin.call<TeamForm>('saveForm', form({ name: 'Kinds', sql: `SELECT id, ${yes} AS y, CASE WHEN CAST(:day AS date) = CAST('2024-02-29' AS date) THEN 1 ELSE 0 END AS d, COALESCE(:note, 'none') AS n FROM ${table} WHERE id = 1`, fields: [
+      { name: 'yes', label: 'Yes', kind: 'yesno', choices: [], optional: false }, { name: 'day', label: 'Day', kind: 'date', choices: [], optional: false }, { name: 'note', label: 'Note', kind: 'text', choices: [], optional: true }] }))
+    expect((await fill(asha, one.id, { yes: 'yes', day: '2024-02-29' })).set!.rows).toEqual([['1', '1', '1', 'none']])
+    expect((await fill(asha, one.id, { yes: 'no', day: '2024-02-28', note: 'hello' })).set!.rows).toEqual([['1', '0', '0', 'hello']])
+    await expect(fill(asha, one.id, { yes: 'yes', day: '2023-02-29' })).rejects.toThrow('Day: enter a date.')
+    await admin.call('removeForm', one.id)
   })
 })
 

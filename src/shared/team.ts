@@ -1,4 +1,4 @@
-import type { ConnectionProfile, Hidden, ProfileSummary, Rehearsal, RehearsedTable, Secrets, ServerInfo } from './types'
+import type { ConnectionProfile, Hidden, ProfileSummary, Rehearsal, RehearsedTable, ResultSet, Secrets, ServerInfo } from './types'
 
 /** What a person may do with one connection of a team: read, ask for changes, or make them alone. */
 export type TeamAccess = 'read' | 'ask' | 'write'
@@ -43,6 +43,8 @@ export interface TeamRequest {
   state: 'waiting' | 'saved' | 'declined' | 'withdrawn' | 'failed'
   byName?: string
   note?: string
+  /** The name of the form that it was made with. */
+  form?: string
   doneAt?: number
   error?: string
   /** This person may answer it. */
@@ -66,15 +68,51 @@ export interface TeamEntry {
   error?: string
   reason?: string
   approvedBy?: string
+  /** The name of the form that it was made with. */
+  form?: string
   changed?: RehearsedTable[]
   undo?: 'possible' | 'done'
   undoneBy?: string
 }
+export const FIELD_KINDS = { text: 'Text', number: 'Number', date: 'Date', choice: 'One of a list', yesno: 'Yes or no' } as const
+/** What a person fills in. It stands for a :name in the query. */
+export interface TeamField {
+  name: string
+  label: string
+  kind: keyof typeof FIELD_KINDS
+  choices: string[]
+  /** May stay empty, which is NULL in the query. */
+  optional: boolean
+}
+/** A query of an administrator that others run by filling in its values, also without any right to the connection. */
+export interface TeamForm {
+  id: string
+  name: string
+  about: string
+  connectionId: string
+  /** As the server found out. */
+  engine: ConnectionProfile['engine']
+  database: string
+  /** Empty for those who may only fill it in. */
+  sql: string
+  fields: TeamField[]
+  /** Who may use it. */
+  people: string[]
+  /** A change waits until someone else says yes. */
+  approval: boolean
+  /** Changes data, as the server found out. */
+  changes: boolean
+}
+/** What came of a form: rows, a change to look at before it is saved, or a request. */
+export interface TeamFormResult { set?: ResultSet; report?: Rehearsal; request?: TeamRequest }
+
 export interface TeamStatus {
   me: TeamPerson
   version: string
   /** Requests that wait for this person. */
   waiting: number
+  /** How many forms this person may use. */
+  forms: number
   /** What this person may do, by connection. */
   access: Record<string, { access: TeamAccess; approves: boolean; limited: boolean }>
 }
@@ -95,6 +133,12 @@ export interface TeamCalls {
   changePerson(id: string, change: { name?: string; admin?: boolean; off?: boolean }): TeamPerson
   removePerson(id: string): void
   changePassword(old: string, next: string): void
+  teamForms(): TeamForm[]
+  saveForm(form: TeamForm): TeamForm
+  removeForm(id: string): void
+  runForm(id: string, values: Record<string, string>, reason: string): TeamFormResult
+  /** Makes the change that was shown, or tells what it would do by now. */
+  applyForm(id: string, token: string): Rehearsal
   teamConnections(): TeamConnection[]
   testTeamConnection(profile: ConnectionProfile, secrets: Secrets): ServerInfo
   saveTeamConnection(profile: ConnectionProfile, secrets: Secrets, grants: TeamGrant[]): TeamConnection

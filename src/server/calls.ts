@@ -18,6 +18,7 @@ import { browseSql } from '../shared/rows'
 import { judge, qualified, splitStatements } from '../shared/sql'
 import type { TeamCalls, TeamPerson } from '../shared/team'
 import { hasSchemas, isRelational, type BrowseRequest, type HistoryEntry, type ProfileSummary, type ResultSet, type SavedTab, type Settings, type TableDetail } from '../shared/types'
+import type { Forms } from './forms'
 import type { Right, Team } from './team'
 import { newToken } from './vault'
 
@@ -68,7 +69,7 @@ export class Server {
   /** Files that wait to be fetched, each once. */
   private readonly files = new Map<string, { person: string; path: string; name: string; until: number }>()
 
-  constructor(private readonly folder: string, readonly team: Team, private readonly version: string) {
+  constructor(private readonly folder: string, readonly team: Team, private readonly forms: Forms, private readonly version: string) {
     const may = (person: TeamPerson, id: string | null): boolean => { if (!id) return true; try { team.right(person, id); return true } catch { return false } }
     this.queries = new Shelf(join(folder, 'queries.json'), (p, q) => may(p, q.connectionId))
     this.boards = new Shelf(join(folder, 'dashboards.json'), (p, d) => (d.cards ?? []).every((c) => may(p, c.connectionId)))
@@ -155,7 +156,7 @@ export class Server {
     return {
       // The team
       teamStatus: () => ({
-        me: person, version: this.version, waiting: team.waiting(person),
+        me: person, version: this.version, waiting: team.waiting(person), forms: this.forms.all(person).length,
         access: Object.fromEntries(team.rights(person).map((r) => [r.profile.id, { access: r.access, approves: r.approves, limited: r.limited }])),
       }),
       askTeam: (id, database, sql, reason) => team.ask(person, id, database, sql, reason),
@@ -170,6 +171,11 @@ export class Server {
       changePerson: async (id, change) => { admin(); const next = await team.people.change(id, change); if (next.state === 'off') team.forgetPerson(id); team.changed(); return next },
       removePerson: async (id) => { admin(); await team.people.remove(id); team.forgetPerson(id); team.changed() },
       changePassword: (old, next) => team.people.changePassword(person.id, old, next),
+      teamForms: () => this.forms.all(person),
+      saveForm: (form) => { admin(); return this.forms.save(form) },
+      removeForm: (id) => { admin(); return this.forms.remove(id) },
+      runForm: (id, values, reason) => this.forms.run(person, id, values, reason, slot('form')),
+      applyForm: (id, token) => this.forms.apply(person, id, token),
       teamConnections: () => { admin(); return team.all() },
       saveTeamConnection: (profile, secrets, grants) => { admin(); return team.save(profile, secrets, grants) },
       removeTeamConnection: (id) => { admin(); return team.remove(id) },
@@ -358,6 +364,7 @@ export class Server {
 
   async close(): Promise<void> {
     await this.team.close()
+    await this.forms.settled()
     await Promise.all([this.queries.settled(), this.boards.settled(), this.books.settled(), ...[...this.own.values()].map((f) => f.settled())])
     await rm(join(this.folder, 'files'), { recursive: true, force: true })
   }

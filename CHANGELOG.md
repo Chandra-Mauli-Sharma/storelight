@@ -7,9 +7,7 @@ Newest first. Small fixes are left out.
 - Storelight for teams: a server that you run with Docker, which everyone opens in a browser. You add the databases once, and nobody else needs a password. Say for each person who may read, who may change, who has to ask first, and which tables and columns stay hidden
 - Changes that need a second person: a change runs once and is taken back, and someone else sees the reason and every row before and after. A yes saves exactly that, or nothing if the data has changed since
 - A record of who ran what, why, and who said yes, with a way to take a change back. Queries, dashboards and notebooks are shared by the team. The [guide](docs/TEAMS.md) says how to start it
-
-## 1.67 (28 December 2026)
-
+- Forms for people who don't write SQL: an administrator of a team writes a query with a name such as :city for each value, and others fill it in, also without any right to the database. A form that changes something shows every row before and after first, and can wait for a yes from someone else
 - Rehearse a change: run an UPDATE, DELETE or INSERT, or several of them, and see every row before and after, also in the tables that foreign keys and triggers change along with it. It is taken back at once. *Save exactly this* then makes the change only if it still does the same, and it can be undone. When an AI tool asks to change something, you can rehearse it before you answer. For MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite and DuckDB
 - Rules for each AI tool: say which connections one tool sees, how many rows it may change at once, which columns and tables it never sees, and at what hours it works. Changes are counted while they run, and taken back when they reach further. One rule can cover every tool that you do not know
 - “Why is it slow right now?”: one look at a server that names the likely cause, such as a program that holds a lock, a query that takes most of the time, a table that is read from start to end, too many connections or a table that was changed today, with what to do about it. Right-click a connection, or open its activity

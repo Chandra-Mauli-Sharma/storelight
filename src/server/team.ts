@@ -14,7 +14,7 @@ import type { People } from './people'
 import type { Vault } from './vault'
 
 interface KeptConnection { profile: ConnectionProfile; secrets: string; grants: TeamGrant[] }
-type KeptRequest = Omit<TeamRequest, 'mayAnswer' | 'mine'>
+type KeptRequest = Omit<TeamRequest, 'mayAnswer' | 'mine'> & { formId?: string }
 type KeptEntry = Omit<TeamEntry, 'undo' | 'changed'> & { back?: true; undone?: true }
 interface KeptRows { database: string; changed: RehearsedTable[]; back: { schema: string; table: string; changes: RowChange[] }[] }
 /** What a person may do with one connection, from all that was granted. */
@@ -34,12 +34,19 @@ export function safeToRehearse(sql: string, engine: Engine): boolean {
   if (engine === 'mssql' && tokenize(sql, engine).some((t) => t.kind === 'word' && STARTS.test(t.text.toUpperCase()))) return false
   return splitStatements(sql, engine).every((s) => !outsideObjection(s.sql, engine))
 }
-const without = (tables: RehearsedTable[], hidden: Hidden): RehearsedTable[] => tables.filter((t) => !isHiddenTable(hidden, t.name)).map((t) => {
+export const without = (tables: RehearsedTable[], hidden: Hidden): RehearsedTable[] => tables.filter((t) => !isHiddenTable(hidden, t.name)).map((t) => {
   const keep = t.columns.flatMap((c, i) => (isHiddenColumn(hidden, c) ? [] : [i]))
   const pick = (row: (string | null)[] | null): (string | null)[] | null => row && keep.map((i) => row[i] ?? null)
   return keep.length === t.columns.length ? t : { ...t, columns: keep.map((i) => t.columns[i]!), rows: t.rows.map((r) => ({ ...r, before: pick(r.before), after: pick(r.after) })) }
 })
 
+/** What a change did, for someone who may not read the table: the first column, which mostly says which row it is, and what changed. */
+export const onlyTouched = (tables: RehearsedTable[]): RehearsedTable[] => tables.map((t) => {
+  if (t.why) return { ...t, columns: [], rows: [], gap: t.gap ?? 'It changes along with this.' }
+  const keep = t.columns.flatMap((_, i) => (i === 0 || t.rows.some((r) => r.after && r.before?.[i] !== r.after[i]) ? [i] : []))
+  const pick = (row: (string | null)[] | null): (string | null)[] | null => row && keep.map((i) => row[i] ?? null)
+  return { ...t, columns: keep.map((i) => t.columns[i]!), rows: t.rows.map((r) => ({ ...r, before: pick(r.before), after: pick(r.after) })) }
+})
 /** The connections of a team, who may do what with them, what was asked for, and what was done. */
 export class Team {
   private readonly connections: JsonFile<KeptConnection[]>
@@ -51,6 +58,8 @@ export class Team {
   private readonly sweep: NodeJS.Timeout
   /** Called when something has changed that open pages show. */
   changed = (): void => {}
+  /** What a form lets a person do with its connection. */
+  formRight = (_person: TeamPerson, _form: string): Right | null => null
 
   constructor(private readonly folder: string, private readonly vault: Vault, readonly people: People) {
     this.connections = new JsonFile(join(folder, 'connections.json'), [], list<KeptConnection>)
@@ -67,6 +76,7 @@ export class Team {
     if (!found) throw new DbError('This connection is gone.')
     return found
   }
+  profile(id: string): ConnectionProfile { return this.kept(id).profile }
   right(person: TeamPerson, id: string): Right {
     const found = this.connections.get().find((c) => c.profile.id === id)
     const grants = found?.grants.filter((g) => g.person === EVERYONE || g.person === person.id) ?? []
@@ -185,7 +195,7 @@ export class Team {
     try { return JSON.parse(this.vault.open(await readFile(this.rowsPath(id), 'utf8'))) as KeptRows } catch { return null }
   }
   /** Writes down what was done. A change that cannot be written down is still told to the person as done. */
-  async note(person: TeamPerson, right: Right, one: Pick<TeamEntry, 'sql' | 'ms' | 'ok' | 'rows' | 'change'> & Partial<Pick<TeamEntry, 'error' | 'reason' | 'approvedBy'>> & { database: string; back?: RowsBack[] | null }): Promise<string> {
+  async note(person: TeamPerson, right: Right, one: Pick<TeamEntry, 'sql' | 'ms' | 'ok' | 'rows' | 'change'> & Partial<Pick<TeamEntry, 'error' | 'reason' | 'approvedBy' | 'form'>> & { database: string; back?: RowsBack[] | null }): Promise<string> {
     const { back, ...rest } = one
     const { profile } = right
     const entry: KeptEntry = { ...rest, id: crypto.randomUUID(), at: Date.now() - Math.round(one.ms), person: person.id, personName: person.name, connectionId: profile.id, connectionName: profile.name, database: one.database || profile.database, sql: redact(one.sql, profile.engine).slice(0, 20_000), ...(back?.length ? { back: true } : {}) }
@@ -211,7 +221,7 @@ export class Team {
       // Rows are for those who may read them, and only for the newest, because each is a file.
       const rows = back && right && i < 60 ? await this.rowsOf(e.id) : null
       const may = back && right && (right.approves || right.access === 'write')
-      return { ...e, ...(rows ? { changed: without(rows.changed, right!.hidden) } : {}), ...(undone ? { undo: 'done' as const } : may ? { undo: 'possible' as const } : {}) }
+      return { ...e, ...(e.form && !right && !person.admin ? { sql: `-- ${e.form}` } : {}), ...(rows ? { changed: without(rows.changed, right!.hidden) } : {}), ...(undone ? { undo: 'done' as const } : may ? { undo: 'possible' as const } : {}) }
     }))
   }
   async undo(person: TeamPerson, id: string): Promise<number> {
@@ -241,8 +251,10 @@ export class Team {
   private seenPath(id: string): string { return join(this.folder, 'waiting', id) }
   private view(person: TeamPerson, r: KeptRequest): TeamRequest {
     const right = this.rightOr(person, r.connectionId)
-    const report = r.report && right ? { ...r.report, tables: without(r.report.tables, right.hidden) } : null
-    return { ...r, report, mine: r.person === person.id, mayAnswer: r.state === 'waiting' && r.person !== person.id && right?.approves === true }
+    const mine = r.person === person.id
+    const report = r.report && (right || mine) ? { ...r.report, tables: right ? without(r.report.tables, right.hidden) : onlyTouched(r.report.tables) } : null
+    const { formId: _form, ...shown } = r
+    return { ...shown, ...(r.form && !right && !person.admin ? { sql: `-- ${r.form}`, dangers: [] } : {}), report, mine, mayAnswer: r.state === 'waiting' && r.person !== person.id && right?.approves === true }
   }
   asked(person: TeamPerson): TeamRequest[] {
     return this.requests.get().filter((r) => this.sees(person, r)).slice(-200).reverse().map((r) => this.view(person, r))
@@ -262,8 +274,8 @@ export class Team {
     const plain = { ...seen, tables: seen.tables.map(({ before: _before, fresh: _fresh, ...t }) => t) }
     await writeFile(this.seenPath(id), this.vault.close(JSON.stringify(plain)), { mode: 0o600 })
   }
-  async ask(person: TeamPerson, connection: string, database: string, sql: string, reason: string): Promise<TeamRequest> {
-    const right = this.right(person, connection)
+  async ask(person: TeamPerson, connection: string, database: string, sql: string, reason: string, form?: { id: string; name: string; right: Right }): Promise<TeamRequest> {
+    const right = form?.right ?? this.right(person, connection)
     const { profile } = right
     if (right.access === 'read') throw new DbError('You may only read here.', { code: 'READ_ONLY' })
     const text = String(sql).trim()
@@ -282,7 +294,7 @@ export class Team {
     if (seen) await this.keepSeen(id, seen)
     const request: KeptRequest = {
       id, at: Date.now(), person: person.id, personName: person.name, connectionId: connection, connectionName: profile.name, environment: profile.environment, engine: profile.engine, database, sql: text, reason: why,
-      dangers: judged.flatMap((j) => j.dangers), report: seen && reportOf(seen, ''), state: 'waiting',
+      dangers: judged.flatMap((j) => j.dangers), report: seen && reportOf(seen, ''), state: 'waiting', ...(form ? { form: form.name, formId: form.id } : {}),
     }
     await this.put(request)
     this.changed()
@@ -313,10 +325,10 @@ export class Team {
     try {
       if (!allow) return this.view(person, await this.done(request, { ...said, state: 'declined' }))
       const asker = this.people.get(request.person)
-      const right = asker?.state === 'active' ? this.rightOr(asker, request.connectionId) : null
+      const right = asker?.state !== 'active' ? null : request.formId ? this.formRight(asker, request.formId) : this.rightOr(asker, request.connectionId)
       if (!asker || !right || right.access === 'read') throw new DbError(`${request.personName} may no longer change anything here. Decline it instead.`)
       const from = performance.now()
-      const write = (ok: boolean, rows: number | null, error?: string, back?: RowsBack[] | null): Promise<string> => this.note(asker, right, { database: request.database, sql: request.sql, ms: performance.now() - from, ok, rows, change: true, reason: request.reason, approvedBy: person.name, ...(error ? { error } : {}), ...(back ? { back } : {}) })
+      const write = (ok: boolean, rows: number | null, error?: string, back?: RowsBack[] | null): Promise<string> => this.note(asker, right, { database: request.database, sql: request.sql, ms: performance.now() - from, ok, rows, change: true, reason: request.reason, approvedBy: person.name, ...(request.form ? { form: request.form } : {}), ...(error ? { error } : {}), ...(back ? { back } : {}) })
       let failure: string | undefined
       let rows: number | null = null
       let back: RowsBack[] | null = null

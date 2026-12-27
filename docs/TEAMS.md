@@ -39,6 +39,18 @@ Someone runs an `UPDATE`, `INSERT`, `DELETE` or `MERGE` as always, and Storeligh
 
 A change of a table itself, such as `ALTER TABLE`, cannot be tried first. It runs when someone says yes.
 
+## Forms for people who don't write SQL
+
+An administrator writes a query once, with a name such as `:city` where a value goes, and others fill in a form. They need no right to the database: the form lets them run exactly that query and nothing else.
+
+![A form that moves a customer to another city, with the row before and after](images/team-form.png)
+
+*Team*, *Forms*, *New form* starts one, also from a saved query. For each value, say what people see and what it is: text, a number, a date, yes or no, or one of a list. What they type always stays a value and never becomes part of the query.
+
+- **Forms that read** show a table, up to 5,000 rows, which can be saved as CSV.
+- **Forms that change something** show every row before and after, and save it only then. Tick *someone else says yes first* to have a second person look at it. Someone without a right to the table sees the first column and what changes, and not the rest of the row.
+- **A link** opens a form directly, for whoever may use it.
+
 ## The record
 
 *Team*, *Record* lists who ran what, when, why and who said yes. A change of up to 1,000 rows can be undone from there. Administrators see everything, and others see what they did and what they may answer.

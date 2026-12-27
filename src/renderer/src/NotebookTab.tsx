@@ -393,7 +393,7 @@ function Results({ ran, cell, engine, act }: { ran: Ran; cell: NotebookCell; eng
   )
 }
 
-function Table({ set, engine }: { set: ResultSet; engine: Engine }): ReactElement {
+export function Table({ set, engine }: { set: ResultSet; engine: Engine }): ReactElement {
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const veil = useVeil(set.columns, set.rows)

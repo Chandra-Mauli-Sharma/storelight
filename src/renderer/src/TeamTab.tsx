@@ -6,6 +6,7 @@ import { formatCount } from './actions'
 import { useCommands } from './commands'
 import { ConnectionDialog } from './ConnectionDialog'
 import { ask, Modal } from './dialogs'
+import { FormDialog, Forms } from './Forms'
 import { Icon } from './icons'
 import { Rehearsed } from './Rehearse'
 import { api, errorInfo } from './request'
@@ -27,7 +28,7 @@ export function TeamTab({ tab, active }: { tab: Tab; active: boolean }): ReactEl
   useEffect(() => window.bridge.onTeam?.(() => setTurn((n) => n + 1)), [])
   if (!team) return <p className="empty">Reading</p>
   const look = tab.look
-  const looks = [['requests', 'Requests'], ['record', 'Record'], ...(team.me.admin ? [['connections', 'Connections'], ['people', 'People']] : []), ['you', 'You']] as [Tab['look'], string][]
+  const looks = [['forms', 'Forms'], ['requests', 'Requests'], ['record', 'Record'], ...(team.me.admin ? [['connections', 'Connections'], ['people', 'People']] : []), ['you', 'You']] as [Tab['look'], string][]
   return (
     <div className="tab-body checkup team">
       <div className="toolbar">
@@ -35,11 +36,12 @@ export function TeamTab({ tab, active }: { tab: Tab; active: boolean }): ReactEl
           {looks.map(([l, name]) => <button key={l} aria-pressed={look === l} onClick={() => openTeam(l)}>{name}{l === 'requests' && team.waiting > 0 && <span className="count">{team.waiting}</span>}</button>)}
         </div>
         <span className="grow" />
+        {look === 'forms' && team.me.admin && <button className="primary" onClick={() => setState({ sharing: { type: 'form', form: null } })}><Icon name="plus" />New form</button>}
         {look === 'connections' && <button className="primary" onClick={() => setState({ sharing: { type: 'edit', connection: null } })}><Icon name="plus" />Add a connection</button>}
         {look === 'people' && <button className="primary" onClick={() => setState({ sharing: { type: 'invite' } })}><Icon name="plus" />Invite someone</button>}
       </div>
       <div className="checkup-page">
-        {look === 'requests' ? <Requests turn={turn} /> : look === 'record' ? <Record turn={turn} /> : look === 'people' && team.me.admin ? <People turn={turn} me={team.me} /> : look === 'connections' && team.me.admin ? <Connections turn={turn} /> : <You me={team.me} />}
+        {look === 'forms' ? <Forms turn={turn} open={tab.form} admin={team.me.admin} /> : look === 'requests' ? <Requests turn={turn} /> : look === 'record' ? <Record turn={turn} /> : look === 'people' && team.me.admin ? <People turn={turn} me={team.me} /> : look === 'connections' && team.me.admin ? <Connections turn={turn} /> : <You me={team.me} />}
       </div>
     </div>
   )
@@ -86,7 +88,7 @@ function Request({ request: r, changed }: { request: TeamRequest; changed: () =>
       {r.note && <p>{r.byName} wrote: {r.note}</p>}
     </>
   )
-  const title = <><strong>{r.mine ? 'You' : r.personName}</strong> <span>in {r.connectionName}{r.database ? `, ${r.database}` : ''}</span><span className="grow" /><span className="muted">{r.state === 'waiting' ? when(r.at) : `${STATES[r.state]}${r.byName ? ` by ${r.byName}` : ''}, ${when(r.doneAt ?? r.at)}`}</span></>
+  const title = <><strong>{r.mine ? 'You' : r.personName}</strong> <span>in {r.connectionName}{r.database ? `, ${r.database}` : ''}{r.form ? `, with the form ${r.form}` : ''}</span><span className="grow" /><span className="muted">{r.state === 'waiting' ? when(r.at) : `${STATES[r.state]}${r.byName ? ` by ${r.byName}` : ''}, ${when(r.doneAt ?? r.at)}`}</span></>
   if (r.state !== 'waiting') return <details className="team-request" data-state={r.state}><summary>{title}</summary>{body}</details>
   return (
     <article className="team-request" data-env={r.environment} aria-label={`Change by ${r.personName}`}>
@@ -126,7 +128,7 @@ function Record({ turn }: { turn: number }): ReactElement {
         <ul className="team-record">{all.map((e) => (
           <li key={e.id} data-bad={e.ok ? undefined : ''}>
             <details>
-              <summary><code>{e.sql.replace(/^-- /, '').replace(/\s+/g, ' ').slice(0, 200)}</code><span className="muted">{e.personName} in {e.connectionName}, {when(e.at)}. {e.ok ? (e.rows === null ? 'Done' : `${formatCount(e.rows)} ${e.rows === 1 ? 'row' : 'rows'}`) : 'Failed'}{e.approvedBy ? `. ${e.approvedBy} said yes` : ''}{e.undo === 'done' ? '. Taken back' : ''}</span></summary>
+              <summary><code>{e.sql.replace(/^-- /, '').replace(/\s+/g, ' ').slice(0, 200)}</code><span className="muted">{e.personName} in {e.connectionName}, {when(e.at)}. {e.ok ? (e.rows === null ? 'Done' : `${formatCount(e.rows)} ${e.rows === 1 ? 'row' : 'rows'}`) : 'Failed'}{e.form && e.sql !== `-- ${e.form}` ? `. With the form ${e.form}` : ''}{e.approvedBy ? `. ${e.approvedBy} said yes` : ''}{e.undo === 'done' ? '. Taken back' : ''}</span></summary>
               <Sql className="block" engine={profileOf(e.connectionId)?.engine} text={e.sql} />
               {e.reason && <p>Why: {e.reason}</p>}
               {e.error && <p className="bad">{e.error}</p>}
@@ -227,6 +229,7 @@ export function SharingDialogs(): ReactElement | null {
   const close = (): void => setState({ sharing: null })
   if (sharing?.type === 'edit') return <ConnectionDialog existing={sharing.connection?.profile ?? null} team={{ grants: sharing.connection?.grants ?? null, done: (connection) => setState({ sharing: sharing.connection ? null : { type: 'access', connection } }) }} onClose={close} />
   if (sharing?.type === 'access') return <AccessDialog key={sharing.connection.profile.id} connection={sharing.connection} onClose={close} />
+  if (sharing?.type === 'form') return <FormDialog form={sharing.form} from={sharing.from} onClose={close} />
   return sharing?.type === 'invite' ? <InviteDialog onClose={close} /> : null
 }
 
