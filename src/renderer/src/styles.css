@@ -1249,3 +1249,45 @@ code.plain { font: inherit; }
 .tool-way { margin: 14px 0; }
 .tool-way header { display: flex; align-items: center; }
 .tool-way code.block { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+/* The page of a team on a phone: forms, requests, the record and dashboards in one column. */
+@media (max-width: 720px) {
+  :root[data-team] {
+    .app { overflow: hidden; height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
+    main { min-width: 100vw; margin: 0; border-width: 0; border-radius: 0; }
+    .scrim { position: absolute; z-index: 5; top: 0; right: 0; width: 52px; height: 100%; padding: 0; background: rgb(8 12 14 / 0.38); border: 0; border-radius: 0; }
+    :is(.sidebar-grip, .where, .palette-button :is(span, kbd)) { display: none; }
+    .palette-button { min-width: 0; }
+    /* Smaller text in a field makes a phone zoom in. */
+    :is(input:not([type='checkbox'], [type='radio']), select, textarea) { min-height: 40px; font-size: 16px; }
+    :is(.team, .modal) button:not(.icon-button, .segments button, .link) { min-height: 38px; }
+    .toolbar { flex-wrap: wrap; }
+    .toolbar > :not(.grow) { max-width: 100%; }
+    .table-actions { flex: 1 0 100%; flex-wrap: wrap; }
+    .statusbar { flex-wrap: wrap; gap: 2px; padding-inline: 8px; }
+    .toolbar > .segments { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
+    .segments button { height: 34px; }
+    .checkup-page .team-list li:first-child { border-top: 0; }
+    .welcome { width: calc(100% - 32px); padding-top: 28px; }
+    :is(.starts, .cards, .form-two, .team-hide) { grid-template-columns: minmax(0, 1fr); }
+    .checkup-page { padding: 12px 14px 28px; }
+    .checkup-page .team-list li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 10px 0; }
+    .team-list li > .muted { grid-row: 2; grid-column: 1 / -1; }
+    .team-list .actions { flex-wrap: wrap; justify-content: flex-end; }
+    .checkup-page .team-record li { gap: 6px; }
+    .team-filter { flex-wrap: wrap; }
+    .team-filter .search { flex: 1 0 100%; }
+    .team-request { padding: 12px; }
+    .team-request > :is(header, summary) { flex-wrap: wrap; }
+    .team-request > footer { flex-wrap: wrap; }
+    .team-request > footer input { flex: 1 0 100%; }
+    .team-request > footer button { flex: 1; }
+    .team-form form .field { width: 100%; }
+    .modal { width: calc(100vw - 16px) !important; max-width: none; max-height: calc(100dvh - 24px); }
+    .team-access > div { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 0; }
+    .team-access > div > :is(strong, select, .team-hide) { grid-column: 1 / -1; }
+    .form-fields > div { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .form-fields > div > :is(code, input, .field) { grid-column: 1 / -1; }
+    .toasts { left: 12px; width: calc(100% - 24px) !important; }
+  }
+}

@@ -5,6 +5,8 @@ import { attempt, getState, setState, toast, type TeamTab } from './state'
 
 /** The page of a team server is the same app with people in it, and without what needs the computer of one person. */
 export const inTeam = window.bridge.onTeam !== undefined
+/** The page of a team also opens on a phone, where one thing is seen at a time. */
+export const onPhone = (): boolean => inTeam && matchMedia('(max-width: 720px)').matches
 export const teamApi = api as unknown as { [K in TeamCall]: (...args: Parameters<TeamCalls[K]>) => Promise<ReturnType<TeamCalls[K]>> }
 
 /** This person has to ask someone else before anything changes here. */
@@ -31,6 +33,7 @@ export async function loadTeam(): Promise<TeamStatus | undefined> {
       // A link to a form opens it. Who has nothing but forms sees them first.
       const form = /^#form=([\w-]{1,100})$/.exec(location.hash)?.[1]
       if (form) { history.replaceState(null, '', location.pathname); openTeam('forms', form) } else if (!profiles.length && team.forms) openTeam('forms')
+      else if (onPhone() && profiles.length) openTeam()
     }
     if (before && team.waiting > before.waiting) toast('A change waits for your answer', 'info', { label: 'Look', run: () => openTeam('requests') })
     for (const r of requests) if (mine?.get(r.id) === 'waiting' && r.mine && ANSWERS[r.state]) toast(`${r.byName} ${ANSWERS[r.state]} ${r.connectionName}`, r.state === 'saved' ? 'good' : 'bad', { label: 'Look', run: () => openTeam('requests') })

@@ -35,7 +35,7 @@ import { KeysFor, keysText, shortcutOf, ShortcutsDialog } from './shortcuts'
 import { EngineTile, Sidebar } from './Sidebar'
 import { attempt, dismissToast, getState, newQuery, openMcp, objectsKey, openDashboard, openNotebook, setState, toast, useApp, type Tab } from './state'
 import { TableTab } from './TableTab'
-import { APP_ONLY, inTeam, loadTeam, mustAsk, openTeam } from './team'
+import { APP_ONLY, inTeam, loadTeam, mustAsk, onPhone, openTeam } from './team'
 import { AskTeamDialog, SharingDialogs, TeamTab } from './TeamTab'
 import { UsersTab } from './UsersTab'
 
@@ -56,8 +56,8 @@ export function App(): ReactElement {
   const toasts = useApp((s) => s.toasts)
   const [dialog, setDialog] = useState<Dialog>(null)
   const [sidebar, setSidebar] = useState(() => Number(localStorage.getItem('sidebar')) || 268)
-  const [hidden, setHidden] = useState(() => localStorage.getItem('sidebar-hidden') === 'yes')
-  useEffect(() => { localStorage.setItem('sidebar', String(sidebar)); localStorage.setItem('sidebar-hidden', hidden ? 'yes' : 'no') }, [sidebar, hidden])
+  const [hidden, setHidden] = useState(() => onPhone() || localStorage.getItem('sidebar-hidden') === 'yes')
+  useEffect(() => { localStorage.setItem('sidebar', String(sidebar)); if (!onPhone()) localStorage.setItem('sidebar-hidden', hidden ? 'yes' : 'no') }, [sidebar, hidden])
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [dragged, setDragged] = useState<string | null>(null)
 
@@ -230,12 +230,14 @@ export function App(): ReactElement {
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
   }
+  // What was chosen in the sidebar of a phone is under it.
+  useEffect(() => { if (onPhone()) setHidden(true) }, [activeTab])
   const profile = profiles.find((p) => p.id === current?.connectionId)
   const info = profile && connected[profile.id]
 
   if (!ready) return <div className="app" />
   return (
-    <div className="app" data-platform={window.bridge.platform} data-hidden={hidden ? '' : undefined} style={{ gridTemplateColumns: hidden ? '8px minmax(0, 1fr)' : `${sidebar}px minmax(0, 1fr)` }}>
+    <div className="app" data-platform={window.bridge.platform} data-hidden={hidden ? '' : undefined} style={{ gridTemplateColumns: onPhone() ? (hidden ? '0 minmax(0, 1fr)' : 'minmax(0, 1fr) 52px') : hidden ? '8px minmax(0, 1fr)' : `${sidebar}px minmax(0, 1fr)` }}>
       <div className="titlebar" hidden={hidden}>
         <span className="grow" />
         {newer && <button className="newer" title={`Storelight ${newer} is out`} onClick={() => void explainUpdate(newer)}>Update</button>}
@@ -250,9 +252,11 @@ export function App(): ReactElement {
       </div>
       <Sidebar hidden={hidden} onNew={newConnection} onEdit={(p) => setDialog({ type: 'connection', profile: p })} onCopy={(copied) => setDialog({ type: 'connection', profile: null, copied })} />
       <div className="sidebar-grip" hidden={hidden} style={{ left: sidebar - 6 }} onPointerDown={drag} />
+      {onPhone() && !hidden && <button className="scrim" aria-label="Close the sidebar" onClick={() => setHidden(true)} />}
       <main data-env={profile?.environment}>
         <div className="tabs" data-crowded={tabs.length > 5 ? '' : undefined}>
           <button className="icon-button" aria-label={hidden ? 'Show the sidebar' : 'Hide the sidebar'} title={hidden ? 'Show the sidebar' : 'Hide the sidebar'} onClick={() => setHidden(!hidden)}><Icon name="sidebar" /></button>
+          {onPhone() && <button className="icon-button" aria-label="Team" data-waiting={team?.waiting || undefined} onClick={() => { setHidden(true); openTeam() }}><Icon name="team" /></button>}
           <div className="tab-list" role="tablist" ref={strip}>
             {tabs.map((t) => {
               const s = status[t.id]

@@ -66,6 +66,12 @@ A tool reads, or also asks for changes. A person says yes to each change after s
 
 The record says which tool did what. The rows that a tool reads go to the service behind it, such as Anthropic or OpenAI. A key is shown once, and stops working when it is removed or when the person may no longer sign in.
 
+## On a phone
+
+Open the address of the server in the browser of a phone and sign in. Everything is there: answer a change after seeing every row, fill in a form, look at tables, dashboards and the record. *Add to home screen* in the browser gives it an icon and a window of its own. A phone outside your network needs the server behind https or a VPN, see below.
+
+<img src="images/team-phone.png" width="320" alt="A change on a phone, with the reason, the row before and after, and the buttons Decline and Yes, save it">
+
 ## The record
 
 *Team*, *Record* lists who ran what, when, why and who said yes. A change of up to 1,000 rows can be undone from there. Administrators see everything, and others see what they did and what they may answer.

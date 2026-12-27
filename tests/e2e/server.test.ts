@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createConnection, type Connection } from 'mysql2/promise'
-import { chromium, type Browser, type Page } from 'playwright-core'
+import { chromium, devices, type Browser, type BrowserContextOptions, type Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { startServer } from '../../src/server/index'
 
@@ -16,6 +16,7 @@ let folder: string
 let mysql: Connection
 let admin: Page
 let asha: Page
+let tool: Client
 let at: string
 let told = ''
 const problems: string[] = []
@@ -24,8 +25,8 @@ const shot = async (page: Page, name: string): Promise<void> => {
   await page.waitForTimeout(300)
   await page.screenshot({ path: join(SHOTS, `team-${name}.png`), style: '.toasts { display: none !important }' })
 }
-const visit = async (path: string): Promise<Page> => {
-  const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] })
+const visit = async (path: string, extra: BrowserContextOptions = {}): Promise<Page> => {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'], ...extra })
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
@@ -257,9 +258,9 @@ it('lets an AI tool work in the name of a person, who says yes to its change', a
   await shot(admin, '13-you')
 
   const [, url, authorization] = /storelight-team (\S+) --header "Authorization: (.+)"$/.exec(way)!
-  const client = new Client({ name: 'claude-code', version: '1' })
-  await client.connect(new StreamableHTTPClientTransport(new URL(url!), { requestInit: { headers: { authorization: authorization! } } }))
-  const change = client.callTool({ name: 'execute_statement', arguments: { connection: 'Shop', sql: "UPDATE customers SET city = 'Kochi' WHERE id = 2", reason: 'Ravi wrote that he moved to Kochi' } })
+  tool = new Client({ name: 'claude-code', version: '1' })
+  await tool.connect(new StreamableHTTPClientTransport(new URL(url!), { requestInit: { headers: { authorization: authorization! } } }))
+  const change = tool.callTool({ name: 'execute_statement', arguments: { connection: 'Shop', sql: "UPDATE customers SET city = 'Kochi' WHERE id = 2", reason: 'Ravi wrote that he moved to Kochi' } })
   await admin.getByRole('button', { name: 'Look' }).last().click()
   const request = panel(admin).getByRole('article', { name: 'Change by Claude Code' })
   await request.getByText('Ravi wrote that he moved to Kochi').waitFor()
@@ -267,7 +268,37 @@ it('lets an AI tool work in the name of a person, who says yes to its change', a
   await request.getByRole('button', { name: 'Yes, save it' }).click()
   expect(JSON.stringify(await change)).toContain('rows_changed')
   expect(await city(2)).toBe('Kochi')
-  await client.close()
+})
+
+it('fits on a phone, where someone answers a request and looks at a table', async () => {
+  const { viewport, ...phone } = devices['iPhone 15']!
+  const page = await visit('/', { ...phone, viewport, storageState: await admin.context().storageState() })
+  // Nothing reaches past the edge, so nobody has to push the page sideways.
+  const fits = async (): Promise<void> => expect(await page.evaluate(() => [...document.querySelectorAll('main, .tabs, .toolbar, .statusbar, .checkup-page, dialog[open]')].filter((e) => e.getClientRects().length && (e.scrollWidth > innerWidth || e.getBoundingClientRect().right > innerWidth + 1)).map((e) => e.className || e.tagName))).toEqual([])
+  const open = async (name: string | RegExp): Promise<void> => { await panel(page).getByRole('group', { name: 'Show' }).getByRole('button', { name }).click(); await fits() }
+  for (const name of ['Forms', 'Record', 'Connections', 'People', 'You']) { await open(name); await shot(page, `phone-${name.toLowerCase()}`) }
+
+  const change = tool.callTool({ name: 'execute_statement', arguments: { connection: 'Shop', sql: "UPDATE customers SET city = 'Surat' WHERE id = 2", reason: 'Ravi moved once more' } })
+  await open(/^Requests/)
+  const request = panel(page).getByRole('article', { name: 'Change by Claude Code' })
+  await request.getByText('Ravi moved once more').waitFor()
+  await fits()
+  await shot(page, 'phone-request')
+  await request.getByRole('button', { name: 'Yes, save it' }).click()
+  await change
+  expect(await city(2)).toBe('Surat')
+
+  await page.getByRole('button', { name: 'Show the sidebar' }).click()
+  await shot(page, 'phone-sidebar')
+  await page.getByRole('button', { name: 'Close the sidebar' }).click()
+  await page.getByRole('button', { name: 'Show the sidebar' }).click()
+  await page.locator('.sidebar').getByText('Shop', { exact: true }).click()
+  await page.locator('.sidebar').getByText('customers', { exact: true }).dblclick()
+  await panel(page).getByText('Surat').waitFor()
+  await shot(page, 'phone-table')
+  await fits()
+  await page.context().close()
+  await tool.close()
 })
 
 it('remembers open tabs, and goes back to the sign-in when someone is turned off', async () => {

@@ -5,6 +5,7 @@ Newest first. Small fixes are left out.
 ## 1.69 (28 December 2026)
 
 - AI tools for a team: each person connects their own Claude, Cursor or another tool to the server for teams with a key. A tool can never do more than its person, hidden columns stay hidden, and a person says yes to each change after seeing every row before and after. It can fill in the forms of the team too. The record says which tool did what
+- The page of a team fits on a phone: answer a change, fill in a form, look at a table or the record, and add the page to the home screen
 
 ## 1.68 (28 December 2026)
 
