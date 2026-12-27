@@ -14,7 +14,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -22,15 +22,38 @@ jobs:
       - run: npm ci
       - run: npm run typecheck && npm run build:web && npm run build:server
       - run: npm test
+
+  databases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
       - name: Start the test databases
         run: npm run db:up
       - run: npm run test:integration
-      - run: npm run build
+
+  app:
+    strategy:
+      fail-fast: false
+      matrix: { part: [1, 2] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build && npm run build:web && npm run build:server
+      - name: Start the test databases
+        run: npm run db:up
       - name: Test the app, with a real keychain
         env: { KEYRING: '1' }
         run: |
           sudo apt-get update -qq && sudo apt-get install -yqq xvfb gnome-keyring dbus-x11
-          dbus-run-session -- bash -c 'echo -n pw | gnome-keyring-daemon --unlock --components=secrets >/dev/null; xvfb-run -a -s "-screen 0 1600x1000x24" npx vitest run --project e2e'
+          dbus-run-session -- bash -c 'echo -n pw | gnome-keyring-daemon --unlock --components=secrets >/dev/null; xvfb-run -a -s "-screen 0 1600x1000x24" npx vitest run --project e2e --shard=${{ matrix.part }}/2'
 
   # The Docker image of the server for teams starts, and shows its page.
   image:

@@ -268,6 +268,10 @@ On Windows and Linux, use Ctrl instead of ⌘.
 
 **Vim:** turn on *Use the keys of Vim in the editor* in Settings. The line below the editor shows the mode. Besides the usual commands of Vim, `:w` saves the query to its file, `:run` runs it, `:format` formats it and `:q` closes the tab. `"+y` and `"+p` use the clipboard of the computer. The shortcuts above keep working in every mode, and they win where both use a key.
 
+## For a team
+
+Storelight also runs on a server, where a team shares connections without sharing passwords, and a second person can say yes to a change. See [Storelight for teams](TEAMS.md).
+
 ## Where your data is
 
 Settings, connections, history and logs are in `~/Library/Application Support/DB Client`, on Windows in `%APPDATA%\DB Client`, and on Linux in `~/.config/DB Client`.
