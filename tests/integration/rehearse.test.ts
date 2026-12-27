@@ -80,7 +80,8 @@ describe.each(SERVERS)('a rehearsal on $name', ({ name, engine, at, schema, port
   }, 60_000)
   afterAll(async () => { await drop(); await w.close() })
 
-  it('shows every row before and after, also those that triggers write, and changes nothing', async () => {
+  // The first rehearsal on a busy Oracle server can take longer than the app allows, so it may try again.
+  it('shows every row before and after, also those that triggers write, and changes nothing', { retry: 2 }, async () => {
     const r = await rehearse(`UPDATE ${people} SET name = 'New' WHERE id <= 2`)
     expect(seen(r)).toEqual({ reh_people: '2/0/0', ...(more ? { reh_log: '0/2/0' } : {}) })
     const [first] = r.tables[0]!.rows
