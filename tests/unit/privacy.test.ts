@@ -65,3 +65,9 @@ it('names the columns of a plain star', () => {
   expect(privacyObjection(named('SELECT * FROM users')!, 'postgres', hidden)).toBeNull()
   for (const sql of ["SELECT * FROM users WHERE email = 'a'", 'SELECT * FROM users ORDER BY email', 'SELECT * FROM users u(a, b)', 'SELECT * FROM users WHERE id IN (SELECT * FROM x)', 'SELECT * FROM users u ORDER BY u']) expect(privacyObjection(named(sql) ?? sql, 'postgres', hidden), sql).not.toBeNull()
 })
+
+it('covers personal data in what AI tools read', () => {
+  const set = { columns: [{ name: 'id', type: '', kind: 'number' }, { name: 'email', type: '', kind: 'text' }, { name: 'who', type: '', kind: 'text' }, { name: 'salary', type: '', kind: 'number' }], rows: [['1', 'asha@example.com', 'b@example.com', '900']], affected: null, truncated: false, durationMs: 1, notices: [] } as unknown as ResultSet
+  expect(withoutHidden(set, { tables: [], columns: ['salary'], cover: true }).rows).toEqual([['1', 'a•••@e•••', 'b•••@e•••']])
+  expect(withoutHidden(set, { tables: [], columns: [] }).rows).toBe(set.rows)
+})

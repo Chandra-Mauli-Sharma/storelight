@@ -1,3 +1,4 @@
+import { coverCell, personalColumns } from '../shared/personal'
 import { chmodSync, rmSync } from 'node:fs'
 import net from 'node:net'
 import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/stdio'
@@ -51,7 +52,7 @@ function parseAi(raw: unknown): AiSettings {
   const names = (value: unknown): string[] => (Array.isArray(value) ? value.filter((n): n is string => typeof n === 'string') : [])
   for (const [id, value] of Object.entries(r?.hidden ?? {})) {
     const h = { tables: readNames(names(value?.tables).join('\n')), columns: readNames(names(value?.columns).join('\n')) }
-    if (hidesAnything(h)) hidden[id] = h
+    if (hidesAnything(h) || value?.cover === true) hidden[id] = { ...h, ...(value?.cover === true ? { cover: true } : {}) }
   }
   const l = r?.limits
   const within = (value: unknown, low: number, high: number, usual: number): number => (typeof value === 'number' && Number.isInteger(value) ? Math.min(high, Math.max(low, value)) : usual)
@@ -397,7 +398,12 @@ export class AiAccessServer implements Gateway {
     try {
       const summary = await workspace.summarizeColumn('ai-summary', database, { schema: name, table, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 }, detail, column)
       this.record(profile, database || profile.database, note, caller, started, undefined)
-      return summary
+      if (!this.hiddenOn(profile.id).cover) return summary
+      // Judged as the column of a result, whose rows are its values.
+      const about = detail.columns.filter((c) => c.name === column)
+      const [kind = null] = personalColumns(about, summary.top.map((t) => [t.value]), undefined, table)
+      const text = (value: string | null): string | null => value === null ? null : String(coverCell(value, kind))
+      return { ...summary, low: text(summary.low), high: text(summary.high), average: kind ? null : summary.average, top: summary.top.map((t) => ({ ...t, value: text(t.value)! })) }
     } catch (error) {
       this.record(profile, database || profile.database, note, caller, started, undefined, error)
       throw error

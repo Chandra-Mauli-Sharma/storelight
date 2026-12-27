@@ -8,7 +8,8 @@ import { columnKey, Grid, type CellRef } from './Grid'
 import { Icon } from './icons'
 import { ContextMenu, heightOf, type MenuItem } from './menu'
 import { api } from './request'
-import { toast } from './state'
+import { toast, useApp } from './state'
+import { setVeil } from './veil'
 
 export const LOOKS = { table: 'Table', cards: 'Cards', beside: 'Rows side by side', text: 'Text' } as const
 export type Look = keyof typeof LOOKS
@@ -27,8 +28,10 @@ interface Rows {
 /** Chooses how the rows are shown, below them. */
 export function LookButton({ look, onLook, tall, onTall, disabled = false }: { look: Look; onLook: (look: Look) => void; tall: boolean; onTall: (tall: boolean) => void; disabled?: boolean }): ReactElement {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const veil = useApp((s) => s.settings.veil)
   const items: MenuItem[] = [
     ...(Object.keys(LOOKS) as Look[]).map((l) => ({ label: LOOKS[l], checked: look === l, run: () => onLook(l) })), 'line',
+    { label: 'Hide personal data', checked: veil, run: () => void setVeil(!veil) },
     { label: tall ? 'Rows of one line' : 'Taller rows', disabled: look !== 'table', run: () => onTall(!tall) },
   ]
   return (

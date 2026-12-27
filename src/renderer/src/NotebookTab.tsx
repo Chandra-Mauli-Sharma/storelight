@@ -10,6 +10,7 @@ import { useCommands } from './commands'
 import { ask } from './dialogs'
 import type { Known } from './dialects'
 import { Editor, type EditorHandle } from './Editor'
+import { useVeil } from './veil'
 import { Grid, type CellRef } from './Grid'
 import { Icon } from './icons'
 import { titled } from './shortcuts'
@@ -395,6 +396,7 @@ function Results({ ran, cell, engine, act }: { ran: Ran; cell: NotebookCell; eng
 function Table({ set, engine }: { set: ResultSet; engine: Engine }): ReactElement {
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
+  const veil = useVeil(set.columns, set.rows)
   if (!set.rows.length) return <p className="cell-note muted">No rows</p>
-  return <div className="with-inspector cell-table" style={{ '--rows': set.rows.length } as CSSProperties}><Grid engine={engine} columns={set.columns} rows={set.rows} selection={selection} onSelect={setSelection} hidden={hidden} onHide={setHidden} /></div>
+  return <div className="with-inspector cell-table" style={{ '--rows': set.rows.length } as CSSProperties}><Grid engine={engine} columns={veil.columns} rows={veil.rows} personal={veil.kinds} selection={selection} onSelect={setSelection} hidden={hidden} onHide={setHidden} /></div>
 }

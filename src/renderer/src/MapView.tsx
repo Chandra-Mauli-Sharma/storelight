@@ -6,6 +6,7 @@ import { cellText, formatCount } from './actions'
 import { Icon } from './icons'
 import { api } from './request'
 import { attempt, toast, useApp } from './state'
+import { useVeiledSet } from './veil'
 
 const SHOWN_VALUES = 8
 /** How near the pointer has to be to a point, in pixels. */
@@ -39,7 +40,8 @@ const readCoast = (): Promise<Path2D> => (coast ??= import('world-atlas/land-50m
 
 interface View { x: number; y: number; scale: number }
 
-export function MapView({ set, config, onChange }: { set: ResultSet; config: MapConfig; onChange: (config: MapConfig) => void }): ReactElement {
+export function MapView({ set: whole, config, onChange }: { set: ResultSet; config: MapConfig; onChange: (config: MapConfig) => void }): ReactElement {
+  const set = useVeiledSet(whole)
   const data = useMemo(() => buildMap(set.columns, set.rows, config), [set, config])
   const theme = useApp((s) => s.settings.theme)
   const box = useRef<HTMLDivElement>(null)

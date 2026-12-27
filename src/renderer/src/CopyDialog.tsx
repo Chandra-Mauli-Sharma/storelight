@@ -5,7 +5,7 @@ import { SidePicker, type Side } from './CompareTab'
 import { Modal } from './dialogs'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
-import { attempt, catalogDatabase, loadObjects, refreshObjects, toast, useApp } from './state'
+import { attempt, catalogDatabase, getState, loadObjects, refreshObjects, toast, useApp } from './state'
 
 export interface CopySource {
   profile: ProfileSummary
@@ -39,13 +39,14 @@ export function CopyDialog({ source, onClose }: { source: CopySource; onClose: (
     })
   }, [])
 
+  const [personal, setPersonal] = useState(() => getState().settings.veil)
   const start = async (): Promise<void> => {
     job.current = crypto.randomUUID()
     setError(null)
     setProgress('')
     try {
       const done = await api.copyTables(source.profile.id, catalogDatabase(source.profile.id, source.database), source.schema, {
-        jobId: job.current, tables: tables.filter((t) => chosen.has(t)), existing, structureOnly,
+        jobId: job.current, tables: tables.filter((t) => chosen.has(t)), existing, structureOnly, ...(personal ? { personal: true } : {}),
         target: { ...target, database: catalogDatabase(target.connectionId, target.database) || (profile?.engine === 'mysql' ? target.database : '') },
       })
       const copied = done.filter((r) => r.status === 'copied')
@@ -109,6 +110,8 @@ export function CopyDialog({ source, onClose }: { source: CopySource; onClose: (
           </select>
         </label>
         <label className="check"><input type="checkbox" checked={structureOnly} disabled={busy} onChange={(e) => setStructureOnly(e.target.checked)} />Only the structure, without rows</label>
+        {!structureOnly && <label className="check"><input type="checkbox" checked={personal} disabled={busy} onChange={(e) => setPersonal(e.target.checked)} />Replace personal data with made-up values</label>}
+        {!structureOnly && personal && <p className="muted small">Names, email addresses, phone numbers and the like are found by the names of columns and the look of values. The same person gets the same made-up values in every table. Free text, such as notes, is copied as it is.</p>}
         {profile?.readOnly && <p className="bad small">{profile.name} is read-only.</p>}
         {other && <p className="muted small">These are two kinds of database, so types are translated. Foreign keys, special indexes and defaults that mean nothing there are left out, and you are told which.</p>}
         <p className="muted small">Each table is copied in full or not at all.</p>

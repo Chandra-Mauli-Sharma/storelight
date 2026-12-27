@@ -297,6 +297,8 @@ export interface ExportRequest {
   format: ExportFormat
   source: { sql: string } | { browse: BrowseRequest }
   suggestedName: string
+  /** Puts made-up values in place of personal ones. */
+  personal?: true
 }
 export interface ExportProgress {
   jobId: string
@@ -386,6 +388,8 @@ export interface AiLimits {
 export interface Hidden {
   tables: string[]
   columns: string[]
+  /** Covers what looks like personal data in the rows that AI tools read. */
+  cover?: true
 }
 export interface AiStatus extends AiSettings {
   /** Tools that may make small changes without a question for now. */
@@ -468,6 +472,12 @@ export interface Settings {
   keepUndo: boolean
   /** Marks table and column names in a query that the database does not have. */
   checkNames: boolean
+  /** Covers names, email addresses and other personal data in every result. */
+  veil: boolean
+  /** Columns that a person marked, by their names in small letters. */
+  personal: { hide: string[]; show: string[] }
+  /** Makes the stand-ins for personal data on this computer different from those on any other. */
+  personalKey: string
   /** The keys of Vim, in every place where queries are written. */
   vim: boolean
   /** Keyboard shortcuts that are not the usual ones. */
@@ -540,6 +550,8 @@ export interface CopyRequest {
   existing: 'skip' | 'add'
   /** Leaves the new tables empty. */
   structureOnly: boolean
+  /** Puts made-up values in place of personal ones. */
+  personal?: true
 }
 export interface CopyResult {
   table: string

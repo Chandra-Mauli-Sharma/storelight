@@ -19,6 +19,7 @@ import { Workspace } from '../core/workspace'
 import type { Requests } from '../shared/api'
 import { createTableSql, draftProblem, type ColumnDraft } from '../shared/ddl'
 import { TableGuess } from '../shared/guess'
+import { standInRows, type PersonalNames } from '../shared/personal'
 import { extensionOf } from '../shared/export'
 import { SheetWriter } from '../core/xlsxWrite'
 import { browseSql } from '../shared/rows'
@@ -68,6 +69,12 @@ const DATA_FILES: FileFilter[] = [{ name: 'CSV, Excel or JSON', extensions: ['cs
 const FORMAT_NAMES: Record<ExportFormat, string> = { csv: 'CSV', json: 'JSON', jsonl: 'JSON Lines', sql: 'SQL', markdown: 'Markdown', html: 'HTML', xml: 'XML', xlsx: 'Excel' }
 
 const byName = <T extends { name: string }>(items: T[]): T[] => items.sort((a, b) => a.name.localeCompare(b.name))
+
+/** Puts made-up values in place of personal ones on their way to a file. */
+function withStandIns(sink: StreamSink, key: string, names: PersonalNames, table = ''): StreamSink {
+  let swap: ReturnType<typeof standInRows>
+  return { columns: (columns) => { swap = standInRows(columns, key, names, table); return sink.columns(columns) }, rows: (rows) => sink.rows(swap(rows)) }
+}
 
 export class App {
   private readonly workspaces = new Map<string, Workspace>()
@@ -151,6 +158,7 @@ export class App {
     this.shared = new SharedFolder(folder, () => this.profiles.list())
     void this.shared.read().catch(() => {})
     nativeTheme.themeSource = this.settingsFile.get().theme
+    if (!this.settingsFile.get().personalKey) void this.settingsFile.set({ ...this.settingsFile.get(), personalKey: crypto.randomUUID() }).catch(() => {})
   }
 
   /** Set by whoever has to know that the settings are different. */
@@ -504,8 +512,9 @@ export class App {
       const job = new AbortController()
       this.exports.set(request.jobId, job)
       try {
+        const { personal, personalKey } = this.settingsFile.get()
         const done = await writeExport({ path, format: request.format, engine, table, jobId: request.jobId }, job,
-          (sink) => read(sink, job.signal),
+          (sink) => read(request.personal ? withStandIns(sink, personalKey, personal, table?.name) : sink, job.signal),
           (rows) => this.progress({ jobId: request.jobId, rows }))
         return { path, ...done }
       } finally {
@@ -981,7 +990,7 @@ export class App {
       const at = Date.now()
       let reported = 0
       try {
-        const results = await copyTables({ workspace: source, database, schema }, { workspace: target, database: request.target.database, schema: request.target.schema }, request, job.signal, (table, rows) => {
+        const results = await copyTables({ workspace: source, database, schema }, { workspace: target, database: request.target.database, schema: request.target.schema }, { ...request, ...(request.personal ? { standIns: { key: this.settingsFile.get().personalKey, names: this.settingsFile.get().personal } } : {}) }, job.signal, (table, rows) => {
           if (Date.now() - reported < 200) return
           reported = Date.now()
           this.progress({ jobId: request.jobId, rows, note: table })

@@ -7,10 +7,12 @@ import { Grid } from './Grid'
 import { Icon } from './icons'
 import { api } from './request'
 import { attempt, toast } from './state'
+import { useVeiledSet } from './veil'
 
 type Selected = { anchor: { row: number; col: number }; focus: { row: number; col: number } } | null
 
-export function PivotView({ set, config, engine, onChange, onMore }: { set: ResultSet; config: PivotConfig; engine: Engine; /** Runs the query again for all of its rows. */ onMore?: (() => Promise<void>) | undefined; onChange: (config: PivotConfig) => void }): ReactElement {
+export function PivotView({ set: whole, config, engine, onChange, onMore }: { set: ResultSet; config: PivotConfig; engine: Engine; /** Runs the query again for all of its rows. */ onMore?: (() => Promise<void>) | undefined; onChange: (config: PivotConfig) => void }): ReactElement {
+  const set = useVeiledSet(whole)
   const table = useMemo(() => buildPivot(set.columns, set.rows, config, engine === 'sqlite'), [set, config, engine])
   const [selection, setSelection] = useState<Selected>(null)
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())

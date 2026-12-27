@@ -5,6 +5,7 @@ import type { Notebook } from '../../shared/notebook'
 import { isRelation } from '../../shared/routines'
 import { canListen, hasLinks, isFile, isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
+import { setVeil } from './veil'
 import { sendCommand } from './commands'
 import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
@@ -143,6 +144,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
       <label className="check"><input type="checkbox" checked={draft.keepRunning} onChange={(e) => setDraft({ ...draft, keepRunning: e.target.checked })} />Keep running in the {window.bridge.platform === 'darwin' ? 'menu bar' : 'tray'} when the window is closed, for schedules and AI tools</label>
       <label className="check"><input type="checkbox" checked={draft.keepUndo} onChange={(e) => setDraft({ ...draft, keepUndo: e.target.checked })} />Offer to undo an INSERT, UPDATE or DELETE of up to 1,000 rows</label>
       <label className="check"><input type="checkbox" checked={draft.checkNames} onChange={(e) => setDraft({ ...draft, checkNames: e.target.checked })} />Mark names in a query that the database does not have</label>
+      <label className="check"><input type="checkbox" checked={draft.veil} onChange={(e) => setDraft({ ...draft, veil: e.target.checked })} />Hide personal data, such as names, email addresses and phone numbers</label>
       <label className="check"><input type="checkbox" checked={draft.vim} onChange={(e) => setDraft({ ...draft, vim: e.target.checked })} />Use the keys of Vim in the editor</label>
     </Modal>
   )
@@ -161,6 +163,7 @@ interface PaletteItem {
 export function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const objects = useApp((s) => s.objects)
   const profiles = useApp((s) => s.profiles)
+  const veil = useApp((s) => s.settings.veil)
   const [search, setSearch] = useState('')
   const [index, setIndex] = useState(0)
   const list = useRef<HTMLDivElement>(null)
@@ -198,7 +201,8 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),
     ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['bring-connections', 'Bring over connections from another program', 'download'], ['open-file', 'Open SQL file', 'code'], ['query-files', 'Query data files', 'table'], ['schedules', 'Schedules', 'schedule'], ['saved-queries', 'Saved queries', 'saved'], ['dashboards', 'Dashboards', 'dashboards'], ['notebooks', 'Notebooks', 'notebooks'], ['history', 'History', 'history'], ['ai-access', 'MCP: connect Claude, Cursor and other AI tools', 'mcp'], ['sidebar', 'Show or hide the sidebar', 'panel'], ['beside', 'Two tabs side by side, or one', 'panel'], ['reopen-tab', 'Reopen closed tab', 'history'], ['shortcuts', 'Keyboard shortcuts', 'key'], ['settings', 'Settings', 'settings']] as const)
       .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, keys: shortcutOf(command), run: () => sendCommand(command) })),
-  ], [objects, profiles, saved, boards, books])
+    { key: 'veil', name: veil ? 'Show personal data' : 'Hide personal data', note: 'Action', icon: 'hidden', run: () => void setVeil(!veil) },
+  ], [objects, profiles, saved, boards, books, veil])
   const matches = useMemo(() => {
     const needle = search.trim().toLowerCase()
     if (!needle) return [...items.filter((i) => i.note === 'Action'), ...items.filter((i) => i.note !== 'Action')].slice(0, 60)

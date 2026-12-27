@@ -27,6 +27,7 @@ import { ErrorPanel } from './QueryTab'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { putRowsBack, saveRows, useSaves } from './saveRows'
+import { useVeil } from './veil'
 import { attempt, catalogDatabase, openTable, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
 
 type Draft = Record<string, string | null>
@@ -190,8 +191,11 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     ...added.map((draft) => columns.map((c) => draft[c.name] as Cell)),
   ], [loaded, edits, added, columns])
 
+  const veil = useVeil(columns, rows, tab.table, loaded.length)
   const canEdit = (row: number, col: number): boolean => {
     const column = detail.columns[col]
+    // What is covered cannot be told from what was typed.
+    if (veil.covers(row, col)) return false
     // MongoDB and Elasticsearch never let the _id of a document change.
     if ((profile?.engine === 'mongodb' || profile?.engine === 'elastic' || profile?.engine === 'couch') && column?.name === '_id' && row < loaded.length) return false
     // Redis never changes the type of a key.
@@ -351,7 +355,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const estimate = useApp((s) => s.objects[JSON.stringify([tab.connectionId, tab.database, tab.schema])]?.find((o) => o.name === tab.table)?.rowEstimate)
   const filters = request.filters.length + (request.rawWhere.trim() ? 1 : 0)
   const from = request.offset + 1
-  const whole = isRelational(profile?.engine) ? (row: number) => (row < loaded.length ? wholeValue(tab.connectionId, database, detail, columns.map((c) => c.name), loaded[row]) : undefined) : undefined
+  const whole = veil.whole(isRelational(profile?.engine) ? (row: number) => (row < loaded.length ? wholeValue(tab.connectionId, database, detail, columns.map((c) => c.name), loaded[row]) : undefined) : undefined)
   const to = request.offset + loaded.length
   // The last page shows how many rows there are, unless the server did not look at all of them.
   const total = counted ?? (page && !page.hasMore && !page.note && loaded.length ? String(to) : null)
@@ -384,9 +388,9 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
       {filterOpen && <FilterBar tab={tab} engine={profile?.engine ?? 'mysql'} key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
       {error ? <ErrorPanel error={error} /> : (
         <div className="with-inspector" aria-busy={loading}>
-          {page && !outOfDate && look !== 'table' && <OtherLook {...{ look, columns, rows, selection }} onSelect={setSelection} hidden={hiddenColumns} engine={profile?.engine ?? 'mysql'} firstRowNumber={from} />}
+          {page && !outOfDate && look !== 'table' && <OtherLook {...{ look, selection }} columns={veil.columns} rows={veil.rows} onSelect={setSelection} hidden={hiddenColumns} engine={profile?.engine ?? 'mysql'} firstRowNumber={from} />}
           {page && !outOfDate && look === 'table' && (
-            <Grid tall={tall} columns={columns} rows={rows} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
+            <Grid tall={tall} columns={veil.columns} rows={veil.rows} personal={veil.kinds} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
               engine={profile?.engine ?? 'mysql'} table={{ schema: tab.schema, name: tab.table }} whole={whole} menu={menu} follow={follow}
               sort={request.sort} setSort={(sort) => void go({ offset: 0, sort })} hidden={hiddenColumns} onHide={setHiddenColumns} changed={changed}
               {...(redis ? {} : { onSummary: (col: number) => { if (canSummarise(columns[col]!.kind, profile?.engine ?? 'mysql')) setSummed(columns[col]!.name); else toast('A column of this type cannot be summarized.') } })}
@@ -399,12 +403,12 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
               }} />
           )}
           {summed !== null && columns.some((c) => c.name === summed) && (
-            <ColumnPanel column={columns.find((c) => c.name === summed)!} load={countColumn} stop={() => void api.cancel(tab.connectionId, counting.current).catch(() => {})}
+            <ColumnPanel personal={veil.kinds?.[columns.findIndex((c) => c.name === summed)] ?? null} column={columns.find((c) => c.name === summed)!} load={countColumn} stop={() => void api.cancel(tab.connectionId, counting.current).catch(() => {})}
               of={filters ? ' that pass the filter' : ''} onFilter={(value) => void filterBy(value === null ? 'is null' : '=', summed, value ?? '')} onClose={() => setSummed(null)} />
           )}
           {inspect && !(focus && columns[focus.col]) && <NothingPicked onClose={() => setInspect(false)} />}
           {inspect && focus && columns[focus.col] && (
-            <Inspector columns={columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)}
+            <Inspector columns={veil.columns} row={veil.rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)}
               canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)}
               load={whole?.(focus.row)} />
           )}
@@ -426,14 +430,14 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         {total === null && loaded.length > 0 && <button className="link" onClick={() => void count()}>Count exactly</button>}
         {page && <span className="muted">{formatDuration(page.result.durationMs)}</span>}
         {hiddenColumns.size > 0 && <button className="link" onClick={() => setHiddenColumns(new Set())}>Show {hiddenColumns.size} hidden</button>}
-        <SelectionSummary hidden={hiddenColumns} columns={columns} rows={rows} selection={selection} />
+        <SelectionSummary hidden={hiddenColumns} columns={veil.columns} rows={veil.rows} selection={selection} />
         {page?.note && <span className="muted">{page.note}</span>}
         <span className="grow" />
         <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Read these rows again every few seconds, and mark what changed" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} />
-        <CopyMenu {...{ columns, rows, selection, whole }} hidden={hiddenColumns} engine={profile?.engine ?? 'mysql'} keyColumns={detail.rowKey} table={{ schema: tab.schema, name: tab.table }} />
-        <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} onCombine={() => setCombining(true)} />
+        <CopyMenu {...{ selection, whole }} columns={veil.columns} rows={veil.rows} hidden={hiddenColumns} engine={profile?.engine ?? 'mysql'} keyColumns={detail.rowKey} table={{ schema: tab.schema, name: tab.table }} />
+        <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format, personal) => void exporter.start(tab.connectionId, database, { format, ...(personal ? { personal: true } : {}), source: { browse: request }, suggestedName: tab.table })} onCombine={() => setCombining(true)} />
         <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>
       </div>
     </>

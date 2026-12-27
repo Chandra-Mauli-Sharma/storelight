@@ -3,10 +3,12 @@ import { isSql, type Engine, type ExportFormat, type ExportRequest } from '../..
 import { formatCount } from './actions'
 import { Icon } from './icons'
 import { api } from './request'
-import { attempt, toast } from './state'
+import { attempt, toast, useApp } from './state'
 
-export function ExportMenu({ onPick, onCombine, disabled, engine }: { engine: Engine | undefined; onPick: (format: ExportFormat) => void; onCombine?: (() => void) | undefined; disabled?: boolean }): ReactElement {
+export function ExportMenu({ onPick, onCombine, disabled, engine }: { engine: Engine | undefined; onPick: (format: ExportFormat, personal: boolean) => void; onCombine?: (() => void) | undefined; disabled?: boolean }): ReactElement {
   const [open, setOpen] = useState(false)
+  const veil = useApp((s) => s.settings.veil)
+  const [personal, setPersonal] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
@@ -16,12 +18,13 @@ export function ExportMenu({ onPick, onCombine, disabled, engine }: { engine: En
   }, [open])
   return (
     <div className="menu-anchor" ref={ref} onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
-      <button className="quiet" disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="download" />Export</button>
+      <button className="quiet" disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => { setPersonal(veil); setOpen(!open) }}><Icon name="download" />Export</button>
       {open && (
         <div className="menu" role="menu">
           {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['jsonl', 'JSON Lines'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table'], ['html', 'HTML page'], ['xml', 'XML']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'influx').map(([format, label]) => (
-            <button key={format} role="menuitem" onClick={() => { setOpen(false); onPick(format) }}>{label}</button>
+            <button key={format} role="menuitem" onClick={() => { setOpen(false); onPick(format, personal) }}>{label}</button>
           ))}
+          <hr /><label className="menu-check" title="Puts made-up names, email addresses and numbers in place of the real ones. The same person gets the same ones in every file."><input type="checkbox" checked={personal} onChange={(e) => setPersonal(e.target.checked)} />Replace personal data</label>
           {onCombine && <><hr /><button role="menuitem" onClick={() => { setOpen(false); onCombine() }}>Combine with other data…</button></>}
         </div>
       )}

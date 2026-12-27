@@ -5,6 +5,7 @@ import { formatCount } from './actions'
 import { Icon } from './icons'
 import { api } from './request'
 import { attempt, toast } from './state'
+import { coveredSet } from './veil'
 
 interface View { x: number; y: number; zoom: number }
 const RADIUS = 26
@@ -80,7 +81,7 @@ export function GraphView({ graph, connectionId, database }: { graph: Graph; con
       const [outcome] = report.outcomes
       if (outcome?.error) throw outcome.error
       const set = outcome?.results[0]
-      const more = set && readGraph(set.columns, set.rows)
+      const more = set && readGraph(set.columns, coveredSet(set).rows)
       const joined = more ? joinGraphs(all, more) : all
       const fresh = joined.nodes.length - all.nodes.length
       if (!fresh && joined.links.length === all.links.length) { toast(more ? 'Everything next to it is here already' : 'It is not connected to anything'); if (!more) return }

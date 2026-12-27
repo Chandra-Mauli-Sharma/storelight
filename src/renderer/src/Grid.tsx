@@ -12,6 +12,8 @@ import { Icon } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
 import { attempt, toast, useApp } from './state'
+import { markPersonal, veilTitle } from './veil'
+import type { PersonalKind } from '../../shared/personal'
 
 export interface CellRef {
   row: number
@@ -57,6 +59,8 @@ interface Props {
   keep?: number
   /** Shows several lines of a long value. */
   tall?: boolean
+  /** What each column holds about people, while that is hidden. */
+  personal?: (PersonalKind | null)[] | null
   /** Cells that the last run changed, as `row:column`. */
   changed?: ReadonlySet<string>
   selection: { anchor: CellRef; focus: CellRef } | null
@@ -94,7 +98,7 @@ function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontS
   return clamp(Math.round(Math.max(longest * fontSize * 0.61 + 22, head)), 72, 380)
 }
 
-export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, whole, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed, tall = false, keep }: Props): ReactElement {
+export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, whole, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed, tall = false, keep, personal }: Props): ReactElement {
   const fontSize = useApp((s) => s.settings.fontSize)
   const compactRows = useApp((s) => s.settings.compactRows)
   const rowHeight = tall ? Math.round(fontSize * 1.45) * 4 + 10 : fontSize + (compactRows ? 8 : 14)
@@ -324,6 +328,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
       ...(onSummary ? [{ label: 'Summarize column', run: () => onSummary(index) }, 'line' as const] : []),
       { label: 'Copy name', run: () => { void api.copy(name); toast('Copied the name') } },
       { label: 'Copy its values', disabled: !rows.length, run: () => void copyValues({ ...copyable, selection: { anchor: { row: 0, col: index }, focus: { row: rows.length - 1, col: index } } }, 'plain') },
+      ...(personal ? [personal[index] ? { label: 'Not personal data, show it', run: () => void markPersonal(name, false) } : { label: 'Personal data, hide it', run: () => void markPersonal(name, true) }] : []),
       { label: 'Fit to its values', run: () => fit(index) },
       { label: isKept(index) ? 'Let it scroll with the others' : 'Keep in sight at the left', run: () => { const next = new Set(kept); if (!next.delete(columnKey(columns[index]!, index))) next.add(columnKey(columns[index]!, index)); setKept(next) } },
       { label: 'Hide column', disabled: hidden.size >= columns.length - 1, run: () => { onSelect(null); onHide(new Set([...hidden, columnKey(columns[index]!, index)])) } },
@@ -335,9 +340,10 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     const sorted = sort?.column === column.name
     return (
       <div key={v.index} className="grid-th" role="columnheader" aria-label={column.name} data-kind={column.kind} aria-sort={sorted ? (sort.descending ? 'descending' : 'ascending') : undefined}
-        style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}`} onClick={() => onSort?.(column.name)} onContextMenu={(e) => { e.preventDefault(); setHeadMenu({ x: e.clientX, y: e.clientY, col: v.index }) }} data-sortable={onSort ? '' : undefined}>
+        style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}${personal?.[v.index] ? `. ${veilTitle(personal[v.index]!)}` : ''}`} onClick={() => onSort?.(column.name)} onContextMenu={(e) => { e.preventDefault(); setHeadMenu({ x: e.clientX, y: e.clientY, col: v.index }) }} data-sortable={onSort ? '' : undefined}>
         {keyColumns.includes(column.name) && <Icon name="key" size={12} />}
         <span className="name">{column.name}{column.type && <small>{column.type}</small>}</span>
+        {personal?.[v.index] && <Icon name="hidden" size={12} />}
         {sorted && <Icon name={sort.descending ? 'descending' : 'ascending'} size={12} className="sort" />}
         <span className="grip" onPointerDown={(e) => resize(e, v.index)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); fit(v.index) }} />
       </div>

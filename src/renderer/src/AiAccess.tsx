@@ -157,7 +157,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
                   <div key={p.id} className="share-row">
                     <EngineTile profile={p} size={26} />
                     <span><strong>{p.name}</strong><span className="muted">{p.environment}</span></span>
-                    {status.access[p.id] && p.engine !== 'redis' && <button className="quiet" aria-label={`Keep parts of ${p.name} private`} title={hidesAnything(hiddenOn(p.id)) ? `Hidden: ${[...hiddenOn(p.id).tables, ...hiddenOn(p.id).columns].join(', ')}` : 'Choose tables and columns that AI tools never see'} onClick={() => setHiding(p)}><Icon name="lock" />{hidesAnything(hiddenOn(p.id)) ? `${hiddenOn(p.id).tables.length + hiddenOn(p.id).columns.length} private` : 'Keep parts private'}</button>}
+                    {status.access[p.id] && p.engine !== 'redis' && <button className="quiet" aria-label={`Keep parts of ${p.name} private`} title={hidesAnything(hiddenOn(p.id)) ? `Hidden: ${[...hiddenOn(p.id).tables, ...hiddenOn(p.id).columns].join(', ')}` : 'Choose tables and columns that AI tools never see'} onClick={() => setHiding(p)}><Icon name="lock" />{hidesAnything(hiddenOn(p.id)) ? `${hiddenOn(p.id).tables.length + hiddenOn(p.id).columns.length} private` : hiddenOn(p.id).cover ? 'Personal data covered' : 'Keep parts private'}</button>}
                     <select aria-label={`Access to ${p.name}`} value={status.access[p.id] ?? 'none'} onChange={(e) => setAccess(p.id, e.target.value as AiAccess | 'none')}>
                       <option value="none">Not shared</option>
                       <option value="read">Read only</option>
@@ -249,14 +249,16 @@ function LimitsDialog({ limits, onSave, onClose }: { limits: AiLimits; onSave: (
 function PrivateDialog({ profile, hidden, onSave, onClose }: { profile: ProfileSummary; hidden: Hidden; onSave: (h: Hidden) => void; onClose: () => void }): ReactElement {
   const [columns, setColumns] = useState(hidden.columns.join('\n'))
   const [tables, setTables] = useState(hidden.tables.join('\n'))
+  const [cover, setCover] = useState(hidden.cover === true)
   const documents = profile.engine === 'mongodb' || profile.engine === 'elastic'
   const tableName = profile.engine === 'elastic' ? ['index', 'indices'] : profile.engine === 'neo4j' ? ['label', 'labels'] : profile.engine === 'couch' ? ['database', 'databases'] : profile.engine === 'mongodb' ? ['collection', 'collections'] : ['table', 'tables']
   return (
-    <Modal title={`Keep parts of ${profile.name} private`} width={520} onClose={onClose} footer={<><span className="grow" /><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSave({ tables: readNames(tables), columns: readNames(columns) })}>Save</button></>}>
+    <Modal title={`Keep parts of ${profile.name} private`} width={520} onClose={onClose} footer={<><span className="grow" /><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSave({ tables: readNames(tables), columns: readNames(columns), ...(cover ? { cover: true } : {}) })}>Save</button></>}>
       <p className="muted">AI tools and Ask AI cannot read these on their own. One name on each line.</p>
       <label className="field"><span>{documents ? 'Fields' : 'Columns'}, in any {tableName[0]}</span><textarea autoFocus rows={5} spellCheck={false} placeholder={'email\nphone\nsalary'} value={columns} onChange={(e) => setColumns(e.target.value)} /></label>
       <label className="field"><span>Whole {tableName[1]}</span><textarea rows={3} spellCheck={false} placeholder="payroll" value={tables} onChange={(e) => setTables(e.target.value)} /></label>
-      <p className="muted small">This goes by name. If a view shows a column under another name, add that name too. For the strongest protection, connect with a database account that cannot read them.</p>
+      <label className="check"><input type="checkbox" checked={cover} onChange={(e) => setCover(e.target.checked)} />Cover names, email addresses, phone numbers and other personal data in every row they read</label>
+      <p className="muted small">This goes by name, and by how values look. If a view shows a column under another name, add that name too. For the strongest protection, connect with a database account that cannot read them.</p>
     </Modal>
   )
 }

@@ -1077,3 +1077,7 @@ code.plain { font: inherit; }
 .graph-about dl { margin: 0; width: 100%; display: grid; gap: 8px; }
 .graph-about dt { color: var(--ink-soft); font-size: 12px; }
 .graph-about dd { margin: 0; overflow-wrap: anywhere; }
+
+.veil-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent); border-radius: 12px; background: color-mix(in oklab, var(--accent) 10%, var(--panel)); color: var(--accent); font-size: 12px; white-space: nowrap; }
+.grid-th .icon-hidden { color: var(--ink-soft); }
+.menu .menu-check { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 13px; white-space: nowrap; }

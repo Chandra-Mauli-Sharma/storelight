@@ -4,6 +4,7 @@ import type { ResultSet } from '../../shared/types'
 import { Icon } from './icons'
 import { api } from './request'
 import { attempt, toast } from './state'
+import { useVeiledSet } from './veil'
 
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 })
 const full = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 })
@@ -13,7 +14,8 @@ const colour = (i: number): string => `var(--series-${i + 1})`
 const widthOf = (text: string): number => text.length * 6.6
 const cut = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars - 1)}…` : text)
 
-export function ChartView({ set, config, onChange, plain = false }: { /** Leaves out the options. */ plain?: boolean; set: ResultSet; config: ChartConfig; onChange: (config: ChartConfig) => void }): ReactElement {
+export function ChartView({ set: whole, config, onChange, plain = false }: { /** Leaves out the options. */ plain?: boolean; set: ResultSet; config: ChartConfig; onChange: (config: ChartConfig) => void }): ReactElement {
+  const set = useVeiledSet(whole)
   const data = useMemo(() => buildChart(set.columns, set.rows, config), [set, config])
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })

@@ -45,6 +45,7 @@ import { suggestPivot, type PivotConfig } from '../../shared/pivot'
 import { withParams } from './params'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
+import { madeUp, useVeil, useVeiledSet } from './veil'
 import { keepUndo, putRowsBack, saveRows, undoStatement, useCanUndo } from './saveRows'
 import { attempt, catalogDatabase, getState, openTable, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
@@ -550,7 +551,8 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const pivoted = against ? null : kept?.pivot ?? null
   const mapped = against || pivoted ? null : kept?.map ?? null
   const places = useMemo(() => suggestMap(set.columns, set.rows), [set])
-  const graph = useMemo(() => (engine === 'neo4j' ? readGraph(set.columns, set.rows) : null), [set, engine])
+  const seen = useVeiledSet(set)
+  const graph = useMemo(() => (engine === 'neo4j' ? readGraph(set.columns, seen.rows) : null), [set, seen, engine])
   const netted = against || pivoted || mapped || !kept?.graph ? null : graph
   const drawn = against || pivoted || mapped || netted ? null : kept?.config ?? null
   /** The rows as they came, which can be edited. */
@@ -624,7 +626,9 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   /** New rows come after the ones from the server. This is the place among them, or below zero. */
   const newAt = (row: number): number => row - order.length
   const whole = from && profile ? (row: number) => (newAt(row) < 0 ? wholeValue(profile.id, catalogDatabase(profile.id, tab.database) || (engine === 'mysql' ? from.detail.schema : ''), from.detail, from.columns, set.rows[order[row]!]) : undefined) : undefined
+  const veil = useVeil(set.columns, rows, from?.detail.name ?? '', order.length)
   const canEdit = (row: number, col: number): boolean => {
+    if (veil.covers(row, col)) return false
     const name = from?.columns[col]
     const target = name ? from!.detail.columns.find((c) => c.name === name) : undefined
     if (!target || target.generated || locked || saving || (newAt(row) < 0 && drafts.deleted.has(order[row]!))) return false
@@ -704,21 +708,22 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
     await reload()
   }
 
-  const exportAs = async (format: ExportFormat): Promise<void> => {
+  const exportAs = async (format: ExportFormat, personal: boolean): Promise<void> => {
+    const own = personal ? madeUp(set.columns, rows, from?.detail.name) : rows
     const complete = !set.truncated && !hasClipped(set)
     if (complete || judge(sql, engine).effect !== 'read') {
       if (format === 'xlsx') {
-        const saved = await attempt(() => api.saveSheet('result', set.columns, rows))
+        const saved = await attempt(() => api.saveSheet('result', set.columns, own))
         if (saved) toast(`Saved ${formatCount(saved.rows)} ${saved.rows === 1 ? 'row' : 'rows'}${complete ? '' : ', only the ones shown, because this statement cannot be run again safely'}${saved.note ? `. ${saved.note}.` : ''}`, 'good')
         return
       }
       if (!complete) toast('Only the rows shown are exported, because this statement cannot be run again safely.')
       const out = formatter(format, engine, null)
-      const path = await attempt(() => api.saveText(`result.${extensionOf(format)}`, out.open(set.columns) + out.rows(rows) + out.close()))
+      const path = await attempt(() => api.saveText(`result.${extensionOf(format)}`, out.open(set.columns) + out.rows(own) + out.close()))
       if (path) toast(`Saved ${formatCount(rows.length)} ${rows.length === 1 ? 'row' : 'rows'}`, 'good')
       return
     }
-    await exporter.start(tab.connectionId!, tab.database, { format, source: { sql }, suggestedName: 'result' })
+    await exporter.start(tab.connectionId!, tab.database, { format, source: { sql }, suggestedName: 'result', ...(personal ? { personal: true } : {}) })
   }
 
   const undoButton = undo && profile && (canUndo
@@ -739,8 +744,8 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   return (
     <>
       {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : netted ? <GraphView key={sql} graph={netted} connectionId={profile?.id ?? null} database={catalogDatabase(profile?.id ?? '', tab.database)} /> : mapped ? <MapView set={set} config={mapped} onChange={(map) => setChart({ columns: columnsOf(set), config: null, map })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
-        {look !== 'table' ? <OtherLook {...{ look, rows, selection, engine }} columns={set.columns} onSelect={setSelection} hidden={hiddenColumns} /> : <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection} tall={tall}
-          {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})} whole={whole}
+        {look !== 'table' ? <OtherLook {...{ look, selection, engine }} columns={veil.columns} rows={veil.rows} onSelect={setSelection} hidden={hiddenColumns} /> : <Grid engine={engine} columns={veil.columns} rows={veil.rows} personal={veil.kinds} selection={selection} onSelect={setSelection} tall={tall}
+          {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})} whole={veil.whole(whole)}
           editing={{
             canEdit, onEdit: edit, onPaste: paste, onUndo: history.undo, onRedo: history.redo, optionsOf: (c) => optionsOf(set.columns[c]!.type), isDirty: (r, c) => (newAt(r) < 0 ? drafts.edits[order[r]!] : drafts.added[newAt(r)])?.[c] !== undefined, rowState: (r) => (newAt(r) >= 0 ? 'new' : drafts.deleted.has(order[r]!) ? 'deleted' : null),
           }}
@@ -756,10 +761,10 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
             setSelection(null)
             setSort((s) => (s?.index !== index ? { index, descending: false } : s.descending ? null : { index, descending: true }))
           }} />}
-        {summed !== null && set.columns[summed] && <ColumnPanel column={set.columns[summed]} load={summary} of={set.truncated ? ' shown. The query has more' : ''} onClose={() => setSummed(null)} />}
+        {summed !== null && set.columns[summed] && <ColumnPanel personal={veil.kinds?.[summed] ?? null} column={set.columns[summed]} load={summary} of={set.truncated ? ' shown. The query has more' : ''} onClose={() => setSummed(null)} />}
         {inspect && !(column && focus) && <NothingPicked onClose={() => setInspect(false)} />}
-        {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)}
-          load={whole?.(focus.row)} />}
+        {inspect && column && focus && <Inspector columns={veil.columns} row={veil.rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)}
+          load={veil.whole(whole)?.(focus.row)} />}
       </div>}
       {choosing && <ContextMenu x={choosing.x} y={choosing.y} close={() => setChoosing(null)} items={others.map((o) => ({ label: o.label, checked: against?.set === o.set, run: () => setAgainst(o) }))} />}
       {scheduling && profile && <ScheduleDialog schedule={newSchedule({ name: /^Query \d+$/.test(tab.title) ? '' : tab.title, connectionId: profile.id, database: tab.database, sql })} onClose={() => setScheduling(false)} />}
@@ -780,15 +785,15 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         {set.notices.length > 0 && <span className="notice" title={set.notices.join('\n')}>{set.notices[0]}</span>}
         {plain && from && !locked && <button className="quiet" disabled={saving} onClick={() => { setDrafts({ ...drafts, added: [...drafts.added, {}] }); const at = { row: rows.length, col: 0 }; setSelection({ anchor: at, focus: at }) }}><Icon name="plus" />Add row</button>}
         {plain && hiddenColumns.size > 0 && <button className="link" onClick={() => setHiddenColumns(new Set())}>Show {hiddenColumns.size} hidden</button>}
-        {plain && <SelectionSummary hidden={hiddenColumns} columns={set.columns} rows={rows} selection={selection} />}
+        {plain && <SelectionSummary hidden={hiddenColumns} columns={veil.columns} rows={veil.rows} selection={selection} />}
         {plain && !pending && !isBlock(selection) && (from && !locked ? <span className="hint">Double-click to edit {from.detail.name}</span> : why && <span className="hint" title={why}><Icon name="lock" size={12} /> {why}</span>)}
         <span className="grow" />
         {undoButton}
         {repeats && !locked && <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Run this query again every few seconds, and mark what changed" />}
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         {plain && <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} disabled={!set.columns.length} />}
-        {plain && <CopyMenu columns={set.columns} rows={rows} selection={selection} whole={whole} hidden={hiddenColumns} engine={engine} table={from ? { schema: from.detail.schema, name: from.detail.name } : undefined} />}
-        <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} onCombine={repeats && !locked && profile ? () => setCombining(true) : undefined} disabled={exporter.running !== null} />
+        {plain && <CopyMenu columns={veil.columns} rows={veil.rows} selection={selection} whole={veil.whole(whole)} hidden={hiddenColumns} engine={engine} table={from ? { schema: from.detail.schema, name: from.detail.name } : undefined} />}
+        <ExportMenu engine={engine} onPick={(f, personal) => void exportAs(f, personal)} onCombine={repeats && !locked && profile ? () => setCombining(true) : undefined} disabled={exporter.running !== null} />
         {repeats && !locked && profile && <button className="quiet" title="Put this on a dashboard" onClick={() => setPinning(true)}><Icon name="dashboards" />Pin</button>}
         {repeats && !locked && profile && <button className="icon-button" aria-label="Run on a schedule" title="Run this on a schedule" onClick={() => setScheduling(true)}><Icon name="schedule" /></button>}
         {others.length > 0 && <button className="quiet" aria-pressed={against !== null} aria-haspopup="menu" disabled={pending > 0} title={pending ? 'Save or discard your changes first' : 'See what is different from an earlier run, or from another result'} onClick={(e) => { const box = e.currentTarget.getBoundingClientRect(); setChoosing({ x: box.left, y: box.top - 40 - others.length * 30 }) }}><Icon name="compare" />Compare</button>}

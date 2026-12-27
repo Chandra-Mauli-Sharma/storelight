@@ -140,7 +140,9 @@ export function parseSecrets(raw: unknown): Secrets {
   return out
 }
 
-export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, keys: {} }
+export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }
+
+const columnNames = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.filter((n): n is string => typeof n === 'string' && n.length <= 300).map((n) => n.toLowerCase()))].slice(0, 2000) : [])
 
 export function parseSettings(raw: unknown): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(raw as Partial<Settings>) }
@@ -156,6 +158,9 @@ export function parseSettings(raw: unknown): Settings {
     keepUndo: s.keepUndo !== false,
     checkNames: s.checkNames !== false,
     vim: s.vim === true,
+    veil: s.veil === true,
+    personal: { hide: columnNames(s.personal?.hide), show: columnNames(s.personal?.show) },
+    personalKey: typeof s.personalKey === 'string' ? s.personalKey.slice(0, 100) : '',
     keys: parseKeys(s.keys, process.platform === 'darwin'),
   }
 }

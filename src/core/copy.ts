@@ -4,11 +4,15 @@ import { createTableSql, draftFrom } from '../shared/ddl'
 import { isRelation } from '../shared/routines'
 import { chunkRows, insertSql, rowValues } from '../shared/rows'
 import { literal, qualified, quoteIdent } from '../shared/sql'
-import { hasSchemas, isFile, type CopyRequest, type CopyResult, type TableDetail } from '../shared/types'
+import { standInRows, type PersonalNames } from '../shared/personal'
+import { textLimit } from '../shared/testData'
+import { hasSchemas, isFile, type Cell, type CopyRequest, type CopyResult, type TableDetail } from '../shared/types'
 import type { DbSession } from './driver'
 import { DbError, toErrorInfo } from './errors'
 import { readShape } from './shape'
 import type { Workspace } from './workspace'
+
+interface StandIns { key: string; names: PersonalNames }
 
 export interface Place {
   workspace: Workspace
@@ -29,7 +33,7 @@ function same(a: Place, b: Place): boolean {
  * Copies tables one after the other. All rows are read as they were at one moment, unless a table
  * fails, which can start a new moment. Such a table leaves nothing behind, and the others stay.
  */
-export async function copyTables(from: Place, to: Place, request: CopyRequest, signal: AbortSignal, progress: (table: string, rows: number) => void): Promise<CopyResult[]> {
+export async function copyTables(from: Place, to: Place, request: CopyRequest & { standIns?: StandIns }, signal: AbortSignal, progress: (table: string, rows: number) => void): Promise<CopyResult[]> {
   if (to.workspace.profile.readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
   if (same(from, to)) throw new DbError('Choose another place to copy to.')
   const [a, b] = [from.workspace.profile.engine, to.workspace.profile.engine]
@@ -116,7 +120,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest, s
             unfinished = named(table)
           }
         }
-        if (!request.structureOnly) result.rows = await copyRows(source, target, detail, await target.describeTable(to.schema, named(table)), from, to, signal, (rows) => progress(table, rows))
+        if (!request.structureOnly) result.rows = await copyRows(source, target, detail, await target.describeTable(to.schema, named(table)), from, to, signal, (rows) => progress(table, rows), request.standIns)
         unfinished = ''
       } catch (error) {
         signal.throwIfAborted()
@@ -161,7 +165,7 @@ const computed = (c: TableDetail['columns'][number]): boolean => c.generated && 
 
 /** Copies every row in one transaction. */
 async function copyRows(
-  source: DbSession, target: DbSession, detail: TableDetail, goal: TableDetail, from: Place, to: Place, signal: AbortSignal, progress: (rows: number) => void,
+  source: DbSession, target: DbSession, detail: TableDetail, goal: TableDetail, from: Place, to: Place, signal: AbortSignal, progress: (rows: number) => void, standIns?: StandIns,
 ): Promise<number> {
   const [a, b] = [from.workspace.profile.engine, to.workspace.profile.engine]
   const pairs = detail.columns.flatMap((c) => {
@@ -173,13 +177,16 @@ async function copyRows(
     return computed(match) ? [] : [{ from: c, to: match }]
   })
   const names = pairs.map((p) => p.to.name)
+  /** Values of these columns have to stay different, so a list of made-up names is not enough. */
+  const alone = new Set([goal.rowKey, ...goal.indexes.filter((i) => i.unique).map((i) => i.columns), ...detail.indexes.filter((i) => i.unique).map((i) => i.columns)].flat())
+  const swap = standIns ? standInRows(pairs.map((p) => p.from), standIns.key, standIns.names, detail.name, (c) => ({ number: pairs[c]!.to.kind === 'number', unique: alone.has(pairs[c]!.to.name), most: textLimit(pairs[c]!.to.type) })) : (rows: Cell[][]) => rows
   let done = 0
   await target.execute('BEGIN', { maxRows: 0 })
   try {
     await source.stream(`SELECT ${pairs.map((p) => quoteIdent(p.from.name, a)).join(', ')} FROM ${qualified(detail.schema, detail.name, a)}`, {
       columns: () => {},
       rows: async (rows) => {
-        const plain = (rows as (string | null)[][]).map((row) => row.map((v, i) => convertValue(v, pairs[i]!.from, pairs[i]!.to, a, b)))
+        const plain = (swap(rows) as (string | null)[][]).map((row) => row.map((v, i) => convertValue(v, pairs[i]!.from, pairs[i]!.to, a, b)))
         for (const part of chunkRows(plain, b === 'oracle' ? 100 : undefined)) {
           signal.throwIfAborted()
           try {

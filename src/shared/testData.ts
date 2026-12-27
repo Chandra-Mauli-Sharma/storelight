@@ -33,10 +33,10 @@ export interface TestDataContext {
 }
 export const MAX_TEST_ROWS = 1_000_000
 
-const FIRST = 'Aarav Aisha Alex Amara Ana Anil Astrid Ben Bianca Carlos Chen Chloe Dana Diego Elena Emeka Emma Farah Finn Grace Hana Hugo Ines Ivan Jae Jonas Kavya Kofi Lars Leila Lin Lucas Maya Mei Mila Nadia Nikhil Noor Olga Omar Paolo Priya Ravi Rosa Sam Sara Tariq Tomas Uma Yuki Zara Zoe'.split(' ')
-const LAST = 'Abebe Ahmed Andersson Bauer Bianchi Brown Castro Chen Cohen Costa Diaz Dubois Eriksen Fischer Garcia Gupta Haddad Hansen Ito Iyer Jensen Kaur Khan Kim Kowalski Kumar Lee Lopez Martin Mehta Meyer Moreau Mwangi Nair Nguyen Novak Okafor Olsen Park Patel Rao Rossi Santos Sato Schmidt Silva Singh Smith Suzuki Tan Wang Weber Yilmaz'.split(' ')
+export const FIRST = 'Aarav Aisha Alex Amara Ana Anil Astrid Ben Bianca Carlos Chen Chloe Dana Diego Elena Emeka Emma Farah Finn Grace Hana Hugo Ines Ivan Jae Jonas Kavya Kofi Lars Leila Lin Lucas Maya Mei Mila Nadia Nikhil Noor Olga Omar Paolo Priya Ravi Rosa Sam Sara Tariq Tomas Uma Yuki Zara Zoe'.split(' ')
+export const LAST = 'Abebe Ahmed Andersson Bauer Bianchi Brown Castro Chen Cohen Costa Diaz Dubois Eriksen Fischer Garcia Gupta Haddad Hansen Ito Iyer Jensen Kaur Khan Kim Kowalski Kumar Lee Lopez Martin Mehta Meyer Moreau Mwangi Nair Nguyen Novak Okafor Olsen Park Patel Rao Rossi Santos Sato Schmidt Silva Singh Smith Suzuki Tan Wang Weber Yilmaz'.split(' ')
 const PLACES: [string, string][] = [['Accra', 'Ghana'], ['Amsterdam', 'Netherlands'], ['Bengaluru', 'India'], ['Berlin', 'Germany'], ['Bogotá', 'Colombia'], ['Cairo', 'Egypt'], ['Dublin', 'Ireland'], ['Hanoi', 'Vietnam'], ['Istanbul', 'Turkey'], ['Jakarta', 'Indonesia'], ['Kyoto', 'Japan'], ['Lagos', 'Nigeria'], ['Lima', 'Peru'], ['Lisbon', 'Portugal'], ['Mumbai', 'India'], ['Nairobi', 'Kenya'], ['Oslo', 'Norway'], ['Porto', 'Portugal'], ['Pune', 'India'], ['Quito', 'Ecuador'], ['Seoul', 'South Korea'], ['Toronto', 'Canada'], ['Valencia', 'Spain'], ['Warsaw', 'Poland']]
-const STREETS = 'Cedar Church Garden Harbour Hill Lake Maple Market Mill Oak Park River Station Sunset Temple Willow'.split(' ')
+export const STREETS = 'Cedar Church Garden Harbour Hill Lake Maple Market Mill Oak Park River Station Sunset Temple Willow'.split(' ')
 const WORDS = 'amber anchor basil breeze bridge bright canvas cedar cloud coral crisp dawn delta ember fern field forest gentle golden harbor hazel island jade kettle lantern lemon linen maple meadow mellow misty morning ocean olive orchid paper pebble pepper pine plum quiet rain river saffron silver slate smooth spring stone sunny tidal velvet violet walnut warm willow winter woven'.split(' ')
 const THINGS = 'Backpack Blanket Bottle Bowl Brush Candle Chair Clock Cushion Desk Headphones Jacket Kettle Lamp Mirror Mug Notebook Pen Scarf Shelf Soap Speaker Table Towel Umbrella Vase Wallet'.split(' ')
 const ENDINGS = ['Labs', 'Trading', 'Foods', 'Studio', 'Works', 'Partners', 'Supplies', 'Systems']
@@ -65,7 +65,7 @@ function wholeRange(type: string, engine: Engine): [bigint, bigint] {
   if (t.includes('unsigned') || (engine === 'mssql' && bits === 8n)) return [0n, 2n ** bits - 1n]
   return [-(2n ** (bits - 1n)), 2n ** (bits - 1n) - 1n]
 }
-const textLimit = (type: string): number => {
+export const textLimit = (type: string): number => {
   const n = /char(?:acter|2)?(?: varying)?\((\d+)(?: char)?\)|(?:binary|raw)\((\d+)\)/i.exec(type)
   // The size of a type that someone named is not known here.
   return n ? Number(n[1] ?? n[2]) : type.startsWith('[') ? 10 : /^"?char(?:acter)?"?$/i.test(type) ? 1 : /^tinytext/i.test(type) ? 60 : 4000

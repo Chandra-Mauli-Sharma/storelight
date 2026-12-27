@@ -9,6 +9,7 @@ import { BoardWriter } from './BoardWriter'
 import { ChartView } from './ChartView'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
+import { useVeil } from './veil'
 import { Grid, type CellRef } from './Grid'
 import { Icon } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
@@ -16,6 +17,8 @@ import { RepeatButton, useRepeat } from './Repeat'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { attempt, dropTabs, getState, newQuery, profileOf, renameDashboardTabs, setStatus, toast, useApp, type DashboardTab as Tab } from './state'
+
+const NONE: never[] = []
 
 /** What a card shows now. The last rows stay while the next ones are on their way. */
 interface Shown {
@@ -309,6 +312,7 @@ function Card({ card, shown, filters, onAlert, onEdit, busy, dragged, place, onD
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const set = shown?.set
   const config = useMemo(() => (set && card.show === 'chart' && set.columns.length ? chartOf(card, set.columns, set.rows) : null), [set, card])
+  const veil = useVeil(set?.columns ?? NONE, set?.rows ?? NONE)
   const value = set && card.show === 'number' ? mainValue(set.columns, set.rows) : null
   const ready = profile ? filled(card, profile.engine, filters) : null
   const alarm = Boolean(set && card.show === 'number' && crossed(card.alert, numberOf(set.columns, set.rows)))
@@ -359,7 +363,7 @@ function Card({ card, shown, filters, onAlert, onEdit, busy, dragged, place, onD
         : card.show === 'number' ? (value ? <div className="big-number" title={value.text ?? 'NULL'}><span data-long={(value.text?.length ?? 0) > 12 ? '' : undefined}>{value.text ?? 'NULL'}</span><small className="muted">{value.name}</small></div> : <p className="empty">No rows</p>)
         : !set.rows.length ? <p className="empty">No rows</p>
         : config ? <ChartView set={set} config={config} plain={!drawing} onChange={(next) => onChange({ chart: { config: next, columns: set.columns.map((c) => c.name) } })} />
-        : <div className="with-inspector"><Grid engine={profile.engine} columns={set.columns} rows={set.rows} selection={selection} onSelect={setSelection} hidden={hidden} onHide={setHidden} /></div>}
+        : <div className="with-inspector"><Grid engine={profile.engine} columns={veil.columns} rows={veil.rows} personal={veil.kinds} selection={selection} onSelect={setSelection} hidden={hidden} onHide={setHidden} /></div>}
       {set?.truncated && card.show !== 'number' && <p className="card-note muted">Only the first {formatCount(CARD_ROWS)} rows</p>}
       {menu && <ContextMenu {...menu} items={items} close={() => setMenu(null)} />}
     </section>

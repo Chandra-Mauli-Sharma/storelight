@@ -9,6 +9,7 @@ import { couchPrivacyObjection } from './couch'
 import { cypherPrivacyObjection } from './cypher'
 import { influxPrivacyObjection } from './influx'
 import { decoded, elasticPrivacyObjection } from './elastic'
+import { coverCell, personalColumns } from './personal'
 import { plainName } from './affected'
 import { quoteIdent, splitStatements, tokenize } from './sql'
 import { isClipped, isSql, type Cell, type Engine, type Hidden, type ResultSet, type TableDetail } from './types'
@@ -164,7 +165,14 @@ function wholeRow(tokens: ReturnType<typeof tokenize>, word: (i: number) => stri
 }
 
 /** Takes private columns out of a result, in case a view or a document still brought them along. */
+/** Covers what looks like personal data, by the names and the values of columns. */
+export function covered(set: ResultSet): ResultSet {
+  const kinds = personalColumns(set.columns, set.rows)
+  return { ...set, rows: set.rows.map((row) => row.map((cell, c) => coverCell(cell, kinds[c] ?? null, undefined, set.columns[c]?.kind === 'json'))) }
+}
+
 export function withoutHidden(set: ResultSet, hidden: Hidden): ResultSet {
+  if (hidden.cover) return withoutHidden(covered(set), { tables: hidden.tables, columns: hidden.columns })
   if (!hidden.columns.length) return set
   const keep = set.columns.flatMap((c, i) => (isHiddenColumn(hidden, c.name) ? [] : [i]))
   const inside = new RegExp(`"(?:${hidden.columns.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})"\\s*:`, 'i')

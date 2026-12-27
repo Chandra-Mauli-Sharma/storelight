@@ -185,4 +185,23 @@ describe.each(NAMES)('finding a value in %s', (name) => {
     expect(await find('it is not there', true)).toEqual([])
     expect(await find('')).toEqual([])
   })
+
+  it('puts made-up values in place of personal ones, which still fit together', async () => {
+    const [a, b] = [place('mysql', 'copy_a'), place('postgres', 'copy_b')]
+    await rows(a, `DROP TABLE IF EXISTS person_orders; DROP TABLE IF EXISTS customers; CREATE TABLE customers (id int PRIMARY KEY, name varchar(12), email varchar(24) UNIQUE, phone varchar(12) UNIQUE, mobile bigint, dob date, city varchar(20));
+      INSERT INTO customers VALUES (1, 'Asha Rao', 'asha@shop.in', '9876543210', 9876543210, '1990-02-03', 'Pune'), (2, 'Ben', 'BEN@shop.in', '9876543211', 9876543211, NULL, 'Goa'), (3, NULL, NULL, NULL, NULL, NULL, NULL);
+      CREATE TABLE person_orders (id int PRIMARY KEY, customer_email varchar(24), CONSTRAINT to_customer FOREIGN KEY (customer_email) REFERENCES customers (email)); INSERT INTO person_orders VALUES (1, 'asha@shop.in'), (2, 'BEN@shop.in')`)
+    await rows(b, 'DROP TABLE IF EXISTS person_orders; DROP TABLE IF EXISTS customers')
+    const done = await copyTables(a, b, { jobId: 'j', tables: ['customers', 'person_orders'], existing: 'skip', structureOnly: false, target: { connectionId: '', database: '', schema: '' }, standIns: { key: 'k', names: { hide: [], show: [] } } }, signal, () => {})
+    expect(done.map((r) => [r.table, r.status, r.rows, r.error])).toEqual([['customers', 'copied', 3, undefined], ['person_orders', 'copied', 2, undefined]])
+    const made = await rows(b, 'SELECT * FROM customers ORDER BY id')
+    expect(made[0]!.slice(5)).toEqual([expect.stringMatching(/^1990-/), 'Pune'])
+    expect(made[2]).toEqual(['3', null, null, null, null, null, null])
+    const text = JSON.stringify(made)
+    for (const real of ['Asha', 'Rao', 'Ben', 'shop.in', '9876543210', '9876543211', '1990-02-03']) expect(text).not.toContain(real)
+    expect(made[0]![4]).toMatch(/^9\d{9}$/)
+    expect(await rows(b, 'SELECT count(*) FROM person_orders o JOIN customers c ON c.email = o.customer_email')).toEqual([['2']])
+    await rows(a, 'DROP TABLE person_orders; DROP TABLE customers')
+    await rows(b, 'DROP TABLE person_orders; DROP TABLE customers')
+  })
 })
