@@ -22,7 +22,7 @@ export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassa
 
 /** A value as the text that people see. In Oracle, large text is cut, because it cannot be compared otherwise. */
 export const asText = (name: string, engine: SqlEngine, type = ''): string =>
-  ({ oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)` })[engine]
+  ({ oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)`, bigquery: /^(?:ARRAY|STRUCT|JSON|RANGE)/.test(type) ? `TO_JSON_STRING(${name})` : /^BYTES/.test(type) ? `TO_HEX(${name})` : /^GEOGRAPHY/.test(type) ? `ST_ASTEXT(${name})` : `CAST(${name} AS STRING)` })[engine]
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
@@ -31,13 +31,21 @@ function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine)
 
 /** A condition on something that is written as `name`, such as a quoted column. */
 export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind'> & { type?: string }, filter: Omit<ColumnFilter, 'column'>, engine: SqlEngine): string {
-  const words = asText(name, engine)
+  const words = asText(name, engine, engine === 'bigquery' ? col.type : '')
   const like = engine === 'postgres' || engine === 'duckdb' ? 'ILIKE' : 'LIKE'
   if (engine === 'clickhouse') {
     const value = literal(filter.value, 'text', engine)
     if (filter.op === 'contains') return `positionCaseInsensitiveUTF8(${words}, ${value}) > 0`
     if (filter.op === 'starts with') return `startsWith(lowerUTF8(${words}), lowerUTF8(${value}))`
     if (col.kind === 'json' && filter.op !== 'in' && !filter.op.startsWith('is')) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${value}`
+  }
+  if (engine === 'bigquery') {
+    const text = col.kind === 'text' ? name : words
+    const value = literal(filter.value, 'text', engine)
+    if (filter.op === 'contains') return `STRPOS(LOWER(${text}), LOWER(${value})) > 0`
+    if (filter.op === 'starts with') return `STARTS_WITH(LOWER(${text}), LOWER(${value}))`
+    // Lists, records and shapes cannot be compared themselves.
+    if ((col.kind === 'json' || col.kind === 'other') && filter.op !== 'in' && !filter.op.startsWith('is')) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${value}`
   }
   if (engine === 'oracle') {
     const whole = oracleValue(name, col.type ?? '', true)
@@ -129,6 +137,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
     const value = literal(text, 'text', engine)
     if (engine === 'oracle') return c.kind === 'text' ? filterSql({ column: c.name, op: '=', value: text }, detail, engine) : `${asText(name, engine, c.type)} = ${value}`
     if (engine === 'duckdb') return c.type === 'varchar' ? `${name} = ${value}` : `CAST(${name} AS VARCHAR) = ${value}`
+    if (engine === 'bigquery') return c.kind === 'text' ? `${name} = ${value}` : `${asText(name, engine, c.type)} = ${value}`
     if (c.kind === 'text' && engine !== 'postgres' && !/^n?text$/.test(engine === 'mssql' ? c.type : '')) return `${name} = ${value}`
     return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : engine === 'clickhouse' ? `toString(${name})` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
   })

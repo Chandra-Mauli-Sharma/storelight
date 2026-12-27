@@ -15,7 +15,7 @@ export class Door extends Agent {
   async socket(): Promise<Duplex> {
     const { profile, dial } = this.options
     const { host, port, connectTimeoutMs } = profile
-    const through = await dial?.()
+    const through = await dial?.({ host, port })
     const name = isIP(host) ? {} : { servername: host }
     const socket = this.tls ? tlsConnect({ ...this.tls, ...name, ...(through ? { socket: through, host } : { host, port }) }) : (through ?? netConnect({ host, port }))
     if (through && !this.tls) return through

@@ -92,6 +92,7 @@ const PERIODS: Record<SqlEngine, Record<'day' | 'month' | 'year', (x: string) =>
   mssql: { day: (x) => `CAST(${x} AS date)`, month: (x) => `FORMAT(${x}, 'yyyy-MM')`, year: (x) => `YEAR(${x})` },
   clickhouse: { day: (x) => `toDate(${x})`, month: (x) => `formatDateTime(${x}, '%Y-%m')`, year: (x) => `toYear(${x})` },
   oracle: { day: (x) => `TO_CHAR(${x}, 'YYYY-MM-DD')`, month: (x) => `TO_CHAR(${x}, 'YYYY-MM')`, year: (x) => `EXTRACT(YEAR FROM ${x})` },
+  bigquery: { day: (x) => `DATE(${x})`, month: (x) => `FORMAT_DATE('%Y-%m', DATE(${x}))`, year: (x) => `EXTRACT(YEAR FROM ${x})` },
   duckdb: { day: (x) => `CAST(${x} AS DATE)`, month: (x) => `strftime(${x}, '%Y-%m')`, year: (x) => `year(${x})` },
 }
 /** Numbers are written without quotes, because people read this and go on from it. */

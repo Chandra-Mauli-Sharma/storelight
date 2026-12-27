@@ -18,6 +18,13 @@ const DuckDB = SQLDialect.define({
   doubleDollarQuotedStrings: true, doubleQuotedStrings: false, identifierQuotes: '"', slashComments: true, caseInsensitiveIdentifiers: true,
 })
 
+const BigQuery = SQLDialect.define({
+  keywords: 'all alter and any array as asc assert at begin between by call case cast clone cluster coalesce column commit contains create cross cube current_date current_datetime current_timestamp declare default delete desc description distinct drop else elseif end enforced except exception execute exists export extract false fetch first following for foreign from full function group grouping having if ignore immediate in inner insert intersect interval into is join key last lateral left like limit load loop materialized matched merge natural not null nulls of offset on options or order ordinal outer over partition pivot preceding primary procedure qualify raise range recursive references rename repeat replace respect return returns revoke right rollback rollup row rows safe_cast schema select set sets snapshot some system_time table tablesample temp then to transaction true truncate unbounded union unnest unpivot until update using values view when where while window with within',
+  types: 'array bignumeric bool bytes date datetime float64 geography int64 interval json numeric range string struct time timestamp',
+  builtin: 'abs any_value approx_count_distinct approx_quantiles array_agg array_concat array_length array_to_string avg ceil concat corr count countif date_add date_diff date_sub date_trunc datetime_diff datetime_trunc dense_rank ends_with farm_fingerprint first_value floor format format_date format_timestamp from_hex generate_array generate_date_array generate_uuid greatest ifnull json_query json_value lag last_value lead least length logical_and logical_or lower lpad max min mod ntile nullif parse_date parse_json parse_timestamp percentile_cont pow rank regexp_contains regexp_extract regexp_replace round row_number rpad safe_divide safe_offset session_user sha256 split sqrt starts_with stddev string_agg strpos substr sum timestamp_add timestamp_diff timestamp_micros timestamp_millis timestamp_seconds timestamp_sub timestamp_trunc to_hex to_json to_json_string trim unix_millis unix_seconds upper variance',
+  backslashEscapes: true, doubleQuotedStrings: true, identifierQuotes: '`', hashComments: true, slashComments: false, caseInsensitiveIdentifiers: true,
+})
+
 const Cassandra = SQLDialect.define({
   keywords: 'add aggregate all allow alter and any apply as asc ascii authorize batch begin by called clustering columnfamily compact contains consistency counter create cast custom default delete desc describe distinct drop each_quorum entries execute exists filtering finalfunc from frozen full function functions grant group if in index inet infinity initcond input insert into is json key keys keyspace keyspaces language like limit list local_one local_quorum login materialized modify nan nologin norecursive nosuperuser not null of on one options or order partition password per permission permissions primary quorum rename replace returns revoke role roles schema select set sfunc static storage stype superuser table three to token truncate ttl two type unlogged unset update use user users using values view where with writetime ann false true',
   types: 'ascii bigint blob boolean counter date decimal double duration float frozen inet int list map set smallint text time timestamp timeuuid tinyint tuple uuid varchar varint vector',
@@ -36,7 +43,7 @@ const Oracle = SQLDialect.define({
   types: PLSQL.spec.types ?? '', builtin: PLSQL.spec.builtin ?? '', doubleDollarQuotedStrings: false, doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~:', caseInsensitiveIdentifiers: true, plsqlQuotingMechanism: true, unquotedBitLiterals: false,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle }
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -60,7 +67,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

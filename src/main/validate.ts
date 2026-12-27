@@ -1,5 +1,6 @@
 import { DbError } from '../core/errors'
 import { mongoOptions } from '../core/mongo'
+import { bigqueryOptions, isGoogle, writeBigqueryOptions } from '../shared/bigquery'
 import { dynamoOptions, writeDynamoOptions } from '../shared/dynamo'
 import { redisDatabase } from '../core/redis'
 import { parseKeys } from '../shared/keys'
@@ -26,7 +27,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -54,7 +55,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   if (folder) profile.folder = folder
   if (p.ssh?.trustedFingerprint) profile.ssh.trustedFingerprint = text(p.ssh.trustedFingerprint, 200)
   const startSql = text(p.startSql ?? '', 10_000).trim()
-  if (startSql && isSql(profile.engine)) profile.startSql = startSql
+  if (startSql && isSql(profile.engine) && profile.engine !== 'bigquery') profile.startSql = startSql
   if (isFile(profile.engine)) {
     profile.file = text(p.file ?? '').trim()
     if (!profile.file) throw new DbError('Choose a database file.')
@@ -83,6 +84,12 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   if (profile.engine === 'dynamo') {
     try { profile.options = writeDynamoOptions(dynamoOptions(text(p.options ?? ''))) } catch (error) { throw new DbError((error as Error).message) }
     if (!profile.options) delete profile.options
+  }
+  if (profile.engine === 'bigquery') {
+    try { profile.options = writeBigqueryOptions(bigqueryOptions(text(p.options ?? ''))) } catch (error) { throw new DbError((error as Error).message) }
+    if (!profile.options) delete profile.options
+    profile.user = ''
+    if (!profile.name && isGoogle(profile.host)) profile.name = bigqueryOptions(profile.options ?? '').project ?? 'BigQuery'
   }
   if (profile.engine === 'elastic' || profile.engine === 'dynamo') profile.database = ''
   if (profile.engine === 'redis') profile.database = redisDatabase(profile.database)

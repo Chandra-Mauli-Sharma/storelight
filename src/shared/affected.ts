@@ -1,5 +1,5 @@
 import { firstRows, quoteIdent, splitStatements, tokenize } from './sql'
-import { isSql, type Engine, type TableColumn, type TableDetail } from './types'
+import { isRelational, type Engine, type TableColumn, type TableDetail } from './types'
 
 /** A name as the server knows it. */
 export function plainName(text: string, quoted: boolean, engine: Engine): string {
@@ -38,7 +38,7 @@ function kept(value: string, { type, kind }: Pick<TableColumn, 'type' | 'kind'>,
 }
 
 export function affectedSql(sql: string, engine: Engine, sample = 5): AffectedSql | null {
-  if (!isSql(engine) || engine === 'clickhouse') return null
+  if (!isRelational(engine)) return null
   const [statement] = splitStatements(sql, engine)
   if (!statement) return null
   const text = statement.sql
@@ -128,7 +128,7 @@ export interface InsertedSql {
 export const undoableSql = (sql: string, engine: Engine): AffectedSql | InsertedSql | null => affectedSql(sql, engine) ?? insertedSql(sql, engine)
 
 export function insertedSql(sql: string, engine: Engine): InsertedSql | null {
-  if (!isSql(engine) || engine === 'clickhouse') return null
+  if (!isRelational(engine)) return null
   const found = splitStatements(sql, engine)
   if (found.length !== 1) return null
   const text = found[0]!.sql

@@ -85,11 +85,11 @@ export class SshTunnel {
     return tunnel
   }
 
-  dial(): Promise<Duplex> {
+  dial({ host, port } = this.target): Promise<Duplex> {
     return new Promise((resolve, reject) => {
-      this.client.forwardOut('127.0.0.1', 0, this.target.host, this.target.port, (error, channel) => {
+      this.client.forwardOut('127.0.0.1', 0, host, port, (error, channel) => {
         if (error) {
-          reject(new DbError(`The SSH server could not reach ${this.target.host}:${this.target.port}. ${error.message}`, { code: 'SSH_FORWARD_FAILED' }))
+          reject(new DbError(`The SSH server could not reach ${host}:${port}. ${error.message}`, { code: 'SSH_FORWARD_FAILED' }))
         } else resolve(asSocket(channel))
       })
     })

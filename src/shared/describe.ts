@@ -45,6 +45,7 @@ export function commentSql(detail: TableDetail, notes: TableNotes, engine: Engin
     const words = literal(about, 'text', engine, true)
     if (engine === 'mysql') out.push(`ALTER TABLE ${table} COMMENT = ${words}`)
     if (engine === 'postgres' || engine === 'duckdb' || engine === 'oracle') out.push(`COMMENT ON TABLE ${table} IS ${words}`)
+    if (engine === 'bigquery') out.push(`ALTER ${detail.kind.toUpperCase()} ${table} SET OPTIONS (description = ${words})`)
     if (engine === 'clickhouse') out.push(`ALTER TABLE ${table} MODIFY COMMENT ${words}`)
     if (engine === 'mssql') {
       const place = `N'MS_Description', ${words}, N'SCHEMA', ${literal(detail.schema, 'text', engine)}, N'TABLE', ${literal(detail.name, 'text', engine)}`

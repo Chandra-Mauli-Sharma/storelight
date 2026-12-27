@@ -1,3 +1,4 @@
+import { BIGQUERY_HOST, isGoogle, USUAL_LIMIT_GB, writeBigqueryOptions, type BigqueryOptions } from '../../shared/bigquery'
 import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/dynamo'
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
@@ -17,10 +18,10 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a database file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo']
 
 export function ConnectionDialog({ existing, copied, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -58,6 +59,12 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   const cassandra = p.engine === 'cassandra'
   const dynamo = p.engine === 'dynamo'
   const oracle = p.engine === 'oracle'
+  const big = p.engine === 'bigquery'
+  /** Google's own address and certificate are known, so there is nothing to fill in for them. */
+  const google = big && isGoogle(p.host)
+  const cloud = new URLSearchParams(big ? p.options ?? '' : '')
+  // What is typed stays as it is, because the setting is only checked when it is saved.
+  const setCloud = (name: keyof BigqueryOptions, value: string): void => set({ options: writeBigqueryOptions({ ...(Object.fromEntries(cloud) as BigqueryOptions), [name]: value }) })
   const rds = p.engine === 'mysql' || p.engine === 'postgres'
   const setProxy = (change: Partial<ProxyConfig>): void => set({ proxy: { type: 'socks5', host: '', port: 1080, user: '', ...p.proxy, ...change } })
   const without = (name: 'proxy' | 'aws'): void => { setP(({ [name]: _gone, ...rest }) => rest as ConnectionProfile); setOutcome(null) }
@@ -71,7 +78,8 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   const setAws = (change: DynamoOptions): void => set({ options: writeDynamoOptions({ profile: aws.get('profile') ?? '', region: aws.get('region') ?? '', ...change }) })
   const folders = [...new Set(getState().profiles.flatMap((x) => x.folder ?? []))]
   const setEngine = (engine: Engine): void => set({
-    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: p.host || '127.0.0.1',
+    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: engine === 'bigquery' ? BIGQUERY_HOST : big && engine !== p.engine ? '127.0.0.1' : p.host || '127.0.0.1',
+    ...(engine !== p.engine && (big || engine === 'bigquery') ? { options: '', database: '' } : {}),
     user: p.user === DEFAULT_USER[p.engine] ? DEFAULT_USER[engine] : p.user,
   })
   /** Fills in the form from a URL. The URL itself is not kept, because it usually shows the password. */
@@ -93,7 +101,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not an Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -145,7 +153,8 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     }
   }
 
-  const startSql = isSql(p.engine) && (
+  // BigQuery keeps no session, so there is nothing that a start could prepare.
+  const startSql = isSql(p.engine) && !big && (
     <label className="field"><span>Start-up SQL, run by every new session of this connection</span>
       <textarea className="mono" rows={2} spellCheck={false} value={p.startSql ?? ''} placeholder={p.engine === 'mysql' ? "SET time_zone = '+05:30';" : p.engine === 'postgres' ? 'SET search_path TO shop, public; SET ROLE reader;' : p.engine === 'oracle' ? 'ALTER SESSION SET CURRENT_SCHEMA = SHOP;' : p.engine === 'sqlite' ? 'PRAGMA foreign_keys = ON;' : p.engine === 'mssql' ? 'SET LOCK_TIMEOUT 5000;' : ''} onChange={(e) => set({ startSql: e.target.value })} />
     </label>
@@ -167,7 +176,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         <button onClick={() => void test()} disabled={busy !== null || urlNote?.good === false}>{busy === 'test' ? 'Testing' : 'Test'}</button>
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file : !p.host) || urlNote?.good === false}>Save and connect</button>
+        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file : !p.host || (big && !cloud.get('project') && !cloud.get('key'))) || urlNote?.good === false}>Save and connect</button>
       </>
     }>
       <form className="connection-form" onSubmit={(e) => { e.preventDefault(); if (urlNote?.good !== false) void save() }}>
@@ -193,7 +202,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={onFile ? p.file?.split(/[\\/]/).at(-1) : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={onFile ? p.file?.split(/[\\/]/).at(-1) : big ? cloud.get('project') || 'BigQuery' : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
@@ -212,6 +221,27 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           </>
         )}
         {!onFile && (<>
+        {big ? (<>
+          <div className="row">
+            <label className="field wide"><span>Project ID</span><input value={cloud.get('project') ?? ''} placeholder={cloud.get('key') ? 'From the key file' : 'my-shop-123456'} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => setCloud('project', e.target.value)} /></label>
+            <label className="field"><span>Dataset</span><input value={p.database} placeholder="Optional" onChange={(e) => set({ database: e.target.value })} /></label>
+          </div>
+          <div className="row">{file('Key file of a service account', cloud.get('key') ?? '', 'key', (path) => setCloud('key', path))}</div>
+          <p className="muted small">{cloud.get('key') ? 'The file stays where it is, and only its place is saved.' : 'Without a key file, this uses the Google sign-in of this computer, which you make in a terminal with: gcloud auth application-default login'}</p>
+          <div className="row">
+            <label className="field"><span>Most that a query may read, in GB</span><input inputMode="decimal" value={cloud.get('limit') ?? ''} placeholder={`${USUAL_LIMIT_GB}, or 0 for no limit`} title="Google charges by what a query reads. One that would read more than this is not run." onChange={(e) => setCloud('limit', e.target.value)} /></label>
+            <label className="field"><span>Also show the projects</span><input value={cloud.get('also') ?? ''} placeholder="bigquery-public-data" title="Separate several with commas" onChange={(e) => setCloud('also', e.target.value)} /></label>
+            <label className="field narrow"><span>Location</span><input value={cloud.get('location') ?? ''} placeholder="Automatic" title="Such as EU or asia-south1. Only needed when a query names no table." onChange={(e) => setCloud('location', e.target.value)} /></label>
+          </div>
+          <div className="row"><div className="field checks"><label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label></div></div>
+          <details open={!google}>
+            <summary>Another server, for testing</summary>
+            <div className="row">
+              <label className="field wide"><span>Host</span><input value={p.host} onChange={(e) => set({ host: e.target.value })} /></label>
+              <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>
+            </div>
+          </details>
+        </>) : (<>
         <div className="row">
           <label className="field wide"><span>{dynamo ? 'Region or host' : 'Host'}</span>
             <input value={p.host} placeholder={dynamo ? 'ap-south-1, or 127.0.0.1 for DynamoDB Local' : ''} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) setHost(e.target.value) }} />
@@ -237,6 +267,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
           </div>
         </div>
+        </>)}
 
         {mongo && (
           <div className="row">
@@ -245,7 +276,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           </div>
         )}
 
-        <details open={p.ssh.enabled}>
+        {!google && <details open={p.ssh.enabled}>
           <summary>SSH tunnel</summary>
           <label className="check"><input type="checkbox" checked={p.ssh.enabled} onChange={(e) => setSsh({ enabled: e.target.checked })} />Connect through an SSH server</label>
           {p.ssh.enabled && (
@@ -274,7 +305,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
               {p.ssh.trustedFingerprint && <p className="muted small">Trusted identity {p.ssh.trustedFingerprint} <button type="button" className="link" onClick={() => setSsh({ trustedFingerprint: '' })}>Forget</button></p>}
             </>
           )}
-        </details>
+        </details>}
         <details open={p.proxy !== undefined}>
           <summary>Proxy</summary>
           <label className="check"><input type="checkbox" checked={p.proxy !== undefined} onChange={(e) => (e.target.checked ? setProxy({}) : without('proxy'))} />Connect through a proxy{p.ssh.enabled ? ', which leads to the SSH server' : ''}</label>
@@ -296,17 +327,17 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
             </>
           )}
         </details>
-        <details open={(p.tls.mode === 'verify' && !region) || Boolean(existing?.startSql)}>
-          <summary>{isSql(p.engine) ? 'Encryption, timeouts and start-up SQL' : 'Encryption and timeouts'}</summary>
-          <label className="field"><span>Encryption (TLS)</span>
+        <details open={(p.tls.mode === 'verify' && !region && !big) || Boolean(existing?.startSql)}>
+          <summary>{google ? 'Timeouts' : isSql(p.engine) && !big ? 'Encryption, timeouts and start-up SQL' : 'Encryption and timeouts'}</summary>
+          {!google && <label className="field"><span>Encryption (TLS)</span>
             <select value={p.tls.mode} onChange={(e) => setTls({ mode: e.target.value as ConnectionProfile['tls']['mode'] })}>
               <option value="prefer">Use it when the server supports it</option>
               <option value="require">Always encrypt</option>
               <option value="verify">Always encrypt, and check the server’s certificate</option>
               <option value="disable">Never encrypt</option>
             </select>
-          </label>
-          {p.tls.mode !== 'disable' && (
+          </label>}
+          {!google && p.tls.mode !== 'disable' && (
             <>
               {file('CA certificate', p.tls.caPath, 'certificate', (caPath) => setTls({ caPath }))}
               <div className="row">

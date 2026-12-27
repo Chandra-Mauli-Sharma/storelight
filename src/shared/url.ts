@@ -1,7 +1,8 @@
+import { BIGQUERY_HOST, bigqueryOptions, writeBigqueryOptions } from './bigquery'
 import { regionOf, writeDynamoOptions } from './dynamo'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -199,6 +200,17 @@ function dynamoUrl(url: string): ParsedUrl | null {
   }
 }
 
+/** The two usual ways to write a BigQuery connection: bigquery://project/dataset, and the one for JDBC. */
+function bigqueryUrl(url: string): ParsedUrl | null {
+  const jdbc = /^jdbc:bigquery:\/\/[^;]*;(.*)$/i.exec(url)
+  const [, project, dataset, query] = jdbc ? [] : /^bigquery:\/\/([^/?#]*)(?:\/([^/?#]*))?\/?(?:\?(.*))?$/i.exec(url) ?? []
+  const settings = jdbc ? pairs(jdbc[1]!) : new Map([...new URLSearchParams(query ?? '')].map(([k, v]) => [k.toLowerCase(), v]))
+  if (!jdbc && project === undefined) return null
+  const options = writeBigqueryOptions({ project: decode(project ?? '') || (settings.get('projectid') ?? ''), key: settings.get('credentials_path') ?? settings.get('oauthpvtkeypath') ?? '', location: settings.get('location') ?? '' })
+  try { bigqueryOptions(options) } catch { return null }
+  return { engine: 'bigquery', host: BIGQUERY_HOST, port: PORTS.bigquery, database: decode(dataset ?? '') || (settings.get('defaultdataset') ?? ''), user: '', options, tls: { mode: 'verify' } }
+}
+
 /** The address of a Cassandra or ScyllaDB server. Drivers for Java also name the data centre, which one server does not need. */
 function cassandraUrl(url: string): ParsedUrl | null {
   const rest = url.replace(/^[^/]*\/\//, '').replace(/,[^/?@]*(?=[/?]|$)/, '')
@@ -259,6 +271,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (settings) return settings
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
   if (/^(?:jdbc:oracle:(?:thin|oci):|oracle(?:\+\w+)?:\/\/)|^(?:[^\s@]+@)?\(\s*DESCRIPTION\s*=|^[^\s/@:]+\/[^\s]*@(?:\/\/)?[^\s/@:]+:\d+\/[\w.$#]+$/i.test(bare)) return oracleUrl(bare)
+  if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
   if (/^(?:jdbc:)?(?:clickhouses?|ch|clickhouse\+\w+)(?::https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:8123|8443)(?:[/?]|$)|\.clickhouse\.cloud(?:[:/?]|$))/i.test(bare)) return clickhouseUrl(bare)
   if (/^(?:jdbc:)?(?:cassandra|scylla(?:db)?|cql):\/\//i.test(bare)) return cassandraUrl(bare)

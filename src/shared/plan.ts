@@ -13,7 +13,7 @@ export interface PlanNode {
   children: PlanNode[]
 }
 /** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
-export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle'
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle' | 'bigquery'
 
 export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'PostgreSQL') return 'postgres'
@@ -22,6 +22,7 @@ export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'DuckDB') return 'duckdb'
   if (flavor === 'SQL Server') return 'mssql'
   if (flavor === 'Oracle') return 'oracle'
+  if (flavor === 'BigQuery') return 'bigquery'
   if (flavor === 'MariaDB') return 'mariadb'
   const [major = 0, minor = 0, patch = 0] = version.split(/[^\d]+/).map(Number)
   return major > 8 || (major === 8 && (minor > 0 || patch >= 18)) ? 'mysql' : 'table'
@@ -33,6 +34,8 @@ export function explainSql(sql: string, style: PlanStyle, analyze: boolean): str
   if (style === 'clickhouse') return `EXPLAIN PLAN json = 1, indexes = 1 ${sql}`
   // Not real T-SQL. The connection turns it into the settings that show a plan.
   if (style === 'mssql') return `EXPLAIN ${analyze ? 'ANALYZE ' : ''}${sql}`
+  // BigQuery has no EXPLAIN. The connection asks what the query would read, and for the stages when it was run.
+  if (style === 'bigquery') return `EXPLAIN ${analyze ? 'ANALYZE ' : ''}${sql}`
   // The connection has the plan written to a table and reads it from there.
   if (style === 'oracle') return `EXPLAIN ${sql}`
   if (style === 'sqlite') return `EXPLAIN QUERY PLAN ${sql}`
@@ -194,6 +197,10 @@ export function readPlan(columns: string[], rows: (string | null)[][], style: Pl
   if (style === 'sqlite') return fromSqlite(rows)
   if (style === 'mssql') return fromMssql(columns, rows)
   if (style === 'oracle') return fromOracle(columns, rows)
+  if (style === 'bigquery') {
+    const [first, ...steps] = rows.map(([title, detail, read, , ms]): PlanNode => ({ title: title ?? '', detail: detail ?? '', estimatedRows: null, actualRows: number(read), ms: number(ms), cost: null, fullScan: false, children: [] }))
+    return first ? [{ ...first, children: steps }] : []
+  }
   return rows.map((row) => {
     const at = (name: string): string | null => row[columns.findIndex((c) => c.toLowerCase() === name)] ?? null
     const type = at('type') ?? ''

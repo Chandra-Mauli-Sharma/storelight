@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
 import { pictureIn, pictureUrl } from '../../shared/picture'
 import { isClipped, type Cell, type Engine, type ResultColumn, type TableDetail, type TextFormat } from '../../shared/types'
 import { formatter } from '../../shared/export'
@@ -150,7 +150,8 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     setFoundAt(at)
     moveTo({ row: Math.floor(found[at]! / columns.length), col: found[at]! % columns.length }, false)
   }
-  useEffect(() => { if (find) goTo(0) }, [found])
+  // Before the count is painted, so that an Enter right after it is not undone.
+  useLayoutEffect(() => { if (find) goTo(0) }, [found])
 
   const startEdit = (at: CellRef, value?: string): void => {
     if (!editing?.canEdit(at.row, at.col)) return

@@ -5,6 +5,7 @@
  * It does not validate SQL. It only has to be right about where strings, comments
  * and statements begin and end.
  */
+import { bigqueryLiteral, bigqueryOutside, bigqueryTyped, datasetParts, judgeBigquery, splitBigquery } from './bigquery'
 import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
 import { dynamoLiteral, judgeDynamo, splitDynamo } from './dynamo'
 import { elasticAiObjection, elasticLiteral, judgeElastic, redactElastic, splitElastic } from './elastic'
@@ -40,6 +41,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const duck = engine === 'duckdb'
   const cql = engine === 'cassandra'
   const oracle = engine === 'oracle'
+  const big = engine === 'bigquery'
   const starts = oracle ? ORACLE_START : WORD_START
   const inside = oracle ? ORACLE_WORD : WORD
   let i = from
@@ -71,7 +73,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
     }
     if (
       (c === '/' && next === '/' && cql) ||
-      (c === '#' && (mysql || (click && (next === ' ' || next === '!')))) ||
+      (c === '#' && (mysql || big || (click && (next === ' ' || next === '!')))) ||
       (c === '-' && next === '-' && (!mysql || sql[i + 2] === undefined || /[\s\x00-\x1f]/.test(sql[i + 2]!)))
     ) {
       const eol = sql.indexOf('\n', i)
@@ -95,6 +97,14 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push(executable ? 'hint' : 'comment', i, Math.min(p, n))
       continue
     }
+    if (big && (c === "'" || c === '"')) {
+      // A text can be in three quotes on each side, and then holds single ones and line breaks.
+      const quote = sql.startsWith(c.repeat(3), i) ? c.repeat(3) : c
+      let p = i + quote.length
+      while (p < n && !sql.startsWith(quote, p)) p += sql[p] === '\\' ? 2 : 1
+      push('string', i, Math.min(n, p + quote.length))
+      continue
+    }
     if (c === "'") {
       push('string', i, quoted(i, "'", mysql || click))
       continue
@@ -104,7 +114,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (c === '`' && !postgres && !mssql && !cql && !oracle) {
-      push('ident', i, quoted(i, '`', click))
+      push('ident', i, quoted(i, '`', click || big))
       continue
     }
     if (c === '[' && sqlite) {
@@ -181,6 +191,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'elastic') return splitElastic(script)
   if (engine === 'cassandra') return splitCql(script)
   if (engine === 'dynamo') return splitDynamo(script)
+  if (engine === 'bigquery') return splitBigquery(script)
   const out: Statement[] = []
   const add = (start: number, end: number): void => {
     const raw = script.slice(start, end)
@@ -426,7 +437,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'elastic') return judgeElastic(sql)
   if (engine === 'cassandra') return judgeCql(sql)
   if (engine === 'dynamo') return judgeDynamo(sql)
-  const special = engine === 'oracle' ? judgeOracle(sql) : null
+  const special = engine === 'oracle' ? judgeOracle(sql) : engine === 'bigquery' ? judgeBigquery(sql) : null
   if (special) return special
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const words = tokens.filter((t) => t.kind === 'word').map((t) => ({ text: t.text.toUpperCase(), depth: t.depth }))
@@ -567,6 +578,7 @@ export function outsideObjection(sql: string, engine: Engine): string | null {
   const outside = calls.map((t) => t.text.replace(/^["`[]|["`\]]$/g, '')).find((n) => REACHES_OUT.test(n) || (engine === 'clickhouse' && CLICKHOUSE_OUT.test(n)) || (engine === 'duckdb' && DUCKDB_OUT.test(n)))
   if (outside) return `${outside} can affect more than this query.`
   if (engine === 'oracle') return oracleOutside(sql)
+  if (engine === 'bigquery') return bigqueryOutside(sql)
   if (engine === 'duckdb') {
     const file = duckdbFile(sql)
     if (file) return `${file} would be read as a file, which can hold more than this database does.`
@@ -577,7 +589,7 @@ export function outsideObjection(sql: string, engine: Engine): string | null {
 }
 
 export function quoteIdent(name: string, engine: Engine): string {
-  if (engine === 'clickhouse') return `\`${name.replaceAll('\\', '\\\\').replaceAll('`', '\\`')}\``
+  if (engine === 'clickhouse' || engine === 'bigquery') return `\`${name.replaceAll('\\', '\\\\').replaceAll('`', '\\`')}\``
   const q = engine === 'mysql' ? '`' : '"'
   if (engine === 'mssql') return `[${name.replaceAll(']', ']]')}]`
   if (name.includes('\0')) throw new Error('A name cannot contain a NUL character.')
@@ -589,6 +601,10 @@ const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
 export function qualified(schema: string, name: string, engine: Engine): string {
   // DynamoDB has nothing around its tables.
   if (engine === 'dynamo') return quoteIdent(name, engine)
+  if (engine === 'bigquery') {
+    const { project, dataset } = datasetParts(schema)
+    return [...(project ? [project] : []), dataset, name].map((part) => quoteIdent(part, engine)).join('.')
+  }
   return `${quoteIdent(schema, engine)}.${quoteIdent(name, engine)}`
 }
 
@@ -605,6 +621,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'cassandra') return cqlLiteral(value, kind)
   if (engine === 'dynamo') return dynamoLiteral(value, kind)
   if (engine === 'oracle') return oracleLiteral(value, kind, readable)
+  if (engine === 'bigquery') return bigqueryLiteral(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {
@@ -675,8 +692,9 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   return value.includes('\\') ? `E'${doubled.replaceAll('\\', '\\\\')}'` : `'${doubled}'`
 }
 
-/** A value of ClickHouse with parts, such as an array. It is shown as JSON, but is not written like that. */
+/** A value of ClickHouse or BigQuery with parts, such as an array. It is shown as JSON, but is not written like that. */
 export function typedLiteral(value: string | null, column: { kind: ColumnKind; type: string }, engine: Engine): string {
+  if (engine === 'bigquery') return bigqueryTyped(value, column.type)
   const plain = literal(value, column.kind, engine)
   if (engine !== 'clickhouse' || column.kind !== 'json' || value === null || /^JSON|^Object/.test(column.type)) return plain
   try { JSON.parse(value) } catch { return plain }

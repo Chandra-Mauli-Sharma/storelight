@@ -1,8 +1,8 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.59.0",
-  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis",
+  "version": "1.60.0",
+  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis",
   "private": true,
   "license": "MIT",
   "homepage": "https://chandra-mauli-sharma.github.io/storelight/",

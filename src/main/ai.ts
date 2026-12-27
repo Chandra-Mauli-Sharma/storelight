@@ -20,7 +20,7 @@ import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
 import { dynamoPlace } from '../shared/dynamo'
-import { hasSchemas, type Affected, isClipped, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { hasSchemas, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -323,7 +323,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', oracle: 'Oracle Database' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', oracle: 'Oracle Database', bigquery: 'BigQuery, which is paid for by what a query reads, so name only the columns you need' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
       ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query. SELECT * works on one table, and leaves them out.' } : {}),
     }))
@@ -592,7 +592,7 @@ export class AiAccessServer implements Gateway {
     const { profile, access } = this.find(connection)
     const { engine } = profile
     if (access !== 'approve' || profile.readOnly) throw new DbError(`${profile.name} is shared for reading only. The user can change that on the MCP page of Storelight.`, { code: 'READ_ONLY' })
-    if (!isSql(engine) || engine === 'clickhouse') throw new DbError('execute_together is only for SQL databases with transactions. Use execute_statement for each change.')
+    if (!isRelational(engine)) throw new DbError('execute_together is only for SQL databases with transactions. Use execute_statement for each change.')
     const statements: string[] = []
     const dangers = new Set<string>()
     for (const [i, sql] of list.entries()) {

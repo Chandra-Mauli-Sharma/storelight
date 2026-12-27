@@ -25,6 +25,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
   const sqlite = engine === 'sqlite'
   const click = engine === 'clickhouse'
   const duck = engine === 'duckdb'
+  const big = engine === 'bigquery'
   const [before, setBefore] = useState<TableDraft | null>(null)
   const [draft, setDraft] = useState<TableDraft | null>(() => (detail ? null : blankTable(engine)))
   const [tables, setTables] = useState<Record<string, string[]>>({})
@@ -113,8 +114,8 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                 <input aria-label={`Name of column ${i + 1}`} value={c.name} placeholder="Name" onChange={(e) => setColumn(c, { name: e.target.value })} />
                 <input aria-label={`Type of column ${i + 1}`} className="mono" list="column-types" value={c.type} disabled={!!c.locked} onChange={(e) => setColumn(c, { type: e.target.value })} />
                 <input aria-label={`Column ${i + 1} is in the primary key`} type="checkbox" checked={c.primaryKey} disabled={!!detail} onChange={(e) => setColumn(c, { primaryKey: e.target.checked, ...(e.target.checked ? { nullable: false } : {}) })} />
-                <input aria-label={`Column ${i + 1} can be empty`} type="checkbox" checked={c.nullable} disabled={!!c.locked || c.primaryKey} onChange={(e) => setColumn(c, { nullable: e.target.checked })} />
-                <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || click || (hasSchemas(engine) && !!c.from) || (sqlite && (!!detail || !c.primaryKey))} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
+                <input aria-label={`Column ${i + 1} can be empty`} type="checkbox" checked={c.nullable} disabled={!!c.locked || c.primaryKey || (big && before?.columns.find((b) => b.from === c.from)?.nullable === true && !!c.from)} title={big && c.from ? 'BigQuery cannot make a column required once the table exists' : undefined} onChange={(e) => setColumn(c, { nullable: e.target.checked })} />
+                <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || click || big || (hasSchemas(engine) && !!c.from) || (sqlite && (!!detail || !c.primaryKey))} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
                 <input aria-label={`Default of column ${i + 1}`} className="mono" value={c.default} placeholder="None" disabled={!!c.locked || (c.autoIncrement && !c.default)} onChange={(e) => setColumn(c, { default: e.target.value })} />
                 <input aria-label={`Comment on column ${i + 1}`} value={c.comment} disabled={!!c.locked || sqlite} title={sqlite ? 'SQLite has no comments on columns' : undefined} onChange={(e) => setColumn(c, { comment: e.target.value })} />
                 <button className="icon-button" aria-label={`Remove column ${c.name || i + 1}`} onClick={() => removeColumn(c)}><Icon name="trash" /></button>
@@ -127,7 +128,8 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
 
           {click && <p className="muted small">The key is the order that the rows are stored in. Searching by its first column is fast. It does not have to be unique, and stays as it is once the table exists.</p>}
 
-          {!click && <><h3>Indexes</h3>
+          {big && <p className="muted small">BigQuery has no indexes, and does not check that the values of a key are unique. It only uses a key to plan its queries.</p>}
+          {!click && !big && <><h3>Indexes</h3>
           {draft.indexes.map((x, i) => {
             const set = (part: Partial<typeof x>): void => change({ indexes: draft.indexes.map((y) => (y.id === x.id ? { ...y, ...part } : y)) })
             return (

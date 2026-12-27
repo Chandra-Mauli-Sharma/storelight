@@ -1,15 +1,15 @@
 import type { CustomKeys } from './keys'
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'oracle'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'oracle' | 'bigquery'
 /** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. The languages of Cassandra and DynamoDB look like SQL and lack most of it. */
 export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo'
-/** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse has none of those. */
-export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse'
+/** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse and BigQuery have none of those that hold. */
+export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse' && engine !== 'bigquery'
 /** One file on this computer, without a server. */
 export const isFile = (engine: Engine | undefined): boolean => engine === 'sqlite' || engine === 'duckdb'
 /** What one row is called. */
 export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' || engine === 'elastic' ? 'document' : engine === 'redis' ? 'key' : engine === 'dynamo' ? 'item' : 'row')
 /** Whether these servers can be used without a user name or password. */
-export const canBeOpen = (profile: { engine: Engine; user: string; aws?: object }): boolean => isFile(profile.engine) || profile.aws !== undefined || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'elastic' || profile.engine === 'dynamo' || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
+export const canBeOpen = (profile: { engine: Engine; user: string; aws?: object }): boolean => isFile(profile.engine) || profile.aws !== undefined || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'bigquery' || profile.engine === 'elastic' || profile.engine === 'dynamo' || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
 export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql' || engine === 'duckdb' || engine === 'oracle'
 /** In Oracle each user has a schema of their own, which is the first in the list. */
@@ -50,7 +50,7 @@ export interface ConnectionProfile {
   file?: string
   /** Only for MongoDB. The host is then a name whose DNS records say where the servers are, as in mongodb+srv:// */
   srv?: boolean
-  /** For MongoDB what comes after the ? of its URL, such as authSource=admin&replicaSet=rs0. For DynamoDB the AWS profile and region, such as profile=work */
+  /** For MongoDB what comes after the ? of its URL, such as authSource=admin&replicaSet=rs0. For DynamoDB the AWS profile and region, such as profile=work. For BigQuery the project, the key file and more, as in shared/bigquery.ts */
   options?: string
   environment: Environment
   readOnly: boolean
@@ -211,7 +211,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle' | 'BigQuery'
   encrypted: boolean
   database: string
   databases: string[]

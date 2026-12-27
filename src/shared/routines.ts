@@ -32,6 +32,7 @@ export function dropSql(engine: Engine, schema: string, object: Named): string {
   const name = object.kind === 'trigger' && engine === 'postgres' ? quoteIdent(object.name, engine) : qualified(schema, object.name, engine)
   const routine = object.kind === 'function' || object.kind === 'procedure'
   if (engine === 'clickhouse') return `DROP ${object.kind === 'table' ? 'TABLE' : 'VIEW'} ${name}`
+  if (engine === 'bigquery' && object.rows) return `DROP TABLE FUNCTION ${name}`
   // A macro that stands for a table is of a kind of its own.
   if (engine === 'duckdb' && routine) return `DROP MACRO ${object.rows ? 'TABLE ' : ''}${name}`
   if (engine === 'duckdb' && object.kind === 'trigger') return `DROP TRIGGER ${quoteIdent(object.name, engine)} ON ${qualified(schema, object.table ?? '', engine)}`
@@ -60,6 +61,7 @@ export function editScript(engine: Engine, schema: string, object: Named, defini
     return `-- ClickHouse cannot undo the first of these when the second fails.\n-- Rows that arrive in between are missed, and a view that keeps its own rows loses them.\n${dropSql(engine, schema, object)};\n\n${sql};\n`
   }
   if (engine === 'mssql') return `${tsqlEdit(schema, object, sql)};\n`
+  if (engine === 'bigquery') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   if (engine === 'duckdb' && object.kind === 'view') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   if ((engine === 'postgres' || engine === 'duckdb' || engine === 'oracle') && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
   // Both of these undo the whole script when a part of it fails.

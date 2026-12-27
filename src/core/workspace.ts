@@ -25,6 +25,7 @@ import { DuckdbSession, duckdbOrigins } from './duckdb'
 import { CassandraSession } from './cassandra'
 import { columnsIn, ElasticSession } from './elastic'
 import { DbError, PartlySaved, toErrorInfo } from './errors'
+import { BigquerySession } from './bigquery'
 import { ClickhouseSession } from './clickhouse'
 import { MongoSession, mongoColumn } from './mongo'
 import { RedisSession } from './redis'
@@ -117,15 +118,15 @@ export class Workspace {
     private readonly secrets: Secrets,
   ) {}
 
-  private async dial(): Promise<Duplex> {
+  private async dial(to?: { host: string; port: number }): Promise<Duplex> {
     const { ssh, proxy, connectTimeoutMs, engine } = this.profile
-    const { host, port } = engine === 'dynamo' ? dynamoServer(this.profile) : this.profile
+    const { host, port } = to ?? (engine === 'dynamo' ? dynamoServer(this.profile) : this.profile)
     const goal = { ...this.profile, host, port }
     const through = (host: string, port: number): Promise<Duplex> => dialThrough(proxy!, this.secrets.proxyPassword ?? '', host, port, connectTimeoutMs)
     if (!ssh.enabled) return asSocket(await through(host, port))
     const current = await this.tunnel?.catch(() => null)
     if (!current?.alive) this.tunnel = proxy ? through(ssh.host, ssh.port).then((socket) => SshTunnel.open(goal, this.secrets, socket)) : SshTunnel.open(goal, this.secrets)
-    return (await this.tunnel!).dial()
+    return (await this.tunnel!).dial(goal)
   }
   /** Whether the server is reached in another way than straight. */
   private get around(): boolean {
@@ -149,8 +150,8 @@ export class Workspace {
 
   private async open(database: string): Promise<DbSession> {
     const options: OpenOptions = { ...(await this.signIn()), database }
-    if (this.around) options.dial = () => this.dial()
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession }[this.profile.engine]
+    if (this.around) options.dial = (to) => this.dial(to)
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession }[this.profile.engine]
     const opened: DbSession = await session.open(options)
     try {
       await this.prepare(opened)
@@ -346,7 +347,7 @@ export class Workspace {
           if (kept?.undo) outcome.undo = { schema: detail!.schema, table: detail!.name, changes: kept.undo }
           outcome.results = kept?.results ?? (await session.execute(s.sql, { maxRows: options.maxRows }))
           // Dropping the current database leaves the session in none, so it is chosen again next time.
-          if ((engine === 'mysql' || engine === 'clickhouse') && /^\s*drop\s+(?:database|schema)\b/i.test(s.sql)) slot.database = ''
+          if ((engine === 'mysql' || engine === 'clickhouse' || engine === 'bigquery') && /^\s*drop\s+(?:database|schema)\b/i.test(s.sql)) slot.database = ''
           if (outcome.results.some((r) => r.cancelled)) break
         } catch (error) {
           outcome.error = toErrorInfo(error)
@@ -375,7 +376,7 @@ export class Workspace {
       signal.throwIfAborted()
       const abort = (): void => void session.cancel()
       signal.addEventListener('abort', abort, { once: true })
-      // Commands that change something were refused before this. MongoDB and Redis have no transaction that is only for reading, and ClickHouse is told with the query.
+      // Commands that change something were refused before this. MongoDB and Redis have no transaction that is only for reading, and ClickHouse and BigQuery are told with the query.
       if (!isRelational(this.profile.engine)) {
         try {
           const [result] = await session.execute(sql, { maxRows, readOnly: true })
@@ -435,6 +436,15 @@ export class Workspace {
     if (engine === 'cassandra') {
       const all = browseSql(request, detail, engine, false)
       return this.use(key, database, async (session) => ({ ...(await (session as CassandraSession).browse(all, request.offset, request.limit)), sql: browseSql(request, detail, engine) }))
+    }
+    // A SELECT would be paid for by the size of the whole table, but its rows can be had for nothing.
+    if (engine === 'bigquery' && detail.kind === 'table' && !request.filters.length && !request.rawWhere.trim() && !request.sort) {
+      return this.use(key, database, async (session) => {
+        const result = await (session as BigquerySession).rowsOf(detail.schema, detail.name, request.offset, request.limit + 1)
+        const hasMore = result.rows.length > request.limit
+        result.rows.length = Math.min(result.rows.length, request.limit)
+        return { result, hasMore, sql: browseSql(request, detail, engine) }
+      })
     }
     const sql = browseSql({ ...request, limit: request.limit + 1 }, detail, engine)
     return this.use(key, database, async (session) => {
@@ -515,6 +525,7 @@ export class Workspace {
     if (engine === 'redis') return { why: 'Open the group of keys to edit them' }
     if (engine === 'elastic') return { why: 'Open the index itself to edit its documents' }
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
+    if (engine === 'bigquery') return { why: 'Change rows with UPDATE' }
     if (engine === 'cassandra') return { why: 'Open the table itself to edit its rows' }
     if (engine === 'dynamo') return { why: 'Open the table itself to edit its items' }
     const table = singleTable(sql, engine)
@@ -705,7 +716,7 @@ export class Workspace {
   private canLook(look: AffectedSql | InsertedSql, detail: TableDetail): boolean {
     const { engine } = this.profile
     if (look.verb === 'INSERT') return detail.rowKey.length > 0
-    return isSql(engine) && engine !== 'clickhouse' && detail.rowKey.length > 0 && !detail.rowKey.some((c) => look.sets(c)) && !aiReadObjection(look.pick(detail.rowKey), engine)
+    return isRelational(engine) && detail.rowKey.length > 0 && !detail.rowKey.some((c) => look.sets(c)) && !aiReadObjection(look.pick(detail.rowKey), engine)
   }
   /** The keys of the rows that a statement reaches, or null when there are too many or some cannot be told. */
   private async keysOf(session: DbSession, look: AffectedSql, detail: TableDetail, limit: number): Promise<Record<string, string>[] | null> {
@@ -825,7 +836,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'mongodb', 'clickhouse', 'elastic', 'cassandra', 'dynamo'].includes(this.profile.engine)
+    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'elastic', 'cassandra', 'dynamo'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })
@@ -866,10 +877,10 @@ export class Workspace {
       }
       try {
         const click = engine === 'clickhouse'
-        const whole = !click && engine !== 'dynamo'
+        const whole = !click && engine !== 'dynamo' && engine !== 'bigquery'
         if (whole) await session.execute('BEGIN', { maxRows: 0 })
         for await (const rows of click ? together(batches) : batches) {
-          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : undefined)) {
+          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : engine === 'bigquery' ? 5000 : undefined)) {
             if (signal.aborted) fail(null, 0, 0)
             const values: string[] = []
             for (const [i, row] of part.entries()) {
@@ -904,7 +915,7 @@ export class Workspace {
         if (whole) await session.execute('COMMIT', { maxRows: 0 })
         return done
       } catch (error) {
-        if (session.alive && engine !== 'clickhouse') await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+        if (session.alive && engine !== 'clickhouse' && engine !== 'bigquery') await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
         if (signal.aborted) throw new DbError(`Import stopped. ${kept('added')}`, { code: 'CANCELLED' })
         throw error
       } finally {

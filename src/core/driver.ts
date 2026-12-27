@@ -6,7 +6,7 @@ import type {
 
 export interface ExecuteOptions {
   maxRows: number
-  /** Asks the server to refuse every change. Only for ClickHouse, where a transaction cannot do that. */
+  /** Asks the server to refuse every change. Only for ClickHouse and BigQuery, where a transaction cannot do that. */
   readOnly?: boolean
 }
 
@@ -81,8 +81,8 @@ export interface OpenOptions {
   profile: ConnectionProfile
   secrets: Secrets
   database: string
-  /** Opens a stream through the SSH tunnel, when there is one. */
-  dial?: () => Promise<Duplex>
+  /** Opens a stream through the SSH tunnel or the proxy, when there is one. It leads to the server, or to another one that is needed to sign in. */
+  dial?: (to?: { host: string; port: number }) => Promise<Duplex>
 }
 
 const MAX_CELL_CHARS = 256 * 1024

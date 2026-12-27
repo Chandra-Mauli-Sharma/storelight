@@ -2,6 +2,11 @@
 
 Newest first. Small fixes are left out.
 
+## 1.60 (27 December 2026)
+
+- BigQuery: browse datasets, run queries and scripts, import files, make tables, and use it with Ask AI and MCP. Sign in with a key file or with the Google sign-in of your computer. It was tested against a server of our own and not yet against Google's, so please report what does not work
+- A BigQuery query that would read more than your limit is not run, Explain says what a query would read, and every result says what it did read
+
 ## 1.59 (26 December 2026)
 
 - Compare two SQLite files, get the SQL that makes them alike, and see what changed in a file since you kept its structure
