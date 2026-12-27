@@ -18,9 +18,10 @@ const shot = async (name: string): Promise<void> => { if (SHOTS) await page.wait
 const panel = () => page.locator('.tab-panel:not([hidden])')
 const dialog = (name: string | RegExp) => page.getByRole('dialog', { name })
 const read = async (sql: string): Promise<unknown[][]> => (await server.execute(sql, { maxRows: 10_000 }))[0]!.rows
+// The tests of the databases leave tables of their own in this schema, and the counts below are of what is made here.
 const clean = async () => {
-  for (const [name] of await read("SELECT table_name FROM user_tables WHERE table_name IN ('E2E_ORDERS', 'E2E_CUSTOMERS', 'E2E_REVIEWS', 'E2E_IDEAS', 'PEOPLE')")) await read(`DROP TABLE "${String(name)}" CASCADE CONSTRAINTS PURGE`)
-  for (const [name, type] of await read("SELECT object_name, object_type FROM user_objects WHERE object_name LIKE 'E2E%' AND object_type IN ('VIEW', 'PROCEDURE', 'FUNCTION')")) await read(`DROP ${String(type)} "${String(name)}"`)
+  for (const [name] of await read('SELECT table_name FROM user_tables')) await read(`DROP TABLE "${String(name)}" CASCADE CONSTRAINTS PURGE`)
+  for (const [name, type] of await read("SELECT object_name, object_type FROM user_objects WHERE object_type IN ('VIEW', 'PROCEDURE', 'FUNCTION', 'PACKAGE', 'SEQUENCE', 'SYNONYM', 'TYPE') AND generated = 'N'")) await read(`DROP ${String(type)} "${String(name)}"`).catch(() => {})
 }
 const menuOn = async (name: string | RegExp): Promise<string[]> => {
   await page.getByRole('treeitem', { name }).click({ button: 'right' })
