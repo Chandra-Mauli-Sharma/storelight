@@ -25,6 +25,7 @@ beforeAll(async () => {
   const connection = await db.connect()
   await connection.run(`CREATE TABLE customers (id INTEGER PRIMARY KEY, email VARCHAR); INSERT INTO customers SELECT i, 'c' || i || '@shop.in' FROM range(1, 11) r(i);
     CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, email VARCHAR, status VARCHAR, total DECIMAL(9,2)); INSERT INTO orders SELECT i, 1 + i % 10, 'o' || i || '@shop.in', CASE WHEN i % 3 = 0 THEN 'new' ELSE 'paid' END, i FROM range(1, 1101) r(i);
+    CREATE VIEW paid AS SELECT c.email AS customer, o.total * 1.2 AS with_tax FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'paid';
     UPDATE orders SET email = NULL WHERE id IN (1050, 1051); UPDATE orders SET customer_id = 99 WHERE id = 1060`)
   connection.closeSync()
   db.closeSync()
@@ -95,5 +96,39 @@ it('keeps the checks, and shows the rows that break one', async () => {
   await page.keyboard.press('ControlOrMeta+Enter')
   await page.locator('.tab-panel:not([hidden])').getByRole('gridcell', { name: '1050', exact: true }).waitFor()
   await shot('rows')
+  expect(problems).toEqual([])
+})
+
+it('shows where a column of a result comes from, through a view', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  const panel = page.locator('.tab-panel:not([hidden])')
+  await panel.locator('.cm-content').fill('SELECT customer, sum(with_tax) AS spent FROM paid GROUP BY customer')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await panel.getByRole('columnheader', { name: /^spent/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Where it comes from…' }).click()
+  const d = page.getByRole('dialog', { name: 'Where spent comes from' })
+  await d.getByText('sum(with_tax)').waitFor()
+  await d.getByText('orders.total').waitFor()
+  await page.waitForTimeout(250)
+  await page.screenshot({ path: join(SHOTS ?? folder, 'lineage-from.png') })
+  await d.getByRole('button', { name: 'Close' }).last().click()
+})
+it('shows what uses a table or one of its columns, and opens it', async () => {
+  await page.evaluate(async () => {
+    const [profile] = ((await window.bridge.request('listProfiles', [])) as { value: { id: string }[] }).value
+    await window.bridge.request('saveQuery', [{ id: 'q1', name: 'Newest orders', sql: 'SELECT id, status FROM orders ORDER BY id DESC', connectionId: profile!.id, database: 'shop' }])
+  })
+  await page.getByRole('treeitem', { name: /^orders/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Where it is used…' }).click()
+  const d = page.getByRole('dialog', { name: 'orders: where it is used' })
+  await d.getByRole('button', { name: 'paid' }).waitFor()
+  await d.getByRole('button', { name: 'Newest orders' }).waitFor()
+  await d.getByText('Checks of orders').waitFor()
+  await page.waitForTimeout(250)
+  await page.screenshot({ path: join(SHOTS ?? folder, 'lineage-used.png') })
+  await d.getByLabel('Column').selectOption('total')
+  await expect.poll(() => d.getByRole('button', { name: 'Newest orders' }).count()).toBe(0)
+  await d.getByRole('button', { name: 'paid' }).click()
+  await page.locator('.tab-panel:not([hidden]) .cm-content').getByText(/VIEW/).first().waitFor()
   expect(problems).toEqual([])
 })

@@ -55,6 +55,8 @@ interface Props {
   onHide: (hidden: ReadonlySet<string>) => void
   /** Shows what a column holds. */
   onSummary?: (col: number) => void
+  /** Tells where a column comes from, or what uses it. */
+  trace?: { label: string; run: (col: number) => void } | undefined
   /** A column that stays at the left from the start. */
   keep?: number
   /** Shows several lines of a long value. */
@@ -98,7 +100,7 @@ function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontS
   return clamp(Math.round(Math.max(longest * fontSize * 0.61 + 22, head)), 72, 380)
 }
 
-export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, whole, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed, tall = false, keep, personal }: Props): ReactElement {
+export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, trace, engine, table, whole, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed, tall = false, keep, personal }: Props): ReactElement {
   const fontSize = useApp((s) => s.settings.fontSize)
   const compactRows = useApp((s) => s.settings.compactRows)
   const rowHeight = tall ? Math.round(fontSize * 1.45) * 4 + 10 : fontSize + (compactRows ? 8 : 14)
@@ -325,7 +327,8 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
         { label: 'Sort descending', disabled: now?.descending === true, run: () => setSort({ column: name, descending: true }) },
         ...(now ? [{ label: 'Remove sorting', run: () => setSort(null) }] : []), 'line' as const,
       ] : []),
-      ...(onSummary ? [{ label: 'Summarize column', run: () => onSummary(index) }, 'line' as const] : []),
+      ...(onSummary ? [{ label: 'Summarize column', run: () => onSummary(index) }, ...(trace ? [] : ['line' as const])] : []),
+      ...(trace ? [{ label: trace.label, run: () => trace.run(index) }, 'line' as const] : []),
       { label: 'Copy name', run: () => { void api.copy(name); toast('Copied the name') } },
       { label: 'Copy its values', disabled: !rows.length, run: () => void copyValues({ ...copyable, selection: { anchor: { row: 0, col: index }, focus: { row: rows.length - 1, col: index } } }, 'plain') },
       ...(personal ? [personal[index] ? { label: 'Not personal data, show it', run: () => void markPersonal(name, false) } : { label: 'Personal data, hide it', run: () => void markPersonal(name, true) }] : []),

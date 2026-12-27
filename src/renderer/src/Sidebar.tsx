@@ -21,6 +21,7 @@ import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
 import { keepStructure } from './CompareTab'
 import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openDescribe, openCompare, openSince, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { canTrace, LineageDialog } from './LineageDialog'
 import { ChecksDialog } from './ChecksDialog'
 import { TestDataDialog } from './TestDataDialog'
 
@@ -82,6 +83,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
   const [importing, setImporting] = useState<{ profile: ProfileSummary; database: string; schema: string; first: FilePreview } | null>(null)
   const [creating, setCreating] = useState<DesignTarget | null>(null)
   const [backup, setBackup] = useState<BackupTarget | null>(null)
+  const [tracing, setTracing] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [checking, setChecking] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [filling, setFilling] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [copying, setCopying] = useState<CopySource | null>(null)
@@ -331,6 +333,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(owner.engine === 'redis' ? [] : [{ label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) }]),
         ...(relation ? [{ label: 'Combine with other data…', run: () => setCombining({ connectionId: id, database: catalogDatabase(id, database), name: object.name === ALL_KEYS ? 'keys' : object.name, source: { browse: { schema, table: object.name, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 } } }) }] : []),
         ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
+        ...(relation && canTrace(owner.engine) ? [{ label: 'Where it is used…', run: () => setTracing({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(relation && canCheck(owner.engine) ? [{ label: 'Check the data…', run: () => setChecking({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(owner.readOnly || owner.engine === 'redis' ? [] : [
           'line' as const,
@@ -426,6 +429,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
       {backup && <BackupDialog target={backup} onClose={() => setBackup(null)} />}
       {combining && <CombineDialog from={combining} onClose={() => setCombining(null)} />}
       {copying && <CopyDialog source={copying} onClose={() => setCopying(null)} />}
+      {tracing && <LineageDialog profile={tracing.profile} database={tracing.database} about={{ schema: tracing.schema, table: tracing.table }} onClose={() => setTracing(null)} />}
       {checking && <ChecksDialog {...checking} onClose={() => setChecking(null)} />}
       {filling && <TestDataDialog {...filling} onClose={() => setFilling(null)} onDone={() => { const { profile, database, schema, table } = filling; void tableChanged(profile.id, database, schema, table, table).then(() => openTable(profile.id, database, schema, table)) }} />}
       {importing && (

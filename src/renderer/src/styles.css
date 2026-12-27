@@ -1113,3 +1113,17 @@ code.plain { font: inherit; }
 .review-fine { display: flex; gap: 9px; margin-top: 14px; line-height: 1.45; }
 .review-fine svg { flex: none; margin-top: 2px; color: var(--accent); }
 .cm-tooltip-lint { max-width: 460px; }
+.lineage { display: grid; gap: 14px; align-content: start; min-height: 200px; }
+.lineage h3 { margin: 0 0 6px; font-size: 13px; }
+.lineage h4 { margin: 10px 0 2px; font-size: 12px; font-weight: 500; color: var(--ink-soft); }
+.lineage ul { margin: 0; padding: 0; list-style: none; }
+.lineage section > div li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 3px 0; }
+.lineage code { display: block; margin: 3px 0; padding: 4px 8px; font: 12px/1.45 var(--mono); color: var(--ink-soft); background: var(--well); border-radius: 6px; overflow-wrap: anywhere; }
+.lineage .chain > li { padding: 9px 0; border-top: 1px solid var(--line-soft); }
+.lineage .chain > li:first-child { border-top: 0; padding-top: 0; }
+.lineage .chain ul { margin: 3px 0 0 4px; padding-left: 12px; border-left: 1px solid var(--line); }
+.lineage .chain ul li { display: flex; gap: 8px; padding: 3px 0; }
+.lineage .chain ul li > svg { flex: none; margin-top: 2px; color: var(--accent); }
+.lineage .chain ul li > div { min-width: 0; }
+.lineage .chain .small { margin-left: 8px; }
+.lineage strong { font-weight: 550; }

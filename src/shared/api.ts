@@ -7,6 +7,7 @@ import type { Notebook } from './notebook'
 import type { SharedKind } from './sharing'
 import type { ToolQuestion, ToolServer, ToolServerState } from './askTools'
 import type { DataCheck } from './dataChecks'
+import type { Definition } from './lineage'
 import type { Schedule, ScheduleRun } from './schedule'
 import type { CheckReport } from './checkup'
 import type { KeptShape, SchemaShape } from './compare'
@@ -63,6 +64,8 @@ export interface Requests {
   columns(id: string, database: string, schema: string): Record<string, string[]>
   definition(id: string, database: string, schema: string, object: Pick<DbObject, 'name' | 'kind' | 'signature' | 'table'>): string
 
+  /** The text of the views, routines and triggers of a schema, and how many could not be read. */
+  definitions(id: string, database: string, schema: string): { all: Definition[]; left: number }
   resultSource(id: string, database: string, sql: string, columns: ResultColumn[]): ResultSource
   run(id: string, request: RunRequest): RunReport
   /** The rows that an UPDATE or DELETE would change now, or null when that cannot be told. */

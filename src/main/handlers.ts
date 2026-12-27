@@ -56,6 +56,7 @@ import { fileRows, previewFile } from './importFile'
 import { newDatabase, ownDatabase, readFiles, removeOwn } from './openFiles'
 import { FIRST_QUERY, SAMPLE } from './sample'
 import { inFolder, JsonFile } from './store'
+import { readDefinitions } from '../core/definitions'
 import { Scheduler } from './scheduler'
 import { newerVersion, pageUrl } from './updates'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
@@ -461,6 +462,7 @@ export class App {
     columns: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.columnNames(schema)),
     definition: (id, database, schema, object) => this.workspace(id).catalog(database, (s) => s.definition(schema, object)),
 
+    definitions: (id, database, schema) => this.workspace(id).catalog(database, (s) => readDefinitions(s, schema)),
     resultSource: (id, database, sql, columns) => this.workspace(id).resultSource(database, sql, columns),
     run: async (id, request) => {
       const workspace = this.workspace(id)

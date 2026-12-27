@@ -9,6 +9,8 @@ import type { DuckReply } from '../../src/core/duckdbHost'
 import { setSqliteProcess } from '../../src/core/sqlite'
 import type { HostReply } from '../../src/core/sqliteHost'
 import { Workspace } from '../../src/core/workspace'
+import { readDefinitions } from '../../src/core/definitions'
+import { columnsRead, traceQuery } from '../../src/shared/lineage'
 import { checksSql, suggestChecks, wrongRowsSql, type DataCheck } from '../../src/shared/dataChecks'
 import type { SqlEngine } from '../../src/shared/rows'
 import { scheduleProblem } from '../../src/shared/schedule'
@@ -88,6 +90,21 @@ describe.each(SERVERS)('data checks on $name', (s) => {
     await run(`DELETE FROM ${items}`.replace(/$/, s.engine === 'clickhouse' ? ' WHERE 1 = 1' : ''))
     // Nothing at all is nothing new.
     expect((await run(checksSql([checks[7]!], detail, s.engine))).length).toBe(1)
+  })
+  it('follows the columns of a view to the tables, and finds what uses them', async () => {
+    const made = n('check_seen')
+    await run(`DROP VIEW ${made}`).catch(() => {})
+    await run(`CREATE VIEW ${made} AS SELECT i.id, i.price * 2 AS twice, k.name AS kind FROM ${items} i JOIN ${kinds} k ON k.id = i.kind_id`)
+    try {
+      const at = s.engine === 'sqlite' ? '' : s.database
+      const { all } = await ws.catalog(at, (session) => readDefinitions(session, s.schema))
+      const columns = await ws.catalog(at, (session) => session.columnNames(s.schema))
+      const catalog = { main: s.schema, schemas: [s.schema], routines: [], tables: Object.entries(columns).map(([name, list]) => ({ schema: s.schema, name, columns: list.map((c) => ({ name: c })) })) }
+      const view = all.find((d) => d.name === made)!
+      const traced = traceQuery(view.sql, s.engine, catalog, all, `${s.schema}.${made}`)!
+      expect(traced.map((c) => [c.how === null, ...c.from.map((o) => `${o.table}.${o.column}`)])).toEqual([[true, `${items}.${n('id')}`], [false, `${items}.${n('price')}`], [true, `${kinds}.${n('name')}`]])
+      expect(columnsRead(view.sql, s.engine, catalog, { schema: s.schema, name: items })).toEqual({ columns: [n('id'), n('price'), n('kind_id')], every: false })
+    } finally { await run(`DROP VIEW ${made}`) }
   })
   it('suggests rules that the rows keep', async () => {
     const detail = await ws.describe(s.engine === 'sqlite' ? '' : s.database, s.schema, items)

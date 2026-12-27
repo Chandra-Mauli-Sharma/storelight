@@ -6,6 +6,7 @@ import { Workspace } from '../src/core/workspace'
 import { FIRST_QUERY, SAMPLE } from '../src/main/sample'
 import { DEFAULT_SETTINGS } from '../src/main/validate'
 import { affectedSql } from '../src/shared/affected'
+import { readDefinitions } from '../src/core/definitions'
 import type { DataCheck } from '../src/shared/dataChecks'
 import type { Bridge, MenuCommand, RequestName, Requests } from '../src/shared/api'
 import { formatter, extensionOf } from '../src/shared/export'
@@ -153,6 +154,7 @@ const handlers: { [K in RequestName]?: (...args: Parameters<Requests[K]>) => Asy
     return { rows, path: download(`${suggestedName}.${extensionOf(format)}`, [...parts, out.close()]) }
   },
   cancelExport: () => {},
+  definitions: (_id, database, schema) => workspace.catalog(database, (s) => readDefinitions(s, schema)),
   testData: (_id, database, schema, table) => workspace.catalog(database, async (s) => testDataContext(s, 'sqlite', await s.describeTable(schema, table), false)),
   fillTable: async (_id, database, schema, table, { plan, count }) => {
     if (!Number.isInteger(count) || count < 1 || count > 10_000) throw new DbError('Choose from 1 to 10,000 rows here. The app adds up to a million.')

@@ -12,6 +12,7 @@ import { CombineDialog } from './CombineDialog'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { CopyMenu } from './copying'
 import { LookButton, OtherLook, useTall, type Look } from './Looks'
+import { canTrace, LineageDialog } from './LineageDialog'
 import { Grid, Inspector, NothingPicked, wholeValue, type CellRef, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import { useUndo } from './undo'
@@ -115,6 +116,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const [inspect, setInspect] = useState(false)
   const [look, setLook] = useState<Look>('table')
   const [tall, setTall] = useTall()
+  const [tracing, setTracing] = useState<string | null>(null)
   const [filterOpen, setFilterOpen] = useState(false)
   const [edits, setEdits] = useState<Record<number, Draft>>({})
   const [deleted, setDeleted] = useState<Set<number>>(new Set())
@@ -393,6 +395,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
             <Grid tall={tall} columns={veil.columns} rows={veil.rows} personal={veil.kinds} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
               engine={profile?.engine ?? 'mysql'} table={{ schema: tab.schema, name: tab.table }} whole={whole} menu={menu} follow={follow}
               sort={request.sort} setSort={(sort) => void go({ offset: 0, sort })} hidden={hiddenColumns} onHide={setHiddenColumns} changed={changed}
+              trace={profile && canTrace(profile.engine) ? { label: 'Where it is used…', run: (col) => setTracing(columns[col]!.name) } : undefined}
               {...(redis ? {} : { onSummary: (col: number) => { if (canSummarise(columns[col]!.kind, profile?.engine ?? 'mysql')) setSummed(columns[col]!.name); else toast('A column of this type cannot be summarized.') } })}
               onSort={(column) => void go({ offset: 0, sort: request.sort?.column !== column ? { column, descending: false } : request.sort.descending ? null : { column, descending: true } })}
               editing={{
@@ -415,6 +418,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         </div>
       )}
       {combining && <CombineDialog from={{ connectionId: tab.connectionId, database, source: { browse: request }, name: tab.table }} onClose={() => setCombining(false)} />}
+      {tracing !== null && profile && <LineageDialog profile={profile} database={tab.database} about={{ schema: tab.schema, table: tab.table, column: tracing }} onClose={() => setTracing(null)} />}
       {importing && profile && <ImportDialog schema={tab.schema} table={redis ? (/^[^*]*:(?=\*$)/.exec(tab.table)?.[0] ?? '') : tab.table} database={database} detail={redis ? null : detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
       {pending > 0 && (
         <div className="savebar" role="status">

@@ -33,6 +33,7 @@ import { unknownNames } from '../../shared/names'
 import { KeysFor, titled } from './shortcuts'
 import { Icon } from './icons'
 import { FasterDialog } from './FasterDialog'
+import { canTrace, LineageDialog } from './LineageDialog'
 import { ReviewDialog } from './ReviewDialog'
 import { PlanView } from './PlanView'
 import { GraphView } from './GraphView'
@@ -583,6 +584,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const [pinning, setPinning] = useState(false)
   const [combining, setCombining] = useState(false)
   const [scheduling, setScheduling] = useState(false)
+  const [tracing, setTracing] = useState<number | null>(null)
   /** The rows before the last run, when that was a repeated one. */
   const before = useRef<{ set: ResultSet; from: string } | null>(null)
   const place = JSON.stringify([tab.connectionId, tab.database, sql])
@@ -766,7 +768,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
             { label: 'Set to NULL', disabled: !canEdit(at.row, at.col) || !from.detail.columns.find((c) => c.name === from.columns[at.col])?.nullable, run: () => edit(at.row, at.col, null) },
             { label: newAt(at.row) >= 0 ? 'Remove new row' : drafts.deleted.has(order[at.row]!) ? 'Keep row' : 'Delete row', danger: !drafts.deleted.has(order[at.row]!), run: () => remove(at) }, 'line',
           ])}
-          hidden={hiddenColumns} onHide={setHiddenColumns} onSummary={setSummed} changed={changed}
+          hidden={hiddenColumns} onHide={setHiddenColumns} onSummary={setSummed} trace={profile && canTrace(engine) ? { label: 'Where it comes from…', run: setTracing } : undefined} changed={changed}
           setSort={(next) => { setSelection(null); setSort(next && { index: set.columns.findIndex((c) => c.name === next.column), descending: next.descending }) }}
           sort={sort ? { column: set.columns[sort.index]!.name, descending: sort.descending } : null}
           onSort={(name) => {
@@ -780,6 +782,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
           load={veil.whole(whole)?.(focus.row)} />}
       </div>}
       {choosing && <ContextMenu x={choosing.x} y={choosing.y} close={() => setChoosing(null)} items={others.map((o) => ({ label: o.label, checked: against?.set === o.set, run: () => setAgainst(o) }))} />}
+      {tracing !== null && profile && <LineageDialog profile={profile} database={tab.database || getState().connected[profile.id]?.database || ''} about={{ sql, column: tracing, name: set.columns[tracing]!.name }} onClose={() => setTracing(null)} />}
       {scheduling && profile && <ScheduleDialog schedule={newSchedule({ name: /^Query \d+$/.test(tab.title) ? '' : tab.title, connectionId: profile.id, database: tab.database, sql })} onClose={() => setScheduling(false)} />}
       {combining && profile && <CombineDialog from={{ connectionId: profile.id, database: catalogDatabase(profile.id, tab.database) || tab.database, source: { sql }, name: from?.detail.name ?? (/^Query \d+$/.test(tab.title) ? 'result' : tab.title) }} onClose={() => setCombining(false)} />}
       {pinning && profile && <PinDialog set={set} sql={sql} written={written} engine={engine} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}

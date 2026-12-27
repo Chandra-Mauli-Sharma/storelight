@@ -2,6 +2,11 @@
 
 Newest first. Small fixes are left out.
 
+## 1.66 (28 December 2026)
+
+- Where a column comes from: right-click a column of a result to follow it through queries and views to the tables, with every calculation on the way
+- Where it is used: right-click a table or one of its columns to see the keys, views, routines, triggers, saved queries, dashboards, notebooks and schedules that read it
+
 ## 1.65 (27 December 2026)
 
 - CouchDB: see databases as tables, filter and edit documents, write `_find` and other requests, read views, make indexes, import files, and use it with Ask AI and MCP

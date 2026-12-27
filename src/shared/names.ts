@@ -96,6 +96,8 @@ export function read(sql: string, start: number, engine: Engine, catalog: Catalo
     const listed = word === 'from' && queries.at(-1)! && previous !== 'distinct'
     if (!(listed || word === 'join' || (word === 'using' && /^(?:merge|delete)$/.test(lower(tokens[0]))) || (word === 'into' && WRITES_INTO.test(previous)) || (word === 'update' && i === 0))) continue
     let p = i + 1
+    // FROM (a JOIN b ON …), as MySQL and DuckDB write the views that they keep.
+    while (tokens[p]?.text === '(' && (tokens[p + 1]?.text === '(' || (isName(tokens[p + 1]) && !/^(?:select|with|values|from|table)$/.test(lower(tokens[p + 1]))))) p++
     for (;;) {
       if (/^(?:only|ignore|low_priority|table)$/.test(lower(tokens[p])) && isName(tokens[p + 1])) p++
       if (!isName(tokens[p])) { out.open = true; break }
