@@ -29,6 +29,8 @@ describe.each([
   const line = M.replaceAll(' ', '\\ ')
 
   beforeAll(async () => {
+    // Version 3 has no setting for a first database, and makes one with the first point.
+    if (major === 3) expect((await fetch(`http://127.0.0.1:${port}/api/v3/write_lp?db=shop`, { method: 'POST', body: 'seed v=1' })).ok).toBe(true)
     expect((await one(`INSERT ${line},room=kitchen,city=Pune value=21.5,ok=true,note="it's; \\"warm\\" 100%",n=9007199254740993i 1767225600000000001\n${line},room=hall value=19 1767225660000000000\n${line},room=attic value=5,n=2i 1767225720000000000`)).affected).toBe(3)
   })
   afterAll(async () => {
