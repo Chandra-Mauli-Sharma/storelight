@@ -9,7 +9,7 @@ import { DbError, toErrorInfo } from '../core/errors'
 import { changedBy, backOf, countOf, reportOf, sameOutcome, type Rehearsed } from '../core/rehearse'
 import { UNDO_ROWS, Workspace, type RowsBack } from '../core/workspace'
 import { socketPath } from '../mcp/bridge'
-import { createServer, type Caller, type Gateway, type NewCard, type ValueSearch } from '../mcp/server'
+import { createServer, ENGINE_WORDS, placeOf, type Caller, type Gateway, type NewCard, type ValueSearch } from '../mcp/server'
 import type { CheckReport } from '../shared/checkup'
 import type { ColumnSummary } from '../shared/columnSummary'
 import { CARD_ROWS, suggestShow, widthFor, type Dashboard, type DashboardCard } from '../shared/dashboard'
@@ -17,14 +17,13 @@ import { fromMarkdown, type Notebook } from '../shared/notebook'
 import type { Diagram } from '../shared/diagram'
 import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
 import { affectedSql, undoableSql, type AffectedSql } from '../shared/affected'
-import { detailWithoutHidden, hidesAnything, isHiddenColumn, isHiddenTable, NOTHING_HIDDEN, plainStar, privacyObjection, readNames, withoutHidden } from '../shared/privacy'
+import { detailWithoutHidden, diagramWithoutHidden, hidesAnything, isHiddenColumn, isHiddenTable, NOTHING_HIDDEN, plainStar, privacyObjection, readNames, reportWithoutHidden, withoutHidden } from '../shared/privacy'
 import { unknownNames } from '../shared/names'
 import { hoursText, inHours, joinHidden, parseRules, ruleFor } from '../shared/aiRules'
 import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
-import { dynamoPlace } from '../shared/dynamo'
-import { hasSchemas, type AiStep, type Cell, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiRule, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type Rehearsal, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { hasSchemas, type AiStep, type Cell, type Affected, isClipped, isRelational, isSql, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiRule, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type Rehearsal, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -409,7 +408,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', influx: 'InfluxDB, asked in InfluxQL', neo4j: 'Neo4j, asked in Cypher', couch: 'CouchDB, asked with requests such as POST /orders/_find', oracle: 'Oracle Database', bigquery: 'BigQuery, which is paid for by what a query reads, so name only the columns you need', snowflake: 'Snowflake, whose warehouse is paid for while it runs, so name only the columns you need', trino: 'Trino, which reads several databases and files through one server, each as a catalog' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: ENGINE_WORDS[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
       ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query. SELECT * works on one table, and leaves them out.' } : {}),
     }))
@@ -422,14 +421,7 @@ export class AiAccessServer implements Gateway {
   }
 
   private async schemaFor(profile: ConnectionProfile, database: string, schema: string): Promise<string> {
-    if (hasSchemas(profile.engine)) return schema || mainSchema(profile.engine, profile.engine === 'oracle' ? (await (await this.workspace(profile, 'read')).info(database)).schemas : [])
-    if (profile.engine === 'sqlite') return 'main'
-    if (profile.engine === 'couch') return 'server'
-    if (profile.engine === 'elastic') return schema || database || 'cluster'
-    if (profile.engine === 'dynamo') return dynamoPlace(profile.host)
-    const name = database || schema || profile.database
-    if (!name) throw new DbError('Name a database. Use list_schemas to see them.')
-    return name
+    return placeOf(profile, database, schema, async () => (await (await this.workspace(profile, 'read')).info(database)).schemas)
   }
 
   async objects(connection: string, database: string, schema: string): ReturnType<Gateway['objects']> {
@@ -452,12 +444,7 @@ export class AiAccessServer implements Gateway {
     if (profile.engine === 'elastic') throw new DbError('get_schema does not work for Elasticsearch, whose indices have no links. Use list_tables and describe_table.')
     const name = await this.schemaFor(profile, database, schema)
     const { tables, keys } = await (await this.workspace(profile, 'read')).catalog(database, (s) => s.diagram(name))
-    const hidden = this.hiddenOn(profile.id)
-    const seen = (table: string, columns: string[]): boolean => !isHiddenTable(hidden, table) && !columns.some((c) => isHiddenColumn(hidden, c))
-    return { schema: name, diagram: {
-      tables: tables.filter((t) => seen(t.name, [])).map((t) => ({ ...t, columns: t.columns.filter((c) => !isHiddenColumn(hidden, c.name)) })),
-      keys: keys.filter((k) => seen(k.table, k.columns) && seen(k.refTable, k.refColumns)),
-    } }
+    return { schema: name, diagram: diagramWithoutHidden({ tables, keys }, this.hiddenOn(profile.id)) }
   }
 
   async checkUp(connection: string, database: string, schema: string): Promise<{ schema: string; engine: ConnectionProfile['engine']; report: CheckReport }> {
@@ -465,8 +452,7 @@ export class AiAccessServer implements Gateway {
     if (!isSql(profile.engine)) throw new DbError('check_database is only for SQL databases.')
     const name = await this.schemaFor(profile, database, schema)
     const report = await (await this.workspace(profile, 'read')).catalog(database, (s) => checkUp(s, profile.engine, name))
-    const seen = (table: string): boolean => !isHiddenTable(this.hiddenOn(profile.id), table)
-    return { schema: name, engine: profile.engine, report: { ...report, tables: report.tables.filter((t) => seen(t.name)), indexes: report.indexes.filter((i) => seen(i.table)), keys: report.keys.filter((k) => seen(k.table) && seen(k.refTable)), counters: report.counters.filter((c) => seen(c.table)) } }
+    return { schema: name, engine: profile.engine, report: reportWithoutHidden(report, this.hiddenOn(profile.id)) }
   }
 
   async summarize(connection: string, database: string, schema: string, table: string, column: string, caller: Caller): Promise<ColumnSummary> {

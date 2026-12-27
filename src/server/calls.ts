@@ -10,16 +10,17 @@ import { writeExport } from '../main/exportFile'
 import { JsonFile } from '../main/store'
 import { DEFAULT_SETTINGS, parseSettings } from '../main/validate'
 import type { Requests } from '../shared/api'
-import { CARD_ROWS, MAX_CARDS } from '../shared/dashboard'
+import { CARD_ROWS, MAX_CARDS, type Dashboard } from '../shared/dashboard'
 import { extensionOf } from '../shared/export'
-import { MAX_CELLS } from '../shared/notebook'
+import { MAX_CELLS, type Notebook } from '../shared/notebook'
 import { detailWithoutHidden, isHiddenColumn, isHiddenTable, withoutHidden } from '../shared/privacy'
 import { browseSql } from '../shared/rows'
 import { judge, qualified, splitStatements } from '../shared/sql'
 import type { TeamCalls, TeamPerson } from '../shared/team'
-import { hasSchemas, isRelational, type BrowseRequest, type HistoryEntry, type ProfileSummary, type ResultSet, type SavedTab, type Settings, type TableDetail } from '../shared/types'
+import { hasSchemas, isRelational, type BrowseRequest, type HistoryEntry, type ProfileSummary, type ResultSet, type SavedQuery, type SavedTab, type Settings, type TableDetail } from '../shared/types'
 import type { Forms } from './forms'
 import type { Right, Team } from './team'
+import type { Tools } from './tools'
 import { newToken } from './vault'
 
 type Async<T> = T | Promise<T>
@@ -69,7 +70,7 @@ export class Server {
   /** Files that wait to be fetched, each once. */
   private readonly files = new Map<string, { person: string; path: string; name: string; until: number }>()
 
-  constructor(private readonly folder: string, readonly team: Team, private readonly forms: Forms, private readonly version: string) {
+  constructor(private readonly folder: string, readonly team: Team, private readonly forms: Forms, private readonly tools: Tools, private readonly version: string) {
     const may = (person: TeamPerson, id: string | null): boolean => { if (!id) return true; try { team.right(person, id); return true } catch { return false } }
     this.queries = new Shelf(join(folder, 'queries.json'), (p, q) => may(p, q.connectionId))
     this.boards = new Shelf(join(folder, 'dashboards.json'), (p, d) => (d.cards ?? []).every((c) => may(p, c.connectionId)))
@@ -86,6 +87,16 @@ export class Server {
     this.own.set(person.id, made)
     return made
   }
+
+  keepDashboard(person: TeamPerson, d: Dashboard): Promise<void> {
+    if (list(d?.cards).length > MAX_CARDS) throw new DbError(`A dashboard holds up to ${MAX_CARDS} cards.`)
+    return this.boards.put(person, d)
+  }
+  keepNotebook(person: TeamPerson, n: Notebook): Promise<void> {
+    if (list(n?.cells).length > MAX_CELLS) throw new DbError(`A notebook holds up to ${MAX_CELLS} cells.`)
+    return this.books.put(person, n)
+  }
+  savedQueries(person: TeamPerson): SavedQuery[] { return this.queries.all(person) }
 
   /** Gives a finished export to the person who made it, once. */
   file(person: TeamPerson, token: string): { path: string; name: string } | null {
@@ -157,7 +168,7 @@ export class Server {
       // The team
       teamStatus: () => ({
         me: person, version: this.version, waiting: team.waiting(person), forms: this.forms.all(person).length,
-        access: Object.fromEntries(team.rights(person).map((r) => [r.profile.id, { access: r.access, approves: r.approves, limited: r.limited }])),
+        access: Object.fromEntries(team.rights(person).map((r) => [r.profile.id, { access: r.access, approves: r.approves, limited: r.limited, ai: r.ai }])),
       }),
       askTeam: (id, database, sql, reason) => team.ask(person, id, database, sql, reason),
       teamRequests: () => team.asked(person),
@@ -176,8 +187,11 @@ export class Server {
       removeForm: (id) => { admin(); return this.forms.remove(id) },
       runForm: (id, values, reason) => this.forms.run(person, id, values, reason, slot('form')),
       applyForm: (id, token) => this.forms.apply(person, id, token),
+      teamTools: () => this.tools.all(person),
+      makeTool: (name, changes, connections) => this.tools.make(person, name, changes, connections),
+      removeTool: (id) => this.tools.remove(person, id),
       teamConnections: () => { admin(); return team.all() },
-      saveTeamConnection: (profile, secrets, grants) => { admin(); return team.save(profile, secrets, grants) },
+      saveTeamConnection: (profile, secrets, grants, ai) => { admin(); return team.save(profile, secrets, grants, ai) },
       removeTeamConnection: (id) => { admin(); return team.remove(id) },
       testTeamConnection: (profile, secrets) => { admin(); return team.test(profile, secrets) },
 
@@ -342,10 +356,10 @@ export class Server {
       // What is kept
       savedQueries: () => this.queries.all(person), saveQuery: (q) => this.queries.put(person, { ...q, short: q.short ?? '' }), removeQuery: (id) => this.queries.drop(person, id),
       dashboards: () => this.boards.all(person),
-      saveDashboard: (d) => { if (list(d?.cards).length > MAX_CARDS) throw new DbError(`A dashboard holds up to ${MAX_CARDS} cards.`); return this.boards.put(person, d) },
+      saveDashboard: (d) => this.keepDashboard(person, d),
       removeDashboard: (id) => this.boards.drop(person, id),
       notebooks: () => this.books.all(person),
-      saveNotebook: (n) => { if (list(n?.cells).length > MAX_CELLS) throw new DbError(`A notebook holds up to ${MAX_CELLS} cells.`); return this.books.put(person, n) },
+      saveNotebook: (n) => this.keepNotebook(person, n),
       removeNotebook: (id) => this.books.drop(person, id),
       history: async (search) => (await team.entries(person, search, false)).filter((e) => e.person === person.id && !e.sql.startsWith('--')).map((e): HistoryEntry => ({ id: e.id, at: e.at, connectionId: e.connectionId, connectionName: e.connectionName, database: e.database, sql: e.sql, durationMs: e.ms, ok: e.ok, rows: e.rows, ...(e.error ? { error: e.error } : {}) })),
       getSettings: () => this.mine(person).get().settings,
@@ -364,7 +378,7 @@ export class Server {
 
   async close(): Promise<void> {
     await this.team.close()
-    await this.forms.settled()
+    await Promise.all([this.forms.settled(), this.tools.settled()])
     await Promise.all([this.queries.settled(), this.boards.settled(), this.books.settled(), ...[...this.own.values()].map((f) => f.settled())])
     await rm(join(this.folder, 'files'), { recursive: true, force: true })
   }

@@ -2,9 +2,10 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { Workspace } from '../../src/core/workspace'
 import { startServer } from '../../src/server/index'
-import type { TeamConnection, TeamEntry, TeamForm, TeamFormResult, TeamGrant, TeamPerson, TeamRequest, TeamStatus } from '../../src/shared/team'
+import type { TeamConnection, TeamEntry, TeamForm, TeamFormResult, TeamGrant, TeamPerson, TeamRequest, TeamStatus, TeamTool } from '../../src/shared/team'
 import type { BrowsePage, ConnectionProfile, Engine, ProfileSummary, RunReport, SavedRows } from '../../src/shared/types'
 
 const base = (engine: Engine, port: number, user: string, password: string, database: string): { profile: ConnectionProfile; password: string } => ({
@@ -308,6 +309,126 @@ describe.each(SERVERS.map((s, i) => ({ engine: s.profile.engine, i })))('forms o
     expect((await fill(asha, one.id, { yes: 'no', day: '2024-02-28', note: 'hello' })).set!.rows).toEqual([['1', '0', '0', 'hello']])
     await expect(fill(asha, one.id, { yes: 'yes', day: '2023-02-29' })).rejects.toThrow('Day: enter a date.')
     await admin.call('removeForm', one.id)
+  })
+})
+
+describe('AI tools of a person', () => {
+  const { profile } = SERVERS[0]!
+  const id = profile.id
+  const clients: Client[] = []
+  const connect = async (token: string): Promise<Client> => {
+    const client = new Client({ name: 'a-tool', version: '1' })
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${at}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
+    clients.push(client)
+    return client
+  }
+  const use = async (client: Client, name: string, args: Record<string, unknown>): Promise<{ text: string; failed: boolean; value: any }> => {
+    const done = await client.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean }
+    const text = done.content[0]!.text
+    let value: unknown = null
+    try { value = JSON.parse(text) } catch { /* An error is plain text. */ }
+    return { text, failed: done.isError === true, value }
+  }
+  const grant = (grants: TeamGrant[], ai: boolean): Promise<TeamConnection> => admin.call('saveTeamConnection', profile, {}, grants, ai)
+  const names = async (): Promise<unknown[]> => (await direct(0, `SELECT name FROM ${table} ORDER BY id`)).map((r) => r[0])
+  const later = async (check: (r: TeamRequest) => boolean, who: Visitor): Promise<TeamRequest> => {
+    for (let i = 0; i < 100; i++) { const found = (await who.call<TeamRequest[]>('teamRequests')).find((r) => r.state === 'waiting' && check(r)); if (found) return found; await new Promise((r) => setTimeout(r, 50)) }
+    throw new Error('No request came')
+  }
+  afterAll(async () => { for (const c of clients) await c.close() })
+
+  it('needs a key, which ends with the person or when it is removed', async () => {
+    for (const authorization of ['', 'Bearer nothing', `Bearer sl_${'x'.repeat(43)}`]) expect((await fetch(`${at}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization }, body: '{}' })).status).toBe(401)
+    // A signed-in browser is not enough, so another site cannot use it.
+    expect((await fetch(`${at}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: asha.cookie }, body: '{}' })).status).toBe(401)
+    const { tool, token } = await asha.call<{ tool: TeamTool; token: string }>('makeTool', 'Short', false, [])
+    expect(await readFile(join(folder, 'tools.json'), 'utf8')).not.toContain(token)
+    expect(tool).not.toHaveProperty('digest')
+    const client = await connect(token)
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(['run_query', 'list_forms', 'run_form']))
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toEqual(expect.arrayContaining(['execute_statement']))
+    await ravi.call('removeTool', tool.id)
+    expect(await asha.call('teamTools')).toHaveLength(1)
+    await asha.call('removeTool', tool.id)
+    await expect(client.listTools()).rejects.toThrow()
+  })
+
+  it('reads only where AI tools are allowed, and never more than the person', async () => {
+    const hidden = { tables: [], columns: ['email'] }
+    await grant([{ person: people['Asha']!.id, access: 'read', approves: false, hidden }], false)
+    const { token } = await asha.call<{ token: string }>('makeTool', 'Reader', true, [])
+    const client = await connect(token)
+    expect((await use(client, 'list_connections', {})).value).toEqual([])
+    expect((await use(client, 'run_query', { connection: profile.name, sql: 'SELECT 1' })).text).toContain('AI tools may not use it')
+    await grant([{ person: people['Asha']!.id, access: 'read', approves: false, hidden }], true)
+    expect((await use(client, 'list_connections', {})).value).toMatchObject([{ id, access: 'Reads only' }])
+    expect((await use(client, 'run_query', { connection: profile.name, sql: `SELECT id, name FROM ${table} ORDER BY id` })).value.rows).toEqual([['1', 'Asha'], ['2', 'Ravi'], ['3', 'Meera']])
+    for (const sql of [`SELECT email FROM ${table}`, `SELECT * FROM ${table}`, `DELETE FROM ${table}`]) expect((await use(client, 'run_query', { connection: id, sql })).failed, sql).toBe(true)
+    for (const [name, args] of Object.entries({ describe_table: { table }, get_schema: {}, find_value: { value: 'asha@shop.in' } })) expect((await use(client, name, { connection: id, ...args })).text, name).not.toMatch(/"email"/)
+    expect((await use(client, 'summarize_column', { connection: id, table, column: 'email' })).text).toContain('private')
+    expect((await use(client, 'summarize_column', { connection: id, table, column: 'name' })).value).toMatchObject({ rows: 3 })
+    expect((await use(client, 'explain_query', { connection: id, sql: `SELECT id FROM ${table}` })).value.steps.length).toBeGreaterThan(0)
+    expect((await use(client, 'execute_statement', { connection: id, sql: `DELETE FROM ${table}`, reason: 'x' })).text).toContain('only read')
+    const [entry] = await asha.call<TeamEntry[]>('teamRecord', 'SELECT id, name', false)
+    expect(entry).toMatchObject({ personName: 'Asha', tool: 'Reader', ok: true, rows: 3 })
+  })
+
+  it('waits for the person themselves, or for someone else where that is the rule', async () => {
+    await grant([{ person: people['Asha']!.id, access: 'write', approves: false, hidden: NOTHING }, { person: people['Ravi']!.id, access: 'read', approves: true, hidden: NOTHING }], true)
+    const { token } = await asha.call<{ token: string }>('makeTool', 'Writer', true, [id])
+    const client = await connect(token)
+    const change = use(client, 'execute_statement', { connection: id, sql: `UPDATE ${table} SET name = 'Mina' WHERE id = 3`, reason: 'A new name' })
+    const mine = await later((r) => r.tool === 'Writer', asha)
+    expect(mine).toMatchObject({ mine: true, mayAnswer: true, reason: 'A new name', report: { tables: [{ changed: 1 }] } })
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
+    await asha.call('answerTeam', mine.id, true, '')
+    expect((await change).value).toEqual([{ rows_changed: 1 }])
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Mina'])
+    const entry = (await asha.call<TeamEntry[]>('teamRecord', 'Mina', true))[0]!
+    expect(entry).toMatchObject({ tool: 'Writer', approvedBy: 'Asha', undo: 'possible' })
+    await asha.call('undoTeam', entry.id)
+
+    // Asha may only ask from now on, so her own yes is not enough for her tool.
+    await grant([{ person: people['Asha']!.id, access: 'ask', approves: true, hidden: NOTHING }, { person: people['Ravi']!.id, access: 'read', approves: true, hidden: NOTHING }], true)
+    const other = use(client, 'execute_together', { connection: id, statements: [`DELETE FROM ${table} WHERE id = 1`, `DELETE FROM ${table} WHERE id = 2`], reason: 'Clean up' })
+    const asked = await later((r) => r.reason === 'Clean up', asha)
+    expect(asked.mayAnswer).toBe(false)
+    await expect(asha.call('answerTeam', asked.id, true, '')).rejects.toMatchObject({ code: 'NO_ACCESS' })
+    await ravi.call('answerTeam', asked.id, false, 'Keep them')
+    expect(await other).toMatchObject({ failed: true, text: expect.stringContaining('Ravi declined this. They wrote: Keep them') })
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
+    expect((await use(client, 'request_status', { request: asked.id })).text).toContain('declined')
+    expect((await use(client, 'request_status', { request: 'other' })).text).toContain('no such request')
+  })
+
+  it('fills in forms, and never saves one without a yes', async () => {
+    const fields = [{ name: 'id', label: 'Number', kind: 'number' as const, choices: [], optional: false }]
+    const make = (name: string, sql: string): Promise<TeamForm> => admin.call('saveForm', { id: '', name, about: '', connectionId: id, engine: 'postgres', database: 'shop', sql, fields, people: [people['Asha']!.id], approval: false, changes: false })
+    const [look, drop] = [await make('Who', `SELECT name FROM ${table} WHERE id = :id`), await make('Drop', `DELETE FROM ${table} WHERE id = :id`)]
+    const { token } = await asha.call<{ token: string }>('makeTool', 'Forms', true, [])
+    const client = await connect(token)
+    expect((await use(client, 'list_forms', {})).value.forms.map((f: { name: string }) => f.name).sort()).toEqual(['Drop', 'Who'])
+    expect((await use(client, 'run_form', { form: 'who', values: { id: '2' } })).value.rows).toEqual([['Ravi']])
+    const change = use(client, 'run_form', { form: 'Drop', values: { id: '2' }, reason: 'Left' })
+    const mine = await later((r) => r.form === 'Drop', asha)
+    expect(mine.mayAnswer).toBe(true)
+    await asha.call('answerTeam', mine.id, false, '')
+    expect((await change).failed).toBe(true)
+    expect(await names()).toEqual(['Asha', 'Ravi', 'Meera'])
+    for (const f of [look, drop]) await admin.call('removeForm', f.id)
+  })
+
+  it('makes dashboards and notebooks for the team', async () => {
+    const { token } = await asha.call<{ token: string }>('makeTool', 'Maker', false, [])
+    const client = await connect(token)
+    expect((await use(client, 'create_dashboard', { connection: id, name: 'People', cards: [{ title: 'How many', sql: `SELECT count(*) FROM ${table}` }] })).value).toEqual({ name: 'People', cards: [{ title: 'How many', shown_as: 'number' }] })
+    expect((await use(client, 'create_notebook', { connection: id, name: 'Notes', markdown: '# Hi\n\n```sql\nSELECT 1\n```' })).value).toEqual({ name: 'Notes', queries: 1 })
+    expect((await ravi.call<{ name: string }[]>('dashboards')).map((d) => d.name)).toContain('People')
+    // Someone who may no longer come takes their tools with them.
+    await admin.call('changePerson', people['Asha']!.id, { off: true })
+    await expect(client.listTools()).rejects.toThrow()
+    await admin.call('changePerson', people['Asha']!.id, { off: false })
+    await asha.post('/api/sign-in', { email: 'asha@shop.in', password: 'Asha has a password' })
   })
 })
 

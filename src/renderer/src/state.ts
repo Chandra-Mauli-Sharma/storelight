@@ -157,7 +157,7 @@ export interface AppState {
   /** On the page of a team server: who this is, and what they may do. */
   team: TeamStatus | null
   /** What an administrator of a team is filling in. */
-  sharing: { type: 'edit'; connection: TeamConnection | null } | { type: 'access'; connection: TeamConnection } | { type: 'invite' } | { type: 'form'; form: TeamForm | null; from?: { sql: string; name: string; connectionId: string | null; database: string } } | null
+  sharing: { type: 'edit'; connection: TeamConnection | null } | { type: 'access'; connection: TeamConnection } | { type: 'invite' } | { type: 'tool' } | { type: 'form'; form: TeamForm | null; from?: { sql: string; name: string; connectionId: string | null; database: string } } | null
 }
 
 let state: AppState = {

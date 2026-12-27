@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
+import type { TeamTool } from '../../shared/team'
 import { ACCESS_NAMES, EVERYONE, type TeamAccess, type TeamConnection, type TeamEntry, type TeamGrant, type TeamPerson, type TeamRequest } from '../../shared/team'
 import type { Hidden } from '../../shared/types'
 import { hidesAnything, readNames } from '../../shared/privacy'
@@ -41,7 +42,7 @@ export function TeamTab({ tab, active }: { tab: Tab; active: boolean }): ReactEl
         {look === 'people' && <button className="primary" onClick={() => setState({ sharing: { type: 'invite' } })}><Icon name="plus" />Invite someone</button>}
       </div>
       <div className="checkup-page">
-        {look === 'forms' ? <Forms turn={turn} open={tab.form} admin={team.me.admin} /> : look === 'requests' ? <Requests turn={turn} /> : look === 'record' ? <Record turn={turn} /> : look === 'people' && team.me.admin ? <People turn={turn} me={team.me} /> : look === 'connections' && team.me.admin ? <Connections turn={turn} /> : <You me={team.me} />}
+        {look === 'forms' ? <Forms turn={turn} open={tab.form} admin={team.me.admin} /> : look === 'requests' ? <Requests turn={turn} /> : look === 'record' ? <Record turn={turn} /> : look === 'people' && team.me.admin ? <People turn={turn} me={team.me} /> : look === 'connections' && team.me.admin ? <Connections turn={turn} /> : <You me={team.me} turn={turn} />}
       </div>
     </div>
   )
@@ -88,10 +89,10 @@ function Request({ request: r, changed }: { request: TeamRequest; changed: () =>
       {r.note && <p>{r.byName} wrote: {r.note}</p>}
     </>
   )
-  const title = <><strong>{r.mine ? 'You' : r.personName}</strong> <span>in {r.connectionName}{r.database ? `, ${r.database}` : ''}{r.form ? `, with the form ${r.form}` : ''}</span><span className="grow" /><span className="muted">{r.state === 'waiting' ? when(r.at) : `${STATES[r.state]}${r.byName ? ` by ${r.byName}` : ''}, ${when(r.doneAt ?? r.at)}`}</span></>
+  const title = <><strong>{r.mine ? 'You' : r.personName}{r.tool ? `, with ${r.tool}` : ''}</strong> <span>in {r.connectionName}{r.database ? `, ${r.database}` : ''}{r.form ? `, with the form ${r.form}` : ''}</span><span className="grow" /><span className="muted">{r.state === 'waiting' ? when(r.at) : `${STATES[r.state]}${r.byName ? ` by ${r.byName}` : ''}, ${when(r.doneAt ?? r.at)}`}</span></>
   if (r.state !== 'waiting') return <details className="team-request" data-state={r.state}><summary>{title}</summary>{body}</details>
   return (
-    <article className="team-request" data-env={r.environment} aria-label={`Change by ${r.personName}`}>
+    <article className="team-request" data-env={r.environment} aria-label={`Change by ${r.tool ?? r.personName}`}>
       <header>{title}</header>
       {body}
       {problem && <p className="bad" role="alert">{problem}</p>}
@@ -128,7 +129,7 @@ function Record({ turn }: { turn: number }): ReactElement {
         <ul className="team-record">{all.map((e) => (
           <li key={e.id} data-bad={e.ok ? undefined : ''}>
             <details>
-              <summary><code>{e.sql.replace(/^-- /, '').replace(/\s+/g, ' ').slice(0, 200)}</code><span className="muted">{e.personName} in {e.connectionName}, {when(e.at)}. {e.ok ? (e.rows === null ? 'Done' : `${formatCount(e.rows)} ${e.rows === 1 ? 'row' : 'rows'}`) : 'Failed'}{e.form && e.sql !== `-- ${e.form}` ? `. With the form ${e.form}` : ''}{e.approvedBy ? `. ${e.approvedBy} said yes` : ''}{e.undo === 'done' ? '. Taken back' : ''}</span></summary>
+              <summary><code>{e.sql.replace(/^-- /, '').replace(/\s+/g, ' ').slice(0, 200)}</code><span className="muted">{e.personName}{e.tool ? ` with ${e.tool}` : ''} in {e.connectionName}, {when(e.at)}. {e.ok ? (e.rows === null ? 'Done' : `${formatCount(e.rows)} ${e.rows === 1 ? 'row' : 'rows'}`) : 'Failed'}{e.form && e.sql !== `-- ${e.form}` ? `. With the form ${e.form}` : ''}{e.approvedBy ? `. ${e.approvedBy} said yes` : ''}{e.undo === 'done' ? '. Taken back' : ''}</span></summary>
               <Sql className="block" engine={profileOf(e.connectionId)?.engine} text={e.sql} />
               {e.reason && <p>Why: {e.reason}</p>}
               {e.error && <p className="bad">{e.error}</p>}
@@ -201,14 +202,14 @@ function People({ turn, me }: { turn: number; me: TeamPerson }): ReactElement {
   )
 }
 
-function You({ me }: { me: TeamPerson }): ReactElement {
+function You({ me, turn }: { me: TeamPerson; turn: number }): ReactElement {
   const [old, setOld] = useState('')
   const [next, setNext] = useState('')
   const change = async (e: FormEvent): Promise<void> => {
     e.preventDefault()
     if (await attempt(async () => { await teamApi.changePassword(old, next); return true })) window.bridge.leaveTeam?.()
   }
-  return (
+  return (<>
     <section aria-label="You">
       <header><h3>{me.name}</h3><span className="grow" /><button onClick={() => window.bridge.leaveTeam?.()}>Sign out</button></header>
       <p className="muted">{me.email}{me.admin ? ', an administrator' : ''}</p>
@@ -220,6 +221,64 @@ function You({ me }: { me: TeamPerson }): ReactElement {
         <p className="muted small">You are signed out everywhere, and sign in with the new one.</p>
       </form>
     </section>
+    <AiTools turn={turn} />
+  </>)
+}
+
+/** The AI tools that work in the name of this person. */
+function AiTools({ turn }: { turn: number }): ReactElement {
+  const [all, setAll] = useState<TeamTool[]>([])
+  const load = (): void => void attempt(() => teamApi.teamTools()).then((t) => t && setAll(t))
+  useEffect(load, [turn])
+  const remove = async (t: TeamTool): Promise<void> => {
+    if (await ask({ title: `Remove ${t.name}?`, confirm: 'Remove', danger: true, body: <p>Its key stops working at once. What it did stays in the record.</p> })) { await attempt(() => teamApi.removeTool(t.id)); load() }
+  }
+  return (
+    <section aria-label="AI tools" className="team-tools">
+      <header><h3>AI tools</h3><span className="grow" /><button onClick={() => setState({ sharing: { type: 'tool' } })}><Icon name="plus" />Connect an AI tool</button></header>
+      <p className="muted">Claude, Cursor and others can work here in your name. They can never do more than you, and you or someone else says yes to each change.</p>
+      {all.length > 0 && <ul className="team-list">{all.map((t) => (
+        <li key={t.id} aria-label={t.name}><strong>{t.name}</strong>
+          <span className="muted">{t.changes ? 'Reads, and asks for changes' : 'Only reads'}{t.connections.length ? `, in ${t.connections.map((c) => profileOf(c)?.name ?? 'a removed connection').join(', ')}` : ''}. {t.used ? `Last used ${when(t.used)}` : 'Not used yet'}</span>
+          <span className="actions"><button className="icon-button" aria-label={`Remove ${t.name}`} title="Remove" onClick={() => void remove(t)}><Icon name="trash" /></button></span>
+        </li>
+      ))}</ul>}
+    </section>
+  )
+}
+
+function ToolDialog({ onClose }: { onClose: () => void }): ReactElement {
+  const team = useApp((s) => s.team)!
+  const profiles = useApp((s) => s.profiles)
+  const usable = profiles.filter((p) => team.access[p.id]?.ai)
+  const [name, setName] = useState('Claude Code')
+  const [changes, setChanges] = useState(false)
+  const [only, setOnly] = useState<string[]>(usable.map((p) => p.id))
+  const [token, setToken] = useState('')
+  const [problem, setProblem] = useState('')
+  const make = async (): Promise<void> => {
+    try { setToken((await teamApi.makeTool(name, changes, only.length === usable.length ? [] : only)).token); window.dispatchEvent(new Event('team-changed')) } catch (error) { setProblem(errorInfo(error).message) }
+  }
+  const at = `${location.origin}/mcp`
+  const ways: [string, string][] = token ? [
+    ['For Claude Code, run this', `claude mcp add --transport http storelight-team ${at} --header "Authorization: Bearer ${token}"`],
+    ['For Cursor and others, put this in their settings for MCP', JSON.stringify({ mcpServers: { 'storelight-team': { url: at, headers: { Authorization: `Bearer ${token}` } } } }, null, 2)],
+  ] : []
+  if (token) return (
+    <Modal title={`Connect ${name}`} width={640} onClose={onClose} footer={<><span className="grow" /><button className="primary" onClick={onClose}>Done</button></>}>
+      <p>This key is shown only now. Whoever has it can do what you allowed, so treat it like a password.</p>
+      {ways.map(([label, text]) => <section key={label} aria-label={label} className="tool-way"><header><strong>{label}</strong><span className="grow" /><button className="quiet" onClick={() => void attempt(async () => { await api.copy(text); return true }).then((ok) => { if (ok) toast('Copied', 'good') })}><Icon name="copy" />Copy</button></header><code className="block">{text}</code></section>)}
+    </Modal>
+  )
+  return (
+    <Modal title="Connect an AI tool" width={520} onClose={onClose} footer={<><span className="grow" /><button onClick={onClose}>Cancel</button><button className="primary" disabled={!name.trim() || (usable.length > 0 && !only.length)} onClick={() => void make()}>Make a key</button></>}>
+      <label className="field"><span>Name</span><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
+      {usable.length ? <fieldset className="form-people"><legend>What it may use</legend>{usable.map((p) => <label key={p.id} className="check"><input type="checkbox" checked={only.includes(p.id)} onChange={(e) => setOnly(e.target.checked ? [...only, p.id] : only.filter((x) => x !== p.id))} />{p.name}</label>)}</fieldset>
+        : <p className="risk">AI tools may not use any of your connections yet. An administrator allows it under Connections, Who may use it.</p>}
+      <label className="check"><input type="checkbox" checked={changes} onChange={(e) => setChanges(e.target.checked)} />It may ask for changes. A person says yes to each one</label>
+      <p className="muted small">The rows that it reads go to the service behind it, such as Anthropic or OpenAI.</p>
+      {problem && <p className="bad" role="alert">{problem}</p>}
+    </Modal>
   )
 }
 
@@ -227,8 +286,9 @@ function You({ me }: { me: TeamPerson }): ReactElement {
 export function SharingDialogs(): ReactElement | null {
   const sharing = useApp((s) => s.sharing)
   const close = (): void => setState({ sharing: null })
-  if (sharing?.type === 'edit') return <ConnectionDialog existing={sharing.connection?.profile ?? null} team={{ grants: sharing.connection?.grants ?? null, done: (connection) => setState({ sharing: sharing.connection ? null : { type: 'access', connection } }) }} onClose={close} />
+  if (sharing?.type === 'edit') return <ConnectionDialog existing={sharing.connection?.profile ?? null} team={{ grants: sharing.connection?.grants ?? null, ai: sharing.connection?.ai ?? false, done: (connection) => setState({ sharing: sharing.connection ? null : { type: 'access', connection } }) }} onClose={close} />
   if (sharing?.type === 'access') return <AccessDialog key={sharing.connection.profile.id} connection={sharing.connection} onClose={close} />
+  if (sharing?.type === 'tool') return <ToolDialog onClose={close} />
   if (sharing?.type === 'form') return <FormDialog form={sharing.form} from={sharing.from} onClose={close} />
   return sharing?.type === 'invite' ? <InviteDialog onClose={close} /> : null
 }
@@ -265,6 +325,7 @@ function InviteDialog({ onClose }: { onClose: () => void }): ReactElement {
 function AccessDialog({ connection, onClose }: { connection: TeamConnection; onClose: () => void }): ReactElement {
   const [people, setPeople] = useState<TeamPerson[]>([])
   const [grants, setGrants] = useState<TeamGrant[]>(connection.grants)
+  const [ai, setAi] = useState(connection.ai)
   const [hiding, setHiding] = useState<string | null>(null)
   const [problem, setProblem] = useState('')
   useEffect(() => void attempt(() => teamApi.teamPeople()).then((p) => p && setPeople(p)), [])
@@ -272,12 +333,12 @@ function AccessDialog({ connection, onClose }: { connection: TeamConnection; onC
   const set = (person: string, change: Partial<TeamGrant>): void => setGrants((all) => [...all.filter((g) => g.person !== person), { person, access: 'read', approves: false, hidden: NOTHING, ...of(person), ...change }])
   const save = async (): Promise<void> => {
     const { savedSecrets: _saved, ...profile } = connection.profile
-    try { await teamApi.saveTeamConnection(profile, {}, grants); onClose() } catch (error) { setProblem(errorInfo(error).message) }
+    try { await teamApi.saveTeamConnection(profile, {}, grants, ai); onClose() } catch (error) { setProblem(errorInfo(error).message) }
   }
   const nobody = !grants.some((g) => g.approves) && grants.some((g) => g.access === 'ask')
   const alone = grants.filter((g) => g.approves).length === 1 && grants.find((g) => g.approves)!.person !== EVERYONE
   return (
-    <Modal title={`Who may use ${connection.profile.name}`} width={680} onClose={onClose} footer={<><span className="grow" /><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => void save()}>Save</button></>}>
+    <Modal title={`Who may use ${connection.profile.name}`} width={720} onClose={onClose} footer={<><span className="grow" /><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => void save()}>Save</button></>}>
       <p className="muted">What a person gets by name counts instead of what everyone gets. Nobody sees the password.</p>
       <div className="team-access">
         {[{ id: EVERYONE, name: 'Everyone' }, ...people.filter((p) => p.state !== 'off')].map((p) => {
@@ -301,6 +362,7 @@ function AccessDialog({ connection, onClose }: { connection: TeamConnection; onC
           )
         })}
       </div>
+      <label className="check"><input type="checkbox" checked={ai} onChange={(e) => setAi(e.target.checked)} />People may let their AI tools use it, within what they may do themselves</label>
       {nobody ? <p className="risk">Someone has to ask before a change, but nobody here says yes to others.</p> : alone && grants.some((g) => g.access === 'ask') && <p className="muted small">Only one person says yes here, so nobody can answer when that person asks.</p>}
       {connection.profile.readOnly && <p className="muted">This connection is read-only, so nobody can change anything.</p>}
       {problem && <p className="bad" role="alert">{problem}</p>}

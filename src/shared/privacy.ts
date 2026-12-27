@@ -10,6 +10,8 @@ import { cypherPrivacyObjection } from './cypher'
 import { influxPrivacyObjection } from './influx'
 import { decoded, elasticPrivacyObjection } from './elastic'
 import { coverCell, personalColumns } from './personal'
+import type { CheckReport } from './checkup'
+import type { Diagram } from './diagram'
 import { plainName } from './affected'
 import { quoteIdent, splitStatements, tokenize } from './sql'
 import { isClipped, isSql, type Cell, type Engine, type Hidden, type ResultSet, type TableDetail } from './types'
@@ -186,3 +188,15 @@ export const detailWithoutHidden = (d: TableDetail, hidden: Hidden): TableDetail
   indexes: d.indexes.filter((i) => !i.columns.some((c) => isHiddenColumn(hidden, c))),
   foreignKeys: d.foreignKeys.filter((f) => !isHiddenTable(hidden, f.refTable) && !f.columns.some((c) => isHiddenColumn(hidden, c))),
 })
+
+export function diagramWithoutHidden({ tables, keys }: Diagram, hidden: Hidden): Diagram {
+  const seen = (table: string, columns: string[]): boolean => !isHiddenTable(hidden, table) && !columns.some((c) => isHiddenColumn(hidden, c))
+  return {
+    tables: tables.filter((t) => seen(t.name, [])).map((t) => ({ ...t, columns: t.columns.filter((c) => !isHiddenColumn(hidden, c.name)) })),
+    keys: keys.filter((k) => seen(k.table, k.columns) && seen(k.refTable, k.refColumns)),
+  }
+}
+export function reportWithoutHidden(report: CheckReport, hidden: Hidden): CheckReport {
+  const seen = (table: string): boolean => !isHiddenTable(hidden, table)
+  return { ...report, tables: report.tables.filter((t) => seen(t.name)), indexes: report.indexes.filter((i) => seen(i.table)), keys: report.keys.filter((k) => seen(k.table) && seen(k.refTable)), counters: report.counters.filter((c) => seen(c.table)) }
+}

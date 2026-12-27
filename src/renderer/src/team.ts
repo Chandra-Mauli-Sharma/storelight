@@ -32,7 +32,7 @@ export async function loadTeam(): Promise<TeamStatus | undefined> {
       const form = /^#form=([\w-]{1,100})$/.exec(location.hash)?.[1]
       if (form) { history.replaceState(null, '', location.pathname); openTeam('forms', form) } else if (!profiles.length && team.forms) openTeam('forms')
     }
-    if (before && team.waiting > before.waiting) toast('Someone asks for a change', 'info', { label: 'Look', run: () => openTeam('requests') })
+    if (before && team.waiting > before.waiting) toast('A change waits for your answer', 'info', { label: 'Look', run: () => openTeam('requests') })
     for (const r of requests) if (mine?.get(r.id) === 'waiting' && r.mine && ANSWERS[r.state]) toast(`${r.byName} ${ANSWERS[r.state]} ${r.connectionName}`, r.state === 'saved' ? 'good' : 'bad', { label: 'Look', run: () => openTeam('requests') })
     mine = new Map(requests.filter((r) => r.mine).map((r) => [r.id, r.state]))
     return team

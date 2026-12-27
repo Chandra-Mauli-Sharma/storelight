@@ -9,6 +9,7 @@ import { Server, type CallName } from './calls'
 import { Forms } from './forms'
 import { People } from './people'
 import { Team } from './team'
+import { Tools } from './tools'
 import { Vault } from './vault'
 
 export interface ServerOptions {
@@ -41,7 +42,10 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
   startLog(folder)
   const people = new People(folder)
   const team = new Team(folder, vault, people)
-  const server = new Server(folder, team, new Forms(folder, team), options.version)
+  const forms = new Forms(folder, team)
+  const tools = new Tools(folder, team, forms, options.version)
+  const server = new Server(folder, team, forms, tools, options.version)
+  tools.shelves = server
   await rm(join(folder, 'files'), { recursive: true, force: true })
   const listening = new Set<{ person: string; response: ServerResponse }>()
   team.changed = () => { for (const { response } of listening) response.write('data: changed\n\n') }
@@ -93,6 +97,7 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
   const answer = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const { pathname } = new URL(request.url ?? '/', 'http://server')
     if (pathname === '/health') return say(response, 200, { ok: true })
+    if (pathname === '/mcp') return tools.answer(request, response, sender(request), HEADERS)
     if (!pathname.startsWith('/api/')) return request.method === 'GET' || request.method === 'HEAD' ? page(response, decodeURIComponent(pathname)) : say(response, 405, {})
     const token = tokenOf(request)
     const person: TeamPerson | null = token ? people.visitor(token) : null

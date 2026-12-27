@@ -51,6 +51,21 @@ An administrator writes a query once, with a name such as `:city` where a value 
 - **Forms that change something** show every row before and after, and save it only then. Tick *someone else says yes first* to have a second person look at it. Someone without a right to the table sees the first column and what changes, and not the rest of the row.
 - **A link** opens a form directly, for whoever may use it.
 
+## AI tools
+
+Claude, Cursor and other tools that speak MCP can work with the databases of the team, each in the name of one person. They can never do more than that person, and hidden tables and columns stay hidden from them too.
+
+1. An administrator ticks *People may let their AI tools use it* for a connection, under *Who may use it*. It is off at first.
+2. Each person chooses *Team*, *You*, *Connect an AI tool*, and gets a key and the command to copy, such as:
+
+```
+claude mcp add --transport http storelight-team https://db.example.com/mcp --header "Authorization: Bearer sl_…"
+```
+
+A tool reads, or also asks for changes. A person says yes to each change after seeing every row before and after: the person whose tool it is, if they may make changes alone, and otherwise someone else. A tool can fill in forms as well, and makes dashboards and notebooks for the team.
+
+The record says which tool did what. The rows that a tool reads go to the service behind it, such as Anthropic or OpenAI. A key is shown once, and stops working when it is removed or when the person may no longer sign in.
+
 ## The record
 
 *Team*, *Record* lists who ran what, when, why and who said yes. A change of up to 1,000 rows can be undone from there. Administrators see everything, and others see what they did and what they may answer.
@@ -86,5 +101,5 @@ db.example.com {
 - Back up the data folder. If you lose the key, the passwords have to be typed again.
 - Statements in the record are plain text in the data folder, with passwords in them hidden. The rows that a change touched are encrypted.
 - Saved queries, dashboards and notebooks belong to the team. A person only sees those of connections that they may use.
-- SQLite and DuckDB files, Ask AI, MCP, schedules, imports and backups are only in the app for now.
+- SQLite and DuckDB files, Ask AI, schedules, imports and backups are only in the app for now.
 - For someone with hidden columns, `SELECT *`, diagrams and check-ups are not offered, because they would give the columns away.

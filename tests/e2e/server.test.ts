@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createConnection, type Connection } from 'mysql2/promise'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
@@ -145,7 +146,7 @@ it('asks for a change, which a second person sees row by row and saves', async (
   await sent.getByRole('button', { name: 'Close' }).last().click()
   expect(await city(1)).toBe('Pune')
 
-  await admin.getByText('Someone asks for a change').waitFor()
+  await admin.getByText('A change waits for your answer').waitFor()
   await admin.getByRole('button', { name: 'Look' }).click()
   const request = panel(admin).getByRole('article', { name: 'Change by Asha' })
   await request.getByText('Asha moved in December').waitFor()
@@ -235,6 +236,38 @@ it('makes a form out of a query, which someone fills in without writing SQL', as
   await shot(asha, '11-look-up')
   const [file] = await Promise.all([asha.waitForEvent('download'), panel(asha).getByRole('button', { name: 'Save as CSV' }).click()])
   expect(await readFile(await file.path(), 'utf8')).toContain('Meera,Chennai')
+})
+
+it('lets an AI tool work in the name of a person, who says yes to its change', async () => {
+  await admin.getByRole('tab', { name: 'Team' }).click()
+  await panel(admin).getByRole('button', { name: 'Connections' }).click()
+  await panel(admin).getByRole('listitem', { name: 'Shop' }).getByRole('button', { name: 'Who may use it' }).click()
+  await admin.getByRole('dialog').getByLabel(/^People may let their AI tools/).check()
+  await admin.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+  await admin.getByRole('dialog').waitFor({ state: 'detached' })
+  await panel(admin).getByRole('button', { name: 'You', exact: true }).click()
+  await panel(admin).getByRole('button', { name: 'Connect an AI tool' }).click()
+  const d = admin.getByRole('dialog', { name: 'Connect an AI tool' })
+  await d.getByLabel(/^It may ask for changes/).check()
+  await shot(admin, '12-new-tool')
+  await d.getByRole('button', { name: 'Make a key' }).click()
+  const way = await admin.getByRole('dialog', { name: 'Connect Claude Code' }).getByRole('region', { name: /^For Claude Code/ }).locator('code').innerText()
+  await admin.getByRole('button', { name: 'Done' }).click()
+  await panel(admin).getByRole('listitem', { name: 'Claude Code' }).getByText('Reads, and asks for changes').waitFor()
+  await shot(admin, '13-you')
+
+  const [, url, authorization] = /storelight-team (\S+) --header "Authorization: (.+)"$/.exec(way)!
+  const client = new Client({ name: 'claude-code', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(url!), { requestInit: { headers: { authorization: authorization! } } }))
+  const change = client.callTool({ name: 'execute_statement', arguments: { connection: 'Shop', sql: "UPDATE customers SET city = 'Kochi' WHERE id = 2", reason: 'Ravi wrote that he moved to Kochi' } })
+  await admin.getByRole('button', { name: 'Look' }).last().click()
+  const request = panel(admin).getByRole('article', { name: 'Change by Claude Code' })
+  await request.getByText('Ravi wrote that he moved to Kochi').waitFor()
+  await shot(admin, '14-tool-asks')
+  await request.getByRole('button', { name: 'Yes, save it' }).click()
+  expect(JSON.stringify(await change)).toContain('rows_changed')
+  expect(await city(2)).toBe('Kochi')
+  await client.close()
 })
 
 it('remembers open tabs, and goes back to the sign-in when someone is turned off', async () => {

@@ -13,12 +13,12 @@ import { hasSchemas, isFile, mainSchema, type ConnectionProfile, type Engine, ty
 import type { People } from './people'
 import type { Vault } from './vault'
 
-interface KeptConnection { profile: ConnectionProfile; secrets: string; grants: TeamGrant[] }
+interface KeptConnection { profile: ConnectionProfile; secrets: string; grants: TeamGrant[]; ai?: boolean }
 type KeptRequest = Omit<TeamRequest, 'mayAnswer' | 'mine'> & { formId?: string }
 type KeptEntry = Omit<TeamEntry, 'undo' | 'changed'> & { back?: true; undone?: true }
 interface KeptRows { database: string; changed: RehearsedTable[]; back: { schema: string; table: string; changes: RowChange[] }[] }
 /** What a person may do with one connection, from all that was granted. */
-export interface Right { profile: ConnectionProfile; access: TeamAccess; approves: boolean; hidden: Hidden; limited: boolean }
+export interface Right { profile: ConnectionProfile; access: TeamAccess; approves: boolean; hidden: Hidden; limited: boolean; ai: boolean }
 
 const RANK: Record<TeamAccess, number> = { read: 0, ask: 1, write: 2 }
 const IDLE_MS = 15 * 60_000
@@ -53,6 +53,7 @@ export class Team {
   private readonly requests: JsonFile<KeptRequest[]>
   private readonly workspaces = new Map<string, { workspace: Workspace; connection: string; used: number }>()
   private readonly answering = new Set<string>()
+  private readonly waiters = new Set<() => void>()
   private record: KeptEntry[] = []
   private tail: Promise<unknown> = Promise.resolve()
   private readonly sweep: NodeJS.Timeout
@@ -77,6 +78,8 @@ export class Team {
     return found
   }
   profile(id: string): ConnectionProfile { return this.kept(id).profile }
+  /** Whether people may let AI tools use this connection. */
+  forTools(id: string): boolean { return this.kept(id).ai === true }
   right(person: TeamPerson, id: string): Right {
     const found = this.connections.get().find((c) => c.profile.id === id)
     const grants = found?.grants.filter((g) => g.person === EVERYONE || g.person === person.id) ?? []
@@ -85,7 +88,7 @@ export class Team {
     // What is granted to a person by name counts instead of what everyone gets.
     const own = grants.filter((g) => g.person === person.id)
     const { access, approves, hidden } = own[0] ?? grants[0]!
-    return { profile: found.profile, access: found.profile.readOnly ? 'read' : access, approves, hidden, limited: hidesAnything(hidden) || hidden.cover === true }
+    return { profile: found.profile, access: found.profile.readOnly ? 'read' : access, approves, hidden, limited: hidesAnything(hidden) || hidden.cover === true, ai: found.ai === true }
   }
   rights(person: TeamPerson): Right[] {
     return this.connections.get().flatMap((c) => { try { return [this.right(person, c.profile.id)] } catch { return [] } }).sort((a, b) => a.profile.name.localeCompare(b.profile.name))
@@ -97,7 +100,7 @@ export class Team {
   private shown(c: KeptConnection): TeamConnection {
     let saved: SecretName[] = []
     try { saved = Object.keys(this.secretsOf(c)) as SecretName[] } catch { /* Saved with another key. It has to be typed again. */ }
-    return { profile: { ...c.profile, savedSecrets: saved }, grants: c.grants }
+    return { profile: { ...c.profile, savedSecrets: saved }, grants: c.grants, ai: c.ai === true }
   }
   all(): TeamConnection[] { return this.connections.get().map((c) => this.shown(c)).sort((a, b) => a.profile.name.localeCompare(b.profile.name)) }
   /** Checks what an administrator typed. A command that runs on the server is never taken from a page. */
@@ -121,7 +124,7 @@ export class Team {
     const workspace = new Workspace({ ...profile, readOnly: true }, this.secretsFor(profile, given))
     try { return await workspace.connect() } finally { await workspace.close() }
   }
-  async save(raw: ConnectionProfile, given: Secrets, grants: TeamGrant[]): Promise<TeamConnection> {
+  async save(raw: ConnectionProfile, given: Secrets, grants: TeamGrant[], ai = false): Promise<TeamConnection> {
     const profile = this.accept(raw)
     const secrets = this.secretsFor(profile, given)
     const known = new Set(this.people.all().map((p) => p.id))
@@ -129,7 +132,7 @@ export class Team {
       if (!Object.hasOwn(RANK, g.access)) throw new DbError('Say what each person may do.')
       return [g.person, { person: g.person, access: g.access, approves: g.approves === true, hidden: { tables: readNames((g.hidden?.tables ?? []).join()), columns: readNames((g.hidden?.columns ?? []).join()), ...(g.hidden?.cover === true ? { cover: true } : {}) } }]
     })).values()]
-    const next: KeptConnection = { profile, secrets: this.vault.close(JSON.stringify(secrets)), grants: checked }
+    const next: KeptConnection = { profile, secrets: this.vault.close(JSON.stringify(secrets)), grants: checked, ai: ai === true }
     const all = this.connections.get()
     await this.connections.set(all.some((c) => c.profile.id === profile.id) ? all.map((c) => (c.profile.id === profile.id ? next : c)) : [...all, next])
     this.forget(profile.id)
@@ -195,7 +198,7 @@ export class Team {
     try { return JSON.parse(this.vault.open(await readFile(this.rowsPath(id), 'utf8'))) as KeptRows } catch { return null }
   }
   /** Writes down what was done. A change that cannot be written down is still told to the person as done. */
-  async note(person: TeamPerson, right: Right, one: Pick<TeamEntry, 'sql' | 'ms' | 'ok' | 'rows' | 'change'> & Partial<Pick<TeamEntry, 'error' | 'reason' | 'approvedBy' | 'form'>> & { database: string; back?: RowsBack[] | null }): Promise<string> {
+  async note(person: TeamPerson, right: Right, one: Pick<TeamEntry, 'sql' | 'ms' | 'ok' | 'rows' | 'change'> & Partial<Pick<TeamEntry, 'error' | 'reason' | 'approvedBy' | 'form' | 'tool'>> & { database: string; back?: RowsBack[] | null }): Promise<string> {
     const { back, ...rest } = one
     const { profile } = right
     const entry: KeptEntry = { ...rest, id: crypto.randomUUID(), at: Date.now() - Math.round(one.ms), person: person.id, personName: person.name, connectionId: profile.id, connectionName: profile.name, database: one.database || profile.database, sql: redact(one.sql, profile.engine).slice(0, 20_000), ...(back?.length ? { back: true } : {}) }
@@ -254,7 +257,27 @@ export class Team {
     const mine = r.person === person.id
     const report = r.report && (right || mine) ? { ...r.report, tables: right ? without(r.report.tables, right.hidden) : onlyTouched(r.report.tables) } : null
     const { formId: _form, ...shown } = r
-    return { ...shown, ...(r.form && !right && !person.admin ? { sql: `-- ${r.form}`, dangers: [] } : {}), report, mine, mayAnswer: r.state === 'waiting' && r.person !== person.id && right?.approves === true }
+    return { ...shown, ...(r.form && !right && !person.admin ? { sql: `-- ${r.form}`, dangers: [] } : {}), report, mine, mayAnswer: r.state === 'waiting' && (mine ? this.ownTool(person, r) : right?.approves === true) }
+  }
+  /** What an AI tool asks for in the name of a person who may make changes alone is for that person to answer. */
+  private ownTool(person: TeamPerson, r: KeptRequest): boolean {
+    return r.tool !== undefined && (r.formId ? this.formRight(person, r.formId) : this.rightOr(person, r.connectionId))?.access === 'write'
+  }
+  /** One request, or null when it is not for this person. */
+  request(person: TeamPerson, id: string): TeamRequest | null {
+    const r = this.requests.get().find((x) => x.id === id)
+    return r && this.sees(person, r) ? this.view(person, r) : null
+  }
+  /** Ends when someone has answered, or when the time is up. */
+  async answered(person: TeamPerson, id: string, signal: AbortSignal): Promise<TeamRequest | null> {
+    const now = this.request(person, id)
+    if (now?.state !== 'waiting' || signal.aborted) return now
+    await new Promise<void>((resolve) => {
+      const done = (): void => { this.waiters.delete(done); signal.removeEventListener('abort', done); resolve() }
+      this.waiters.add(done)
+      signal.addEventListener('abort', done, { once: true })
+    })
+    return this.answered(person, id, signal)
   }
   asked(person: TeamPerson): TeamRequest[] {
     return this.requests.get().filter((r) => this.sees(person, r)).slice(-200).reverse().map((r) => this.view(person, r))
@@ -274,7 +297,7 @@ export class Team {
     const plain = { ...seen, tables: seen.tables.map(({ before: _before, fresh: _fresh, ...t }) => t) }
     await writeFile(this.seenPath(id), this.vault.close(JSON.stringify(plain)), { mode: 0o600 })
   }
-  async ask(person: TeamPerson, connection: string, database: string, sql: string, reason: string, form?: { id: string; name: string; right: Right }): Promise<TeamRequest> {
+  async ask(person: TeamPerson, connection: string, database: string, sql: string, reason: string, { form, tool }: { form?: { id: string; name: string; right: Right }; tool?: string } = {}): Promise<TeamRequest> {
     const right = form?.right ?? this.right(person, connection)
     const { profile } = right
     if (right.access === 'read') throw new DbError('You may only read here.', { code: 'READ_ONLY' })
@@ -294,7 +317,7 @@ export class Team {
     if (seen) await this.keepSeen(id, seen)
     const request: KeptRequest = {
       id, at: Date.now(), person: person.id, personName: person.name, connectionId: connection, connectionName: profile.name, environment: profile.environment, engine: profile.engine, database, sql: text, reason: why,
-      dangers: judged.flatMap((j) => j.dangers), report: seen && reportOf(seen, ''), state: 'waiting', ...(form ? { form: form.name, formId: form.id } : {}),
+      dangers: judged.flatMap((j) => j.dangers), report: seen && reportOf(seen, ''), state: 'waiting', ...(form ? { form: form.name, formId: form.id } : {}), ...(tool ? { tool } : {}),
     }
     await this.put(request)
     this.changed()
@@ -304,6 +327,7 @@ export class Team {
     const next = { ...request, ...change, doneAt: Date.now() }
     await this.put(next)
     await rm(this.seenPath(request.id), { force: true })
+    for (const tell of [...this.waiters]) tell()
     this.changed()
     return next
   }
@@ -328,7 +352,7 @@ export class Team {
       const right = asker?.state !== 'active' ? null : request.formId ? this.formRight(asker, request.formId) : this.rightOr(asker, request.connectionId)
       if (!asker || !right || right.access === 'read') throw new DbError(`${request.personName} may no longer change anything here. Decline it instead.`)
       const from = performance.now()
-      const write = (ok: boolean, rows: number | null, error?: string, back?: RowsBack[] | null): Promise<string> => this.note(asker, right, { database: request.database, sql: request.sql, ms: performance.now() - from, ok, rows, change: true, reason: request.reason, approvedBy: person.name, ...(request.form ? { form: request.form } : {}), ...(error ? { error } : {}), ...(back ? { back } : {}) })
+      const write = (ok: boolean, rows: number | null, error?: string, back?: RowsBack[] | null): Promise<string> => this.note(asker, right, { database: request.database, sql: request.sql, ms: performance.now() - from, ok, rows, change: true, reason: request.reason, approvedBy: person.name, ...(request.form ? { form: request.form } : {}), ...(request.tool ? { tool: request.tool } : {}), ...(error ? { error } : {}), ...(back ? { back } : {}) })
       let failure: string | undefined
       let rows: number | null = null
       let back: RowsBack[] | null = null

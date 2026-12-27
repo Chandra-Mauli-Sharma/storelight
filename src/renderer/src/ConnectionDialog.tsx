@@ -28,7 +28,7 @@ const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'Po
 const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j']
 
 /** For a connection of a whole team, which lives on its server. */
-interface Shared { grants: TeamGrant[] | null; done: (connection: TeamConnection) => void }
+interface Shared { grants: TeamGrant[] | null; ai: boolean; done: (connection: TeamConnection) => void }
 
 export function ConnectionDialog({ existing, copied, team, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; team?: Shared; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -164,7 +164,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
     try {
       if (team) {
         const me = getState().team!.me.id
-        const saved = await teamApi.saveTeamConnection(p, secrets, team.grants ?? [{ person: me, access: 'write', approves: true, hidden: { tables: [], columns: [] } }])
+        const saved = await teamApi.saveTeamConnection(p, secrets, team.grants ?? [{ person: me, access: 'write', approves: true, hidden: { tables: [], columns: [] } }], team.ai)
         forgetConnection(p.id)
         onClose()
         return team.done(saved)

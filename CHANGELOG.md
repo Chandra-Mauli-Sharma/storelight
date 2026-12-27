@@ -2,6 +2,10 @@
 
 Newest first. Small fixes are left out.
 
+## 1.69 (28 December 2026)
+
+- AI tools for a team: each person connects their own Claude, Cursor or another tool to the server for teams with a key. A tool can never do more than its person, hidden columns stay hidden, and a person says yes to each change after seeing every row before and after. It can fill in the forms of the team too. The record says which tool did what
+
 ## 1.68 (28 December 2026)
 
 - Storelight for teams: a server that you run with Docker, which everyone opens in a browser. You add the databases once, and nobody else needs a password. Say for each person who may read, who may change, who has to ask first, and which tables and columns stay hidden

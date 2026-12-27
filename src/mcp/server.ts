@@ -1,13 +1,30 @@
 /** The tools that AI clients see. What each tool may do is decided by the Gateway. */
 import { McpServer, ResourceTemplate, type ServerContext } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { toErrorInfo } from '../core/errors'
+import { DbError, toErrorInfo } from '../core/errors'
 import { findingsOf, type CheckReport } from '../shared/checkup'
 import type { ColumnSummary } from '../shared/columnSummary'
 import type { CardShow } from '../shared/dashboard'
 import type { Diagram } from '../shared/diagram'
 import { compactPlan, type PlanNode } from '../shared/plan'
-import { isClipped, type Cell, type DbObject, type Engine, type FindRequest, type Found, type ResultSet, type TableDetail } from '../shared/types'
+import { dynamoPlace } from '../shared/dynamo'
+import { hasSchemas, isClipped, mainSchema, type Cell, type ConnectionProfile, type DbObject, type Engine, type FindRequest, type Found, type ResultSet, type TableDetail } from '../shared/types'
+
+/** How each kind of database is told to an AI tool. */
+export const ENGINE_WORDS: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', influx: 'InfluxDB, asked in InfluxQL', neo4j: 'Neo4j, asked in Cypher', couch: 'CouchDB, asked with requests such as POST /orders/_find', oracle: 'Oracle Database', bigquery: 'BigQuery, which is paid for by what a query reads, so name only the columns you need', snowflake: 'Snowflake, whose warehouse is paid for while it runs, so name only the columns you need', trino: 'Trino, which reads several databases and files through one server, each as a catalog' }
+
+/** Which schema is meant when an AI tool names none. */
+export async function placeOf(profile: ConnectionProfile, database: string, schema: string, schemas: () => Promise<string[]>): Promise<string> {
+  const { engine } = profile
+  if (hasSchemas(engine)) return schema || mainSchema(engine, engine === 'oracle' ? await schemas() : [])
+  if (engine === 'sqlite') return 'main'
+  if (engine === 'couch') return 'server'
+  if (engine === 'elastic') return schema || database || 'cluster'
+  if (engine === 'dynamo') return dynamoPlace(profile.host)
+  const name = database || schema || profile.database
+  if (!name) throw new DbError('Name a database. Use list_schemas to see them.')
+  return name
+}
 
 export interface AiConnection {
   id: string
@@ -23,6 +40,8 @@ export interface Caller {
   /** The connection of the AI tool to this app. */
   session?: string
 }
+/** Nobody has answered a change yet. Its answer is asked for later. */
+export interface StillWaiting { waiting: true; request: string; note: string }
 export interface Gateway {
   /** Fails when the user turned this tool off. */
   allow(tool: string): void
@@ -39,9 +58,9 @@ export interface Gateway {
   explain(connection: string, database: string, sql: string, caller: Caller): Promise<PlanNode[]>
   findValue(connection: string, database: string, schema: string, request: FindRequest, caller: Caller): Promise<ValueSearch>
   /** Waits for a person to allow the statement in the app. */
-  execute(connection: string, database: string, sql: string, reason: string, caller: Caller): Promise<ResultSet[]>
+  execute(connection: string, database: string, sql: string, reason: string, caller: Caller): Promise<ResultSet[] | StillWaiting>
   /** The same for several statements, which are saved together or not at all. */
-  executeTogether(connection: string, database: string, statements: string[], reason: string, caller: Caller): Promise<ResultSet[]>
+  executeTogether(connection: string, database: string, statements: string[], reason: string, caller: Caller): Promise<ResultSet[] | StillWaiting>
   openInApp(connection: string, database: string, sql: string, title: string): void
   overview(connection: string, database: string, schema: string): Promise<{ schema: string; diagram: Diagram }>
   checkUp(connection: string, database: string, schema: string): Promise<{ schema: string; engine: Engine; report: CheckReport }>
@@ -293,6 +312,7 @@ export function createServer(gateway: Gateway, version: string, session: string,
     description: 'Run one statement that changes data or structure. The user sees the exact statement in Storelight and must approve it, so this can take minutes. If they decline, do not try again or work around it.',
   }, (a, ctx) => reply(ctx, async (who) => {
     const sets = await gateway.execute(a.connection, a.database ?? '', a.sql, a.reason, who)
+    if (!Array.isArray(sets)) return sets
     return sets.map((s) => (s.columns.length ? compactResult(s) : { rows_changed: s.affected, ...(s.insertId ? { insert_id: s.insertId } : {}) }))
   }))
 
@@ -305,6 +325,7 @@ export function createServer(gateway: Gateway, version: string, session: string,
     description: `Run 2 to ${MOST_TOGETHER} statements that belong together in one transaction, such as moving an amount from one account to another. The user approves them all at once in Storelight, and if one fails, none is saved. Only for changes to rows in SQL databases, and not for ClickHouse. If they decline, do not try again or work around it.`,
   }, (a, ctx) => reply(ctx, async (who) => {
     const sets = await gateway.executeTogether(a.connection, a.database ?? '', a.statements, a.reason, who)
+    if (!Array.isArray(sets)) return sets
     return { saved: true, statements: sets.map((s) => (s.columns.length ? compactResult(s) : { rows_changed: s.affected, ...(s.insertId ? { insert_id: s.insertId } : {}) })) }
   }))
 

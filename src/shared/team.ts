@@ -24,6 +24,8 @@ export interface TeamGrant {
 export interface TeamConnection {
   profile: ProfileSummary
   grants: TeamGrant[]
+  /** People may let their AI tools use it, within their own rights. */
+  ai: boolean
 }
 export interface TeamRequest {
   id: string
@@ -45,6 +47,8 @@ export interface TeamRequest {
   note?: string
   /** The name of the form that it was made with. */
   form?: string
+  /** The AI tool that asks for it, in the name of the person. */
+  tool?: string
   doneAt?: number
   error?: string
   /** This person may answer it. */
@@ -70,6 +74,8 @@ export interface TeamEntry {
   approvedBy?: string
   /** The name of the form that it was made with. */
   form?: string
+  /** The AI tool that did it, in the name of the person. */
+  tool?: string
   changed?: RehearsedTable[]
   undo?: 'possible' | 'done'
   undoneBy?: string
@@ -106,6 +112,18 @@ export interface TeamForm {
 /** What came of a form: rows, a change to look at before it is saved, or a request. */
 export interface TeamFormResult { set?: ResultSet; report?: Rehearsal; request?: TeamRequest }
 
+/** A key with which an AI tool of a person reads what they may read. It is shown once. */
+export interface TeamTool {
+  id: string
+  name: string
+  made: number
+  used: number | null
+  /** May ask for changes. A person always says yes or no to each. */
+  changes: boolean
+  /** Only these, or all that the person may use when it is empty. */
+  connections: string[]
+}
+
 export interface TeamStatus {
   me: TeamPerson
   version: string
@@ -114,7 +132,7 @@ export interface TeamStatus {
   /** How many forms this person may use. */
   forms: number
   /** What this person may do, by connection. */
-  access: Record<string, { access: TeamAccess; approves: boolean; limited: boolean }>
+  access: Record<string, { access: TeamAccess; approves: boolean; limited: boolean; ai: boolean }>
 }
 
 /** What the page of a team server can ask, besides what every Storelight can. */
@@ -139,9 +157,12 @@ export interface TeamCalls {
   runForm(id: string, values: Record<string, string>, reason: string): TeamFormResult
   /** Makes the change that was shown, or tells what it would do by now. */
   applyForm(id: string, token: string): Rehearsal
+  teamTools(): TeamTool[]
+  makeTool(name: string, changes: boolean, connections: string[]): { tool: TeamTool; token: string }
+  removeTool(id: string): void
   teamConnections(): TeamConnection[]
   testTeamConnection(profile: ConnectionProfile, secrets: Secrets): ServerInfo
-  saveTeamConnection(profile: ConnectionProfile, secrets: Secrets, grants: TeamGrant[]): TeamConnection
+  saveTeamConnection(profile: ConnectionProfile, secrets: Secrets, grants: TeamGrant[], ai: boolean): TeamConnection
   removeTeamConnection(id: string): void
 }
 export type TeamCall = keyof TeamCalls

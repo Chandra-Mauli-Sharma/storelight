@@ -57,6 +57,10 @@ export class Forms {
     team.formRight = (person, id) => { try { return this.right(this.find(person, id)) } catch { return null } }
   }
 
+  /** Those whose connection AI tools may use. */
+  forTools(person: TeamPerson, connections: string[]): TeamForm[] {
+    return this.file.get().filter((f) => { try { return this.may(person, f) && this.right(f).ai && (!connections.length || connections.includes(f.connectionId)) } catch { return false } })
+  }
   all(person: TeamPerson): TeamForm[] {
     return this.file.get().filter((f) => this.may(person, f)).map((f) => (person.admin ? f : { ...f, sql: '', database: '', people: [] })).sort((a, b) => a.name.localeCompare(b.name))
   }
@@ -68,7 +72,7 @@ export class Forms {
   }
   private right(form: TeamForm): Right {
     const profile = this.team.profile(form.connectionId)
-    return { profile, access: !form.changes || profile.readOnly ? 'read' : form.approval ? 'ask' : 'write', approves: false, hidden: NOTHING_HIDDEN, limited: false }
+    return { profile, access: !form.changes || profile.readOnly ? 'read' : form.approval ? 'ask' : 'write', approves: false, hidden: NOTHING_HIDDEN, limited: false, ai: this.team.forTools(form.connectionId) }
   }
 
   async save(raw: TeamForm): Promise<TeamForm> {
@@ -117,7 +121,7 @@ export class Forms {
     this.rehearsals.set(person.id, known)
     return known
   }
-  async run(person: TeamPerson, id: string, values: Record<string, unknown>, reason: string, slot: string): Promise<TeamFormResult> {
+  async run(person: TeamPerson, id: string, values: Record<string, unknown>, reason: string, slot: string, tool?: string): Promise<TeamFormResult> {
     const form = this.find(person, id)
     const right = this.right(form)
     const { engine } = right.profile
@@ -126,7 +130,7 @@ export class Forms {
       if (right.access === 'read') throw new DbError(`${right.profile.name} is read-only now, so nothing can be changed there.`, { code: 'READ_ONLY' })
       // Looked at again with the real values.
       if (!safeToRehearse(sql, engine)) throw new DbError('This cannot be run with these values.')
-      if (form.approval) return { request: await this.team.ask(person, form.connectionId, form.database, sql, reason, { id: form.id, name: form.name, right }) }
+      if (form.approval || tool) return { request: await this.team.ask(person, form.connectionId, form.database, sql, reason, { form: { id: form.id, name: form.name, right }, ...(tool ? { tool } : {}) }) }
       const workspace = this.team.workspace(person.id, form.connectionId, true)
       const report = await this.rehearsalsOf(person).start(workspace, form.database, sql, (names) => this.team.table(workspace, form.database, names))
       return { report: this.shown(person, form, report) }
@@ -134,7 +138,7 @@ export class Forms {
     const objection = this.team.readObjection(right, sql)
     if (objection) throw objection
     const from = performance.now()
-    const note = (rows: number | null, error?: string): Promise<string> => this.team.note(person, right, { database: form.database, sql, ms: performance.now() - from, ok: !error, rows, change: false, form: form.name, ...(error ? { error } : {}) })
+    const note = (rows: number | null, error?: string): Promise<string> => this.team.note(person, right, { database: form.database, sql, ms: performance.now() - from, ok: !error, rows, change: false, form: form.name, ...(tool ? { tool } : {}), ...(error ? { error } : {}) })
     try {
       const set = await this.team.workspace(person.id, form.connectionId, false).readOnce(slot, form.database, sql, MOST_ROWS, AbortSignal.timeout(300_000))
       await note(set.rows.length)

@@ -1222,7 +1222,7 @@ code.plain { font: inherit; }
 .team-password { display: grid; justify-items: start; gap: 12px; margin-top: 18px; }
 .team-password .field { width: min(320px, 100%); }
 .team-access { display: grid; margin: 10px 0; }
-.team-access > div { display: grid; grid-template-columns: minmax(0, 1fr) 220px 128px 104px; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line-soft); }
+.team-access > div { display: grid; grid-template-columns: minmax(0, 1fr) 210px 152px 104px; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line-soft); }
 .team-access > div > strong { overflow: hidden; text-overflow: ellipsis; }
 .team-hide { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 12px; padding-bottom: 12px; }
 
@@ -1245,3 +1245,7 @@ code.plain { font: inherit; }
 .form-fields .field { grid-column: 2 / -1; }
 .form-people { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 10px; padding: 0; border: 0; }
 .form-people legend { margin-bottom: 6px; }
+.team-tools { margin-top: 30px; }
+.tool-way { margin: 14px 0; }
+.tool-way header { display: flex; align-items: center; }
+.tool-way code.block { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
