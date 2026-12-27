@@ -88,7 +88,22 @@ it('finds the files in their usual places', async () => {
     await put('Library/Application Support/JetBrains/DataGrip2025.9/projects/default/.idea/dataSources.xml', GRIP)
     await put('.pg_service.conf', '[one]\nhost=h\n')
     await put('Library/Application Support/MySQL/Workbench/connections.xml', '<broken')
-    expect((await findConnections(home, 'darwin')).map((f) => [f.from, f.connections.length])).toEqual([['DBeaver', 3], ['DataGrip', 2], ['PostgreSQL services', 1]])
+    // Scripts, consoles and scratches lie beside the connections.
+    await put('Library/DBeaverData/workspace6/General/Scripts/Monthly/Sales by city.sql', '\uFEFFSELECT city, sum(total) FROM orders GROUP BY city\n')
+    await put('Library/DBeaverData/workspace6/General/Scripts/empty.sql', '  \n')
+    await put('Library/DBeaverData/workspace6/General/Scripts/notes.txt', 'not a query')
+    await put('Library/DBeaverData/workspace6/General/Scripts/dump.sql', 'x'.repeat(200_001))
+    await put('Library/Application Support/JetBrains/DataGrip2026.2/consoles/db/1f2e/console.sql', 'SELECT 1')
+    await put('Library/Application Support/JetBrains/DataGrip2026.2/scratches/late orders.sql', 'SELECT 2')
+    await put('Library/Application Support/MongoDB Compass/Connections/a.json', JSON.stringify({ _id: 'a', connectionInfo: { id: 'a', connectionOptions: { connectionString: 'mongodb+srv://asha:secret@cluster0.example.net/shop?retryWrites=true' }, favorite: { name: 'Atlas' } } }))
+    await put('Library/Application Support/MongoDB Compass/Connections/b.json', JSON.stringify({ connectionInfo: { connectionOptions: { connectionString: 'mongodb://localhost:27017' } } }))
+    const found = await findConnections(home, 'darwin')
+    expect(found.map((f) => [f.from, f.connections.length, f.queries?.map((q) => q.name)])).toEqual([
+      ['DBeaver', 3, ['Monthly / Sales by city']], ['DataGrip', 2, ['Console / db / 1f2e / console', 'Scratch / late orders']], ['MongoDB Compass', 2, undefined], ['PostgreSQL services', 1, undefined]])
+    expect(found[0]!.queries![0]!.sql).toBe('SELECT city, sum(total) FROM orders GROUP BY city')
+    const compass = found[2]!.connections.map((c) => c.profile)
+    expect(compass.map((p) => [p.name, p.engine, p.host, p.user, p.database, p.srv])).toEqual([['Atlas', 'mongodb', 'cluster0.example.net', 'asha', 'shop', true], ['localhost', 'mongodb', 'localhost', '', '', undefined]])
+    expect(JSON.stringify(found)).not.toContain('secret')
     expect(await findConnections(join(home, 'nobody'), 'linux')).toEqual([])
   } finally { await rm(home, { recursive: true, force: true }) }
 })

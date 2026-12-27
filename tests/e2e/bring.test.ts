@@ -36,6 +36,8 @@ beforeAll(async () => {
       c: { provider: 'generic', driver: 'apache_hive2', name: 'Hive', configuration: { host: 'h', url: 'jdbc:hive2://h' } },
     },
   }))
+  await mkdir(join(beaver, '../Scripts/Monthly'), { recursive: true })
+  await writeFile(join(beaver, '../Scripts/Monthly/Pets by kind.sql'), 'SELECT kind, count(*) FROM pets GROUP BY kind')
   await writeFile(join(folder, 'pg_service.conf'), '[reports]\nhost=pg.internal\nport=5433\ndbname=reports\nuser=asha\npassword=not-taken\n')
   app = await _electron.launch({
     args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])],
@@ -65,14 +67,19 @@ it.runIf(process.platform === 'linux')('brings connections over from other progr
   await d.getByRole('button', { name: 'Choose a file' }).click()
   await d.getByText('asha@pg.internal:5433/reports').waitFor()
   await shot('dialog')
-  await d.getByRole('button', { name: 'Add 3 connections' }).click()
+  // The scripts of DBeaver come along as saved queries.
+  await d.getByText('1 script, as saved queries').waitFor()
+  await d.getByText('Monthly / Pets by kind').waitFor()
+  await d.getByRole('button', { name: 'Add 3 connections and 1 query' }).click()
   await d.waitFor({ state: 'detached' })
+  await page.getByText('Added 3 connections and 1 saved query. Passwords are asked for when you connect.').waitFor()
   for (const name of ['Orders', 'Shop', 'reports']) await page.getByRole('treeitem', { name: new RegExp(`^${name}`) }).waitFor()
   const saved = await readFile(join(folder, 'data/connections.json'), 'utf8')
   expect(saved).toContain('ravi')
   expect(saved).not.toContain('not-taken')
   await page.getByRole('treeitem', { name: /^Shop/ }).click()
   await page.getByRole('treeitem', { name: /^pets/ }).waitFor()
+  expect(await readFile(join(folder, 'data/queries.json'), 'utf8')).toContain('DBeaver / Monthly / Pets by kind')
 })
 
 it.runIf(process.platform === 'linux')('makes a pivot table of a result', async () => {

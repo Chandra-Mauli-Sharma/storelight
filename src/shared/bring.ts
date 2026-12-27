@@ -5,7 +5,9 @@
 import type { ConnectionProfile, Engine } from './types'
 import { parseConnectionUrl, PORTS } from './url'
 
-export type BroughtFrom = 'DBeaver' | 'TablePlus' | 'DataGrip' | 'MySQL Workbench' | 'pgAdmin' | 'PostgreSQL services'
+export type BroughtFrom = 'DBeaver' | 'TablePlus' | 'DataGrip' | 'MySQL Workbench' | 'pgAdmin' | 'PostgreSQL services' | 'MongoDB Compass'
+/** A script that another program keeps as a file. */
+export interface BroughtQuery { name: string; sql: string }
 export interface BroughtConnection {
   profile: Omit<ConnectionProfile, 'id'>
   /** What the person has to look at after bringing it over. */
@@ -17,6 +19,8 @@ export interface Brought {
   connections: BroughtConnection[]
   /** Names of connections to databases that Storelight does not open. */
   skipped: string[]
+  /** The scripts and consoles that lie beside the connections. */
+  queries?: BroughtQuery[]
 }
 
 interface Found {
@@ -161,6 +165,14 @@ function dbeaver(json: unknown): Found[] {
   })
 }
 
+// ---- MongoDB Compass keeps each connection in a file of its own. Newer versions keep the password in the keychain.
+function compass(json: unknown): Found[] {
+  const info = record(record(json)['connectionInfo'])
+  const at = 'connectionOptions' in info ? info : record(json)
+  const url = word(record(at['connectionOptions'])['connectionString'])
+  return url ? [{ name: word(record(at['favorite'])['name']) ?? word(record(json)['name']), url, engine: 'mongodb' }] : []
+}
+
 // ---- TablePlus has a property list of all connections, and one of their groups.
 function tablePlus(text: string, groupsText?: string): Found[] {
   const groups = new Map((groupsText ? plist(groupsText) as Loose[] : []).map((g) => [word(g['ID']), word(g['Name'])]))
@@ -250,6 +262,7 @@ export function readConnections(path: string, text: string, beside?: string): Br
     let json: unknown
     try { json = JSON.parse(text) } catch { return null }
     if ('Servers' in record(json)) return collect('pgAdmin', path, pgAdmin(json))
+    if ('connectionInfo' in record(json) || 'connectionOptions' in record(json)) return collect('MongoDB Compass', path, compass(json))
     return 'connections' in record(json) ? collect('DBeaver', path, dbeaver(json)) : null
   }
   if (start.startsWith('<')) {
