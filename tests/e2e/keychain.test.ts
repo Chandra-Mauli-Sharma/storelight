@@ -93,3 +93,32 @@ it.skipIf(linux && !process.env['KEYRING'])('asks the keychain again after a per
     await rm(folder, { recursive: true, force: true })
   }
 }, 90_000)
+
+it('finds a database in Docker and opens it with one click', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'db-client-found-'))
+  const app = await _electron.launch({ args: ['.', ...(linux ? ['--no-sandbox'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder, ...(process.env['KEYRING'] ? { DB_CLIENT_PASSWORD_STORE: 'gnome-libsecret' } : {}) } })
+  try {
+    const page = await mainWindow(app)
+    await page.getByRole('button', { name: 'Find databases' }).click()
+    const d = page.getByRole('dialog', { name: 'Databases on this computer' })
+    const mysql = d.getByRole('listitem', { name: 'tests mysql' })
+    await mysql.waitFor({ timeout: 15_000 })
+    if (process.env['SHOTS']) await page.waitForTimeout(250).then(() => page.screenshot({ path: join(process.env['SHOTS']!, 'found.png') }))
+    await mysql.getByText('root@127.0.0.1:33061/shop').waitFor({ timeout: 15_000 })
+    if (process.env['SHOTS']) await page.screenshot({ path: join(process.env['SHOTS'], 'found.png') })
+    // The password stays in the main process.
+    expect(JSON.stringify(await page.evaluate(() => window.bridge.request('discover', [])))).not.toContain('testpw')
+    await mysql.getByRole('button', { name: 'Connect' }).click()
+    if (!process.env['KEYRING'] && linux) {
+      const ask = page.getByRole('dialog', { name: 'Connect to tests mysql' })
+      await ask.getByLabel(/^Password/).fill('testpw')
+      await ask.getByRole('checkbox').uncheck()
+      await ask.getByRole('button', { name: 'Connect' }).click()
+    }
+    await page.getByRole('treeitem', { name: /^items/ }).waitFor({ timeout: 10_000 })
+    await page.getByRole('main').locator('.cm-content').waitFor()
+  } finally {
+    await app.close().catch(() => {})
+    await rm(folder, { recursive: true, force: true })
+  }
+}, 60_000)

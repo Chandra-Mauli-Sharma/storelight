@@ -88,6 +88,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Compare two databases, and get the SQL that makes them alike
 - See what changed in a database, and save it as a migration
 - Find missing, duplicate and unused indexes
+- Find the databases that run on your computer or in Docker, and open one with a click
 - Back up, restore, and copy tables between kinds of database
 - Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
 - Import and export CSV, Excel and JSON, or query the files with SQL

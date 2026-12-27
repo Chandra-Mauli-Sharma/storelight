@@ -37,6 +37,9 @@ import { MAX_TEST_ROWS } from '../shared/testData'
 import { checkUp } from '../core/checkup'
 import { changeClient, clientStates, configFiles } from './aiClients'
 import { bringFrom, findConnections } from './bring'
+import { discover } from './discover'
+import { profileOf } from '../shared/found'
+import { canEncrypt } from './vault'
 import { shortProblem } from '../shared/snippets'
 import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
@@ -100,6 +103,8 @@ export class App {
   private readonly pickedImports = new Set<string>()
   private readonly pickedBackups = new Set<string>()
   private unsavedEdits = 0
+  /** What was found on this computer at the last look. */
+  private found: Awaited<ReturnType<typeof discover>> | null = null
   /** Passwords typed for connections that are open now, for the ones not in the keychain. */
   private readonly openSecrets = new Map<string, Secrets>()
   readonly ai: AiAccessServer
@@ -405,6 +410,22 @@ export class App {
       if (this.checksFile.get().some((c) => c.connectionId === id)) await this.checksFile.set(this.checksFile.get().filter((c) => c.connectionId !== id))
       if (own) await removeOwn(own)
       if (this.combinedFile.get().some((c) => c.connection === id)) await this.combinedFile.set(this.combinedFile.get().filter((c) => c.connection !== id))
+    },
+    discover: async () => {
+      this.found = await discover()
+      const here = this.profiles.list().filter((p) => !p.ssh.enabled && /^(?:localhost|127\.|::1|\[::1\])/.test(p.host))
+      return {
+        containers: this.found.containers,
+        servers: this.found.servers.map((s) => { const known = s.closed ? undefined : here.find((p) => p.engine === s.engine && p.port === s.port); return known ? { ...s, known: known.id } : s }),
+      }
+    },
+    addFound: async (key) => {
+      const server = this.found?.servers.find((s) => s.key === key)
+      if (!server || server.closed) throw new DbError('This server is not there any more. Look again.')
+      const password = this.found!.passwords.get(key)
+      const saves = password !== undefined && (await canEncrypt())
+      const profile = await this.profiles.save(parseProfile(profileOf(server, crypto.randomUUID())), saves ? { password } : {}, [])
+      return { profile, ...(password !== undefined && !saves ? { unsaved: true as const } : {}) }
     },
     findConnections: () => findConnections(),
     openConnections: async () => {

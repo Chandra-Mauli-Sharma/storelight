@@ -397,6 +397,7 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .card-state[data-env='production'] { color: var(--production); }
 .card-state[data-env='staging'] { color: var(--staging); }
 .starts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.starts button:first-child { grid-column: 1 / -1; }
 .starts button { display: grid; justify-content: stretch; justify-items: start; align-content: start; gap: 3px; height: auto; padding: 16px; text-align: left; white-space: normal; background: none; border-radius: 12px; }
 .starts button:hover:not(:disabled) { border-color: var(--accent); background: none; }
 .starts strong { margin-top: 8px; font-weight: 600; }
@@ -1130,3 +1131,6 @@ code.plain { font: inherit; }
 .lineage .chain ul li > div { min-width: 0; }
 .lineage .chain .small { margin-left: 8px; }
 .lineage strong { font-weight: 550; }
+.servers .grow { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.servers .grow .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copy-tables.servers { max-height: 420px; }

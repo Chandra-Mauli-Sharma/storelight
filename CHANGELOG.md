@@ -5,6 +5,7 @@ Newest first. Small fixes are left out.
 ## 1.66 (28 December 2026)
 
 - If you close the prompt of the keychain, Storelight now lets it come up again when a saved password is needed, and you can type the password instead. Until now it showed an error until you restarted the app
+- Find databases: lists the database servers that run on this computer or in Docker, and opens one with a click. For a container, the user and password are the ones it was started with
 - Copy a small piece of a database: take the newest 500 orders with their customers, products and items into a test database. Every row that they point at comes along, and personal data is replaced
 - Where a column comes from: right-click a column of a result to follow it through queries and views to the tables, with every calculation on the way
 - Where it is used: right-click a table or one of its columns to see the keys, views, routines, triggers, saved queries, dashboards, notebooks and schedules that read it

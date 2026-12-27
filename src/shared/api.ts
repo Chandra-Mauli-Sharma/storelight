@@ -1,4 +1,5 @@
 import type { Brought } from './bring'
+import type { Discovered } from './found'
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
 import type { Combined, CombinedAgain, CombinedTable, CombineRequest } from './combine'
@@ -48,6 +49,10 @@ export interface Requests {
   saveProfile(profile: ConnectionProfile, secrets: Secrets, forget: SecretName[]): ProfileSummary
   removeProfile(id: string): void
   /** The connections that other database programs keep on this computer, without their passwords. */
+  /** Database servers that run on this computer, by themselves or in Docker. */
+  discover(): Discovered
+  /** Adds one of them as a connection, with the password if its container shows one. */
+  addFound(key: string): { profile: ProfileSummary; /** There is no place to keep the password. */ unsaved?: true }
   findConnections(): Brought[]
   /** Asks for a file of such a program and reads it. */
   openConnections(): Brought | null
@@ -238,7 +243,7 @@ export interface Requests {
 export type RequestName = keyof Requests
 
 export type MenuCommand =
-  | 'bring-connections' | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
+  | 'bring-connections' | 'find-servers' | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'sidebar' | 'beside' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
   | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'notebooks' | 'schedules'
   | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'

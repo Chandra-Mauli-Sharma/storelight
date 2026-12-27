@@ -112,6 +112,8 @@ type Async<T> = T | Promise<T>
 const handlers: { [K in RequestName]?: (...args: Parameters<Requests[K]>) => Async<ReturnType<Requests[K]>> } = {
   listProfiles: (): ProfileSummary[] => [{ ...profile, savedSecrets: [] }],
   findConnections: () => [],
+  discover: () => ({ servers: [], containers: false }),
+  addFound: () => { throw new Error('Only in the app.') },
   connect: async () => { await setUp; return workspace.connect() },
   disconnect: () => {},
   info: (_id, database) => workspace.info(database),

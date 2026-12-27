@@ -166,6 +166,7 @@ function buildMenu(): void {
       submenu: [
         { label: 'New Query', ...does('new-query') },
         { label: 'New Connection…', ...does('new-connection') },
+        { label: 'Find Databases on This Computer…', ...does('find-servers') },
         { label: 'Bring Over Connections…', ...does('bring-connections') },
         { type: 'separator' },
         { label: 'Open SQL File…', ...does('open-file') },
