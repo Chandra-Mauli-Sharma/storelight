@@ -22,6 +22,14 @@ jobs:
       - run: npm ci
       - run: npm run typecheck && npm run build:web && npm run build:server
       - run: npm test
+      - name: The check of migration files works on its own, as the GitHub Action runs it
+        run: |
+          node npm/bundle.mjs out/check && cp npm/storelight.mjs out/check/ && echo '{"name":"storelight","version":"0.0.0","type":"module"}' > out/check/package.json
+          printf 'ALTER TABLE orders DROP COLUMN note;\n' > out/check/change.sql
+          node out/check/storelight.mjs check out/check/change.sql --github > out/check/said.txt && exit 1
+          grep -q '^::error file=out/check/change.sql,line=1,title=Drops the column orders.note::' out/check/said.txt
+          printf -- '-- storelight: allow drop-column\nALTER TABLE orders DROP COLUMN note;\n' > out/check/change.sql
+          node out/check/storelight.mjs check out/check/change.sql
 
   app:
     strategy:

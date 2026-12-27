@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { bundleCheck } from './bundle.mjs'
 
 const run = promisify(execFile)
 const root = join(import.meta.dirname, '..')
@@ -41,8 +42,10 @@ begin(join(out, 'storelight'), {
   name, description: 'Universal database client and SQL editor for MySQL, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, MariaDB, ClickHouse, BigQuery, Snowflake, Trino, InfluxDB, MongoDB, CouchDB, Neo4j, Cassandra, DynamoDB, Elasticsearch and Redis. Desktop GUI with AI help and an MCP server, for macOS, Windows and Linux.', keywords,
   // The MCP Registry takes a package for the server with this name.
   mcpName: 'io.github.Chandra-Mauli-Sharma/storelight',
-  bin: { storelight: 'storelight.mjs' }, files: ['storelight.mjs'], optionalDependencies: Object.fromEntries(Object.keys(SYSTEMS).map((s) => [`${name}-${s}`, version])),
+  bin: { storelight: 'storelight.mjs' }, files: ['storelight.mjs', 'check.mjs'], optionalDependencies: Object.fromEntries(Object.keys(SYSTEMS).map((s) => [`${name}-${s}`, version])),
 })
+// The check of migration files runs without the app, so it travels in the small package.
+await bundleCheck(join(out, 'storelight'))
 writeFileSync(join(out, 'storelight', 'README.md'), readFileSync(join(import.meta.dirname, 'README.md'), 'utf8').replaceAll('npx storelight@', `npx ${name}@`))
 
 for (const [system, folder] of Object.entries(SYSTEMS)) {

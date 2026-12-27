@@ -11,7 +11,7 @@ macOS · Windows · Linux
 
 [![Newest version](https://img.shields.io/npm/v/storelight?label=version&color=0d6f66)](CHANGELOG.md) [![Tests](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml/badge.svg)](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml) [![MIT License](https://img.shields.io/badge/license-MIT-0d6f66)](LICENSE) [![Storelight MCP on mcprush](https://mcprush.com/badge/chandra-mauli-sharma-storelight-mcp/score.svg)](https://mcprush.com/to/chandra-mauli-sharma-storelight-mcp?ref=badge)
 
-[Try it in your browser](https://chandra-mauli-sharma.github.io/storelight/try/) · [Install](#install) · [Features](#features) · [AI](#ai) · [For teams](#for-teams) · [Guide](docs/GUIDE.md) · [What is new](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
+[Try it in your browser](https://chandra-mauli-sharma.github.io/storelight/try/) · [Install](#install) · [Features](#features) · [AI](#ai) · [For teams](#for-teams) · [In pull requests](#in-pull-requests) · [Guide](docs/GUIDE.md) · [What is new](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/table-dark.png">
@@ -127,6 +127,17 @@ docker logs storelight   # shows the link for the first administrator
 ```
 
 The [guide for teams](docs/TEAMS.md) covers people, https and backups.
+
+## In pull requests
+
+`npx storelight check db/migrations` reads migration files and says which statements lose data, stop an app that is running or hold a table up. It needs no database. As a GitHub Action it marks the lines of a pull request and writes one comment:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: Chandra-Mauli-Sharma/storelight@v1
+```
+
+The [guide to the check](docs/CHECK.md) lists what it finds and how to allow a change that is meant.
 
 ## Careful with your data
 

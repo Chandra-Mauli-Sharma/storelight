@@ -1,0 +1,91 @@
+name: Storelight database change check
+description: Looks over the SQL files of a pull request for changes that lose data, stop a running app or hold a table up. Needs no database.
+author: Chandra Mauli Sharma
+branding: { icon: database, color: green }
+inputs:
+  files:
+    description: Files or folders to look at, separated by spaces. Without it, the .sql files that the pull request changes.
+    default: ''
+  engine:
+    description: postgres, mysql, mssql, oracle or sqlite. Without it, a guess from each file.
+    default: ''
+  strict:
+    description: Set to true to fail on warnings too, not only on what loses data or stops the app.
+    default: 'false'
+  comment:
+    description: Set to false to leave the pull request without a comment. The comment needs the permission pull-requests write.
+    default: 'true'
+  version:
+    description: The version of Storelight to use.
+    default: latest
+outputs:
+  found:
+    description: true when something has to be looked at.
+    value: ${{ steps.check.outputs.found }}
+runs:
+  using: composite
+  steps:
+    - name: Find the files
+      id: files
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        FILES: ${{ inputs.files }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        list="$RUNNER_TEMP/storelight-files"
+        : > "$list"
+        if [ -n "$FILES" ]; then
+          for f in $FILES; do echo "$f" >> "$list"; done
+        elif [ -n "$PR" ]; then
+          for page in 1 2 3 4 5 6 7 8 9 10; do
+            got=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100&page=$page" -q '.[] | select(.status != "removed") | .filename')
+            [ -z "$got" ] && break
+            echo "$got" | grep -i '\.sql$' >> "$list" || true
+          done
+        else
+          echo "::notice::This is not a pull request, so say which files to look at with the input files."
+        fi
+        echo "count=$(grep -c . "$list" || true)" >> "$GITHUB_OUTPUT"
+    - name: Look over the changes
+      id: check
+      if: steps.files.outputs.count != '0'
+      shell: bash
+      env:
+        ENGINE: ${{ inputs.engine }}
+        STRICT: ${{ inputs.strict }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        mapfile -t files < "$RUNNER_TEMP/storelight-files"
+        args=(--github --report "$RUNNER_TEMP/storelight-report.md")
+        [ -n "$ENGINE" ] && args+=(--engine "$ENGINE")
+        [ "$STRICT" = "true" ] && args+=(--strict)
+        code=0
+        npx -y "storelight@$VERSION" check "${args[@]}" "${files[@]}" || code=$?
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        if grep -q '^### ' "$RUNNER_TEMP/storelight-report.md" 2>/dev/null; then echo "found=true" >> "$GITHUB_OUTPUT"; else echo "found=false" >> "$GITHUB_OUTPUT"; fi
+    - name: Say it in the pull request
+      if: steps.files.outputs.count != '0' && inputs.comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR: ${{ github.event.pull_request.number }}
+        FOUND: ${{ steps.check.outputs.found }}
+      run: |
+        report="$RUNNER_TEMP/storelight-report.md"
+        [ -f "$report" ] || exit 0
+        mark='<!-- storelight-check -->'
+        old=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" -q ".[] | select(.body | startswith(\"$mark\")) | .id" | head -n 1 || true)
+        # A pull request with nothing to say gets no comment, but an older one is brought up to date.
+        if [ -z "$old" ] && [ "$FOUND" != "true" ]; then exit 0; fi
+        { echo "$mark"; cat "$report"; } > "$RUNNER_TEMP/storelight-comment.md"
+        if [ -n "$old" ]; then gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -F body=@"$RUNNER_TEMP/storelight-comment.md" > /dev/null \
+          || echo "::warning::The comment could not be changed. Give the job the permission pull-requests: write."
+        else gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/storelight-comment.md" > /dev/null \
+          || echo "::warning::The comment could not be written. Give the job the permission pull-requests: write."
+        fi
+    - name: Fail when something has to be looked at
+      if: steps.files.outputs.count != '0' && steps.check.outputs.code != '0'
+      shell: bash
+      env: { CODE: '${{ steps.check.outputs.code }}' }
+      run: exit "$CODE"
