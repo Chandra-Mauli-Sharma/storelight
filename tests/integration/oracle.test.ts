@@ -87,7 +87,8 @@ beforeAll(async () => {
     INSERT INTO customers VALUES (2, 'O''Brien \\', 'b');
     INSERT INTO orders (customer, total, note, data, placed) VALUES (1, 10, 'first', HEXTORAW('DEAD'), DATE '2024-05-06');`)
 })
-afterAll(async () => { await clean(); await ws.close() })
+// Other files work in this schema at the same time, and this one is not always done before them, so nothing is cleared at the end.
+afterAll(async () => { await ws.close() })
 
 // The first look into the dictionary of a server that just started takes long on a busy computer.
 it('says what is on the server', async () => {
