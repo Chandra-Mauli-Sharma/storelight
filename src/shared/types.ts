@@ -527,6 +527,70 @@ export interface ServerProcess {
   blockedBy: string[]
 }
 
+/** One row that a rehearsed change reaches. Values are in the order of the columns of its table. */
+export interface RehearsedRow {
+  kind: 'changed' | 'added' | 'removed'
+  before: (string | null)[] | null
+  after: (string | null)[] | null
+}
+export interface RehearsedTable {
+  schema: string
+  name: string
+  columns: string[]
+  changed: number
+  added: number
+  removed: number
+  /** The first of them. */
+  rows: RehearsedRow[]
+  /** It changes along with another table. */
+  why?: 'cascade' | 'trigger'
+  /** Why its rows are not shown. */
+  gap?: string
+}
+/** What a change did inside a transaction that was taken back. */
+export interface Rehearsal {
+  /** Names it when it is made for real. */
+  token: string
+  ms: number
+  statements: number
+  tables: RehearsedTable[]
+  notes: string[]
+  /** It was made for real just now, and did the same. */
+  applied?: true
+  /** How many rows the statements changed then. */
+  rows?: number
+  /** It would do something else by now, so nothing was saved. */
+  differs?: true
+  canUndo?: true
+}
+
+/** A statement that a server has run, with all its runs added up. Values may be left out as ? or $1. */
+export interface SlowQuery {
+  sql: string
+  database: string
+  user: string
+  calls: number
+  /** Milliseconds of all runs together. */
+  ms: number
+  longest: number | null
+  /** Rows, or pages of memory where the server does not count rows. */
+  read: number
+  readsPages: boolean
+  given: number
+  /** It ran without any index. */
+  noIndex?: true
+}
+/** Servers that add up how long every statement took. */
+export const countsQueries = (engine: Engine | undefined): boolean => engine !== undefined && ['mysql', 'postgres', 'mssql', 'oracle', 'clickhouse'].includes(engine)
+export interface SlowQueries {
+  queries: SlowQuery[]
+  /** Milliseconds of every statement, also of those that are not listed. */
+  total?: number
+  since?: string
+  /** Why the server cannot tell, and what turns it on. */
+  missing?: { message: string; sql?: string }
+}
+
 export interface FindRequest {
   text: string
   /** The whole value has to be the same, which lets the server use an index. */

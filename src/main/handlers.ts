@@ -13,6 +13,7 @@ import { fillFrom } from './combine'
 import { MAX_CHECKS, sameTable, type TableChecks } from '../shared/dataChecks'
 import { MAX_KEPT, type KeptShape, type SchemaShape } from '../shared/compare'
 import { copyTables } from '../core/copy'
+import { Rehearsals } from '../core/rehearse'
 import { pickSubset } from '../core/subset'
 import { mongoColumn } from '../core/mongo'
 import { readRights, readUsers } from '../core/users'
@@ -208,6 +209,7 @@ export class App {
   }
 
   /** The table that a statement names, or null when it is not a plain table with a key. */
+  private readonly rehearsals = new Rehearsals<Workspace>()
   private async tableNamed(id: string, database: string, names: string[]): Promise<TableDetail | null> {
     try {
       const { engine, database: own } = this.workspace(id).profile
@@ -509,6 +511,27 @@ export class App {
       )
       return report
     },
+    rehearse: async (id, database, sql) => {
+      const place = hasSchemas(this.workspace(id).profile.engine) ? database : ''
+      return this.rehearsals.start(this.workspace(id), place, sql, (names) => this.tableNamed(id, database, names))
+    },
+    applyRehearsed: async (token) => {
+      const { workspace: { profile }, database, sql } = this.rehearsals.about(token)
+      const at = Date.now()
+      const entry = (ok: boolean, rows: number | null, error?: string): HistoryEntry => ({
+        id: crypto.randomUUID(), at, connectionId: profile.id, connectionName: profile.name, database: database || profile.database, sql: redact(sql, profile.engine).slice(0, 20_000), durationMs: Date.now() - at, ok, rows, ...(error ? { error } : {}),
+      })
+      try {
+        const done = await this.rehearsals.apply(token, this.settingsFile.get().keepUndo)
+        if (done.applied) await this.remember([entry(true, done.rows ?? null)])
+        return done
+      } catch (error) {
+        await this.remember([entry(false, null, toErrorInfo(error).message)])
+        throw error
+      }
+    },
+    undoRehearsed: (token) => this.rehearsals.undo(token),
+    rehearseApproval: (id) => this.ai.rehearse(id),
     affected: async (id, database, sql) => (await this.ai.preview(this.profiles.get(id), database, sql)) ?? null,
     cancel: (id, tab) => this.workspace(id).cancel(tab),
     endTransaction: (id, tab, action) => this.workspace(id).endTransaction(tab, action),
@@ -659,6 +682,7 @@ export class App {
     userRights: (id, database, account, dialect) => { const w = this.workspace(id); return w.catalog(database, (s) => readRights(s, w.profile.engine, account, dialect)) },
     checkUp: (id, database, schema) => { const w = this.workspace(id); return w.catalog(database, (s) => checkUp(s, w.profile.engine, schema)) },
     activity: (id, tab) => this.workspace(id).processes(tab),
+    slowest: (id, tab, database) => this.workspace(id).slowest(tab, database),
     listen: async (id, listener, database, channels) => {
       const names = [...new Set(channels.map((c) => c.trim()).filter(Boolean))].slice(0, 100)
       if (!names.length) throw new DbError('Say what to listen to first.')

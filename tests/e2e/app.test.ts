@@ -605,6 +605,21 @@ it('shows what the server runs and stops it', async () => {
   await dialog('Stop this query?').getByRole('button', { name: 'Stop query' }).click()
   await slow
   await expect.poll(() => row.count()).toBe(0)
+
+  // The same tab says what took the most time since the server started.
+  await db.run('slow', "SELECT SLEEP(0.4) AS nap_apart FROM e2e.customers WHERE city = 'nowhere' OR id < 3", { database: 'e2e', maxRows: 1, manualCommit: false })
+  await panel().getByRole('button', { name: 'Slowest queries' }).click()
+  await panel().getByLabel('Order by').selectOption('mean')
+  await panel().getByLabel('Filter queries').fill('nap_apart')
+  await panel().getByRole('row', { name: /nap_apart/ }).click()
+  await panel().getByRole('region', { name: 'Query' }).getByText(/longest run/).waitFor()
+  await panel().getByRole('button', { name: 'What would help' }).click()
+  await dialog('Review').getByText('Nothing stands out').waitFor()
+  await shot('25-slowest-review')
+  await dialog('Review').getByRole('button', { name: 'Close' }).last().click()
+  await panel().getByLabel('Filter queries').fill('')
+  await panel().getByLabel('Order by').selectOption('ms')
+  await shot('25-slowest')
   await page.getByRole('button', { name: 'Close Shop activity' }).click()
 })
 

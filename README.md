@@ -88,11 +88,13 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Compare two databases, and get the SQL that makes them alike
 - See what changed in a database, and save it as a migration
 - Find missing, duplicate and unused indexes
+- See which queries cost a server the most time, and what would help
 - Find the databases that run on your computer or in Docker, and open one with a click
 - Back up, restore, and copy tables between kinds of database
 - Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
 - Import and export CSV, Excel and JSON, or query the files with SQL
 - Run queries on a schedule, with alerts
+- Rehearse a change, by you or by an AI tool: see every row before and after, then save exactly that or nothing
 - Review a query before it runs: likely mistakes are marked as you write, and missing indexes are found
 - Follow a column back to the tables it comes from, and see what uses a table before you change it
 - Check the data of a table, now or on a schedule: empty values, duplicates, links that lead nowhere, and your own rules

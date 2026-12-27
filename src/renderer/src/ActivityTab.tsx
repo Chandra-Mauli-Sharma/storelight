@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { isStateless, type DbErrorInfo, type ServerProcess } from '../../shared/types'
+import { countsQueries, isStateless, type DbErrorInfo, type ServerProcess } from '../../shared/types'
 import { formatCount } from './actions'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
+import { Slowest } from './Slowest'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { attempt, newQuery, toast, useApp, type ActivityTab as Tab } from './state'
@@ -19,8 +20,21 @@ function since(seconds: number): string {
   return `${Math.floor(seconds / 86_400)} d ${Math.floor((seconds % 86_400) / 3600)} h`
 }
 
-/** What the server is doing now, who waits for whom, and a way to stop it. */
+/** What a server is running now, and what it spent the most time on. */
 export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
+  const engine = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId)?.engine)
+  const [slow, setSlow] = useState(false)
+  const choice = countsQueries(engine) ? (
+    <div className="segments" role="group" aria-label="Show">
+      <button aria-pressed={!slow} onClick={() => setSlow(false)}>Now</button>
+      <button aria-pressed={slow} onClick={() => setSlow(true)}>Slowest queries</button>
+    </div>
+  ) : null
+  return slow ? <Slowest tab={tab} active={active} choice={choice} /> : <Now tab={tab} active={active} choice={choice} />
+}
+
+/** What the server is doing now, who waits for whom, and a way to stop it. */
+function Now({ tab, active, choice }: { tab: Tab; active: boolean; choice: ReactElement | null }): ReactElement {
   const inSight = useShown()
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
   const [list, setList] = useState<ServerProcess[] | null>(null)
@@ -83,6 +97,7 @@ export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): Rea
   return (
     <div className="tab-body">
       <div className="toolbar">
+        {choice}
         <div className="search"><Icon name="search" size={14} /><input aria-label="Filter connections" placeholder="Filter by user, database or query" value={find} onChange={(e) => setFind(e.target.value)} /></div>
         <label className="check"><input type="checkbox" checked={idle} onChange={(e) => setIdle(e.target.checked)} />Show idle{hidden > 0 && ` (${formatCount(hidden)})`}</label>
         <span className="grow" />

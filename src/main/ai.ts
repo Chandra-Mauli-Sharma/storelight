@@ -5,6 +5,7 @@ import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/s
 import { app } from 'electron'
 import { checkUp } from '../core/checkup'
 import { DbError, toErrorInfo } from '../core/errors'
+import { backOf, countOf, reportOf, sameOutcome, type Rehearsed } from '../core/rehearse'
 import { UNDO_ROWS, Workspace, type RowsBack } from '../core/workspace'
 import { socketPath } from '../mcp/bridge'
 import { createServer, type Caller, type Gateway, type NewCard, type ValueSearch } from '../mcp/server'
@@ -21,7 +22,7 @@ import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
 import { dynamoPlace } from '../shared/dynamo'
-import { hasSchemas, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { hasSchemas, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type Rehearsal, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -79,6 +80,8 @@ export class AiAccessServer implements Gateway {
   private readonly approvals = new Map<string, (allow: boolean, trust: boolean) => void>()
   private readonly trusts = new Map<string, Trust & { session: string }>()
   /** By the id in the history. They hold rows, so they are never written to disk. */
+  /** Changes that wait for an answer, and what they did when the person rehearsed them. */
+  private readonly waiting = new Map<string, { profile: ConnectionProfile; database: string; sql: string; seen?: Rehearsed }>()
   private readonly undos = new Map<string, { connectionId: string; database: string; back: RowsBack[]; done: boolean }>()
   private server: net.Server | null = null
   private error: string | undefined
@@ -183,6 +186,33 @@ export class AiAccessServer implements Gateway {
   private trustsNow(): (Trust & { session: string })[] {
     for (const [id, t] of this.trusts) if (t.until <= Date.now()) this.trusts.delete(id)
     return [...this.trusts.values()]
+  }
+  /** Runs a change that waits for an answer, shows what becomes of every row, and takes it back. */
+  async rehearse(id: string): Promise<Rehearsal> {
+    const waits = this.waiting.get(id)
+    if (!waits) throw new DbError('This question has ended.')
+    waits.seen = await this.rehearsing(waits)
+    return reportOf(waits.seen, id)
+  }
+  private async rehearsing({ profile, database, sql }: { profile: ConnectionProfile; database: string; sql: string }, keep?: (now: Rehearsed) => boolean): Promise<Rehearsed> {
+    const workspace = await this.workspace(profile, 'write')
+    return workspace.rehearse(database, sql, (names) => this.tableOf(workspace, profile, database, names), new AbortController().signal, keep)
+  }
+  /** Saves what the person saw, or nothing. */
+  private async asSeen(seen: Rehearsed, request: ApprovalRequest, profile: ConnectionProfile, database: string, caller: Caller, asked: string, started: number): Promise<ResultSet[]> {
+    const about = { decision: 'approved', reason: request.reason } as const
+    try {
+      const done = await this.rehearsing({ profile, database, sql: request.sql }, (now) => sameOutcome(seen, now))
+      if (!done.kept) throw new DbError('The user looked at what this would change and allowed it, but the data has changed since then, so it would now do something else. Nothing was saved. You may ask again.', { code: 'CHANGED_SINCE' })
+      const results = splitStatements(request.sql, profile.engine).map((s, i): ResultSet => ({ statement: s.sql, columns: [], rows: [], affected: done.counts[i] ?? null, insertId: null, durationMs: done.ms, truncated: false, cancelled: false, notices: [] }))
+      const id = this.record(profile, request.database, asked, caller, started, { ...results.at(-1)!, affected: countOf(done) }, undefined, about)
+      const back = backOf(done)
+      if (back) this.keepUndo(id, profile, database, back)
+      return results
+    } catch (error) {
+      this.record(profile, request.database, asked, caller, started, undefined, error, about)
+      throw error
+    }
   }
   endTrust(id: string): AiStatus {
     this.trusts.delete(id)
@@ -563,13 +593,15 @@ export class AiAccessServer implements Gateway {
     }
     const started = performance.now()
     const trusted = request.canTrust && this.trustsNow().some((t) => t.session === caller.session && t.connectionId === profile.id)
-    if (!trusted && !(await this.approve(request, caller))) {
+    const waits: { profile: ConnectionProfile; database: string; sql: string; seen?: Rehearsed } = { profile, database, sql: request.sql }
+    if (!trusted && !(await this.approve(request, caller, waits))) {
       const refusal = new DbError('The user did not approve this statement. It was not run. Do not try it again unless they ask.', { code: 'NOT_APPROVED' })
       this.record(profile, request.database, sql, caller, started, undefined, refusal, { decision: 'declined', reason })
       throw refusal
     }
     // Access can be withdrawn while the question is open.
     if (this.find(profile.id).access !== 'approve') throw new DbError('The user has withdrawn access.')
+    if (waits.seen) return this.asSeen(waits.seen, request, profile, database, caller, sql, started)
     const about = { decision: trusted ? 'trusted' : 'approved', reason } as const
     const workspace = await this.workspace(profile, 'write')
     let results: ResultSet[]
@@ -626,13 +658,15 @@ export class AiAccessServer implements Gateway {
     const where = database || profile.database
     const started = performance.now()
     const request: ApprovalRequest = { id: crypto.randomUUID(), client: caller.client, connectionId: profile.id, connectionName: profile.name, environment: profile.environment, database: where, sql, reason, dangers: [...dangers], parts, canTrust: false }
-    if (!(await this.approve(request, caller))) {
+    const waits: { profile: ConnectionProfile; database: string; sql: string; seen?: Rehearsed } = { profile, database, sql }
+    if (!(await this.approve(request, caller, waits))) {
       const refusal = new DbError('The user did not approve these statements. None was run. Do not try them again unless they ask.', { code: 'NOT_APPROVED' })
       this.record(profile, where, sql, caller, started, undefined, refusal, { decision: 'declined', reason })
       throw refusal
     }
     // Access can be withdrawn while the question is open.
     if (this.find(profile.id).access !== 'approve') throw new DbError('The user has withdrawn access.')
+    if (waits.seen) return this.asSeen(waits.seen, request, profile, database, caller, sql, started)
     try {
       const workspace = await this.workspace(profile, 'write')
       const items = await Promise.all(statements.map(async (one) => { const look = undoableSql(one, engine); return { sql: one, look, detail: look && (await this.tableOf(workspace, profile, database, look.table)) } }))
@@ -696,7 +730,8 @@ export class AiAccessServer implements Gateway {
     }
   }
 
-  private approve(request: ApprovalRequest, { signal, session }: Caller): Promise<boolean> {
+  private approve(request: ApprovalRequest, { signal, session }: Caller, waits: { profile: ConnectionProfile; database: string; sql: string; seen?: Rehearsed }): Promise<boolean> {
+    this.waiting.set(request.id, waits)
     return new Promise((resolve) => {
       const done = (allow: boolean, trust = false): void => {
         if (allow && trust && request.canTrust && session) {
@@ -707,6 +742,7 @@ export class AiAccessServer implements Gateway {
         clearTimeout(timer)
         signal.removeEventListener('abort', cancel)
         this.approvals.delete(request.id)
+        this.waiting.delete(request.id)
         this.host.notify('approval-ended', request.id)
         resolve(allow)
       }

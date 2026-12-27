@@ -7,13 +7,13 @@ import { reviewSql } from '../../shared/review'
 import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
 import { renameSql } from '../../shared/ddl'
-import { canBeOpen, isClipped } from '../../shared/types'
+import { canBeOpen, isClipped, isRelational } from '../../shared/types'
 import { ask, withKeychain } from './dialogs'
 import { AffectsOf } from './Affects'
 import { Sql } from './Sql'
 import { mssqlSignIn } from '../../shared/mssql'
 import { api, errorInfo, SAVED_IN } from './request'
-import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
+import { attempt, catalogDatabase, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
 
 /** Connects, asking for a password or for trust in an SSH host when needed. */
 export async function connect(id: string): Promise<boolean> {
@@ -182,7 +182,9 @@ export async function confirmRun(script: string, profile: ProfileSummary, databa
   const risky = judged.filter((j) => j.dangers.length > 0 || (production && !['read', 'transaction', 'session'].includes(j.effect)))
   if (!risky.length) return true
   const destructive = risky.some((j) => j.dangers.length > 0)
+  const other = canRehearse(script, profile) && database !== undefined
   const answer = await ask({
+    ...(other ? { other: 'Rehearse first' } : {}),
     title: production ? `Run this on production?` : 'Run this statement?',
     confirm: 'Run it', danger: true, width: 560,
     ...(production && destructive ? { typeToConfirm: profile.name } : {}),
@@ -202,7 +204,18 @@ export async function confirmRun(script: string, profile: ProfileSummary, databa
       </>
     ),
   })
+  if (answer?.other) {
+    setState({ rehearsing: { connection: profile.id, database: catalogDatabase(profile.id, database!), sql: script } })
+    return false
+  }
   return answer !== null
+}
+
+/** Whether every statement is a change of rows that can be taken back, or only reads. */
+export function canRehearse(script: string, { engine, readOnly }: Pick<ProfileSummary, 'engine' | 'readOnly'>): boolean {
+  if (!isRelational(engine) || readOnly) return false
+  const all = splitStatements(script, engine).map((s) => judge(s.sql, engine))
+  return all.length > 0 && all.length <= 50 && all.some((j) => j.effect === 'write') && all.every((j) => j.effect === 'read' || (j.effect === 'write' && /^(?:INSERT|UPDATE|DELETE|MERGE|REPLACE|WITH)$/.test(j.verb)))
 }
 
 export function keepEditsFirst(connectionId: string, schema: string, table: string): boolean {

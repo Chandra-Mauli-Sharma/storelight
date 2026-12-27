@@ -395,8 +395,9 @@ export class OracleSession implements DbSession {
 
   async describeTable(schema: string, table: string): Promise<TableDetail> {
     const at = [schema, table]
-    const [found] = await this.read(`SELECT MAX(CASE object_type WHEN 'MATERIALIZED VIEW' THEN 'materialized view' WHEN 'VIEW' THEN 'view' WHEN 'TABLE' THEN 'table' END) KEEP (DENSE_RANK FIRST ORDER BY object_type) FROM all_objects WHERE owner = :1 AND object_name = :2 AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')`, at)
-    const kind = found?.[0] as ObjectKind | null
+    const look = (): Promise<(string | null)[][]> => this.read(`SELECT MAX(CASE object_type WHEN 'MATERIALIZED VIEW' THEN 'materialized view' WHEN 'VIEW' THEN 'view' WHEN 'TABLE' THEN 'table' END) KEEP (DENSE_RANK FIRST ORDER BY object_type) FROM all_objects WHERE owner = :1 AND object_name = :2 AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')`, at)
+    // While others make and drop objects, the server can miss one that is there.
+    const kind = ((await look())[0]?.[0] ?? (await look())[0]?.[0] ?? null) as ObjectKind | null
     if (!kind) throw new DbError(`${schema}.${table} no longer exists.`, { code: 'NOT_FOUND' })
     const columns = await this.read(
       `SELECT c.column_name, ${TYPE}, c.nullable, c.data_default, c.identity_column, c.virtual_column, m.comments

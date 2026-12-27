@@ -885,6 +885,18 @@ code.plain { font: inherit; }
 .affects-rows tr:last-child td { border-bottom: 0; }
 .modal-body .field textarea { height: auto; padding: 7px 9px; line-height: 1.45; }
 
+/* Rehearsals */
+.rehearsed { display: grid; gap: 14px; margin-top: 10px; }
+.rehearsed section { margin: 0; padding: 0; border: 0; }
+.rehearsed h3 { margin: 0 0 6px; font-size: 13px; }
+.rehearsed h3 .muted { font-weight: 400; }
+.rehearsed .affects-rows { max-height: 34vh; }
+.rehearsed td:first-child { color: var(--ink-soft); }
+.rehearsed tr[data-kind=removed] td:not(:first-child) { color: var(--ink-soft); text-decoration: line-through; }
+.rehearsed tr[data-kind=added] td:not(:first-child) { background: var(--accent-wash); }
+.rehearse-approval { display: grid; gap: 8px; margin: 10px 0; justify-items: start; }
+.rehearse-approval .rehearsed { width: 100%; min-width: 0; }
+
 /* Descriptions */
 .describe .checkup-page .search { max-width: 320px; margin-top: 12px; }
 .describe section > textarea { width: 100%; height: auto; min-height: 32px; margin-top: 4px; padding: 6px 9px; line-height: 1.4; resize: none; field-sizing: content; }
@@ -922,6 +934,9 @@ code.plain { font: inherit; }
 .tab-panel .toolbar, .tab-panel .statusbar { container-type: inline-size; }
 .panes[data-two] .toolbar, .tab-panel .toolbar:has(> select) { flex-wrap: wrap; row-gap: 6px; }
 .panes[data-two] .toolbar .grow, .tab-panel .toolbar:has(> select) .grow { flex-basis: 0; }
+@container (max-width: 1080px) {
+  .toolbar select { max-width: 120px; }
+}
 @container (max-width: 860px) {
   .statusbar .quiet:has(> svg) { gap: 0; padding: 0 7px; font-size: 0; }
 }
@@ -1134,3 +1149,8 @@ code.plain { font: inherit; }
 .servers .grow { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .servers .grow .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy-tables.servers { max-height: 420px; }
+.activity .share { white-space: nowrap; }
+.activity .share .bar { display: inline-block; width: 60px; height: 6px; margin-right: 8px; overflow: hidden; vertical-align: middle; background: var(--line); border-radius: 3px; }
+.activity .share .bar i { display: block; height: 100%; background: var(--accent); }
+.process .hint-line { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 4px 12px; }
+.process .hint-line svg { flex: none; margin-top: 2px; color: var(--accent); }

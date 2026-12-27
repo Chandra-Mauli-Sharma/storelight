@@ -17,8 +17,8 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  Affected, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
-  ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
+  Affected, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
+  ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, SlowQueries, Settings, TableDetail,
   ResultSet,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
@@ -75,6 +75,14 @@ export interface Requests {
   run(id: string, request: RunRequest): RunReport
   /** The rows that an UPDATE or DELETE would change now, or null when that cannot be told. */
   affected(id: string, database: string, sql: string): Affected | null
+  /** Runs a change, sees what became of every row, and takes it back. */
+  rehearse(id: string, database: string, sql: string): Rehearsal
+  /** Makes a rehearsed change for real, if it still does the same. Otherwise nothing is saved, and the answer is what it would do now. */
+  applyRehearsed(token: string): Rehearsal
+  /** Puts back the rows of a change that was made that way. */
+  undoRehearsed(token: string): number
+  /** The same look at a change that an AI tool waits for. Allowing it then saves exactly that. */
+  rehearseApproval(id: string): Rehearsal
   cancel(id: string, tab: string): void
   endTransaction(id: string, tab: string, action: 'commit' | 'rollback'): void
   closeTab(id: string, tab: string): void
@@ -124,6 +132,8 @@ export interface Requests {
   userRights(id: string, database: string, account: Account, dialect: Dialect): UserRights
   checkUp(id: string, database: string, schema: string): CheckReport
   activity(id: string, tab: string): ServerProcess[]
+  /** The statements that a server spent the most time on. */
+  slowest(id: string, tab: string, database: string): SlowQueries
   /** Stays open until `stopListening`, and what comes in arrives through onLive. */
   listen(id: string, listener: string, database: string, channels: string[]): void
   stopListening(listener: string): void

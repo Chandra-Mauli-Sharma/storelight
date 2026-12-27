@@ -4,6 +4,7 @@ import { TRUST_MINUTES, type AiLimits } from '../../shared/types'
 import type { AiAccess, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, Hidden, HistoryEntry, ProfileSummary } from '../../shared/types'
 import { hidesAnything, NOTHING_HIDDEN, readNames } from '../../shared/privacy'
 import { Affects } from './Affects'
+import { RehearseApproval } from './Rehearse'
 import { AiReport } from './AiReport'
 import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
@@ -28,7 +29,7 @@ export function askApproval(request: ApprovalRequest): void {
         {request.parts && <p>{request.parts.length} changes that are saved together, or not at all:</p>}
         {request.parts ? <ol className="parts">{request.parts.map((part, i) => <li key={i}><code className="block">{part.sql}</code>{part.affects && <Affects affected={part.affects} />}</li>)}</ol> : <code className="block tall">{request.sql}</code>}
         {request.parts && <p className="muted">The rows are shown as they are before the first change.</p>}
-        {request.affects && <Affects affected={request.affects} />}
+        <RehearseApproval request={request}>{request.affects && <Affects affected={request.affects} />}</RehearseApproval>
         {request.dangers.map((d) => <p key={d} className="risk">{d}</p>)}
         {request.canTrust && <label className="check"><input type="checkbox" onChange={(e) => { trust = e.target.checked }} />Also allow its other small changes to {request.connectionName} for {TRUST_MINUTES} minutes</label>}
         <p className="muted">{request.database ? `Runs in ${request.database}. ` : ''}Check the SQL itself, because the reason is written by the AI tool.</p>

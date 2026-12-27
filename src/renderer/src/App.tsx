@@ -6,6 +6,7 @@ import { DescribeTab } from './DescribeTab'
 import { askApproval, McpTab } from './AiAccess'
 import { BringDialog } from './BringDialog'
 import { FoundDialog } from './FoundDialog'
+import { RehearseDialog } from './Rehearse'
 import { closeTabs, connect, openFile, openSample, queryFiles, reopenTab } from './actions'
 import { sendCommand, useCommands } from './commands'
 import { CompareRowsTab } from './CompareRowsTab'
@@ -40,6 +41,7 @@ type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: Pro
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
   const tabs = useApp((s) => s.tabs)
+  const rehearsing = useApp((s) => s.rehearsing)
   const activeTab = useApp((s) => s.activeTab)
   const beside = useApp((s) => s.beside)
   const profiles = useApp((s) => s.profiles)
@@ -295,6 +297,7 @@ export function App(): ReactElement {
         {!tabs.length && <Welcome profiles={profiles} onNew={() => setDialog({ type: 'connection', profile: null })} />}
       </main>
       {dialog?.type === 'connection' && <ConnectionDialog existing={dialog.profile} {...(dialog.copied ? { copied: dialog.copied } : {})} onClose={() => setDialog(null)} />}
+      {rehearsing && <RehearseDialog key={rehearsing.sql} {...rehearsing} onClose={() => setState({ rehearsing: null })} />}
       {dialog?.type === 'found' && <FoundDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'bring' && <BringDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}

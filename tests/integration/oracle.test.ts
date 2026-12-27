@@ -95,7 +95,8 @@ it('says what is on the server', async () => {
   expect(info).toMatchObject({ flavor: 'Oracle', database: DB, databases: [DB], encrypted: false })
   expect(info.version).toMatch(/^\d+\.\d+/)
   expect(info.schemas[0]).toBe('SHOP')
-  const objects = await ws.catalog(DB, (s) => s.listObjects('SHOP'))
+  // Other test files make tables of their own there at the same time.
+  const objects = (await ws.catalog(DB, (s) => s.listObjects('SHOP'))).filter((o) => ['BIG', 'CUSTOMERS', 'ORDERS', 'HALF', 'TOOLS', 'TOTALS', 'TRIMMED'].includes(o.name))
   expect(objects.map((o) => `${o.kind} ${o.name}${o.signature ? `(${o.signature})` : ''}${o.table ? ` on ${o.table}` : ''}`)).toEqual([
     'view BIG', 'table CUSTOMERS', 'table ORDERS', 'function HALF(X NUMBER)', 'package TOOLS', 'procedure TOTALS(WHO NUMBER, MANY OUT NUMBER, LIST OUT REF CURSOR)', 'trigger TRIMMED on CUSTOMERS',
   ])

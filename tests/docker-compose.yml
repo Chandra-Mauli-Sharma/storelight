@@ -30,6 +30,8 @@ services:
       retries: 60
   postgres:
     image: postgres:17
+    # Counts the queries, for the list of the slowest ones.
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
     environment: { POSTGRES_PASSWORD: testpw, POSTGRES_DB: shop }
     ports: ["127.0.0.1:54321:5432"]
     tmpfs: [/var/lib/postgresql/data]

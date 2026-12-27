@@ -1,0 +1,99 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { mainWindow } from './window'
+
+const SHOTS = process.env['SHOTS']
+let app: ElectronApplication
+let page: Page
+let folder: string
+const problems: string[] = []
+const shot = async (name: string): Promise<void> => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `rehearse-${name}.png`) }) }
+const dialog = () => page.getByRole('dialog', { name: 'Rehearsal' })
+const write = async (sql: string): Promise<void> => {
+  await page.locator('.cm-content').click()
+  await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+a`)
+  await page.keyboard.insertText(sql)
+}
+const value = async (sql: string): Promise<unknown> => { const db = new DatabaseSync(join(folder, 'shop.sqlite')); try { return Object.values(db.prepare(sql).get()!)[0] } finally { db.close() } }
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'db-client-rehearse-'))
+  const db = new DatabaseSync(join(folder, 'shop.sqlite'))
+  db.exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT); INSERT INTO customers VALUES (1, 'Asha', 'Pune'), (2, 'Ravi', 'Goa'), (3, 'Meera', 'Delhi');
+    CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers (id) ON DELETE CASCADE, total REAL); INSERT INTO orders VALUES (1, 1, 100), (2, 1, 250), (3, 2, 80);
+    CREATE TABLE history (id INTEGER PRIMARY KEY, what TEXT); CREATE TRIGGER moved AFTER UPDATE OF city ON customers BEGIN INSERT INTO history (what) VALUES (OLD.name || ' moved to ' || NEW.city); END`)
+  db.close()
+  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: join(folder, 'data'), DB_CLIENT_CHECK_UPDATES: '1' } })
+  page = await mainWindow(app)
+  page.setDefaultTimeout(8000)
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
+  page.on('pageerror', (e) => problems.push(e.message))
+  await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
+  const d = page.getByRole('dialog', { name: 'New connection' })
+  await d.getByLabel('Paste a connection URL').fill(`sqlite://${join(folder, 'shop.sqlite')}`)
+  await d.getByLabel('Paste a connection URL').press('Enter')
+  await d.getByLabel('Name', { exact: true }).fill('Shop')
+  await d.getByRole('button', { name: 'Save and connect' }).click()
+  await d.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: 'New query' }).click()
+})
+afterAll(async () => {
+  await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
+  await app?.close().catch(() => {})
+  await rm(folder, { recursive: true, force: true })
+})
+
+it('shows every row before and after, then saves exactly that', async () => {
+  await write("UPDATE customers SET city = 'Mumbai' WHERE id = 1")
+  await page.getByRole('button', { name: 'Rehearse', exact: true }).click()
+  await dialog().getByRole('region', { name: 'customers' }).getByText('Mumbai').waitFor()
+  await dialog().getByRole('region', { name: 'history' }).getByText('Asha moved to Mumbai').waitFor()
+  await dialog().getByText('nothing is saved yet').waitFor()
+  await shot('look')
+  expect(await value('SELECT city FROM customers WHERE id = 1')).toBe('Pune')
+  // Someone else moves her first.
+  const db = new DatabaseSync(join(folder, 'shop.sqlite'))
+  db.exec("UPDATE customers SET city = 'Nashik' WHERE id = 1")
+  db.close()
+  await dialog().getByRole('button', { name: 'Save exactly this' }).click()
+  await dialog().getByText('Nothing was saved').waitFor()
+  await dialog().getByRole('region', { name: 'customers' }).getByText('Nashik').waitFor()
+  expect(await value('SELECT city FROM customers WHERE id = 1')).toBe('Nashik')
+  await dialog().getByRole('button', { name: 'Save exactly this' }).click()
+  const saved = page.getByRole('dialog', { name: 'Saved' })
+  await saved.waitFor()
+  expect(await value('SELECT city FROM customers WHERE id = 1')).toBe('Mumbai')
+  await saved.getByRole('button', { name: 'Close' }).last().click()
+})
+
+it('is offered before a dangerous statement, and can be undone', async () => {
+  await write('DELETE FROM customers')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Run this statement?' }).getByRole('button', { name: 'Rehearse first' }).click()
+  await dialog().getByRole('region', { name: 'orders' }).getByText('3 rows removed along with it').waitFor()
+  await shot('cascade')
+  await dialog().getByRole('button', { name: 'Save exactly this' }).click()
+  const saved = page.getByRole('dialog', { name: 'Saved' })
+  await saved.waitFor()
+  expect(await value('SELECT count(*) FROM orders')).toBe(0)
+  await saved.getByRole('button', { name: 'Undo this change' }).click()
+  await page.getByText('Put back 6 rows').waitFor()
+  expect(await value('SELECT count(*) FROM orders')).toBe(3)
+  expect(await value('SELECT count(*) FROM customers')).toBe(3)
+})
+
+it('says why a statement cannot be rehearsed', async () => {
+  await write('DROP TABLE orders')
+  await page.getByRole('button', { name: 'Rehearse', exact: true }).click()
+  await page.getByText('Only INSERT, UPDATE, DELETE and MERGE can be rehearsed.').waitFor()
+  await write('UPDATE nowhere SET a = 1')
+  await page.getByRole('button', { name: 'Rehearse', exact: true }).click()
+  await shot('alert')
+  await dialog().getByRole('alert').filter({ hasText: 'no such table' }).waitFor()
+  await dialog().getByRole('button', { name: 'Cancel' }).click()
+  expect(problems).toEqual([])
+})

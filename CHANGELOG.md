@@ -2,6 +2,11 @@
 
 Newest first. Small fixes are left out.
 
+## 1.67 (28 December 2026)
+
+- Rehearse a change: run an UPDATE, DELETE or INSERT, or several of them, and see every row before and after, also in the tables that foreign keys and triggers change along with it. It is taken back at once. *Save exactly this* then makes the change only if it still does the same, and it can be undone. When an AI tool asks to change something, you can rehearse it before you answer. For MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite and DuckDB
+- Slowest queries: *Server activity* now also shows which statements took a server the most time since it began to count, how often they run, what stands out, and what would help. For MySQL, PostgreSQL, SQL Server, Oracle and ClickHouse
+
 ## 1.66 (28 December 2026)
 
 - If you close the prompt of the keychain, Storelight now lets it come up again when a saved password is needed, and you can type the password instead. Until now it showed an error until you restarted the app

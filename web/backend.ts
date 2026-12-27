@@ -1,5 +1,6 @@
 import { setSqliteProcess } from '../src/core/sqlite'
 import { checkUp } from '../src/core/checkup'
+import { Rehearsals } from '../src/core/rehearse'
 import { DbError, toErrorInfo } from '../src/core/errors'
 import { testDataContext, testRows } from '../src/core/testData'
 import { Workspace } from '../src/core/workspace'
@@ -100,6 +101,7 @@ const show = async (sql: string, title: string): Promise<void> => (await import(
 /** What an AI tool asked for, until the person answers. */
 const checks = new Map<string, DataCheck[]>()
 const asked = new Map<string, ApprovalRequest>()
+const rehearsals = new Rehearsals<Workspace>()
 const ai: AiStatus = { enabled: false, access: {}, trusts: [], command: 'npx', args: ['storelight@latest', '--mcp'], clients: [], temporaryLocation: false }
 const setUp = (async () => {
   const { outcomes } = await workspace.run('setup', SAMPLE, { database: '', maxRows: 1, manualCommit: false })
@@ -130,6 +132,16 @@ const handlers: { [K in RequestName]?: (...args: Parameters<Requests[K]>) => Asy
     return report
   },
   affected: (_id, _database, sql) => affected(sql),
+  rehearse: (_id, _database, sql) => rehearsals.start(workspace, '', sql, plainTable),
+  applyRehearsed: async (token) => {
+    const { sql } = rehearsals.about(token)
+    const at = Date.now()
+    const done = await rehearsals.apply(token, true)
+    if (done.applied) remember(sql, at, true, done.rows ?? null, {})
+    return done
+  },
+  undoRehearsed: (token) => rehearsals.undo(token),
+  rehearseApproval: (id) => rehearsals.start(workspace, '', asked.get(id)!.sql, plainTable),
   cancel: (_id, tab) => workspace.cancel(tab),
   endTransaction: (_id, tab, action) => workspace.endTransaction(tab, action),
   closeTab: (_id, tab) => workspace.closeSlot(tab),

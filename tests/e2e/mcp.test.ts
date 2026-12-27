@@ -249,6 +249,33 @@ it('lets small changes through for a while when the person says so, and undoes t
   expect((await again).bad).toBe(false)
 })
 
+it('rehearses a change of an AI tool, and saves exactly what the person saw', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e', reason: 'Tidy up' }
+  const d = page.getByRole('dialog', { name: /wants to change Shop/ })
+  const body = async (): Promise<unknown> => JSON.parse((await call('run_query', { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT body FROM notes WHERE id = 1' })).text).rows
+  const change = { ...shop, sql: "UPDATE notes SET body = CONCAT(body, '!') WHERE id = 1" }
+  const first = call('execute_statement', change)
+  await d.getByRole('button', { name: 'Rehearse it and show every row' }).click()
+  await d.getByRole('region', { name: 'notes' }).getByText('one!').waitFor()
+  await shot('14-rehearsed')
+  expect(await body()).toEqual([['one']])
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
+  expect(await first).toMatchObject({ bad: false, text: expect.stringContaining('"rows_changed":1') as string })
+  expect(await body()).toEqual([['one!']])
+
+  // The row changes between the look and the answer.
+  const second = call('execute_statement', change)
+  await d.getByRole('button', { name: 'Rehearse it and show every row' }).click()
+  await d.getByRole('region', { name: 'notes' }).getByText('one!!').waitFor()
+  const { createConnection } = await import('mysql2/promise')
+  const other = await createConnection({ host: '127.0.0.1', port: 33061, user: 'root', password: 'testpw', database: 'mcp_e2e' })
+  await other.query("UPDATE notes SET body = 'one' WHERE id = 1")
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
+  expect(await second).toMatchObject({ bad: true, text: expect.stringContaining('Nothing was saved') as string })
+  expect(await body()).toEqual([['one']])
+  await other.end()
+})
+
 it('makes several changes together, after one question', async () => {
   const shop = { connection: 'Shop', database: 'mcp_e2e', reason: 'Swap the two notes' }
   const look = { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT body FROM notes WHERE id < 3 ORDER BY id' }

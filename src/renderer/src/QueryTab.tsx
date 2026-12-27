@@ -5,7 +5,7 @@ import { extensionOf, formatter } from '../../shared/export'
 import { compactPlan, explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
 import { judge, splitStatements, statementAt, asScript, tokenize } from '../../shared/sql'
 import { isClipped, isRelational, isSql, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport, type StatementUndo } from '../../shared/types'
-import { confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
+import { canRehearse, confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { AskPanel, type AskHandle } from './AskPanel'
 import type { Built } from '../../shared/build'
 import { BuildDialog } from './BuildDialog'
@@ -49,7 +49,7 @@ import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { madeUp, useVeil, useVeiledSet } from './veil'
 import { keepUndo, putRowsBack, saveRows, undoStatement, useCanUndo } from './saveRows'
-import { attempt, catalogDatabase, getState, openTable, refreshObjects, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
+import { attempt, catalogDatabase, getState, openTable, refreshObjects, setState, setStatus, toast, updateQuery, useApp, type QueryTab as Tab } from './state'
 
 type Result =
   | { sql: string; /** With its :names, when values were filled in. */ written?: string; set: ResultSet; undo?: StatementUndo; error?: undefined; plan?: undefined }
@@ -350,6 +350,14 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!sql) return toast('Write a query first.')
     if (await connect(profile.id)) setReviewing(sql)
   }
+  const rehearse = async (): Promise<void> => {
+    if (!profile) return toast('Choose a connection first.', 'bad')
+    const text = (editor.current?.selection()?.text ?? (tab.whole ? editor.current?.text() : undefined) ?? currentSql()).trim()
+    if (!text) return toast('Write a change first.')
+    if (!canRehearse(text, profile)) return toast(profile.readOnly ? 'This connection is read-only.' : 'Only INSERT, UPDATE, DELETE and MERGE can be rehearsed.')
+    const script = await withParams(text, engine)
+    if (script !== null && (await leaveEdits()) && (await connect(profile.id))) setState({ rehearsing: { connection: profile.id, database: catalogDatabase(profile.id, database), sql: script } })
+  }
   const [faster, setFaster] = useState<{ sql: string; nodes: PlanNode[]; measured: boolean } | null>(null)
   const explainPlan = async (plan: { nodes: PlanNode[]; measured: boolean }, sql: string): Promise<void> => {
     setAsking(true)
@@ -421,6 +429,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         {!tab.whole && <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>}
         {(isSql(engine) || engine === 'neo4j') && <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>}
         {isSql(engine) && <button className="quiet" title="Look for mistakes and missing indexes before you run it" onClick={() => void review()}>Review</button>}
+        {isRelational(engine) && <button className="quiet" disabled={running} title="Run a change, see every row before and after, and take it back" onClick={() => void rehearse()}>Rehearse</button>}
         {isSql(engine) && <button className="quiet" onClick={tidy}>Format</button>}
         {isSql(engine) && <button className="quiet" title="Make a query by clicking" onClick={() => void build()}>Build</button>}
         <button className="quiet" aria-pressed={asking} title={titled('Get help with a query', 'ask-ai')} onClick={() => setAsking(!asking)}><Icon name="spark" />Ask AI</button>

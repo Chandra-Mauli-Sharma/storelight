@@ -2,7 +2,7 @@ import { cellText, dynamoColumn, dynamoKind, joinTypes } from '../shared/dynamo'
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { columnSummarySql, readColumnSummary, type ColumnSummary } from '../shared/columnSummary'
-import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValues } from '../shared/rows'
+import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValues, type SqlEngine } from '../shared/rows'
 import { undoableSql, type AffectedSql, type InsertedSql } from '../shared/affected'
 import type { SchemaShape } from '../shared/compare'
 import { singleTable } from '../shared/routines'
@@ -10,7 +10,7 @@ import { restoreObjection, ScriptReader } from '../shared/script'
 import { isHashTable, redisColumns, redisWord } from '../shared/redis'
 import { judge, literal, quoteIdent, readOnlyObjection, aiReadObjection, splitStatements } from '../shared/sql'
 import type {
-  BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
+  BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, SlowQueries, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
 import { elasticColumn, jsonText } from '../shared/elastic'
 import { FIND_LIMIT, hasSchemas, isClipped, isRelational, isSql, isStateless, rowNoun } from '../shared/types'
@@ -20,6 +20,8 @@ import { backupMssql } from './backupMssql'
 import { backupOracle } from './backupOracle'
 import { clip, emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
+import { slowestQueries } from './slowest'
+import { rehearse, REHEARSAL_MS, type Rehearsed } from './rehearse'
 import { columnsFor, dynamoServer, DynamoSession } from './dynamo'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
 import { CassandraSession } from './cassandra'
@@ -1033,6 +1035,30 @@ export class Workspace {
 
   processes(key: string): Promise<ServerProcess[]> {
     return this.use(key, '', (session) => listProcesses(session, this.profile.engine))
+  }
+
+  /**
+   * Runs a change on a connection of its own and takes it back, or keeps it when `keep` says so.
+   * It ends by itself after a while, so that rows are not held for long.
+   */
+  async rehearse(database: string, sql: string, find: (names: string[]) => Promise<TableDetail | null>, signal: AbortSignal, keep?: (now: Rehearsed) => boolean): Promise<Rehearsed> {
+    const { engine, readOnly } = this.profile
+    if (readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
+    if (!isRelational(engine)) throw new DbError('Changes can be rehearsed in MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite and DuckDB.', { code: 'NOT_SUPPORTED' })
+    const late = AbortSignal.timeout(REHEARSAL_MS)
+    try {
+      return await this.apart(database, AbortSignal.any([signal, late]), (session) => rehearse(session, sql, {
+        engine: engine as SqlEngine, find, insert: (text, look, detail) => this.insertWithKeys(session, text, look, detail), ...(keep ? { keep } : {}),
+      }))
+    } catch (error) {
+      if (late.aborted) throw new DbError(`This took longer than ${REHEARSAL_MS / 1000} seconds, so it was stopped and taken back. Try it with fewer rows.`, { code: 'TOO_SLOW' })
+      if (signal.aborted) throw new DbError('Stopped.', { code: 'STOPPED' })
+      throw error
+    }
+  }
+
+  slowest(key: string, database: string): Promise<SlowQueries> {
+    return this.use(key, database, (session) => slowestQueries(session, this.profile.engine))
   }
 
   stopProcess(key: string, seen: ServerProcess, what: 'query' | 'connection'): Promise<void> {
