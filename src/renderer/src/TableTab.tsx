@@ -19,7 +19,7 @@ import { useUndo } from './undo'
 import { ColumnPanel } from './ColumnPanel'
 import { RepeatButton, useRepeat } from './Repeat'
 import { canSummarise } from '../../shared/columnSummary'
-import { changedCells } from '../../shared/watch'
+import { changedCells, rowChanges, WATCH_LIMIT, type SeenChange } from '../../shared/watch'
 import { optionsOf } from '../../shared/options'
 import { Icon } from './icons'
 import { ImportDialog } from './ImportDialog'
@@ -128,6 +128,10 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const [summed, setSummed] = useState<string | null>(null)
   const [every, setEvery] = useState<number | null>(null)
   const [changed, setChanged] = useState<ReadonlySet<string>>(new Set())
+  const [seen, setSeen] = useState<(SeenChange & { at: number })[]>([])
+  const [seenOpen, setSeenOpen] = useState(false)
+  // What the rows are told apart by, and which values are covered, as they are when the rows come in.
+  const watching = useRef<{ columns: string[]; keys: string[]; hidden: (row: number, col: number) => boolean }>({ columns: [], keys: [], hidden: () => false })
   const exporter = useExport()
   const latest = useRef(0)
 
@@ -148,6 +152,12 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
       if (turn !== latest.current) return
       setPage(result)
       setChanged(repeated ? changedCells(repeated.result.rows, result.result.rows) : new Set())
+      if (repeated) {
+        const { columns: names, keys, hidden } = watching.current
+        const now = Date.now()
+        const more = rowChanges(names, keys, repeated.result.rows, result.result.rows, hidden).map((c) => ({ ...c, at: now }))
+        if (more.length) setSeen((list) => [...more, ...list].slice(0, WATCH_LIMIT))
+      } else setSeen([])
       setError(null)
       setRequest(next)
       setEdits({})
@@ -194,6 +204,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   ], [loaded, edits, added, columns])
 
   const veil = useVeil(columns, rows, tab.table, loaded.length)
+  watching.current = { columns: columns.map((c) => c.name), keys: detail.rowKey, hidden: veil.covers }
   const canEdit = (row: number, col: number): boolean => {
     const column = detail.columns[col]
     // What is covered cannot be told from what was typed.
@@ -427,6 +438,27 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
           <button className="primary" onClick={() => void save()} disabled={saving}>{saving ? 'Saving' : 'Review and save'}</button>
         </div>
       )}
+      {seenOpen && (every !== null || seen.length > 0) && (
+        <section className="seen-changes" aria-label="What changed">
+          <header>
+            <strong>What changed</strong>
+            <span className="muted">{detail.rowKey.length === 0 ? `This table has no key, so its ${noun}s cannot be told apart.` : seen.length === 0 ? 'Nothing yet. Each change of these rows is listed here as it is seen.' : `${formatCount(seen.length)}${seen.length === WATCH_LIMIT ? ' latest' : ''}, newest first`}</span>
+            <span className="grow" />
+            <button className="link" disabled={!seen.length} onClick={() => { void navigator.clipboard.writeText(seen.map((c) => `${new Date(c.at).toLocaleTimeString()}\t${c.kind}\t${c.key}\t${c.cells.map((x) => `${x.column}: ${x.before} to ${x.after}`).join('; ')}`).join('\n')); toast('Copied') }}>Copy</button>
+            <button className="link" disabled={!seen.length} onClick={() => setSeen([])}>Clear</button>
+          </header>
+          <ul>
+            {seen.map((c, i) => (
+              <li key={`${c.at}:${i}`}>
+                <time>{new Date(c.at).toLocaleTimeString()}</time>
+                <span className={`seen-kind ${c.kind}`}>{c.kind === 'new' ? 'New' : c.kind === 'changed' ? 'Changed' : 'Left'}</span>
+                <code>{c.key}</code>
+                <span>{c.kind === 'left' ? 'no longer among these rows' : c.cells.map((x) => `${x.column}: ${x.before} to ${x.after}`).join(', ')}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="statusbar">
         <button className="icon-button" aria-label="Previous page" disabled={request.offset === 0 || loading} onClick={() => void go({ offset: Math.max(0, request.offset - request.limit) })}><Icon name="chevron" className="flip" /></button>
         <span>{loaded.length ? `${formatCount(from)} to ${formatCount(to)}` : `No ${noun}s`}{total !== null ? ` of ${formatCount(Number(total))}` : !filters && estimate ? ` of about ${formatCount(estimate)}` : ''}</span>
@@ -437,6 +469,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         <SelectionSummary hidden={hiddenColumns} columns={veil.columns} rows={veil.rows} selection={selection} />
         {page?.note && <span className="muted">{page.note}</span>}
         <span className="grow" />
+        {(every !== null || seen.length > 0) && <button className="quiet" aria-pressed={seenOpen} title="List each row that came, changed or left while the rows are read again" onClick={() => setSeenOpen(!seenOpen)}>{seen.length ? `${formatCount(seen.length)} ${seen.length === 1 ? 'change' : 'changes'}` : 'Changes'}</button>}
         <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Read these rows again every few seconds, and mark what changed" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} />

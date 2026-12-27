@@ -1022,6 +1022,23 @@ it('repeats a query and marks what changed', async () => {
   await page.keyboard.press('Escape')
   await dialog('History').waitFor({ state: 'detached' })
   await type('SELECT 1')
+
+  // A table that is read again lists each row that came, changed or left.
+  await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
+  await page.getByRole('treeitem', { name: /^watched/ }).dblclick()
+  await panel().getByRole('gridcell', { name: '21' }).waitFor()
+  await panel().getByRole('button', { name: 'Repeat' }).click()
+  await page.getByRole('menuitemradio', { name: 'Every 2 seconds' }).click()
+  await panel().getByRole('button', { name: 'Changes', exact: true }).click()
+  await panel().getByText('Nothing yet.').waitFor()
+  await db.run('check', 'UPDATE e2e.watched SET n = 12 WHERE id = 1; INSERT INTO e2e.watched VALUES (3, 30); DELETE FROM e2e.watched WHERE id = 2', { database: 'e2e', maxRows: 1, manualCommit: false })
+  const seen = panel().getByRole('region', { name: 'What changed' })
+  await seen.getByText('n: 10 to 12').waitFor()
+  await expect.poll(async () => (await seen.getByRole('listitem').allInnerTexts()).map((t) => t.replace(/^\S+( [AP]M)?\s+/, '').replace(/\s+/g, ' ')).sort()).toEqual(['Changed id 1 n: 10 to 12', 'Left id 2 no longer among these rows', 'New id 3'])
+  await shot('17f-what-changed')
+  await panel().getByRole('button', { name: 'Every 2 s' }).click()
+  await page.getByRole('menuitemradio', { name: 'Off' }).click()
+  await page.getByRole('button', { name: 'Close watched' }).click()
   await db.run('check', 'DROP TABLE e2e.watched', { database: 'e2e', maxRows: 1, manualCommit: false })
 })
 

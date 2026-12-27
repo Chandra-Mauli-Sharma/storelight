@@ -1295,3 +1295,13 @@ code.plain { font: inherit; }
 .backup-tested { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
 .backup-tested p { margin: 0 0 6px; }
 .backup-tested ul { margin: 0 0 6px; padding-left: 18px; max-height: 180px; overflow: auto; }
+.seen-changes { border-top: 1px solid var(--border); max-height: 190px; display: flex; flex-direction: column; font-size: 12px; }
+.seen-changes header { display: flex; align-items: center; gap: 10px; padding: 6px 12px; }
+.seen-changes ul { margin: 0; padding: 0 12px 8px; list-style: none; overflow: auto; }
+.seen-changes li { display: flex; gap: 10px; align-items: baseline; padding: 2px 0; white-space: nowrap; }
+.seen-changes li > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.seen-changes time { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.seen-kind { min-width: 58px; font-weight: 600; }
+.seen-kind.new { color: var(--sql-type); }
+.seen-kind.changed { color: var(--staging); }
+.seen-kind.left { color: var(--ink-soft); }

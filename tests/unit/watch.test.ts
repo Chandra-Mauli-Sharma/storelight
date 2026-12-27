@@ -30,3 +30,20 @@ it('finds the comment that says what to write', () => {
   expect(queryFrom('Here:\n```sql\nSELECT 1;\n```')).toBe('SELECT 1')
   expect(queryFrom('No idea.')).toBeNull()
 })
+
+it('tells which rows came, changed and left, by their key', async () => {
+  const { rowChanges } = await import('../../src/shared/watch')
+  const columns = ['id', 'name', 'state']
+  const before = [['1', 'Ada', 'new'], ['2', 'Lin', 'new'], ['3', 'Sam', null]]
+  const after = [['4', 'Kim', 'new'], ['1', 'Ada', 'paid'], ['3', 'Sam', null]]
+  expect(rowChanges(columns, ['id'], before, after)).toEqual([
+    { kind: 'new', key: 'id 4', cells: [] },
+    { kind: 'changed', key: 'id 1', cells: [{ column: 'state', before: 'new', after: 'paid' }] },
+    { kind: 'left', key: 'id 2', cells: [] },
+  ])
+  expect(rowChanges(columns, ['id'], before, before)).toEqual([])
+  // Without a key nothing can be told, and a hidden value is never written out.
+  expect(rowChanges(columns, [], before, after)).toEqual([])
+  expect(rowChanges(columns, ['id'], before, after, (_r, c) => c === 2)[1]!.cells).toEqual([{ column: 'state', before: 'hidden', after: 'hidden' }])
+  expect(rowChanges(columns, ['id', 'name'], [['1', 'Ada', 'x']], [['1', 'Ada', 'y']])[0]!.key).toBe('id 1, name Ada')
+})
