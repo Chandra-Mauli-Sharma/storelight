@@ -2,6 +2,13 @@
 
 Newest first. Small fixes are left out.
 
+## 1.62 (27 December 2026)
+
+- *More ways to copy…* shows your rows in 19 formats before you copy them: tab-separated, CSV with the separator you choose, a text table, Markdown, HTML, JSON, JSON Lines, YAML, XML, SQL inserts, updates and deletes, a SQL query of the values, Python, JavaScript, PHP and others
+- *View* below the rows shows them as cards, side by side to compare a few of them, or as text in JSON, YAML, CSV and other formats
+- Keep columns in sight at the left while the others scroll, and choose taller rows for long values
+- The value panel says what a value means: the time in a number, a UUID or an ObjectId, what a token (JWT) holds, and the text in Base64, hex or a web address
+
 ## 1.61 (27 December 2026)
 
 - Snowflake: browse databases and schemas, run queries and scripts, read plans, make and change tables, import files, and use it with Ask AI and MCP. Sign in with an access token or a private key. It was tested against a server of our own and not yet against Snowflake's, so please report what does not work

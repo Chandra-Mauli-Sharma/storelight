@@ -16,6 +16,7 @@ import { Editor, type EditorHandle } from './Editor'
 import { CombineDialog } from './CombineDialog'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { CopyMenu } from './copying'
+import { LookButton, OtherLook, useTall, type Look } from './Looks'
 import { Grid, Inspector, wholeValue, NothingPicked, type CellRef, isBlock, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import { useKnown } from './known'
@@ -550,6 +551,8 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const plain = !against && !pivoted && !drawn && !mapped
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
+  const [look, setLook] = useState<Look>('table')
+  const [tall, setTall] = useTall()
   const [sort, setSort] = useState<{ index: number; descending: boolean } | null>(null)
   const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const exporter = useExport()
@@ -730,7 +733,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   return (
     <>
       {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : mapped ? <MapView set={set} config={mapped} onChange={(map) => setChart({ columns: columnsOf(set), config: null, map })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
-        <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
+        {look !== 'table' ? <OtherLook {...{ look, rows, selection, engine }} columns={set.columns} onSelect={setSelection} hidden={hiddenColumns} /> : <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection} tall={tall}
           {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})} whole={whole}
           editing={{
             canEdit, onEdit: edit, onPaste: paste, onUndo: history.undo, onRedo: history.redo, optionsOf: (c) => optionsOf(set.columns[c]!.type), isDirty: (r, c) => (newAt(r) < 0 ? drafts.edits[order[r]!] : drafts.added[newAt(r)])?.[c] !== undefined, rowState: (r) => (newAt(r) >= 0 ? 'new' : drafts.deleted.has(order[r]!) ? 'deleted' : null),
@@ -746,7 +749,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
             const index = set.columns.findIndex((c) => c.name === name)
             setSelection(null)
             setSort((s) => (s?.index !== index ? { index, descending: false } : s.descending ? null : { index, descending: true }))
-          }} />
+          }} />}
         {summed !== null && set.columns[summed] && <ColumnPanel column={set.columns[summed]} load={summary} of={set.truncated ? ' shown. The query has more' : ''} onClose={() => setSummed(null)} />}
         {inspect && !(column && focus) && <NothingPicked onClose={() => setInspect(false)} />}
         {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)}
@@ -777,6 +780,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         {undoButton}
         {repeats && !locked && <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Run this query again every few seconds, and mark what changed" />}
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
+        {plain && <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} disabled={!set.columns.length} />}
         {plain && <CopyMenu columns={set.columns} rows={rows} selection={selection} whole={whole} hidden={hiddenColumns} engine={engine} table={from ? { schema: from.detail.schema, name: from.detail.name } : undefined} />}
         <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} onCombine={repeats && !locked && profile ? () => setCombining(true) : undefined} disabled={exporter.running !== null} />
         {repeats && !locked && profile && <button className="quiet" title="Put this on a dashboard" onClick={() => setPinning(true)}><Icon name="dashboards" />Pin</button>}

@@ -4,9 +4,10 @@ import { pictureIn, pictureUrl } from '../../shared/picture'
 import { isClipped, type Cell, type Engine, type ResultColumn, type TableDetail } from '../../shared/types'
 import { BLOCK_TYPE, htmlTable, packBlock, plainText, unpackBlock } from '../../shared/copy'
 import { readCsv } from '../../shared/csv'
+import { readingsOf } from '../../shared/readings'
 import { summarise } from '../../shared/summary'
 import { cellText } from './actions'
-import { copyItems, copyValues, say, type Copyable } from './copying'
+import { CopyAsDialog, copyItems, copyValues, say, type Copyable } from './copying'
 import { Icon } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
@@ -52,6 +53,10 @@ interface Props {
   onHide: (hidden: ReadonlySet<string>) => void
   /** Shows what a column holds. */
   onSummary?: (col: number) => void
+  /** A column that stays at the left from the start. */
+  keep?: number
+  /** Shows several lines of a long value. */
+  tall?: boolean
   /** Cells that the last run changed, as `row:column`. */
   changed?: ReadonlySet<string>
   selection: { anchor: CellRef; focus: CellRef } | null
@@ -89,12 +94,12 @@ function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontS
   return clamp(Math.round(Math.max(longest * fontSize * 0.61 + 22, head)), 72, 380)
 }
 
-export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, whole, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed }: Props): ReactElement {
+export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, whole, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed, tall = false, keep }: Props): ReactElement {
   const fontSize = useApp((s) => s.settings.fontSize)
   const compactRows = useApp((s) => s.settings.compactRows)
-  const rowHeight = fontSize + (compactRows ? 8 : 14)
+  const rowHeight = tall ? Math.round(fontSize * 1.45) * 4 + 10 : fontSize + (compactRows ? 8 : 14)
   const typed = columns.some((c) => c.type)
-  const headHeight = typed ? fontSize + 29 : rowHeight + 4
+  const headHeight = typed ? fontSize + 29 : fontSize + (compactRows ? 12 : 18)
   const scroller = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const [editor, setEditor] = useState<(CellRef & { value: string }) | null>(null)
@@ -116,9 +121,16 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   const isHidden = (i: number): boolean => hidden.has(columnKey(columns[i]!, i))
   const widths = base.map((w, i) => (columns[i] && isHidden(i) ? 0 : resized[`${i}:${columns[i]?.name}`] ?? w))
 
+  /** Columns that stay at the left while the others scroll, by columnKey. */
+  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set(keep !== undefined && columns[keep] ? [columnKey(columns[keep], keep)] : []))
+  const keptCols: { index: number; start: number; size: number }[] = []
+  let gutter = GUTTER
+  for (const [i, c] of columns.entries()) if (kept.has(columnKey(c, i)) && !isHidden(i)) { keptCols.push({ index: i, start: gutter - GUTTER, size: widths[i]! }); gutter += widths[i]! }
+  const isKept = (i: number): boolean => keptCols.some((k) => k.index === i)
+
   const rowsV = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => rowHeight, overscan: 12, scrollPaddingStart: headHeight })
-  const colsV = useVirtualizer({ horizontal: true, count: columns.length, getScrollElement: () => scroller.current, estimateSize: (i) => widths[i] ?? 100, overscan: 3, paddingStart: GUTTER, scrollPaddingStart: GUTTER })
-  useEffect(() => { rowsV.measure(); colsV.measure() }, [fontSize, compactRows, signature, resized, base, hidden])
+  const colsV = useVirtualizer({ horizontal: true, count: columns.length, getScrollElement: () => scroller.current, estimateSize: (i) => (isKept(i) ? 0 : widths[i] ?? 100), overscan: 3, paddingStart: gutter, scrollPaddingStart: gutter })
+  useEffect(() => { rowsV.measure(); colsV.measure() }, [fontSize, compactRows, tall, signature, resized, base, hidden, kept])
 
   const range = selection && {
     top: Math.min(selection.anchor.row, selection.focus.row), bottom: Math.max(selection.anchor.row, selection.focus.row),
@@ -171,7 +183,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   const moveTo = (focus: CellRef, extend: boolean): void => {
     onSelect({ anchor: extend && selection ? selection.anchor : focus, focus })
     rowsV.scrollToIndex(focus.row)
-    colsV.scrollToIndex(focus.col)
+    if (!isKept(focus.col)) colsV.scrollToIndex(focus.col)
   }
 
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -234,6 +246,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     const later = setTimeout(() => setLit(false), 450)
     return () => clearTimeout(later)
   }, [lit])
+  const [copyingAs, setCopyingAs] = useState(false)
   const withNames = useRef(false)
   /** Goes through the copy event, where a page can put more than text on the clipboard. */
   const copyNow = (names: boolean): void => {
@@ -297,7 +310,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     return () => window.removeEventListener('pointerup', up)
   }, [])
 
-  const cols = colsV.getVirtualItems().filter((v) => columns[v.index] && !isHidden(v.index))
+  const cols = colsV.getVirtualItems().filter((v) => columns[v.index] && !isHidden(v.index) && !isKept(v.index))
   const fit = (index: number): void => setResized((r) => ({ ...r, [columnKey(columns[index]!, index)]: initialWidth(columns[index]!, index, rows, fontSize, keyColumns.includes(columns[index]!.name)) }))
   const headItems = (index: number): MenuItem[] => {
     const { name } = columns[index]!
@@ -312,9 +325,65 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
       { label: 'Copy name', run: () => { void api.copy(name); toast('Copied the name') } },
       { label: 'Copy its values', disabled: !rows.length, run: () => void copyValues({ ...copyable, selection: { anchor: { row: 0, col: index }, focus: { row: rows.length - 1, col: index } } }, 'plain') },
       { label: 'Fit to its values', run: () => fit(index) },
+      { label: isKept(index) ? 'Let it scroll with the others' : 'Keep in sight at the left', run: () => { const next = new Set(kept); if (!next.delete(columnKey(columns[index]!, index))) next.add(columnKey(columns[index]!, index)); setKept(next) } },
       { label: 'Hide column', disabled: hidden.size >= columns.length - 1, run: () => { onSelect(null); onHide(new Set([...hidden, columnKey(columns[index]!, index)])) } },
       ...(hidden.size ? [{ label: `Show ${hidden.size} hidden ${hidden.size === 1 ? 'column' : 'columns'}`, run: () => onHide(new Set()) }] : []),
     ]
+  }
+  const headOf = (v: { index: number; start: number; size: number }): ReactElement => {
+    const column = columns[v.index]!
+    const sorted = sort?.column === column.name
+    return (
+      <div key={v.index} className="grid-th" role="columnheader" aria-label={column.name} data-kind={column.kind} aria-sort={sorted ? (sort.descending ? 'descending' : 'ascending') : undefined}
+        style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}`} onClick={() => onSort?.(column.name)} onContextMenu={(e) => { e.preventDefault(); setHeadMenu({ x: e.clientX, y: e.clientY, col: v.index }) }} data-sortable={onSort ? '' : undefined}>
+        {keyColumns.includes(column.name) && <Icon name="key" size={12} />}
+        <span className="name">{column.name}{column.type && <small>{column.type}</small>}</span>
+        {sorted && <Icon name={sort.descending ? 'descending' : 'ascending'} size={12} className="sort" />}
+        <span className="grip" onPointerDown={(e) => resize(e, v.index)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); fit(v.index) }} />
+      </div>
+    )
+  }
+  const cellOf = (rowIndex: number, v: { index: number; start: number; size: number }): ReactElement => {
+    const cell = rows[rowIndex]![v.index]
+    const kind = columns[v.index]!.kind
+    const at = { row: rowIndex, col: v.index }
+    const isEditing = editor?.row === at.row && editor.col === at.col
+    const selected = range && at.row >= range.top && at.row <= range.bottom && at.col >= range.left && at.col <= range.right
+    const focused = selection?.focus.row === at.row && selection.focus.col === at.col
+    const go = cell !== null && cell !== undefined && !isEditing ? follow?.(at) : null
+    return (
+      <div key={v.index} role="gridcell" className="grid-td" data-kind={kind} data-selected={selected ? '' : undefined} data-focused={focused ? '' : undefined} data-found={foundSet.has(at.row * columns.length + at.col) ? '' : undefined}
+        data-changed={changed?.has(`${at.row}:${at.col}`) ? '' : undefined} data-dirty={editing?.isDirty(at.row, at.col) ? '' : undefined} style={{ left: v.start, width: v.size }}
+        onPointerDown={(e) => {
+          if (isEditing || e.button !== 0) return
+          e.preventDefault()
+          if (editor) commit()
+          scroller.current?.focus({ preventScroll: true })
+          dragging.current = true
+          onSelect({ anchor: e.shiftKey && selection ? selection.anchor : at, focus: at })
+        }}
+        onPointerEnter={() => dragging.current && selection && onSelect({ anchor: selection.anchor, focus: at })}
+        onDoubleClick={() => startEdit(at)}
+        onContextMenu={(e) => {
+          if (isEditing) return
+          e.preventDefault()
+          if (!selected) onSelect({ anchor: at, focus: at })
+          setContext({ x: e.clientX, y: e.clientY, at })
+        }}>
+        {go && <button className="follow" tabIndex={-1} aria-label="Open the row this points to" title="Open the row this points to" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={go}><Icon name="follow" size={12} /></button>}
+        {isEditing ? (
+          <><input autoFocus list={editing?.optionsOf?.(at.col) ? 'grid-options' : undefined} className="grid-input" aria-label={columns[v.index]!.name} value={editor.value} onChange={(e) => setEditor({ ...editor, value: e.target.value })} onBlur={() => commit()}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter') commit('down')
+              else if (e.key === 'Tab') { e.preventDefault(); commit('right') }
+              else if (e.key === 'Escape') { setEditor(null); scroller.current?.focus({ preventScroll: true }) }
+            }} />{editing?.optionsOf?.(at.col) && <datalist id="grid-options">{editing.optionsOf(at.col)!.map((o) => <option key={o} value={o} />)}</datalist>}</>
+        ) : cell === null ? <span className="null">NULL</span>
+          : cell === undefined ? <span className="null">default</span>
+          : tall ? cellText(cell).slice(0, 1200) : cellText(cell).slice(0, 400).replace(/[\r\n]+/g, ' ⏎ ')}
+      </div>
+    )
   }
   return (
     <div className="grid-wrap">
@@ -331,22 +400,11 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
         <button className="icon-button" aria-label="Close search" onClick={() => { setFind(null); scroller.current?.focus({ preventScroll: true }) }}><Icon name="close" size={13} /></button>
       </div>
     )}
-    <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} data-copied={lit ? '' : undefined} style={{ fontSize }}>
+    <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} data-copied={lit ? '' : undefined} data-tall={tall ? '' : undefined} style={{ fontSize }}>
       <div className="grid-head" style={{ width: colsV.getTotalSize(), height: headHeight }}>
         <div className="grid-corner" style={{ width: GUTTER }} />
-        {cols.map((v) => {
-          const column = columns[v.index]!
-          const sorted = sort?.column === column.name
-          return (
-            <div key={v.key} className="grid-th" role="columnheader" aria-label={column.name} data-kind={column.kind} aria-sort={sorted ? (sort.descending ? 'descending' : 'ascending') : undefined}
-              style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}`} onClick={() => onSort?.(column.name)} onContextMenu={(e) => { e.preventDefault(); setHeadMenu({ x: e.clientX, y: e.clientY, col: v.index }) }} data-sortable={onSort ? '' : undefined}>
-              {keyColumns.includes(column.name) && <Icon name="key" size={12} />}
-              <span className="name">{column.name}{column.type && <small>{column.type}</small>}</span>
-              {sorted && <Icon name={sort.descending ? 'descending' : 'ascending'} size={12} className="sort" />}
-              <span className="grip" onPointerDown={(e) => resize(e, v.index)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); fit(v.index) }} />
-            </div>
-          )
-        })}
+        {keptCols.length > 0 && <div className="grid-kept" style={{ left: GUTTER, width: gutter - GUTTER }}>{keptCols.map(headOf)}</div>}
+        {cols.map(headOf)}
       </div>
       <div className="grid-body" style={{ width: colsV.getTotalSize(), height: rowsV.getTotalSize() }}>
         {rowsV.getVirtualItems().map((r) => {
@@ -358,48 +416,8 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
                 scroller.current?.focus({ preventScroll: true })
                 onSelect({ anchor: { row: e.shiftKey && selection ? selection.anchor.row : r.index, col: 0 }, focus: { row: r.index, col: columns.length - 1 } })
               }}>{state === 'new' ? 'new' : state === 'total' ? '' : firstRowNumber + r.index}</div>
-              {cols.map((v) => {
-                const cell = rows[r.index]![v.index]
-                const kind = columns[v.index]!.kind
-                const at = { row: r.index, col: v.index }
-                const isEditing = editor?.row === at.row && editor.col === at.col
-                const selected = range && at.row >= range.top && at.row <= range.bottom && at.col >= range.left && at.col <= range.right
-                const focused = selection?.focus.row === at.row && selection.focus.col === at.col
-                const go = cell !== null && cell !== undefined && !isEditing ? follow?.(at) : null
-                return (
-                  <div key={v.key} role="gridcell" className="grid-td" data-kind={kind} data-selected={selected ? '' : undefined} data-focused={focused ? '' : undefined} data-found={foundSet.has(at.row * columns.length + at.col) ? '' : undefined}
-                    data-changed={changed?.has(`${at.row}:${at.col}`) ? '' : undefined} data-dirty={editing?.isDirty(at.row, at.col) ? '' : undefined} style={{ left: v.start, width: v.size }}
-                    onPointerDown={(e) => {
-                      if (isEditing || e.button !== 0) return
-                      e.preventDefault()
-                      if (editor) commit()
-                      scroller.current?.focus({ preventScroll: true })
-                      dragging.current = true
-                      onSelect({ anchor: e.shiftKey && selection ? selection.anchor : at, focus: at })
-                    }}
-                    onPointerEnter={() => dragging.current && selection && onSelect({ anchor: selection.anchor, focus: at })}
-                    onDoubleClick={() => startEdit(at)}
-                    onContextMenu={(e) => {
-                      if (isEditing) return
-                      e.preventDefault()
-                      if (!selected) onSelect({ anchor: at, focus: at })
-                      setContext({ x: e.clientX, y: e.clientY, at })
-                    }}>
-                    {go && <button className="follow" tabIndex={-1} aria-label="Open the row this points to" title="Open the row this points to" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={go}><Icon name="follow" size={12} /></button>}
-                    {isEditing ? (
-                      <><input autoFocus list={editing?.optionsOf?.(at.col) ? 'grid-options' : undefined} className="grid-input" aria-label={columns[v.index]!.name} value={editor.value} onChange={(e) => setEditor({ ...editor, value: e.target.value })} onBlur={() => commit()}
-                        onKeyDown={(e) => {
-                          e.stopPropagation()
-                          if (e.key === 'Enter') commit('down')
-                          else if (e.key === 'Tab') { e.preventDefault(); commit('right') }
-                          else if (e.key === 'Escape') { setEditor(null); scroller.current?.focus({ preventScroll: true }) }
-                        }} />{editing?.optionsOf?.(at.col) && <datalist id="grid-options">{editing.optionsOf(at.col)!.map((o) => <option key={o} value={o} />)}</datalist>}</>
-                    ) : cell === null ? <span className="null">NULL</span>
-                      : cell === undefined ? <span className="null">default</span>
-                      : cellText(cell).slice(0, 400).replace(/[\r\n]+/g, ' ⏎ ')}
-                  </div>
-                )
-              })}
+              {keptCols.length > 0 && <div className="grid-kept" style={{ left: GUTTER, width: gutter - GUTTER }}>{keptCols.map((v) => cellOf(r.index, v))}</div>}
+              {cols.map((v) => cellOf(r.index, v))}
             </div>
           )
         })}
@@ -408,11 +426,12 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
         <ContextMenu x={context.x} y={context.y} close={() => setContext(null)} items={[
           ...(menu?.(context.at) ?? []),
           ...(onSummary ? [{ label: `Summarize ${columns[context.at.col]!.name}`, run: () => onSummary(context.at.col) }, 'line' as const] : []),
-          ...copyItems(copyable, context.at.col, copyNow),
+          ...copyItems(copyable, context.at.col, () => setCopyingAs(true), copyNow),
         ]} />
       )}
       {headMenu && <ContextMenu x={headMenu.x} y={headMenu.y} close={() => setHeadMenu(null)} items={headItems(headMenu.col)} />}
     </div>
+    {copyingAs && <CopyAsDialog from={copyable} onClose={() => { setCopyingAs(false); scroller.current?.focus({ preventScroll: true }) }} />}
     </div>
   )
 }
@@ -528,6 +547,7 @@ function OneValue({ column, cell, onChange, load }: { column: ResultColumn; cell
     }
   }, [text, draft, column.kind])
   const binary = column.kind === 'binary' || picture !== null
+  const readings = useMemo(() => (clipped || picture || cell === null || cell === undefined ? [] : readingsOf(text, column.kind, column.name)), [text, clipped, picture, column])
   /** Two letters for each byte, after 0x. */
   const hex = binary && /^(?:0x|\\x)[\da-f]+$/i.test(short)
   return (
@@ -537,8 +557,14 @@ function OneValue({ column, cell, onChange, load }: { column: ResultColumn; cell
       {clipped && <p className="muted pad">{load ? <>This is only its start. <button className="link" disabled={loading} onClick={() => void loadAll()}>{loading ? 'Loading' : picture ? 'Show the picture' : 'Load all of it'}</button></> : 'This value is too large to show in full. Export it to get all of it.'}</p>}
       {shown && draft === null && <figure><img src={shown} alt={`Picture in ${column.name}`} onLoad={(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} /><figcaption>{picture!.extension.toUpperCase()}{size && `, ${size}`}</figcaption></figure>}
       <textarea data-below={shown ? '' : undefined} spellCheck={false} aria-label={`Value of ${column.name}`} readOnly={!onChange || isClipped(cell)} value={draft ?? pretty ?? (binary && text.length > 20_000 ? `${text.slice(0, 20_000)}…` : text)} placeholder={cell === undefined ? 'The default will be used' : ''} onChange={(e) => setDraft(e.target.value)} />
+      {readings.length > 0 && draft === null && (
+        <dl className="readings" aria-label="Also reads as">
+          {readings.map((r) => <div key={r.label}><dt>{r.label}<button className="icon-button" aria-label={`Copy ${r.label.toLowerCase()}`} title="Copy" onClick={() => { void api.copy(r.text); toast('Copied') }}><Icon name="copy" size={13} /></button></dt><dd>{r.text.slice(0, 4000)}</dd></div>)}
+        </dl>
+      )}
       <footer>
         <span className="muted">{(clipped && isClipped(cell) ? (hex ? cell.bytes / 2 - 1 : cell.bytes) : hex ? text.length / 2 - 1 : text.length).toLocaleString('en-US')} {clipped || hex ? 'bytes' : 'characters'}</span>
+        {!clipped && text !== '' && <button onClick={() => { void api.copy(pretty ?? text); toast('Copied') }}>Copy</button>}
         {binary && !clipped && text !== '' && <button onClick={() => void attempt(() => api.saveBytes(`${column.name}.${picture?.extension ?? 'bin'}`, text)).then((path) => path && toast('Saved', 'good'))}>Save as a file</button>}
         {onChange && !isClipped(cell) && !(binary && text.length > 20_000) && (
           <>

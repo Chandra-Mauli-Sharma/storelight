@@ -11,6 +11,7 @@ import { ask } from './dialogs'
 import { CombineDialog } from './CombineDialog'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
 import { CopyMenu } from './copying'
+import { LookButton, OtherLook, useTall, type Look } from './Looks'
 import { Grid, Inspector, NothingPicked, wholeValue, type CellRef, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import { useUndo } from './undo'
@@ -111,6 +112,8 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const [counted, setTotal] = useState<string | null>(null)
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
+  const [look, setLook] = useState<Look>('table')
+  const [tall, setTall] = useTall()
   const [filterOpen, setFilterOpen] = useState(false)
   const [edits, setEdits] = useState<Record<number, Draft>>({})
   const [deleted, setDeleted] = useState<Set<number>>(new Set())
@@ -381,8 +384,9 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
       {filterOpen && <FilterBar tab={tab} engine={profile?.engine ?? 'mysql'} key={JSON.stringify(request.filters)} detail={detail} request={request} apply={(filters, rawWhere) => void go({ filters, rawWhere, offset: 0 })} />}
       {error ? <ErrorPanel error={error} /> : (
         <div className="with-inspector" aria-busy={loading}>
-          {page && !outOfDate && (
-            <Grid columns={columns} rows={rows} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
+          {page && !outOfDate && look !== 'table' && <OtherLook {...{ look, columns, rows, selection }} onSelect={setSelection} hidden={hiddenColumns} engine={profile?.engine ?? 'mysql'} firstRowNumber={from} />}
+          {page && !outOfDate && look === 'table' && (
+            <Grid tall={tall} columns={columns} rows={rows} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
               engine={profile?.engine ?? 'mysql'} table={{ schema: tab.schema, name: tab.table }} whole={whole} menu={menu} follow={follow}
               sort={request.sort} setSort={(sort) => void go({ offset: 0, sort })} hidden={hiddenColumns} onHide={setHiddenColumns} changed={changed}
               {...(redis ? {} : { onSummary: (col: number) => { if (canSummarise(columns[col]!.kind, profile?.engine ?? 'mysql')) setSummed(columns[col]!.name); else toast('A column of this type cannot be summarized.') } })}
@@ -427,6 +431,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         <span className="grow" />
         <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Read these rows again every few seconds, and mark what changed" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
+        <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} />
         <CopyMenu {...{ columns, rows, selection, whole }} hidden={hiddenColumns} engine={profile?.engine ?? 'mysql'} keyColumns={detail.rowKey} table={{ schema: tab.schema, name: tab.table }} />
         <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} onCombine={() => setCombining(true)} />
         <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>

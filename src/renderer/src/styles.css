@@ -914,8 +914,11 @@ code.plain { font: inherit; }
 .tab-panel .toolbar, .tab-panel .statusbar { container-type: inline-size; }
 .panes[data-two] .toolbar, .tab-panel .toolbar:has(> select) { flex-wrap: wrap; row-gap: 6px; }
 .panes[data-two] .toolbar .grow, .tab-panel .toolbar:has(> select) .grow { flex-basis: 0; }
+@container (max-width: 860px) {
+  .statusbar .quiet:has(> svg) { gap: 0; padding: 0 7px; font-size: 0; }
+}
 @container (max-width: 680px) {
-  .toolbar > .quiet:has(> svg), .statusbar .quiet:has(> svg) { gap: 0; padding: 0 7px; font-size: 0; }
+  .toolbar > .quiet:has(> svg) { gap: 0; padding: 0 7px; font-size: 0; }
   .toolbar select { max-width: 130px; }
   .statusbar .hint:not(.warn) { display: none; }
 }
@@ -1001,3 +1004,45 @@ code.plain { font: inherit; }
 .cm-content .cm-lintRange-warning { padding-bottom: 1px; background-image: none; text-decoration: underline wavy var(--staging) 1px; text-underline-offset: 3px; }
 .cm-tooltip .cm-diagnostic-warning { padding: 7px 11px; font: 12px/1.5 var(--sans); border-left: 0; }
 .cm-tooltip .cm-diagnosticAction { margin: 0 0 0 10px; padding: 2px 8px; font: 12px var(--sans); color: var(--accent-ink); background: var(--accent); border-radius: 5px; cursor: pointer; }
+
+/* Columns that stay in sight, and rows of several lines */
+.grid-head, .grid-row { display: flex; }
+.grid-corner, .grid-num { flex: none; }
+.grid-kept { position: sticky; z-index: 1; flex: none; height: 100%; background: var(--panel); box-shadow: 1px 0 0 var(--line), 6px 0 10px -8px rgb(0 0 0 / 0.35); }
+.grid-head .grid-kept { z-index: 2; background: var(--well); }
+.grid[data-tall] .grid-td { padding: 5px 10px; align-content: start; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.grid[data-tall] .grid-num { align-items: flex-start; padding-top: 7px; }
+
+/* Copy as */
+.copy-as { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; height: min(460px, 60vh); }
+.copy-formats { overflow: hidden auto; padding-right: 6px; }
+.copy-formats h3 { margin: 10px 8px 3px; color: var(--ink-soft); font-size: 12px; font-weight: 500; }
+.copy-formats > div:first-child h3 { margin-top: 0; }
+.copy-formats button { display: block; width: 100%; padding: 4px 8px; text-align: left; background: none; border: 0; border-radius: 6px; }
+.copy-formats button:hover { background: var(--hover); }
+.copy-formats button[aria-checked='true'] { background: var(--accent-wash); color: var(--accent); font-weight: 600; }
+.copy-look { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.copy-options { display: flex; align-items: center; gap: 16px; min-height: 30px; }
+.copy-options input:not([type]) { width: 90px; }
+.copy-look pre { flex: 1; margin: 0; padding: 12px; overflow: auto; font: 12px/1.55 var(--mono); white-space: pre; background: var(--well); border: 1px solid var(--line-soft); border-radius: 8px; user-select: text; }
+.copy-look pre[data-problem] { white-space: pre-wrap; color: var(--production); }
+
+/* Other ways to see rows */
+.look { min-width: 0; }
+.look .subbar { display: flex; align-items: center; border-top: 0; }
+.look textarea { flex: 1; min-height: 0; padding: 12px 16px; resize: none; font: 12.5px/1.55 var(--mono); background: var(--panel); border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; }
+.row-cards { flex: 1; min-width: 0; overflow: auto; background: var(--well); outline: none; }
+.row-cards article { position: absolute; top: 0; left: 0; display: grid; grid-template-columns: 46px minmax(0, 1fr); width: 100%; padding: 6px 12px; }
+.row-cards article header { padding-top: 11px; color: var(--ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.row-cards dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px 8px; margin: 0; padding: 7px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.row-cards article[data-current] dl { border-color: var(--accent); }
+.row-cards dl > div { min-width: 0; padding: 4px 7px; border-radius: 6px; }
+.row-cards dl > div[data-long] { grid-column: 1 / -1; }
+.row-cards dl > div:hover { background: var(--hover); }
+.row-cards dl > div[data-focused] { background: var(--accent-wash); }
+.row-cards dt { overflow: hidden; color: var(--ink-soft); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.row-cards dd { display: -webkit-box; overflow: hidden; margin: 1px 0 0; font: 13px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-line-clamp: 6; -webkit-box-orient: vertical; }
+.row-cards .null { color: var(--ink-soft); font-style: italic; }
+.readings { flex: 0 1 auto; max-height: 45%; margin: 8px 10px 0; overflow: auto; }
+.readings dt { display: flex; align-items: center; justify-content: space-between; color: var(--ink-soft); font-size: 12px; }
+.readings dd { margin: 0 0 8px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

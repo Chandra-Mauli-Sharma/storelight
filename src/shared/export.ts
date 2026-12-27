@@ -32,7 +32,7 @@ export function uniqueNames(columns: ResultColumn[]): string[] {
   })
 }
 
-function jsonValue(value: string | null, column: ResultColumn): string {
+export function jsonValue(value: string | null, column: ResultColumn): string {
   if (value === null) return 'null'
   if (column.kind === 'boolean' && (value === 'true' || value === 'false')) return value
   if (column.kind === 'number') {
@@ -52,7 +52,7 @@ function jsonValue(value: string | null, column: ResultColumn): string {
 }
 
 /** XML has no way to write most control characters, and HTML shows none of them. */
-const marked = (value: string): string => value.toWellFormed().replace(/[\0-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '\ufffd').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+export const marked = (value: string): string => value.toWellFormed().replace(/[\0-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '\ufffd').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 const PAGE_STYLE = `:root { color-scheme: light dark; } body { margin: 24px; font: 14px/1.45 system-ui, sans-serif; } h1 { font-size: 18px; } table { border-collapse: collapse; } th, td { padding: 6px 12px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; } thead th { position: sticky; top: 0; background: Canvas; } .n { text-align: right; font-variant-numeric: tabular-nums; } i { opacity: .55; }`
 
 export const extensionOf = (format: ExportFormat): string => (format === 'markdown' ? 'md' : format)

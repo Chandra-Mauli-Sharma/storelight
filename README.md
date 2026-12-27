@@ -11,7 +11,7 @@ macOS · Windows · Linux
 
 [![Newest version](https://img.shields.io/npm/v/storelight?label=version&color=0d6f66)](CHANGELOG.md) [![Tests](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml/badge.svg)](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml) [![MIT License](https://img.shields.io/badge/license-MIT-0d6f66)](LICENSE) [![Storelight MCP on mcprush](https://mcprush.com/badge/chandra-mauli-sharma-storelight-mcp/score.svg)](https://mcprush.com/to/chandra-mauli-sharma-storelight-mcp?ref=badge)
 
-[Install](#install) · [Features](#features) · [AI](#ai) · [Guide](docs/GUIDE.md) · [What is new](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
+[Try it in your browser](https://chandra-mauli-sharma.github.io/storelight/try/) · [Install](#install) · [Features](#features) · [AI](#ai) · [Guide](docs/GUIDE.md) · [What is new](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/table-dark.png">
@@ -32,7 +32,7 @@ This installs Storelight without an administrator and opens it. Run it again to 
 
 Without Node.js, [download it](https://chandra-mauli-sharma.github.io/storelight/download/) for macOS, Windows or Linux.
 
-To look around first, choose *Try sample data* when it opens.
+To look around first, [try it in your browser](https://chandra-mauli-sharma.github.io/storelight/try/) with a sample shop, or choose *Try sample data* when it opens.
 
 ## Features
 

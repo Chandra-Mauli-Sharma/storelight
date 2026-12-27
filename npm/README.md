@@ -21,7 +21,7 @@ npx storelight@latest
 
 This installs the Storelight desktop app, without an administrator, and opens it. Run the same command again to update. Your connections stay. It needs [Node.js](https://nodejs.org) 20.6 or later. Without it, [download the app](https://chandra-mauli-sharma.github.io/storelight/download/).
 
-No database at hand? Choose **Try sample data** when it opens, or **Query a file** to use SQL on a CSV, Excel or JSON file.
+No database at hand? [Try it in your browser](https://chandra-mauli-sharma.github.io/storelight/try/). Or choose **Try sample data** when it opens, or **Query a file** to use SQL on a CSV, Excel or JSON file.
 
 ## Databases
 

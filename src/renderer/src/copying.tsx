@@ -1,11 +1,13 @@
-import { useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { formatBlock, updateStatements, valueList, type Block, type CopyFormat } from '../../shared/copy'
-import { hasLinks, isClipped, isSql, type Cell, type Engine, type ResultColumn } from '../../shared/types'
+import { canCopyAs, COPY_AS, COPY_GROUPS, COPY_OPTIONS, optionsFor, writeAs, type CopyAs, type CopyOptions, type CopyPlace } from '../../shared/copyAs'
+import { isClipped, isSql, type Cell, type Engine, type ResultColumn } from '../../shared/types'
 import { formatCount } from './actions'
+import { Modal } from './dialogs'
 import type { CellRef } from './Grid'
 import { Icon } from './icons'
-import { ContextMenu, type MenuItem } from './menu'
-import { api } from './request'
+import { ContextMenu, heightOf, type MenuItem } from './menu'
+import { api, errorInfo } from './request'
 import { attempt, toast } from './state'
 
 /** What a grid shows, and what is selected in it. */
@@ -46,18 +48,30 @@ const boundsOf = ({ selection, rows, columns }: Copyable): { top: number; bottom
   ? { top: Math.min(selection.anchor.row, selection.focus.row), bottom: Math.max(selection.anchor.row, selection.focus.row), left: Math.min(selection.anchor.col, selection.focus.col), right: Math.max(selection.anchor.col, selection.focus.col) }
   : { top: 0, bottom: rows.length - 1, left: 0, right: columns.length - 1 })
 
-/** Copies what is selected, or everything when nothing is. */
+/** The columns that a copy takes, by their place. */
+const shownIn = (from: Copyable): number[] => {
+  const { left, right } = boundsOf(from)
+  return from.columns.map((_, i) => i).filter((i) => i >= left && i <= right && (left === right || !from.hidden.has(`${i}:${from.columns[i]!.name}`)))
+}
+const keysOf = ({ keyColumns = [], columns }: Copyable, rows: Cell[][]): CopyPlace['keys'] => {
+  const at = keyColumns.map((name) => columns.findIndex((c) => c.name === name))
+  return at.includes(-1) ? [] : at.map((i) => ({ column: columns[i]!, cells: rows.map((r) => r[i] ?? null) }))
+}
+/** What is selected, or everything when nothing is. With `most`, only the first rows, as they are. */
+async function blockOf(from: Copyable, most?: number): Promise<{ block: Block; keys: CopyPlace['keys'] }> {
+  const { top, bottom } = boundsOf(from)
+  const shown = shownIn(from)
+  const picked = from.rows.slice(top, most ? Math.min(bottom + 1, top + most) : bottom + 1)
+  const rows = most ? picked : await wholeRows(picked, top, shown, from.whole)
+  return { block: { columns: shown.map((i) => from.columns[i]!), rows: rows.map((r) => shown.map((i) => r[i] ?? null)) }, keys: keysOf(from, rows) }
+}
+
 export async function copyValues(from: Copyable, format: CopyFormat): Promise<void> {
-  const { columns, hidden, engine, table = null } = from
-  const { top, bottom, left, right } = boundsOf(from)
-  const shown = columns.map((_, i) => i).filter((i) => i >= left && i <= right && (left === right || !hidden.has(`${i}:${columns[i]!.name}`)))
+  const { engine, table = null } = from
   await attempt(async () => {
-    const rows = await wholeRows(from.rows.slice(top, bottom + 1), top, shown, from.whole)
-    const block: Block = { columns: shown.map((i) => columns[i]!), rows: rows.map((r) => shown.map((i) => r[i] ?? null)) }
-    if (format === 'updates') {
-      const keys = (from.keyColumns ?? []).map((name) => columns.findIndex((c) => c.name === name)).map((i) => ({ column: columns[i]!, cells: rows.map((r) => r[i] ?? null) }))
-      await api.copy(updateStatements(block, keys, table!, engine))
-    } else {
+    const { block, keys } = await blockOf(from)
+    if (format === 'updates') await api.copy(updateStatements(block, keys, table!, engine))
+    else {
       const { text, html } = formatBlock(block, format, engine, table)
       await api.copy(text, html ?? undefined)
     }
@@ -80,12 +94,10 @@ function insertsOf(engine: Engine): string {
 }
 
 /** The ways to copy, for a menu. `now` copies through the grid, which keeps NULL for a paste into another one. */
-export function copyItems(from: Copyable, col: number | null, now?: (names: boolean) => void): MenuItem[] {
-  const { engine, columns, keyColumns = [], table } = from
-  const { left, right } = boundsOf(from)
+export function copyItems(from: Copyable, col: number | null, more: () => void, now?: (names: boolean) => void): MenuItem[] {
+  const { engine, columns, table = null } = from
   const as = (label: string, format: CopyFormat): MenuItem => ({ label, run: () => void copyValues(from, format) })
-  // The rows are found by their key, and something besides it has to be set.
-  const updates = hasLinks(engine) && table && keyColumns.length > 0 && keyColumns.every((k) => columns.some((c) => c.name === k)) && columns.some((c, i) => i >= left && i <= right && !keyColumns.includes(c.name) && !from.hidden.has(`${i}:${c.name}`))
+  const updates = canCopyAs('updates', { columns: shownIn(from).map((i) => columns[i]!) }, { engine, table, keys: keysOf(from, []) })
   return [
     { label: 'Copy', run: () => (now ? now(false) : void copyValues(from, 'plain')) },
     { label: 'Copy with column names', run: () => (now ? now(true) : void copyValues(from, 'names')) },
@@ -94,21 +106,100 @@ export function copyItems(from: Copyable, col: number | null, now?: (names: bool
     as('Copy as CSV', 'csv'), as('Copy as JSON', 'json'),
     ...(engine === 'redis' ? [] : [as(insertsOf(engine), 'sql')]), ...(updates ? [as('Copy as SQL updates', 'updates')] : []),
     as('Copy as a Markdown table', 'markdown'),
+    { label: 'More ways to copy…', run: more },
   ]
+}
+
+const SAMPLE = 25
+const remembered = (): { format: CopyAs; options: CopyOptions } => {
+  try {
+    const { format, options } = JSON.parse(localStorage.getItem('copy-as') ?? '{}') as { format?: CopyAs; options?: Partial<CopyOptions> }
+    return { format: format && format in COPY_AS ? format : 'text', options: { ...COPY_OPTIONS, ...options } }
+  } catch {
+    return { format: 'text', options: COPY_OPTIONS }
+  }
+}
+
+/** Every format, with how the rows look in it. */
+export function CopyAsDialog({ from, onClose }: { from: Copyable; onClose: () => void }): ReactElement {
+  const { engine, table = null } = from
+  const [sample, setSample] = useState<{ block: Block; keys: CopyPlace['keys'] } | null>(null)
+  useEffect(() => { void blockOf(from, SAMPLE).then(setSample) }, [])
+  const [{ format: wanted, options }, setChoice] = useState(remembered)
+  const [busy, setBusy] = useState(false)
+  const { top, bottom } = boundsOf(from)
+  const [rows, columns] = [bottom - top + 1, shownIn(from).length]
+  const can = (f: CopyAs): boolean => sample !== null && canCopyAs(f, sample.block, { engine, table, keys: sample.keys })
+  const format = !sample || can(wanted) ? wanted : 'text'
+  const change = (next: Partial<CopyOptions>): void => setChoice({ format, options: { ...options, ...next } })
+  const label = (f: CopyAs): string => (f === 'sql' ? insertsOf(engine).replace(/^Copy as (?:a )?/, '') : f === 'list' && !isSql(engine) ? 'List' : COPY_AS[f])
+  const { text, problem } = useMemo(() => {
+    if (!sample) return { text: '', problem: false }
+    try { return { text: writeAs(sample.block, format, options, { engine, table, keys: sample.keys }), problem: false } } catch (e) { return { text: errorInfo(e).message, problem: true } }
+  }, [sample, format, options])
+  const copy = async (): Promise<void> => {
+    setBusy(true)
+    const done = await attempt(async () => {
+      const { block, keys } = await blockOf(from)
+      const out = writeAs(block, format, options, { engine, table, keys })
+      await api.copy(out, format === 'html' ? out : undefined)
+      say(block, false, block.rows.some((r) => r.some(isClipped)))
+      return true
+    })
+    setBusy(false)
+    if (!done) return
+    localStorage.setItem('copy-as', JSON.stringify({ format, options }))
+    onClose()
+  }
+  const has = optionsFor(format)
+  return (
+    <Modal title="Copy as" width={820} onClose={onClose} footer={<>
+      <span className="muted grow">{formatCount(rows)} {rows === 1 ? 'row' : 'rows'} of {columns} {columns === 1 ? 'column' : 'columns'}</span>
+      <button onClick={onClose}>Cancel</button>
+      <button className="primary" disabled={busy || !sample || problem} onClick={() => void copy()}>{busy ? 'Copying' : 'Copy'}</button>
+    </>}>
+      <div className="copy-as">
+        <div className="copy-formats" role="radiogroup" aria-label="Format" onKeyDown={(e) => {
+          const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+          if (!step) return
+          e.preventDefault()
+          const all = [...e.currentTarget.querySelectorAll('button')]
+          const next = all[(all.indexOf(document.activeElement as HTMLButtonElement) + step + all.length) % all.length]
+          next?.focus()
+          next?.click()
+        }}>
+          {COPY_GROUPS.map(([group, all]) => [group, all.filter(can)] as const).filter(([, all]) => all.length).map(([group, all]) => (
+            <div key={group}><h3>{group}</h3>{all.map((f) => <button key={f} role="radio" aria-checked={f === format} tabIndex={f === format ? 0 : -1} onClick={() => setChoice({ format: f, options })}>{label(f)}</button>)}</div>
+          ))}
+        </div>
+        <div className="copy-look">
+          <div className="copy-options">
+            {has.includes('names') && <label className="check"><input type="checkbox" checked={options.names} onChange={(e) => change({ names: e.target.checked })} />Column names</label>}
+            {has.includes('separator') && <label className="chart-pick"><span className="muted">Separator</span><select value={options.separator} onChange={(e) => change({ separator: e.target.value as CopyOptions['separator'] })}><option value=",">Comma</option><option value=";">Semicolon</option><option value="|">Bar</option><option value={'\t'}>Tab</option></select></label>}
+            {has.includes('nulls') && <label className="chart-pick"><span className="muted">NULL as</span><input value={options.nulls} placeholder="Nothing" maxLength={20} onChange={(e) => change({ nulls: e.target.value })} /></label>}
+            {!has.length && <span className="muted">{format === 'select' ? 'Put it in WITH … AS ( ) to join it with your tables.' : format === 'updates' || format === 'deletes' ? 'Rows are found by the key of the table.' : ''}</span>}
+          </div>
+          <pre tabIndex={0} aria-label="Preview" data-problem={problem ? '' : undefined}>{text.slice(0, 20_000)}{rows > SAMPLE && !problem ? `\n\n… and ${formatCount(rows - SAMPLE)} more ${rows - SAMPLE === 1 ? 'row' : 'rows'}` : ''}</pre>
+        </div>
+      </div>
+    </Modal>
+  )
 }
 
 /** Copies the selection from below a table, or every row that is shown when only one cell is selected. */
 export function CopyMenu(from: Copyable): ReactElement {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const [more, setMore] = useState(false)
   const { selection, rows } = from
   const block = selection && (selection.anchor.row !== selection.focus.row || selection.anchor.col !== selection.focus.col)
   const what = { ...from, selection: block ? selection : null }
-  const items = copyItems(what, block && selection.anchor.col === selection.focus.col ? selection.focus.col : null)
+  const items = copyItems(what, block && selection.anchor.col === selection.focus.col ? selection.focus.col : null, () => setMore(true))
   return (
     <>
       <button className="quiet" disabled={!rows.length} aria-haspopup="menu" title={block ? 'Copy what is selected' : `Copy the ${formatCount(rows.length)} ${rows.length === 1 ? 'row' : 'rows'} shown`}
-        onClick={(e) => { const box = e.currentTarget.getBoundingClientRect(); setAt({ x: box.left, y: box.top - 14 - items.reduce((sum, i) => sum + (i === 'line' ? 7 : 30), 0) }) }}><Icon name="copy" />Copy</button>
+        onClick={(e) => { const box = e.currentTarget.getBoundingClientRect(); setAt({ x: box.left, y: box.top - heightOf(items) }) }}><Icon name="copy" />Copy</button>
       {at && <ContextMenu x={at.x} y={at.y} close={() => setAt(null)} items={items} />}
+      {more && <CopyAsDialog from={what} onClose={() => setMore(false)} />}
     </>
   )
 }

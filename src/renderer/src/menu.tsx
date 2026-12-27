@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 
 
 export type MenuItem = { label: string; danger?: boolean; disabled?: boolean; checked?: boolean; run: () => void } | 'line'
 
+/** About how high a menu will be, for one that opens upwards from a button. */
+export const heightOf = (items: MenuItem[]): number => 14 + items.reduce((sum, i) => sum + (i === 'line' ? 7 : 30), 0)
+
 export function ContextMenu({ x, y, items, close }: { x: number; y: number; items: MenuItem[]; close: () => void }): ReactElement {
   const ref = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState({ left: x, top: y })

@@ -7,5 +7,5 @@
     "verbatimModuleSyntax": true, "skipLibCheck": true, "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "tests", "*.config.ts"]
+  "include": ["src", "tests", "web", "*.config.ts"]
 }
