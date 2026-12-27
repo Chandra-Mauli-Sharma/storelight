@@ -14,7 +14,7 @@ import { Keys, type Shortcut, shortcutOf } from './shortcuts'
 import { Sql } from './Sql'
 import { missingName } from '../../shared/sharing'
 import { SharedFooter, ShareButton } from './Sharing'
-import { attempt, newQuery, openActivity, openLive, openCheckup, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
+import { attempt, newQuery, openActivity, openLive, openCheckup, openPeople, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
 
 const dayOf = (at: number): string => {
   const date = new Date(at).toDateString()
@@ -187,6 +187,10 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     ...Object.keys(objects).filter((key) => isRelational(profileOf((JSON.parse(key) as [string])[0])?.engine)).map((key): PaletteItem => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return { key: `${key}/checkup`, name: `${schema} check-up`, note: profileOf(id)?.name ?? '', icon: 'checkup', run: () => openCheckup(id, database, schema) }
+    }),
+    ...Object.keys(objects).filter((key) => isRelational(profileOf((JSON.parse(key) as [string])[0])?.engine)).map((key): PaletteItem => {
+      const [id, database, schema] = JSON.parse(key) as [string, string, string]
+      return { key: `${key}/people`, name: `${schema} personal data`, note: profileOf(id)?.name ?? '', icon: 'people', run: () => openPeople(id, database, schema) }
     }),
     ...Object.keys(objects).filter((key) => profileOf((JSON.parse(key) as [string])[0])?.engine !== 'redis').map((key): PaletteItem => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]

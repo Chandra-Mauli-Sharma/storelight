@@ -114,7 +114,8 @@ export interface McpTab {
   database: ''
 }
 export interface DescribeTab extends Omit<CheckupTab, 'type'> { type: 'describe' }
-export type Tab = NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | CompareTab
+export interface PeopleTab extends Omit<CheckupTab, 'type'> { type: 'people' }
+export type Tab = PeopleTab | NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | CompareTab
 
 export interface Toast {
   id: number
@@ -310,6 +311,13 @@ export function openCheckup(connectionId: string, database: string, schema: stri
   const existing = state.tabs.find((t) => t.type === 'checkup' && t.connectionId === connectionId && t.database === database && t.schema === schema)
   if (existing) return setState({ activeTab: existing.id })
   const tab: CheckupTab = { type: 'checkup', id: crypto.randomUUID(), title: `Check-up of ${placeName(connectionId, schema)}`, connectionId, database, schema }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openPeople(connectionId: string, database: string, schema: string): void {
+  const existing = state.tabs.find((t) => t.type === 'people' && t.connectionId === connectionId && t.database === database && t.schema === schema)
+  if (existing) return setState({ activeTab: existing.id })
+  const tab: PeopleTab = { type: 'people', id: crypto.randomUUID(), title: `Privacy of ${placeName(connectionId, schema)}`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

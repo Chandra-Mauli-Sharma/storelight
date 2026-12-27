@@ -885,6 +885,16 @@ code.plain { font: inherit; }
 .affects-rows tr:last-child td { border-bottom: 0; }
 .modal-body .field textarea { height: auto; padding: 7px 9px; line-height: 1.45; }
 
+/* Personal data */
+.people-search { display: flex; gap: 8px; max-width: 480px; margin: 10px 0; }
+.people-search input { flex: 1; min-width: 0; }
+.checkup-page .people-columns li { grid-template-columns: minmax(120px, 200px) minmax(100px, 150px) minmax(0, 1fr); }
+.person { display: grid; gap: 10px; margin: 12px 0; padding: 12px 14px; background: var(--well); border-radius: 10px; }
+.person p { margin: 0; }
+.person summary { cursor: default; }
+.person .affects-rows { margin-top: 6px; background: var(--panel); }
+.person-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 /* Rules for AI tools */
 .ai-rules { display: grid; margin: 8px 0; padding: 0; list-style: none; }
 .ai-rules li { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line-soft); }

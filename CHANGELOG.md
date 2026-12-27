@@ -6,6 +6,7 @@ Newest first. Small fixes are left out.
 
 - Rehearse a change: run an UPDATE, DELETE or INSERT, or several of them, and see every row before and after, also in the tables that foreign keys and triggers change along with it. It is taken back at once. *Save exactly this* then makes the change only if it still does the same, and it can be undone. When an AI tool asks to change something, you can rehearse it before you answer. For MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite and DuckDB
 - Rules for each AI tool: say which connections one tool sees, how many rows it may change at once, which columns and tables it never sees, and at what hours it works. Changes are counted while they run, and taken back when they reach further. One rule can cover every tool that you do not know
+- Personal data: right-click a schema and choose *Personal data…* to see which columns hold something about people and which accounts can read them, and to keep them from AI tools. Enter an email address to find everything about one person in all tables, then save it, empty what is personal, or remove it, after seeing every row that changes
 - Slowest queries: *Server activity* now also shows which statements took a server the most time since it began to count, how often they run, what stands out, and what would help. For MySQL, PostgreSQL, SQL Server, Oracle and ClickHouse
 
 ## 1.66 (28 December 2026)

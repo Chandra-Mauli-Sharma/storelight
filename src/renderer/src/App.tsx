@@ -14,6 +14,7 @@ import { CompareTab } from './CompareTab'
 import { FindTab } from './FindTab'
 import { ConnectionDialog } from './ConnectionDialog'
 import { CheckupTab } from './CheckupTab'
+import { PeopleTab } from './PeopleTab'
 import { loadSnippets } from './snippets'
 import { Shown } from './shown'
 import { VeilChip } from './veil'
@@ -286,7 +287,7 @@ export function App(): ReactElement {
               <section key={t.id} className="tab-panel" hidden={!shown} data-side={t.id === right?.id ? 'right' : undefined} data-active={t.id === activeTab ? '' : undefined}
                 {...(right ? { onPointerDownCapture: () => focusPane(t.id), onFocusCapture: () => focusPane(t.id) } : {})}>
                 <Shown value={shown && !dialog}>
-                  {t.type === 'query' ? <QueryTab tab={t} active={active} /> : t.type === 'describe' ? <DescribeTab tab={t} /> : t.type === 'mcp' ? <McpTab status={ai} onChange={setAi} active={active} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={active} /> : t.type === 'notebook' ? <NotebookTab tab={t} active={active} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={active} /> : t.type === 'users' ? <UsersTab tab={t} active={active} /> : t.type === 'find' ? <FindTab tab={t} active={active} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={active} /> : t.type === 'compare' ? <CompareTab tab={t} active={active} /> : t.type === 'activity' ? <ActivityTab tab={t} active={active} /> : t.type === 'live' ? <LiveTab tab={t} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={active} /> : <TableTab tab={t} active={active} />}
+                  {t.type === 'query' ? <QueryTab tab={t} active={active} /> : t.type === 'describe' ? <DescribeTab tab={t} /> : t.type === 'mcp' ? <McpTab status={ai} onChange={setAi} active={active} /> : t.type === 'checkup' ? <CheckupTab tab={t} active={active} /> : t.type === 'people' ? <PeopleTab tab={t} active={active} /> : t.type === 'notebook' ? <NotebookTab tab={t} active={active} /> : t.type === 'dashboard' ? <DashboardTab tab={t} active={active} /> : t.type === 'users' ? <UsersTab tab={t} active={active} /> : t.type === 'find' ? <FindTab tab={t} active={active} /> : t.type === 'compare' && t.table !== undefined ? <CompareRowsTab tab={t} table={t.table} active={active} /> : t.type === 'compare' ? <CompareTab tab={t} active={active} /> : t.type === 'activity' ? <ActivityTab tab={t} active={active} /> : t.type === 'live' ? <LiveTab tab={t} /> : t.type === 'diagram' ? <DiagramTab tab={t} active={active} /> : <TableTab tab={t} active={active} />}
                 </Shown>
               </section>
             )

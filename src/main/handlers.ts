@@ -13,6 +13,7 @@ import { fillFrom } from './combine'
 import { MAX_CHECKS, sameTable, type TableChecks } from '../shared/dataChecks'
 import { MAX_KEPT, type KeptShape, type SchemaShape } from '../shared/compare'
 import { copyTables } from '../core/copy'
+import { findPeople, findPerson } from '../core/people'
 import { Rehearsals } from '../core/rehearse'
 import { pickSubset } from '../core/subset'
 import { mongoColumn } from '../core/mongo'
@@ -209,6 +210,15 @@ export class App {
   }
 
   /** The table that a statement names, or null when it is not a plain table with a key. */
+  /** Work on a connection of its own that `cancelExport` stops. */
+  private async asJob<T>(jobId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const job = new AbortController()
+    this.exports.set(jobId, job)
+    try { return await work(job.signal) } catch (error) {
+      if (job.signal.aborted) throw new DbError('Stopped.', { code: 'STOPPED' })
+      throw error
+    } finally { this.exports.delete(jobId) }
+  }
   private readonly rehearsals = new Rehearsals<Workspace>()
   private async tableNamed(id: string, database: string, names: string[]): Promise<TableDetail | null> {
     try {
@@ -1042,6 +1052,8 @@ export class App {
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(data, 'base64')], { type: 'image/png' }) })])
     },
     find: async (id, tab, database, schema, table, request) => this.workspace(id).find(tab, database, await this.describe(id, database, schema, table), request),
+    findPeople: (id, database, schema, jobId) => this.asJob(jobId, (signal) => this.workspace(id).apart(database, signal, (s) => findPeople(s, this.workspace(id).profile.engine as SqlEngine, schema, this.settingsFile.get().personal, signal))),
+    findPerson: (id, database, schema, value, columns, jobId) => this.asJob(jobId, (signal) => this.workspace(id).apart(database, signal, (s) => findPerson(s, this.workspace(id).profile.engine as SqlEngine, schema, String(value), columns, signal))),
     pickSubset: async (id, database, schema, subset, jobId) => {
       const workspace = this.workspace(id)
       const job = new AbortController()

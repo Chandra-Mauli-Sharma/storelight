@@ -11,6 +11,7 @@ import type { DataCheck } from './dataChecks'
 import type { Definition } from './lineage'
 import type { Schedule, ScheduleRun } from './schedule'
 import type { CheckReport } from './checkup'
+import type { PeopleColumn, PeopleReport, PersonFound } from './people'
 import type { KeptShape, SchemaShape } from './compare'
 import type { Timing } from './speedup'
 import type { ColumnPlan, TestDataContext } from './testData'
@@ -131,6 +132,10 @@ export interface Requests {
   /** For PostgreSQL, an empty name gives what everyone has. */
   userRights(id: string, database: string, account: Account, dialect: Dialect): UserRights
   checkUp(id: string, database: string, schema: string): CheckReport
+  /** Which columns hold something about people, and who can read them. `job` can be stopped. */
+  findPeople(id: string, database: string, schema: string, job: string): PeopleReport
+  /** Every row that belongs to the person with this value. */
+  findPerson(id: string, database: string, schema: string, value: string, columns: Pick<PeopleColumn, 'table' | 'column' | 'kind'>[], job: string): PersonFound
   activity(id: string, tab: string): ServerProcess[]
   /** The statements that a server spent the most time on. */
   slowest(id: string, tab: string, database: string): SlowQueries

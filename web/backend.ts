@@ -1,5 +1,6 @@
 import { setSqliteProcess } from '../src/core/sqlite'
 import { checkUp } from '../src/core/checkup'
+import { findPeople, findPerson } from '../src/core/people'
 import { Rehearsals } from '../src/core/rehearse'
 import { DbError, toErrorInfo } from '../src/core/errors'
 import { testDataContext, testRows } from '../src/core/testData'
@@ -132,6 +133,8 @@ const handlers: { [K in RequestName]?: (...args: Parameters<Requests[K]>) => Asy
     return report
   },
   affected: (_id, _database, sql) => affected(sql),
+  findPeople: (_id, _database, schema, _job) => workspace.apart('', new AbortController().signal, (s) => findPeople(s, 'sqlite', schema, settings.personal, new AbortController().signal)),
+  findPerson: (_id, _database, schema, value, columns, _job) => workspace.apart('', new AbortController().signal, (s) => findPerson(s, 'sqlite', schema, value, columns, new AbortController().signal)),
   rehearse: (_id, _database, sql) => rehearsals.start(workspace, '', sql, plainTable),
   applyRehearsed: async (token) => {
     const { sql } = rehearsals.about(token)
