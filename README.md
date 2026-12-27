@@ -94,7 +94,9 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Fill tables with realistic test data
 - Manage users and rights, and stop what the server is running
 - Share queries and dashboards through a folder or Git
-- Connect through SSH, TLS, a proxy or AWS IAM
+- Connect through SSH, TLS, a proxy or AWS IAM, or let a command start a VPN or fetch the password first
+- Query from a terminal too: `npx storelight query Shop "SELECT …"`, or the rows of a CSV file
+- Write with the keys of Vim, if you like
 
 </td>
 </tr>

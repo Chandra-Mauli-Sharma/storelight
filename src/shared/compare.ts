@@ -1,5 +1,6 @@
 /** Finds how the tables of two databases differ, and writes the SQL that makes the second like the first. */
 import { compareCode, type CodeKind, type CodeShape } from './compareCode'
+import { duckdbDiff, type SequenceShape } from './compareDuckdb'
 import { oracleDiff } from './compareOracle'
 import { sqliteDiff, sqliteScript } from './compareSqlite'
 import { unitOf } from './oracle'
@@ -10,6 +11,8 @@ export interface ColumnShape {
   name: string
   /** Everything that follows the name, exactly as the server would write it. */
   sql: string
+  /** DuckDB: what is said about it. */
+  comment?: string
   /** SQL Server keeps the default as a thing of its own, with a name. */
   ms?: { type: string; notNull: boolean; default: string; defaultName: string; defaultAuto: boolean; identity: string; computed: string; guid: boolean; comment: string }
   /** PostgreSQL changes each of these on its own. */
@@ -43,6 +46,8 @@ export interface SchemaShape {
   tables: TableShape[]
   /** PostgreSQL enums. */
   enums: { name: string; values: string[] }[]
+  /** DuckDB: columns count with these. */
+  sequences?: SequenceShape[]
   /** SQL Server has no path to look names up in, so statements name the schema. */
   schema?: string
   /** SQL Server: `ID` and `id` are the same name. */
@@ -60,7 +65,7 @@ export const asNews = (note: string): string => note.replace(/ is missing$/, ' i
 
 export interface TableDiff {
   name: string
-  kind: 'table' | 'type' | CodeKind
+  kind: 'table' | 'type' | 'sequence' | CodeKind
   /** Seen from the database that will change. */
   status: 'missing' | 'different' | 'extra'
   notes: string[]
@@ -551,7 +556,7 @@ function mssqlDiff(source: SchemaShape, target: SchemaShape): TableDiff[] {
 /** What has to change in `target` to make it like `source`. */
 export function compareSchemas(source: SchemaShape, target: SchemaShape): TableDiff[] {
   if (source.flavor === 'SQLite') return sqliteDiff(source, target)
-  const tables = source.flavor === 'Oracle' ? oracleDiff(source, target) : source.flavor === 'SQL Server' ? mssqlDiff(source, target) : source.flavor === 'PostgreSQL' ? postgresDiff(source, target) : mysqlDiff(source, target)
+  const tables = source.flavor === 'DuckDB' ? duckdbDiff(source, target) : source.flavor === 'Oracle' ? oracleDiff(source, target) : source.flavor === 'SQL Server' ? mssqlDiff(source, target) : source.flavor === 'PostgreSQL' ? postgresDiff(source, target) : mysqlDiff(source, target)
   return [...tables, ...compareCode(source, target, tables)]
 }
 
@@ -574,6 +579,8 @@ export function migrationScript(diffs: TableDiff[], schema: string, flavor: Serv
     ...code, ...back.flatMap((d) => d.after ?? []), ...(whole ? ['COMMIT'] : []),
   ])]
   if (flavor === 'SQLite') return sqliteScript(statements)
+  // Names without a schema mean the one that is in use. Everything happens or nothing does.
+  if (flavor === 'DuckDB') return statements.length ? [...(schema && schema !== 'main' ? [`USE ${quoteIdent(schema, 'duckdb')}`] : []), 'BEGIN TRANSACTION', ...statements, 'COMMIT'].map((s) => `${s};\n`).join('\n') : ''
   // A view or routine must be alone in its batch, and keeps every character of it.
   if (flavor === 'SQL Server') return statements.map((s) => `${s}\nGO\n`).join('\n')
   // Only a slash ends what has PL/SQL inside.

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { hasSchemas, type ColumnFilter, type DbObject, type ProfileSummary, type RowChange, type ServerInfo, type Settings } from '../../shared/types'
+import { hasSchemas, isFile, type ColumnFilter, type DbObject, type ProfileSummary, type RowChange, type ServerInfo, type Settings } from '../../shared/types'
 import { api, errorInfo } from './request'
 
 export interface QueryTab {
@@ -151,7 +151,7 @@ export interface AppState {
 
 let state: AppState = {
   profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, beside: null, status: {},
-  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, keys: {} }, sharedFolder: null, toasts: [], saves: {},
+  settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, keys: {} }, sharedFolder: null, toasts: [], saves: {},
 }
 const listeners = new Set<() => void>()
 
@@ -294,15 +294,14 @@ export function openUsers(connectionId: string): void {
 }
 
 export function openFind(connectionId: string, database: string, schema: string): void {
-  const profile = profileOf(connectionId)
-  const tab: FindTab = { type: 'find', id: crypto.randomUUID(), title: `Find in ${profile?.engine === 'sqlite' ? profile.name : schema}`, connectionId, database, schema }
+  const tab: FindTab = { type: 'find', id: crypto.randomUUID(), title: `Find in ${placeName(connectionId, schema)}`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
-/** Every SQLite file calls its database main, so the name of the connection says more. */
+/** Every file calls its first schema main, so the name of the connection says more. */
 export function placeName(connectionId: string, schema: string): string {
   const profile = profileOf(connectionId)
-  return profile?.engine === 'sqlite' ? profile.name : schema
+  return profile && isFile(profile.engine) && schema === 'main' ? profile.name : schema
 }
 
 export function openCheckup(connectionId: string, database: string, schema: string): void {

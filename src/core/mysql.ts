@@ -131,6 +131,8 @@ export class MysqlSession implements DbSession {
   private cancelRequested = false
   private killing: Promise<void> | null = null
   private running = false
+  /** Ends the statement that is running, because its answer can no longer come. */
+  private lost: ((error: Error) => void) | null = null
 
   private constructor(
     private readonly connection: Connection,
@@ -138,12 +140,14 @@ export class MysqlSession implements DbSession {
     private readonly encrypted: boolean,
     private readonly mariadb: boolean,
   ) {
-    const died = (): void => {
+    const died = (error?: Error): void => {
       this.dead = true
+      // The driver tells the connection when the server goes away, and not the statement that waits for it.
+      this.lost?.(error instanceof Error ? error : new DbError('The connection to the server was lost.', { code: 'CONNECTION_LOST' }))
     }
     connection.on('error', died)
     connection.on('end', died)
-    ;(connection as unknown as { stream: Duplex }).stream.on('close', died)
+    ;(connection as unknown as { stream: Duplex }).stream.on('close', () => died())
   }
 
   static async open(options: OpenOptions): Promise<MysqlSession> {
@@ -262,6 +266,10 @@ export class MysqlSession implements DbSession {
         void finish()
       })
       query.on('end', () => void finish())
+      this.lost = (error) => {
+        failure ??= error
+        void finish()
+      }
     })
   }
 
@@ -278,6 +286,7 @@ export class MysqlSession implements DbSession {
       columns = described.map((d) => d.column)
     })
     const readable = query.stream({ highWaterMark: 500 })
+    this.lost = (error) => void readable.destroy(error)
     const abort = (): void => void this.kill()
     signal.addEventListener('abort', abort, { once: true })
     try {
@@ -327,6 +336,7 @@ export class MysqlSession implements DbSession {
 
   private finish(): void {
     this.running = false
+    this.lost = null
     this.killing = null
   }
 

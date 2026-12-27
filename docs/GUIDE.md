@@ -9,6 +9,7 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **Connections:** direct or through an SSH server (password, key file or agent), with optional TLS and certificate checks. Passwords are encrypted with a key kept in the system keychain. Group them in folders. Paste a `clickhouse://`, `bigquery://`, `snowflake://`, `redis://`, `mongodb://`, `mysql://`, `mariadb://`, `postgres://`, `sqlserver://` or JDBC URL, a `Server=…;Database=…` connection string, or a whole `DATABASE_URL=` line, to fill in the form.
 - **AWS sign-in:** for MySQL, MariaDB and PostgreSQL on Amazon RDS and Aurora, tick *Sign in with AWS (IAM) instead of a password*. Storelight makes a new short-lived token from your AWS profile for each connection, also from one that signs in with `aws sso login`. The database user must be allowed to sign in this way, and the connection has to be encrypted.
 - **Proxies:** connect through a SOCKS5 or HTTP proxy, with a user name and password if it asks for one. An SSH server can be reached through the proxy too.
+- **Command before connecting:** let a command of this computer do something first. It can write the password, as `op read "op://Work/Shop/password"` of 1Password or `vault kv get -field=password secret/shop` do. It can prepare something and end, such as `wg-quick up office`. Or it can go on until you disconnect, such as `ssh -N -L 3306:db.internal:3306 bastion` or `cloud-sql-proxy`; then Storelight waits until the host and port of the connection answer. It runs in your own shell, and a password that it writes is never kept.
 - **Start-up SQL:** write statements that every new session of a connection runs first, such as `SET time_zone = '+05:30';`. When they fail, the connection does not open and you see why.
 - **Bring over connections:** choose *Bring over connections* on the start page, or *Bring Over Connections…* in the File menu, to add the ones you have in DBeaver, TablePlus, DataGrip, MySQL Workbench, pgAdmin (from a file that it exports) or PostgreSQL's `pg_service.conf`. Storelight looks in the usual places, or you choose the file. Passwords are not taken, so you enter each one when you connect. Connections that Storelight cannot open are listed.
 - **Sample data:** *Try sample data* on the start page makes a small shop with made-up customers and orders, to look around in.
@@ -87,7 +88,7 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 - **Diagram:** right-click a database or schema to see its tables and how they are linked. Drag the tables where you want them, and they are there again the next time. Copy it as an image or as Mermaid.
 - **Views, routines, triggers and MySQL events:** right-click to create, edit, run or drop them. Run asks for each argument. Editing opens a script that replaces the old version.
 - **Check-up:** right-click a database or schema of MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite or DuckDB and choose *Check up…*. It lists tables without a primary key, foreign keys without an index, indexes that do the same work as another or that nothing has used, counting columns that are running out of numbers, MyISAM tables, old rows and unfinished indexes in PostgreSQL, and the largest tables. It reads only what the server knows about its tables. *Show SQL* opens the statement that fixes something in a query tab, and nothing changes until you run it. Which indexes are used comes from the server's own counts, which MariaDB keeps only when its performance schema is on and SQLite never keeps.
-- **Compare:** right-click a database and choose *Compare with…* to see how its tables, views, routines and triggers differ from another one, such as staging and production. Storelight writes the SQL that makes them alike, and nothing changes until you run it. It works for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle and SQLite files. For DuckDB files, compare the rows of their tables instead. Partitions, events, rights, and the user that something belongs to are not compared. On PostgreSQL, a view that is in the way of a change is dropped and made again, and if any part fails, none of it happens. On SQL Server, neither are XML, spatial and full-text indexes, storage settings, and the default collation of the database, and changes to temporal, partitioned and memory-optimized tables are left for you. On Oracle, right-click a schema. Sequences, synonyms, types and materialized views are not compared there, and each statement counts at once, so a change that fails part of the way keeps what came before it. SQLite can change little about a table that exists, so Storelight makes such a table again, copies its rows and puts it in place of the old one, all in one transaction. Virtual tables, such as those for full-text search, are left for you there.
+- **Compare:** right-click a database and choose *Compare with…* to see how its tables, views, routines and triggers differ from another one, such as staging and production. Storelight writes the SQL that makes them alike, and nothing changes until you run it. It works for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, and SQLite and DuckDB files. Partitions, events, rights, and the user that something belongs to are not compared. On PostgreSQL, a view that is in the way of a change is dropped and made again, and if any part fails, none of it happens. On SQL Server, neither are XML, spatial and full-text indexes, storage settings, and the default collation of the database, and changes to temporal, partitioned and memory-optimized tables are left for you. On Oracle, right-click a schema. Sequences, synonyms, types and materialized views are not compared there, and each statement counts at once, so a change that fails part of the way keeps what came before it. SQLite can change little about a table that exists, so Storelight makes such a table again, copies its rows and puts it in place of the old one, all in one transaction. Virtual tables, such as those for full-text search, are left for you there. For DuckDB, right-click a schema. Storelight changes a table in place where DuckDB can and makes it again where it cannot, all in one transaction. A table that others refer to can only get new columns and defaults there, and named types are not compared.
 - **What changed:** right-click a database and choose *Keep this structure…* to remember what its tables, views, routines and triggers look like now. Later, *See what changed…* lists what is new, changed or gone since then. *Save as a migration* writes the SQL that makes the same changes to another database that still looks like it did. To put something back, press *Swap* first. Kept structures stay on your computer and hold no rows, so a dropped table comes back empty. This works for the same databases as *Compare*.
 - **Compare rows:** right-click a table and choose *Compare rows with…* to see which rows are missing, different or extra in another table of the same kind of database. Rows are matched by primary key, and you choose which columns count. Storelight writes the SQL in one transaction, and rows are only deleted when you ask for it. It handles up to 5 million rows, and lists up to 20,000 that differ.
 - **Copy tables:** copy one table or many, with their rows, to another connection. Between two databases of the same kind the copy is exact. On SQL Server that needs the types and functions a table uses to exist there too. Otherwise the types are translated, and you are told what was left out, such as foreign keys. Each table is copied in full or not at all.
@@ -192,6 +193,32 @@ There are four ready-made prompts, `explore`, `check-up`, `faster-query` and `da
 - **Report** on the MCP page lists what AI tools did today, in the last 7 or 30 days, or in everything that is kept: what was approved, declined, undone or failed, and which statements they ran. Save it as Excel or Markdown, or copy it, to show it to your team. Values in the statements, the reasons that the tools gave and error messages are left out unless you include them. Names of tables and columns stay. Storelight keeps the last 2,000 statements, and up to 2,000 older changes that you were asked about.
 - The app listens on a socket file that only your user account can open. It opens no network port. Any program running as you can use it while MCP is on.
 
+## In a terminal
+
+Run a query without opening the app, for example in a script. It uses the connections you have in Storelight, and the passwords that the app saved in your keychain.
+
+```sh
+npx storelight query Shop "SELECT * FROM orders WHERE status = :s" --set s=paid
+npx storelight query sales.csv "SELECT city, sum(total) FROM sales GROUP BY city"
+npx storelight query Shop --saved "Monthly sales" --output sales.xlsx
+```
+
+With `npm install -g storelight`, leave out `npx`.
+
+| Command | What it does |
+|---|---|
+| `connections` | Lists your connections |
+| `queries` | Lists the queries you saved |
+| `tables <connection>` | Lists the tables and views |
+| `query <connection> "<query>"` | Runs a query. Without one, it is read from the input, from `--file` or from `--saved` |
+| `help` | Shows every option |
+
+- **Files:** in place of a connection, name a SQLite, DuckDB, CSV, Excel or JSON file.
+- **Formats:** a terminal shows a table, and a pipe or a file gets CSV. Choose another with `--format`, or with the ending of `--output`: TSV, JSON, JSON Lines, YAML, SQL, Markdown, HTML, XML or Excel. One query that reads is written row by row, so its size is not limited.
+- **Changes:** a query that may change something needs `--write`, and on a production connection `--production` too. A read-only connection never allows it.
+- **Passwords:** when one is not saved, or there is no keychain as on a server, set `STORELIGHT_PASSWORD`.
+- **When something fails,** the message goes to the error output and the command ends with 1.
+
 ## Shortcuts
 
 Press ⌘/ and click the keys of a command to give it others. Keys that another command has move over to the new one. Dashboards, notebooks and other lists have none until you choose some. Keys for copying, finding and the like stay as they are.
@@ -221,6 +248,8 @@ Press ⌘/ and click the keys of a command to give it others. Keys that another 
 | ⌥⌘↑ / ⌥⌘↓ | Add a cursor above or below |
 
 On Windows and Linux, use Ctrl instead of ⌘.
+
+**Vim:** turn on *Use the keys of Vim in the editor* in Settings. The line below the editor shows the mode. Besides the usual commands of Vim, `:w` saves the query to its file, `:run` runs it, `:format` formats it and `:q` closes the tab. `"+y` and `"+p` use the clipboard of the computer. The shortcuts above keep working in every mode, and they win where both use a key.
 
 ## Where your data is
 

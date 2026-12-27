@@ -66,6 +66,8 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     if (!profile.name) profile.name = profile.file.split(/[\\/]/).at(-1)!
     return profile
   }
+  const command = text(p.before?.command ?? '', 4000).trim()
+  if (p.before && command) profile.before = { command, use: oneOf(p.before.use, ['password', 'once', 'beside']) }
   if (p.proxy) {
     const host = text(p.proxy.host).trim()
     if (!host) throw new DbError('Enter the host of the proxy.')
@@ -130,7 +132,7 @@ export function parseSecrets(raw: unknown): Secrets {
   return out
 }
 
-export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, keys: {} }
+export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, keys: {} }
 
 export function parseSettings(raw: unknown): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(raw as Partial<Settings>) }
@@ -145,6 +147,7 @@ export function parseSettings(raw: unknown): Settings {
     keepRunning: s.keepRunning === true,
     keepUndo: s.keepUndo !== false,
     checkNames: s.checkNames !== false,
+    vim: s.vim === true,
     keys: parseKeys(s.keys, process.platform === 'darwin'),
   }
 }

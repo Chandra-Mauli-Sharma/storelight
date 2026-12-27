@@ -1,8 +1,10 @@
 import { parseMysqlTable, type PartShape, type SchemaShape, type TableShape } from '../shared/compare'
-import { literal, quoteIdent, qualified } from '../shared/sql'
-import { isFile, type Engine } from '../shared/types'
+import { literal, quoteIdent, qualified, tokenize } from '../shared/sql'
+import type { Engine } from '../shared/types'
 import type { DbSession } from './driver'
-import type { CodeShape } from '../shared/compareCode'
+import { cutSchema, type CodeShape } from '../shared/compareCode'
+import { parseDuckdbTable } from '../shared/compareDuckdb'
+import { inFile } from './duckdb'
 import { parseSqliteTable } from '../shared/compareSqlite'
 import { readCode } from './codeShape'
 import { oracleTables } from './oracleShape'
@@ -29,12 +31,57 @@ export async function readShape(session: DbSession, engine: Engine, schema: stri
     const made = all.filter(([type]) => type === 'view' || type === 'trigger').sort((x, y) => Number(x[0] === 'trigger') - Number(y[0] === 'trigger'))
     return { flavor: 'SQLite', tables, enums: [], schema, ...(code ? { code: made.map(([type, name, table, sql]): CodeShape => ({ kind: type as 'view' | 'trigger', name: name!, ...(type === 'trigger' ? { table: table! } : {}), parts: [sql!], form: '', needs: [] })) } : {}) }
   }
+  if (engine === 'duckdb') return readDuckdb(read, schema, code)
   const shape = await readTables(session, engine, schema)
   return code ? { ...shape, schema, code: await readCode(read, engine, schema, shape.tables.map((t) => t.name)) } : shape
 }
 
+async function readDuckdb(read: (sql: string) => Promise<(string | null)[][]>, schema: string, withCode: boolean): Promise<SchemaShape> {
+  const at = inFile(schema)
+  const q = (name: string): string => quoteIdent(name, 'duckdb')
+  const [tables, comments, indexes, sequences] = [
+    await read(`SELECT table_name, sql, comment FROM duckdb_tables() WHERE ${at} ORDER BY lower(table_name)`),
+    await read(`SELECT table_name, column_name, comment FROM duckdb_columns() WHERE ${at} AND comment IS NOT NULL`),
+    await read(`SELECT table_name, index_name, sql FROM duckdb_indexes() WHERE ${at} AND sql IS NOT NULL ORDER BY index_name`),
+    await read(`SELECT sequence_name, start_value, 'INCREMENT BY ' || increment_by || ' MINVALUE ' || min_value || ' MAXVALUE ' || max_value || CASE WHEN cycle THEN ' CYCLE' ELSE ' NO CYCLE' END FROM duckdb_sequences() WHERE ${at} ORDER BY sequence_name`),
+  ]
+  const views = await read(`SELECT view_name, sql FROM duckdb_views() WHERE ${at} AND NOT internal ORDER BY view_name`)
+  const macros = new Map<string, { rows: boolean; ways: string[] }>()
+  for (const [name, kind, parameters, body] of await read(`SELECT function_name, function_type, array_to_string(parameters, ', '), macro_definition FROM duckdb_functions() WHERE ${at} AND NOT internal AND function_type IN ('macro', 'table_macro') ORDER BY function_name, function_oid`)) {
+    const macro = macros.get(name!) ?? { rows: kind === 'table_macro', ways: [] }
+    macro.ways.push(`(${parameters}) AS ${macro.rows ? 'TABLE ' : ''}${body}`)
+    macros.set(name!, macro)
+  }
+  const names = new Set([...tables, ...views, ...[...macros.keys()].map((m) => [m]), ...sequences].map(([name]) => name!))
+  const local = (sql: string): string => cutSchema(sql, 'duckdb', schema, names).join('').replace(/;\s*$/, '')
+  const shape: SchemaShape = {
+    flavor: 'DuckDB', enums: [], schema, sequences: sequences.map(([name, start, options]) => ({ name: name!, start: start!, options: options! })),
+    tables: tables.map(([name, sql, comment]) => {
+      const t = parseDuckdbTable(name!, sql!, schema, names)
+      return {
+        ...t, options: comment ?? '', columns: t.columns.map((c) => { const said = comments.find(([table, column]) => table === name && column === c.name)?.[2]; return said ? { ...c, comment: said } : c }),
+        parts: [...t.parts, ...indexes.filter(([table]) => table === name).map(([, index, made]): PartShape => ({ kind: 'index', name: index!, sql: local(made!) }))],
+      }
+    }),
+  }
+  if (!withCode) return shape
+  const ids = new Map([...tables.map(([n]) => [n!, `table/${n}`]), ...views.map(([n]) => [n!, `view/${n}`]), ...[...macros.keys()].map((n) => [n, `function/${n}`])] as [string, string][])
+  const uses = (own: string, sql: string): string[] => [...ids].filter(([name, id]) => id !== own && sql.toLowerCase().includes(name.toLowerCase())).map(([, id]) => id)
+  /** What comes after the name, with the name of the schema cut out in front of it. */
+  const made = (kind: string, name: string, rest: string): string[] => { const [first, ...others] = cutSchema(rest, 'duckdb', schema, names); return [`CREATE OR REPLACE ${kind} `, `${q(name)}${first}`, ...others] }
+  const triggers = await read(`SELECT trigger_name, table_name, sql FROM duckdb_triggers() WHERE ${at} ORDER BY trigger_name`).catch(() => [])
+  shape.code = [
+    ...views.map(([name, sql]): CodeShape => {
+      const as = tokenize(sql!, 'duckdb').find((t) => t.depth === 0 && /^(?:as|\()$/i.test(t.text))!
+      return { kind: 'view', name: name!, parts: made('VIEW', name!, ` ${sql!.slice(as.start).replace(/;\s*$/, '')}`), form: '', needs: uses(`view/${name}`, sql!) }
+    }),
+    ...[...macros].map(([name, { rows, ways }]): CodeShape => ({ kind: 'function', name, ...(rows ? { rows: true as const } : {}), parts: made('MACRO', name, ways.join(', ')), form: rows ? 'rows' : '', needs: uses(`function/${name}`, ways.join()) })),
+    ...triggers.map(([name, table, sql]): CodeShape => ({ kind: 'trigger', name: name!, table: table!, parts: [local(sql!)], form: sql!, needs: [] })),
+  ]
+  return shape
+}
+
 async function readTables(session: DbSession, engine: Engine, schema: string): Promise<SchemaShape> {
-  if (isFile(engine)) throw new DbError('DuckDB files cannot be compared yet.')
   const { flavor } = await session.serverInfo()
   const read = async (sql: string): Promise<(string | null)[][]> => {
     const [set] = await session.execute(sql, { maxRows: 500_000 })

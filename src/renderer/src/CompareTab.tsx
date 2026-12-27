@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { asNews, compareSchemas, migrationScript, type KeptShape, type SchemaShape, type TableDiff } from '../../shared/compare'
-import { hasSchemas, isRelational, type DbErrorInfo, type ServerInfo } from '../../shared/types'
+import { hasSchemas, isFile, isRelational, type DbErrorInfo, type ServerInfo } from '../../shared/types'
 import { connect, formatCount } from './actions'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
@@ -47,7 +47,7 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
     setTarget(since)
     void compare(source, since)
   }) }, [])
-  const things = engine === 'oracle' ? 'schemas' : engine === 'sqlite' ? 'files' : 'databases'
+  const things = engine === 'oracle' ? 'schemas' : isFile(engine) ? 'files' : 'databases'
   const called = (s: { connectionId: string; schema: string }): string => placeName(s.connectionId, s.schema)
 
   const id = (d: TableDiff): string => `${d.kind}/${d.name}`
@@ -152,7 +152,11 @@ export function SidePicker({ label, side, engine: only, busy, kept, onForget, on
     setSchemas([])
     if (!schemed || !side.database || !info) return
     let current = true
-    void attempt(() => api.info(side.connectionId, side.database)).then((i) => { if (current && i) setSchemas(i.schemas) })
+    void attempt(() => api.info(side.connectionId, side.database)).then((i) => {
+      if (!current || !i) return
+      setSchemas(i.schemas)
+      if (!side.schema && i.schemas.length === 1) onChange({ ...side, schema: i.schemas[0]! })
+    })
     return () => { current = false }
   }, [side.connectionId, side.database, Boolean(info)])
   // With only one database there is nothing to choose.
@@ -168,7 +172,7 @@ export function SidePicker({ label, side, engine: only, busy, kept, onForget, on
     <div className="side">
       <span className="muted">{label}</span>
       {select('connection', side.connectionId, profiles.filter((p) => (only ? p.engine === only : isRelational(p.engine))).map((p) => [p.id, p.name]), (id) => void connect(id).then((ok) => { if (ok) onChange({ connectionId: id, database: '', schema: '' }) }))}
-      {!(engine === 'sqlite' && info?.databases.length === 1) && select('database', side.database, (info?.databases ?? []).map((d) => [d, d]), (d) => onChange({ connectionId: side.connectionId, database: d, schema: schemed ? '' : d }))}
+      {!(isFile(engine) && info?.databases.length === 1) && select('database', side.database, (info?.databases ?? []).map((d) => [d, d]), (d) => onChange({ connectionId: side.connectionId, database: d, schema: schemed ? '' : d }))}
       {schemed && select('schema', side.schema, schemas.map((x) => [x, x]), (x) => onChange({ connectionId: side.connectionId, database: side.database, schema: x }))}
       {own.length > 0 && select('moment', side.kept ?? '', [['', 'As it is now'], ...own.map((k): [string, string] => [k.id, keptName(k)])], (id) => onChange({ connectionId: side.connectionId, database: side.database, schema: side.schema, ...(id ? { kept: id } : {}) }))}
       {older && <button disabled={busy} onClick={() => onForget?.(older)}>Delete…</button>}

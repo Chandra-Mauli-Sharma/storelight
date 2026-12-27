@@ -40,6 +40,7 @@ import { PostgresSession } from './postgres'
 import { readShape } from './shape'
 import { SqliteSession } from './sqlite'
 import { asSocket, SshTunnel } from './tunnel'
+import { Before } from './before'
 import { dialThrough } from './proxy'
 import { awsProfileKeys, rdsRegion, rdsToken } from './aws'
 
@@ -111,6 +112,7 @@ export class Workspace {
   private readonly slots = new Map<string, Slot>()
   private tunnel: Promise<SshTunnel> | null = null
   private closed = false
+  private before: { command: Before; ready: Promise<string | undefined>; at: number } | null = null
   /** The fields of MongoDB collections, DynamoDB tables, Elasticsearch indices and Redis hashes that have been seen, so that a column keeps its place and type while the connection is open. */
   private readonly fields = new Map<string, TableColumn[]>()
 
@@ -134,9 +136,24 @@ export class Workspace {
     return this.profile.ssh.enabled || this.profile.proxy !== undefined
   }
 
+  /** Runs the command of this connection once for all its sessions, and again when it failed or a tunnel ended. */
+  private runBefore(): Promise<string | undefined> {
+    const { before, host, port, ssh } = this.profile
+    if (!before) return Promise.resolve(undefined)
+    if (!this.before || this.before.command.gone) {
+      const command = new Before(before, ssh.enabled ? ssh : { host, port })
+      const made = { command, ready: command.run(), at: Date.now() }
+      this.before = made
+      made.ready.catch(() => { if (this.before === made) this.before = null })
+    }
+    return this.before.ready
+  }
+
   /** The profile and the secrets to sign in with. AWS wants neither a saved password nor a connection that others can read. */
   private async signIn(): Promise<{ profile: ConnectionProfile; secrets: Secrets }> {
-    const { profile, secrets } = this
+    const { profile } = this
+    const password = await this.runBefore()
+    const secrets = password === undefined ? this.secrets : { ...this.secrets, password }
     if (!profile.aws) return { profile, secrets }
     const region = profile.aws.region || rdsRegion(profile.host)
     if (!region) throw new DbError('The region cannot be told from this host. Enter it below the AWS profile, such as ap-south-1.', { code: 'NO_REGION' })
@@ -153,7 +170,12 @@ export class Workspace {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
     const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession }[this.profile.engine]
-    const opened: DbSession = await session.open(options)
+    const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
+      // Such passwords may be good for a few minutes only, so an older one is asked for anew.
+      if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
+      this.before = null
+      return session.open({ ...options, ...(await this.signIn()) })
+    })
     try {
       await this.prepare(opened)
       return opened
@@ -1126,8 +1148,11 @@ export class Workspace {
 
   async close(): Promise<void> {
     this.closed = true
+    // A command that is still busy would keep every session waiting.
+    if (this.profile.before?.use !== 'beside') this.before?.command.close()
     await Promise.all([...this.slots.keys()].map((key) => this.closeSlot(key)))
     const tunnel = await this.tunnel?.catch(() => null)
     tunnel?.close()
+    this.before?.command.close()
   }
 }

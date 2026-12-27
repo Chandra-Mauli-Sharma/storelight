@@ -4,8 +4,9 @@ import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } fr
 import { linter } from '@codemirror/lint'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState, Prec } from '@codemirror/state'
-import { Decoration, drawSelection, EditorView, WidgetType, crosshairCursor, highlightActiveLine, highlightActiveLineGutter, keymap, rectangularSelection, lineNumbers, hoverTooltip, placeholder } from '@codemirror/view'
+import { Decoration, drawSelection, EditorView, WidgetType, crosshairCursor, highlightActiveLine, highlightActiveLineGutter, keymap, rectangularSelection, lineNumbers, hoverTooltip, placeholder, showPanel } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
+import { getCM, Vim, vim } from '@replit/codemirror-vim'
 import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } from 'react'
 import { commentAt } from '../../shared/assistant'
 import { nameAt, unknownNames } from '../../shared/names'
@@ -18,7 +19,25 @@ import { redisLanguage } from './redisEditor'
 import { commandFor, pressed } from '../../shared/keys'
 import { keysText } from './shortcuts'
 import { snippetSource } from './snippets'
-import { getState } from './state'
+import { getState, useApp } from './state'
+
+/** The line that shows the mode of Vim. The one that comes with it needs the editor to have been made with Vim. */
+const vimLine = showPanel.of((view) => {
+  const dom = document.createElement('div')
+  dom.className = 'cm-vim-panel'
+  queueMicrotask(() => {
+    const cm = getCM(view)
+    if (!cm) return
+    cm.state.statusbar = dom
+    cm.state.vimPlugin.updateStatus()
+  })
+  return { dom }
+})
+const vimMode = [vim(), vimLine]
+Vim.defineEx('write', 'w', () => sendCommand('save-file'))
+Vim.defineEx('quit', 'q', () => sendCommand('close-tab'))
+Vim.defineEx('run', 'run', () => sendCommand('run'))
+Vim.defineEx('format', 'format', () => sendCommand('format'))
 
 export interface EditorHandle {
   text(): string
@@ -122,6 +141,8 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
   const wrapping = useRef(new Compartment())
   const offering = useRef(new Compartment())
   const helping = useRef(new Compartment())
+  const vimming = useRef(new Compartment())
+  const vimKeys = useApp((s) => s.settings.vim)
   const help = () => [...(checks ? [check(engine, known)] : []), explain(engine, known, !!onOpen)]
   /** When the last letter was typed, or 0 once something else happened. */
   const typed = useRef(0)
@@ -150,7 +171,9 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
             // The menu never sees a key that the editor handles, so these are sent on by hand.
             keydown: (e, v) => {
               const mac = window.bridge.platform === 'darwin'
-              const { keys: custom } = getState().settings
+              const { keys: custom, vim: vimOn } = getState().settings
+              // Otherwise it would take Escape twice to leave the insert mode while suggestions are shown.
+              if (vimOn && e.key === 'Escape') closeCompletion(v)
               const keys = pressed(e, mac)
               const command = keys && commandFor(keys, custom, mac)
               if (!command || (custom[command] === undefined && !['run', 'run-all', 'ask-ai', 'write-query'].includes(command))) return false
@@ -159,6 +182,8 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
               return true
             },
           })),
+          // These have to come before the usual keys.
+          vimming.current.of(vimKeys ? vimMode : []),
           keymap.of([
             ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
           ]),
@@ -196,6 +221,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
     if (Date.now() - typed.current < 15_000 && completionStatus(editor.state) === null && /[\w$.]/.test(editor.state.sliceDoc(head - 1, head))) startCompletion(editor)
   }, [engine, schema, known])
   useEffect(() => { view.current?.dispatch({ effects: helping.current.reconfigure(help()) }) }, [engine, known, checks])
+  useEffect(() => { view.current?.dispatch({ effects: vimming.current.reconfigure(vimKeys ? vimMode : []) }) }, [vimKeys])
   useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }) }, [wrap])
 
   useEffect(() => { view.current?.dispatch({ effects: offering.current.reconfigure(offers ? offer(engine) : []) }) }, [offers, engine])

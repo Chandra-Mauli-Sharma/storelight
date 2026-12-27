@@ -16,6 +16,9 @@ const HELP = `Storelight ${version}, a client for MySQL, MariaDB, PostgreSQL, SQ
   npx ${name}@latest             install or update Storelight, and open it
   npx ${name}@latest --no-open   install or update only
   npx ${name}@latest --mcp       for an AI tool: install Storelight if needed, and connect to its MCP server
+
+  npx ${name} query <connection or file> "<query>"   run a query here, without opening the app
+  npx ${name} help                                   everything else that works in a terminal
 `
 
 const run = (file, args) => execFileSync(file, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }).trim()
@@ -163,19 +166,29 @@ function install(system, from, path) {
   system.finish(path)
 }
 
+/** These are answered in the terminal, by src/main/cli.ts. */
+const COMMANDS = ['connections', 'queries', 'tables', 'query', 'help']
+// Without a window there is no page to keep apart, and no screen is needed.
+const PLAIN = platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu', '--log-level=3', '--no-sandbox'] : ['--log-level=3']
+
 /** The program itself, which with --mcp only passes messages between an AI tool and the open app. */
-function serve(path) {
+function serve(path, args = ['--mcp']) {
   const program = platform === 'darwin' ? join(path, 'Contents', 'MacOS', 'Storelight') : join(path, platform === 'win32' ? 'Storelight.exe' : 'storelight')
-  const child = spawn(program, ['--mcp'], { stdio: 'inherit' })
+  // A program with windows cannot write to the console of Windows by itself, so its words pass through here.
+  const through = platform === 'win32' && args.includes('--cli')
+  const child = spawn(program, args, through ? { stdio: [process.stdin.isTTY ? 'ignore' : 'inherit', 'pipe', 'pipe'], env: { ...process.env, ...(process.stdout.isTTY ? { STORELIGHT_TTY: '1' } : {}) } } : { stdio: 'inherit' })
+  child.stdout?.pipe(process.stdout)
+  child.stderr?.pipe(process.stderr)
   child.on('error', (error) => { console.error(error.message); process.exitCode = 1 })
-  child.on('exit', (code) => process.exit(code ?? 1))
+  child.on(through ? 'close' : 'exit', (code) => process.exit(code ?? 1))
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
 }
 
 function main() {
   const args = process.argv.slice(2)
-  if (args.includes('--help') || args.includes('-h')) return console.log(HELP)
-  const unknown = args.find((a) => a !== '--no-open' && a !== '--mcp')
+  if (args[0] === '--help' || args[0] === '-h') return console.log(HELP)
+  const asks = COMMANDS.includes(args[0])
+  const unknown = !asks && args.find((a) => a !== '--no-open' && a !== '--mcp')
   if (unknown) throw new Error(`There is no option ${unknown}.\n\n${HELP}`)
   const system = { darwin: mac, win32: windows, linux }[platform]
   if (!system) throw new Error(`Storelight has no version for this computer (${platform}, ${arch}).`)
@@ -186,6 +199,14 @@ function main() {
   const formerly = system.former().filter((p) => system.installed(p)?.id === BUNDLE_ID)
   if (formerly.some((p) => system.isRunning(p))) throw new Error(`Rowlight is open${platform === 'win32' ? ', or an AI tool is using it' : ''}. It is called Storelight now. Quit it, then run this again.`)
   if (now && now.id !== BUNDLE_ID) throw new Error(`${path} is something else, so it was left alone.`)
+  if (asks) {
+    if (now && older(now.version, '1.63.0')) throw new Error(`Storelight ${now.version} cannot do this yet. Update it with: npx ${name}@latest`)
+    if (!now) {
+      console.error(`Installing Storelight ${version}`)
+      install(system, from, path)
+    }
+    return serve(path, [...PLAIN, '--cli', ...args])
+  }
   if (args.includes('--mcp')) {
     // An AI tool reads what is written here, so only its messages may go there. It also starts this often, which is no time for an update.
     if (!now) {

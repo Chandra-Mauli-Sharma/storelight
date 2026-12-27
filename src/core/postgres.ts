@@ -73,6 +73,9 @@ async function dialServer(options: OpenOptions): Promise<{ client: pg.Client; en
 
 export class PostgresSession implements DbSession {
   private dead = false
+  private tellGone = (): void => {}
+  /** Comes when the server goes away, which the driver does not tell everything that waits for it. */
+  private readonly gone = new Promise<void>((resolve) => { this.tellGone = resolve })
   private running = false
   private cancelRequested = false
   private cancelling: Promise<void> | null = null
@@ -87,6 +90,7 @@ export class PostgresSession implements DbSession {
   ) {
     const died = (): void => {
       this.dead = true
+      this.tellGone()
     }
     client.on('error', died)
     client.on('end', died)
@@ -144,7 +148,7 @@ export class PostgresSession implements DbSession {
         set.affected = fields.length ? null : result.rowCount
       }
     } catch (error) {
-      if (!this.dead) await this.client.query('').catch(() => {}) // Waits until the server is ready again.
+      if (!this.dead) await Promise.race([this.client.query('').catch(() => {}), this.gone]) // Waits until the server is ready again.
       if (this.cancelRequested && (error as { code?: string }).code === '57014') {
         throw new DbError('Cancelled.', { code: 'CANCELLED' })
       }
@@ -167,6 +171,7 @@ export class PostgresSession implements DbSession {
     for (;;) {
       const want = Math.min(500, maxRows + 1 - set.rows.length)
       const rows = await new Promise<(string | null)[][]>((resolve, reject) => {
+        void this.gone.then(() => reject(new DbError('The connection to the server was lost.', { code: 'CONNECTION_LOST' })))
         cursor.read(want, (error, batch, result) => {
           if (error) reject(error)
           else {
@@ -202,6 +207,7 @@ export class PostgresSession implements DbSession {
       for (;;) {
         let fields: Field[] = []
         const rows = await new Promise<(string | null)[][]>((resolve, reject) => {
+          void this.gone.then(() => reject(new DbError('The connection to the server was lost.', { code: 'CONNECTION_LOST' })))
           cursor.read(500, (error, batch, result) => {
             if (error) reject(error)
             else {
@@ -224,7 +230,7 @@ export class PostgresSession implements DbSession {
       throw error
     } finally {
       signal.removeEventListener('abort', abort)
-      await cursor.close().catch(() => {})
+      if (!this.dead) await Promise.race([cursor.close().catch(() => {}), this.gone])
       await this.cancelling?.catch(() => {})
       this.finish()
     }

@@ -209,6 +209,10 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .editor .cm-gutters { color: var(--ink-soft); background: var(--panel); border: 0; }
 .editor .cm-activeLine, .editor .cm-activeLineGutter { background: color-mix(in oklab, var(--accent) 6%, transparent); }
 .editor .cm-cursor { border-left-color: var(--ink); }
+.editor .cm-fat-cursor { color: var(--panel) !important; background: var(--accent) !important; }
+.editor .cm-editor:not(.cm-focused) .cm-fat-cursor { color: transparent !important; background: none !important; outline: 1px solid var(--accent) !important; }
+.editor .cm-vim-panel { padding: 3px 12px; font: 11.5px var(--mono); }
+.editor .cm-vim-panel input { color: var(--ink); background: none; border: 0; box-shadow: none; font: inherit; }
 .editor .cm-editor .cm-selectionBackground, .editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--accent-wash); }
 .editor .cm-content { user-select: text; }
 .cm-tooltip, .cm-panels { color: var(--ink) !important; background: var(--raised) !important; border-color: var(--line) !important; }

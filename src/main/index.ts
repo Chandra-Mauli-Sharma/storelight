@@ -7,6 +7,7 @@ import { setDuckdbProcess } from '../core/duckdb'
 import { setSqliteProcess } from '../core/sqlite'
 import { App } from './handlers'
 import { runBridge } from '../mcp/bridge'
+import { runCli } from './cli'
 import { log, startLog } from './log'
 import { pageUrl } from './updates'
 import { Profiles } from './profiles'
@@ -222,6 +223,7 @@ function buildMenu(): void {
 }
 
 if (process.argv.includes('--mcp')) runBridge(app.getPath('userData'))
+else if (process.argv.includes('--cli')) runCli(app.getPath('userData'), process.argv.slice(process.argv.indexOf('--cli') + 1))
 else if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
@@ -248,8 +250,10 @@ else {
     session.defaultSession.setSpellCheckerLanguages([])
     session.defaultSession.setSpellCheckerEnabled(false)
     // The interface never needs the network, the camera, or anything else.
-    session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false))
-    session.defaultSession.setPermissionCheckHandler(() => false)
+    // Only what `"+y` and `"+p` of Vim need.
+    const allowed = (permission: string): boolean => permission === 'clipboard-read' || permission === 'clipboard-sanitized-write'
+    session.defaultSession.setPermissionRequestHandler((_contents, permission, decide) => decide(allowed(permission)))
+    session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed(permission))
 
     state = new App(
       folder,

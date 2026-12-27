@@ -41,7 +41,7 @@ import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type A
 import { dynamoColumn } from '../shared/dynamo'
 import { canBeOpen, hasSchemas, isFile, mainSchema } from '../shared/types'
 import type { Timing } from '../shared/speedup'
-import type { ExportFormat, ExportProgress, ExportRequest, HistoryEntry, LiveBatch, LiveMessage, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
+import type { ExportFormat, ExportProgress, ExportRequest, HistoryEntry, LiveBatch, LiveMessage, OpenedFiles, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -213,6 +213,44 @@ export class App {
     if (workspace.profile.engine === 'redis') return (sink, signal) => workspace.exportKeys(database, browse, detail, sink, signal)
     const sql = browseSql(browse, detail, workspace.profile.engine, false)
     return (sink, signal) => workspace.export(database, sql, sink, signal)
+  }
+
+  /** Makes a database with a table for each file, and connects to it. */
+  async openFiles(filePaths: string[], jobId: string): Promise<OpenedFiles> {
+    const job = new AbortController()
+    this.exports.set(jobId, job)
+    this.progress({ jobId, rows: 0 })
+    const profile = await newDatabase(this.folder, filePaths.length === 1 ? basename(filePaths[0]!) : `${basename(filePaths[0]!)} and ${filePaths.length - 1} more`)
+    const saved = await this.profiles.save(profile, {}, [])
+    let part = 0
+    let before = 0
+    try {
+      await this.handlers.connect(profile.id, {}, false)
+      const { tables, problems } = await readFiles(filePaths, {
+        signal: job.signal,
+        read: async (table, request) => {
+          this.pickedImports.add(request.path)
+          const child = `${jobId}/${part++}`
+          const stop = (): void => this.exports.get(child)?.abort()
+          job.signal.addEventListener('abort', stop, { once: true })
+          try {
+            const rows = await this.handlers.importFile(profile.id, '', 'main', table, { ...request, jobId: child }, true)
+            before += rows
+            this.progress({ jobId, rows: before })
+            return rows
+          } finally {
+            job.signal.removeEventListener('abort', stop)
+          }
+        },
+      })
+      if (!tables.length) throw new DbError(problems[0]?.message ?? 'There is nothing in these files.', problems[0] ? { detail: problems.map((p) => p.file).join(', ') } : {})
+      return { profile: saved, tables, problems }
+    } catch (error) {
+      await this.handlers.removeProfile(profile.id)
+      throw job.signal.aborted ? new DbError('Stopped. Nothing was opened.', { code: 'CANCELLED' }) : error
+    } finally {
+      this.exports.delete(jobId)
+    }
   }
 
   /** Copies rows into a table of a database for combining. */
@@ -653,41 +691,7 @@ export class App {
     },
     queryFiles: async (jobId) => {
       const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openFile', 'multiSelections'], filters: DATA_FILES })
-      if (canceled || !filePaths.length) return null
-      const job = new AbortController()
-      this.exports.set(jobId, job)
-      this.progress({ jobId, rows: 0 })
-      const profile = await newDatabase(this.folder, filePaths.length === 1 ? basename(filePaths[0]!) : `${basename(filePaths[0]!)} and ${filePaths.length - 1} more`)
-      const saved = await this.profiles.save(profile, {}, [])
-      let part = 0
-      let before = 0
-      try {
-        await this.handlers.connect(profile.id, {}, false)
-        const { tables, problems } = await readFiles(filePaths, {
-          signal: job.signal,
-          read: async (table, request) => {
-            this.pickedImports.add(request.path)
-            const child = `${jobId}/${part++}`
-            const stop = (): void => this.exports.get(child)?.abort()
-            job.signal.addEventListener('abort', stop, { once: true })
-            try {
-              const rows = await this.handlers.importFile(profile.id, '', 'main', table, { ...request, jobId: child }, true)
-              before += rows
-              this.progress({ jobId, rows: before })
-              return rows
-            } finally {
-              job.signal.removeEventListener('abort', stop)
-            }
-          },
-        })
-        if (!tables.length) throw new DbError(problems[0]?.message ?? 'There is nothing in these files.', problems[0] ? { detail: problems.map((p) => p.file).join(', ') } : {})
-        return { profile: saved, tables, problems }
-      } catch (error) {
-        await this.handlers.removeProfile(profile.id)
-        throw job.signal.aborted ? new DbError('Stopped. Nothing was opened.', { code: 'CANCELLED' }) : error
-      } finally {
-        this.exports.delete(jobId)
-      }
+      return canceled || !filePaths.length ? null : this.openFiles(filePaths, jobId)
     },
     combinedTables: () => this.combinedFile.get(),
     combine: async (id, database, request) => {

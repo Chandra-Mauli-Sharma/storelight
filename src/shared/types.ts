@@ -16,7 +16,7 @@ export const isFile = (engine: Engine | undefined): boolean => engine === 'sqlit
 /** What one row is called. */
 export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' || engine === 'elastic' ? 'document' : engine === 'redis' ? 'key' : engine === 'dynamo' ? 'item' : 'row')
 /** Whether these servers can be used without a user name or password. */
-export const canBeOpen = (profile: { engine: Engine; user: string; aws?: object; options?: string }): boolean => isFile(profile.engine) || profile.aws !== undefined || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'bigquery' || (profile.engine === 'snowflake' && new URLSearchParams(profile.options ?? '').has('key')) || profile.engine === 'elastic' || profile.engine === 'dynamo' || (profile.engine === 'mssql' && signsInElsewhere(mssqlSignIn(profile.options))) || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
+export const canBeOpen = (profile: { engine: Engine; user: string; aws?: object; options?: string; before?: { use: string } }): boolean => profile.before?.use === 'password' || isFile(profile.engine) || profile.aws !== undefined || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'bigquery' || (profile.engine === 'snowflake' && new URLSearchParams(profile.options ?? '').has('key')) || profile.engine === 'elastic' || profile.engine === 'dynamo' || (profile.engine === 'mssql' && signsInElsewhere(mssqlSignIn(profile.options))) || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
 export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql' || engine === 'duckdb' || engine === 'oracle' || engine === 'snowflake'
 /** In Oracle each user has a schema of their own, which is the first in the list. */
@@ -43,6 +43,12 @@ export interface ProxyConfig {
   user: string
 }
 
+export interface BeforeCommand {
+  command: string
+  /** What it writes is the password, it runs once and ends, or it goes on for as long as the connection is open, as a tunnel does. */
+  use: 'password' | 'once' | 'beside'
+}
+
 export interface ConnectionProfile {
   id: string
   name: string
@@ -66,6 +72,8 @@ export interface ConnectionProfile {
   proxy?: ProxyConfig
   /** Signs in to MySQL or PostgreSQL on Amazon RDS with the keys of an AWS profile, in place of a password. An empty region is read from the host. */
   aws?: { profile: string; region: string }
+  /** A command of this computer that runs before connecting. */
+  before?: BeforeCommand
   /** Statements that every new session runs first. */
   startSql?: string
   connectTimeoutMs: number
@@ -458,6 +466,8 @@ export interface Settings {
   keepUndo: boolean
   /** Marks table and column names in a query that the database does not have. */
   checkNames: boolean
+  /** The keys of Vim, in every place where queries are written. */
+  vim: boolean
   /** Keyboard shortcuts that are not the usual ones. */
   keys: CustomKeys
 }

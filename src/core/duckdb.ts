@@ -299,10 +299,7 @@ export class DuckdbSession implements DbSession {
     ]
   }
 
-  /** Only what is in the file itself, and not in a database that a tab attached. */
-  private at(schema: string): string {
-    return `database_name = (SELECT database_name FROM duckdb_databases() WHERE NOT internal ORDER BY database_oid LIMIT 1) AND schema_name = ${literal(schema, 'text', 'duckdb')}`
-  }
+  private at(schema: string): string { return inFile(schema) }
 
   async describeTable(schema: string, table: string): Promise<TableDetail> {
     const at = this.at(schema)
@@ -395,6 +392,9 @@ export class DuckdbSession implements DbSession {
     return rows.map((r) => `${r[0]!.replace(/;\s*$/, '')};`).join('\n\n')
   }
 }
+
+/** Only what is in the file itself, and not in a database that a tab attached. */
+export const inFile = (schema: string): string => `database_name = (SELECT database_name FROM duckdb_databases() WHERE NOT internal ORDER BY database_oid LIMIT 1) AND schema_name = ${literal(schema, 'text', 'duckdb')}`
 
 /** The table of a plain query and where each of its columns comes from: a name, * for all of them, or null for something that was worked out. */
 export function duckdbOrigins(tree: string): { schema: string; table: string; columns: (string | null)[] } | null {

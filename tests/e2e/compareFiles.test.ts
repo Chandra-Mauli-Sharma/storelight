@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { DuckDBInstance } from '@duckdb/node-api'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { mainWindow } from './window'
 
@@ -28,7 +29,15 @@ beforeAll(async () => {
     id, name, engine: 'sqlite', host: '', port: 1, user: '', database: '', file: join(folder, path), environment: 'development', readOnly: false, tls: { mode: 'prefer', caPath: '', certPath: '', keyPath: '' },
     ssh: { enabled: false, host: '', port: 22, user: '', auth: 'key', keyPath: '' }, connectTimeoutMs: 8000, statementTimeoutMs: 0,
   }, secrets: {} })
-  await writeFile(join(folder, 'data/connections.json'), JSON.stringify([file('new', 'Newer app', 'new.sqlite'), file('old', 'Older app', 'old.sqlite')]))
+  for (const [name, sql] of [['new.duckdb', 'CREATE TABLE sales (id INTEGER, total BIGINT); CREATE VIEW big AS SELECT * FROM sales WHERE total > 10'], ['old.duckdb', 'CREATE TABLE sales (id INTEGER); INSERT INTO sales VALUES (7)']] as const) {
+    const made = await DuckDBInstance.create(join(folder, name))
+    const c = await made.connect()
+    await c.run(sql)
+    c.closeSync()
+    made.closeSync()
+  }
+  const duck = (...args: Parameters<typeof file>) => { const f = file(...args); return { ...f, profile: { ...f.profile, engine: 'duckdb' } } }
+  await writeFile(join(folder, 'data/connections.json'), JSON.stringify([duck('dn', 'New ducks', 'new.duckdb'), duck('do', 'Old ducks', 'old.duckdb'), file('new', 'Newer app', 'new.sqlite'), file('old', 'Older app', 'old.sqlite')]))
   app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: join(folder, 'data') } })
   page = await mainWindow(app)
   page.setDefaultTimeout(8000)
@@ -78,5 +87,24 @@ it('keeps the structure of a file, and shows later what changed', async () => {
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath }) }, file)
   await panel().getByRole('button', { name: /^Save as a migration/ }).click()
   await expect.poll(() => readFile(file, 'utf8').catch(() => '')).toContain('ADD COLUMN "colour" TEXT')
+})
+
+it('compares two DuckDB files', async () => {
+  await page.getByRole('treeitem', { name: /^New ducks/ }).dblclick()
+  await page.getByRole('treeitem', { name: /sales/ }).first().waitFor()
+  await page.getByRole('treeitem', { name: 'main', exact: true }).first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Compare with…' }).click()
+  await panel().getByText('Choose two files.').waitFor()
+  await panel().getByLabel('Make this: connection').selectOption('Old ducks')
+  await panel().getByRole('button', { name: 'Compare', exact: true }).click()
+  await panel().getByText('2 differences, 0 tables the same').waitFor()
+  await shot('ducks')
+  await panel().getByRole('button', { name: 'Write SQL for Old ducks, 2 chosen' }).click()
+  await page.getByRole('tab', { name: /^Update Old ducks/ }).waitFor()
+  await panel().getByRole('button', { name: 'Run all' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: /^Run/ }).click({ timeout: 2000 }).catch(() => {})
+  await page.getByRole('tab', { name: /^Compare New ducks/ }).click()
+  await panel().getByRole('button', { name: 'Compare', exact: true }).click()
+  await panel().getByText('They are the same.').waitFor()
   expect(problems).toEqual([])
 })

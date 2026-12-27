@@ -4,7 +4,7 @@ import { isSnowflake, snowflakeHost, writeSnowflakeOptions, type SnowflakeOption
 import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/dynamo'
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
-import { isFile, isSql, isStateless, type ConnectionProfile, type Engine, type ProfileSummary, type ProxyConfig, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
+import { type BeforeCommand, isFile, isSql, isStateless, type ConnectionProfile, type Engine, type ProfileSummary, type ProxyConfig, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
 import { parseConnectionUrl, PORTS } from '../../shared/url'
 import { closeTabs, connect, forgetConnection } from './actions'
 import { ask, Modal } from './dialogs'
@@ -74,7 +74,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   const setFlake = (name: keyof SnowflakeOptions, value: string): void => set({ options: writeSnowflakeOptions({ ...(Object.fromEntries(flake) as SnowflakeOptions), [name]: value }) })
   const rds = p.engine === 'mysql' || p.engine === 'postgres'
   const setProxy = (change: Partial<ProxyConfig>): void => set({ proxy: { type: 'socks5', host: '', port: 1080, user: '', ...p.proxy, ...change } })
-  const without = (name: 'proxy' | 'aws'): void => { setP(({ [name]: _gone, ...rest }) => rest as ConnectionProfile); setOutcome(null) }
+  const without = (name: 'proxy' | 'aws' | 'before'): void => { setP(({ [name]: _gone, ...rest }) => rest as ConnectionProfile); setOutcome(null) }
   const region = dynamo ? regionOf(p.host) : null
   const aws = new URLSearchParams(dynamo ? p.options ?? '' : '')
   const setHost = (host: string): void => {
@@ -259,7 +259,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           </div>
           <div className="row">
             <label className="field"><span>{flake.get('key') ? 'Passphrase of the key' : 'Access token'}</span><span className="with-button">
-              <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (flake.get('key') ? 'If the key has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+              <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={p.before?.use === 'password' ? 'From the command before connecting' : saved('password') || (flake.get('key') ? 'If the key has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
               {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
             </span></label>
             {file('Private key, in place of a token', flake.get('key') ?? '', 'key', (path) => setFlake('key', path))}
@@ -294,7 +294,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
         <div className="row">
           {signin !== 'cli' && <label className="field"><span>{dynamo ? 'Access key ID' : signin === 'windows' ? 'Windows account' : signin === 'browser' ? 'Email' : signin === 'app' ? 'Application (client) ID' : 'User'}</span><input value={p.user} placeholder={dynamo ? (region ? 'Empty to use an AWS profile' : 'Any, or empty') : redis ? 'Usually empty' : elastic ? 'Empty for an API key' : cassandra ? 'Empty if there are no users' : signin === 'windows' ? 'SHOP\\asha' : signin === 'browser' ? 'Optional' : ''} onChange={(e) => set({ user: e.target.value })} /></label>}
           {!p.aws && !signsInElsewhere(signin) && <label className="field"><span>{signin === 'app' ? 'Secret' : dynamo ? 'Secret access key' : elastic && !p.user ? 'API key' : 'Password'}</span><span className="with-button">
-            <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (dynamo ? '' : redis || click || elastic || cassandra ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+            <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={p.before?.use === 'password' ? 'From the command before connecting' : saved('password') || (dynamo ? '' : redis || click || elastic || cassandra ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
             {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
           </span></label>}
           {p.aws && <label className="field"><span>AWS profile</span><input value={p.aws.profile} placeholder="default" title="The name of a profile of the AWS command line tool, also one that signs in through a browser" onChange={(e) => set({ aws: { ...p.aws!, profile: e.target.value } })} /></label>}
@@ -350,6 +350,19 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
             </>
           )}
         </details>}
+        <details open={existing?.before !== undefined}>
+          <summary>Command before connecting</summary>
+          <label className="field"><span>Runs on this computer, in your shell</span>
+            <textarea className="mono" rows={2} spellCheck={false} value={p.before?.command ?? ''} placeholder={{ password: 'op read "op://Work/Shop/password"', once: 'wg-quick up office', beside: `ssh -N -L ${p.port}:db.internal:${p.port} bastion` }[p.before?.use ?? 'password']} onChange={(e) => (e.target.value ? set({ before: { use: p.before?.use ?? 'password', command: e.target.value } }) : without('before'))} />
+          </label>
+          <label className="field"><span>What it does</span>
+            <select value={p.before?.use ?? 'password'} disabled={!p.before} onChange={(e) => p.before && set({ before: { ...p.before, use: e.target.value as BeforeCommand['use'] } })}>
+              <option value="password">It writes the password, as 1Password and Vault do</option>
+              <option value="once">It prepares something and ends, such as a VPN</option>
+              <option value="beside">It goes on until you disconnect, such as a tunnel</option>
+            </select>
+          </label>
+        </details>
         <details open={p.proxy !== undefined}>
           <summary>Proxy</summary>
           <label className="check"><input type="checkbox" checked={p.proxy !== undefined} onChange={(e) => (e.target.checked ? setProxy({}) : without('proxy'))} />Connect through a proxy{p.ssh.enabled ? ', which leads to the SSH server' : ''}</label>

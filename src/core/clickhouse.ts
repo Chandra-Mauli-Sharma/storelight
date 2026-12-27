@@ -252,6 +252,8 @@ export class ClickhouseSession implements DbSession {
       if (!set.columns.length && verb === 'INSERT' && typeof summary === 'string') set.affected = Number((JSON.parse(summary) as { written_rows?: string }).written_rows ?? 0)
       this.followUse(sql)
     } catch (error) {
+      // The server would go on with the query, and this session would be locked until it is done.
+      if (/^(?:ECONNRESET|EPIPE|ETIMEDOUT)$/.test((error as { code?: string }).code ?? '')) void this.kill()
       if (!this.cancelRequested) throw error
       if (!set.columns.length) throw new DbError('Cancelled.', { code: 'CANCELLED' })
     } finally {

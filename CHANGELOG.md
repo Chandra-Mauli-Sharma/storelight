@@ -2,6 +2,14 @@
 
 Newest first. Small fixes are left out.
 
+## 1.63 (27 December 2026)
+
+- Use your connections in a terminal, without opening the app: `npx storelight query Shop "SELECT …"`. It also reads CSV, Excel, JSON, SQLite and DuckDB files, runs saved queries, and writes ten formats
+- Run a command before connecting: one that writes the password, such as those of 1Password and Vault, one that starts a VPN, or a tunnel that goes on while you are connected
+- Use the keys of Vim in the editor, once you turn them on in Settings. `:w` saves, `:run` runs and `:format` formats
+- Compare two DuckDB files, or two schemas of one, and get the SQL that makes them alike. Keep the structure of a DuckDB file and see what changed since
+- When a server goes away in the middle of a statement, MySQL, MariaDB and PostgreSQL connections say so at once. Before, they could wait forever
+
 ## 1.62 (27 December 2026)
 
 - *More ways to copy…* shows your rows in 19 formats before you copy them: tab-separated, CSV with the separator you choose, a text table, Markdown, HTML, JSON, JSON Lines, YAML, XML, SQL inserts, updates and deletes, a SQL query of the values, Python, JavaScript, PHP and others
