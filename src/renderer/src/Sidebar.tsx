@@ -1,5 +1,6 @@
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
+import { canCheck } from '../../shared/dataChecks'
 import { createDynamo } from '../../shared/dynamo'
 import { createElastic } from '../../shared/elastic'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
@@ -20,6 +21,7 @@ import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
 import { keepStructure } from './CompareTab'
 import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openDescribe, openCompare, openSince, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { ChecksDialog } from './ChecksDialog'
 import { TestDataDialog } from './TestDataDialog'
 
 interface Row {
@@ -80,6 +82,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
   const [importing, setImporting] = useState<{ profile: ProfileSummary; database: string; schema: string; first: FilePreview } | null>(null)
   const [creating, setCreating] = useState<DesignTarget | null>(null)
   const [backup, setBackup] = useState<BackupTarget | null>(null)
+  const [checking, setChecking] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [filling, setFilling] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [copying, setCopying] = useState<CopySource | null>(null)
   const [combining, setCombining] = useState<CombineSource | null>(null)
@@ -328,6 +331,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(owner.engine === 'redis' ? [] : [{ label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) }]),
         ...(relation ? [{ label: 'Combine with other data…', run: () => setCombining({ connectionId: id, database: catalogDatabase(id, database), name: object.name === ALL_KEYS ? 'keys' : object.name, source: { browse: { schema, table: object.name, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 } } }) }] : []),
         ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
+        ...(relation && canCheck(owner.engine) ? [{ label: 'Check the data…', run: () => setChecking({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(owner.readOnly || owner.engine === 'redis' ? [] : [
           'line' as const,
           ...(relation && owner.engine !== 'elastic' && owner.engine !== 'cassandra' && owner.engine !== 'dynamo' && owner.engine !== 'influx' && owner.engine !== 'couch' && owner.engine !== 'neo4j' ? [{ label: 'Rename…', run: change('rename') }] : []),
@@ -422,6 +426,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
       {backup && <BackupDialog target={backup} onClose={() => setBackup(null)} />}
       {combining && <CombineDialog from={combining} onClose={() => setCombining(null)} />}
       {copying && <CopyDialog source={copying} onClose={() => setCopying(null)} />}
+      {checking && <ChecksDialog {...checking} onClose={() => setChecking(null)} />}
       {filling && <TestDataDialog {...filling} onClose={() => setFilling(null)} onDone={() => { const { profile, database, schema, table } = filling; void tableChanged(profile.id, database, schema, table, table).then(() => openTable(profile.id, database, schema, table)) }} />}
       {importing && (
         <ImportDialog {...importing} table="" detail={null} onClose={() => setImporting(null)} onDone={(name) => {

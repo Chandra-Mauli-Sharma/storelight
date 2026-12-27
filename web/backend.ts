@@ -6,6 +6,7 @@ import { Workspace } from '../src/core/workspace'
 import { FIRST_QUERY, SAMPLE } from '../src/main/sample'
 import { DEFAULT_SETTINGS } from '../src/main/validate'
 import { affectedSql } from '../src/shared/affected'
+import type { DataCheck } from '../src/shared/dataChecks'
 import type { Bridge, MenuCommand, RequestName, Requests } from '../src/shared/api'
 import { formatter, extensionOf } from '../src/shared/export'
 import { commandFor, pressed } from '../src/shared/keys'
@@ -96,6 +97,7 @@ const AFTER_AI = "SELECT name, price FROM products WHERE category = 'Kitchen';"
 /** Opens a query in a tab of its own. */
 const show = async (sql: string, title: string): Promise<void> => (await import('../src/renderer/src/state')).newQuery({ connectionId: profile.id, database: '', sql, title })
 /** What an AI tool asked for, until the person answers. */
+const checks = new Map<string, DataCheck[]>()
 const asked = new Map<string, ApprovalRequest>()
 const ai: AiStatus = { enabled: false, access: {}, trusts: [], command: 'npx', args: ['storelight@latest', '--mcp'], clients: [], temporaryLocation: false }
 const setUp = (async () => {
@@ -169,6 +171,7 @@ const handlers: { [K in RequestName]?: (...args: Parameters<Requests[K]>) => Asy
   dashboards: () => boards.all(), saveDashboard: (d) => boards.put(d), removeDashboard: (id) => boards.drop(id),
   notebooks: () => books.all(), saveNotebook: (n) => books.put(n), removeNotebook: (id) => books.drop(id),
   savedQueries: () => queries.all(), saveQuery: (q) => queries.put(q), removeQuery: (id) => queries.drop(id),
+  dataChecks: (_id, database, schema, table) => checks.get(JSON.stringify([database, schema, table])) ?? [], saveDataChecks: (_id, database, schema, table, next) => { checks.set(JSON.stringify([database, schema, table]), next) },
   schedules: () => [], sharedFolder: () => null, keptShapes: () => [], combinedTables: () => [], newerVersion: () => null, toolServers: () => [], aiClients: () => [],
   history: (search) => { const word = search.trim().toLowerCase(); return history.filter((h) => h.sql.toLowerCase().includes(word)).slice(0, 300) },
   clearHistory: () => { history = [] },

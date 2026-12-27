@@ -1,12 +1,12 @@
 /** Queries that the app runs by itself at set times. */
 import { grouped } from './dashboard'
 import { judge, splitStatements } from './sql'
-import type { Engine, TextFormat } from './types'
+import { isClipped, type Cell, type Engine, type TextFormat } from './types'
 
 export type Repeat = { minutes: number } | { /** HH:MM, by the clock of this computer. */ time: string; /** 0 is Sunday. */ days: number[] }
 export type Tell = 'always' | 'rows' | 'empty' | 'above' | 'below' | 'never'
 export type SaveFormat = Extract<TextFormat, 'csv' | 'json'> | 'xlsx'
-export interface ScheduleRun { at: number; ms: number; rows: number; value: number | null; file?: string; error?: string }
+export interface ScheduleRun { at: number; ms: number; rows: number; value: number | null; file?: string; error?: string; /** For data checks: what was wrong, in words. */ wrong?: string }
 export interface Schedule {
   id: string
   name: string
@@ -19,6 +19,8 @@ export interface Schedule {
   /** For above and below. */
   limit?: string
   save: { folder: string; format: SaveFormat; /** One file that is always the newest, or a file for each run. */ replace: boolean } | null
+  /** The table whose checks this runs. */
+  checks?: { schema: string; table: string }
   on: boolean
   /** When it was made, changed or turned on, from which the first run is counted. */
   since: number
@@ -90,11 +92,18 @@ function holds({ tell, limit }: Schedule, run: ScheduleRun): boolean {
  * What to say about a run, or null to stay quiet. A condition is told when it starts to hold, and once
  * a day while it lasts. A failure is told once, until a run works again.
  */
+/** What the rows of data checks say, such as "email is filled in: 3 are not". */
+export function wrongText(rows: Cell[][]): string {
+  const text = (cell: Cell | undefined): string => (cell === null || cell === undefined ? '' : isClipped(cell) ? cell.preview : cell)
+  const more = rows.length - 3
+  return `Not true: ${rows.slice(0, 3).map((r) => `${text(r[0])} (${grouped(text(r[1]))})`).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+}
+
 export function announce(s: Schedule, run: ScheduleRun): { body: string | null; told: number | undefined } {
   if (run.error) return { body: s.last?.error ? null : `Did not run. ${run.error}`, told: s.told }
-  const rows = `${grouped(String(run.rows))} ${run.rows === 1 ? 'row' : 'rows'}`
+  const rows = s.checks ? (run.wrong ?? (run.rows ? `${run.rows} ${run.rows === 1 ? 'check fails' : 'checks fail'}` : 'All checks pass')) : `${grouped(String(run.rows))} ${run.rows === 1 ? 'row' : 'rows'}`
   const saved = run.file ? `, saved to ${run.file.split(/[\\/]/).at(-1)}` : ''
-  if (s.tell === 'always') return { body: `${run.rows === 1 && run.value !== null ? grouped(String(run.value)) : rows}${saved}`, told: run.at }
+  if (s.tell === 'always') return { body: `${!s.checks && run.rows === 1 && run.value !== null ? grouped(String(run.value)) : rows}${saved}`, told: run.at }
   if (s.tell === 'never' || !holds(s, run)) return { body: null, told: undefined }
   if (s.told !== undefined && run.at - s.told < DAY_MS - 60_000) return { body: null, told: s.told }
   const what = s.tell === 'rows' ? rows : s.tell === 'empty' ? 'No rows' : `${grouped(String(run.value))} is ${s.tell} ${grouped(s.limit!)}`

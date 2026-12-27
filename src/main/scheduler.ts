@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { DbError, toErrorInfo } from '../core/errors'
 import { Workspace } from '../core/workspace'
 import { CARD_ROWS, numberOf } from '../shared/dashboard'
-import { announce, dueAt, fileNameFor, MAX_SCHEDULES, scheduleProblem, type Schedule, type ScheduleRun } from '../shared/schedule'
+import { announce, dueAt, fileNameFor, MAX_SCHEDULES, scheduleProblem, wrongText, type Schedule, type ScheduleRun } from '../shared/schedule'
 import { splitStatements } from '../shared/sql'
 import type { Cell, ConnectionProfile, ResultColumn, Secrets } from '../shared/types'
 import { writeExport } from './exportFile'
@@ -45,7 +45,7 @@ export class Scheduler {
   }
 
   async save(raw: Schedule): Promise<void> {
-    const { id, name, connectionId, database, sql, repeat, tell, limit, save, on } = raw
+    const { id, name, connectionId, database, sql, repeat, tell, limit, save, checks, on } = raw
     const problem = scheduleProblem(raw, this.host.profile(connectionId).engine)
     if (problem) throw new DbError(problem)
     const all = this.file.get()
@@ -53,7 +53,7 @@ export class Scheduler {
     if (!before && all.length >= MAX_SCHEDULES) throw new DbError(`There can be up to ${MAX_SCHEDULES} schedules.`)
     const next: Schedule = {
       id, name: name.trim().slice(0, 200), connectionId, database, sql, repeat: 'minutes' in repeat ? { minutes: repeat.minutes } : { time: repeat.time, days: [...repeat.days].sort() },
-      tell, ...(tell === 'above' || tell === 'below' ? { limit: limit!.trim() } : {}), save: save && { folder: save.folder, format: save.format, replace: save.replace }, on, since: Date.now(), ...(before?.last ? { last: before.last } : {}),
+      tell, ...(tell === 'above' || tell === 'below' ? { limit: limit!.trim() } : {}), save: save && { folder: save.folder, format: save.format, replace: save.replace }, ...(checks ? { checks: { schema: checks.schema, table: checks.table } } : {}), on, since: Date.now(), ...(before?.last ? { last: before.last } : {}),
     }
     await this.file.set([...all.filter((s) => s.id !== id), next].sort((a, b) => a.name.localeCompare(b.name)))
     this.host.changed()
@@ -116,7 +116,7 @@ export class Scheduler {
         rows = set.rows.length
         columns = set.columns
         first = set.rows[0]
-        return result()
+        return result(s.checks && rows ? { wrong: wrongText(set.rows) } : {})
       }
       const path = join(s.save.folder, fileNameFor(s, at))
       await writeExport({ path, format: s.save.format, engine: profile.engine, table: null, jobId: crypto.randomUUID() }, job, (sink) => open.export(s.database, sql, {

@@ -6,6 +6,7 @@ import type { Dashboard } from './dashboard'
 import type { Notebook } from './notebook'
 import type { SharedKind } from './sharing'
 import type { ToolQuestion, ToolServer, ToolServerState } from './askTools'
+import type { DataCheck } from './dataChecks'
 import type { Schedule, ScheduleRun } from './schedule'
 import type { CheckReport } from './checkup'
 import type { KeptShape, SchemaShape } from './compare'
@@ -107,6 +108,9 @@ export interface Requests {
   removeKeptShape(kept: string): void
   /** Finds how the rows of another table differ from those of this one. Null when it was stopped. */
   compareRows(id: string, database: string, schema: string, table: string, request: RowsRequest): RowsReport | null
+  /** The rules that a person wrote for the rows of a table. */
+  dataChecks(id: string, database: string, schema: string, table: string): DataCheck[]
+  saveDataChecks(id: string, database: string, schema: string, table: string, checks: DataCheck[]): void
   users(id: string, database: string): UsersInfo
   /** For PostgreSQL, an empty name gives what everyone has. */
   userRights(id: string, database: string, account: Account, dialect: Dialect): UserRights

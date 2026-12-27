@@ -5,6 +5,7 @@ Newest first. Small fixes are left out.
 ## 1.65 (27 December 2026)
 
 - CouchDB: see databases as tables, filter and edit documents, write `_find` and other requests, read views, make indexes, import files, and use it with Ask AI and MCP
+- Data checks: right-click a table and choose *Check the data…* to say what should always be true, such as that every order has a customer. Storelight suggests checks, counts the rows that break one, shows them, and can look again on a schedule and notify you
 - Hide personal data: one switch covers names, email addresses, phone numbers, card numbers and the like in every table, query, chart, dashboard and notebook, for when you share your screen. Exports and copied tables can get made-up values in their place, which are the same for one person everywhere, so tables still fit together. AI tools can get covered rows too
 - Neo4j: see nodes and relationships as tables, edit them, write Cypher with suggestions, see how a query runs, and draw any result as a graph. Double-click a node to bring what it is connected to
 

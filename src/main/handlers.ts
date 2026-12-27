@@ -10,6 +10,7 @@ import type { StreamSink } from '../core/driver'
 import { bytesOf } from '../shared/picture'
 import { tableName, type CombinedTable } from '../shared/combine'
 import { fillFrom } from './combine'
+import { MAX_CHECKS, sameTable, type TableChecks } from '../shared/dataChecks'
 import { MAX_KEPT, type KeptShape, type SchemaShape } from '../shared/compare'
 import { copyTables } from '../core/copy'
 import { mongoColumn } from '../core/mongo'
@@ -89,6 +90,7 @@ export class App {
   private readonly notebooksFile: JsonFile<Notebook[]>
   /** What was kept of the structure of databases. Each one is a file of its own in the folder `structures`. */
   private readonly keptFile: JsonFile<KeptShape[]>
+  private readonly checksFile: JsonFile<TableChecks[]>
   /** Where the tables come from that were copied to be joined. */
   private readonly combinedFile: JsonFile<CombinedTable[]>
   private readonly shared: SharedFolder
@@ -153,6 +155,7 @@ export class App {
     this.queriesFile = new JsonFile<SavedQuery[]>(inFolder(folder, 'queries.json'), [], list<SavedQuery>)
     this.dashboardsFile = new JsonFile<Dashboard[]>(inFolder(folder, 'dashboards.json'), [], list<Dashboard>)
     this.notebooksFile = new JsonFile<Notebook[]>(inFolder(folder, 'notebooks.json'), [], list<Notebook>)
+    this.checksFile = new JsonFile<TableChecks[]>(inFolder(folder, 'checks.json'), [], list<TableChecks>)
     this.keptFile = new JsonFile<KeptShape[]>(inFolder(folder, 'structures.json'), [], list<KeptShape>)
     this.combinedFile = new JsonFile<CombinedTable[]>(inFolder(folder, 'combined.json'), [], list<CombinedTable>)
     this.shared = new SharedFolder(folder, () => this.profiles.list())
@@ -188,7 +191,7 @@ export class App {
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
     await closeDuckdb()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.keptFile.settled(), this.combinedFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.keptFile.settled(), this.checksFile.settled(), this.combinedFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -397,6 +400,7 @@ export class App {
       const own = ownDatabase(this.folder, this.profiles.get(id))
       await this.profiles.remove(id)
       for (const k of this.keptFile.get().filter((k) => k.connectionId === id)) await this.handlers.removeKeptShape(k.id)
+      if (this.checksFile.get().some((c) => c.connectionId === id)) await this.checksFile.set(this.checksFile.get().filter((c) => c.connectionId !== id))
       if (own) await removeOwn(own)
       if (this.combinedFile.get().some((c) => c.connection === id)) await this.combinedFile.set(this.combinedFile.get().filter((c) => c.connection !== id))
     },
@@ -619,6 +623,13 @@ export class App {
       const path = this.keptPath(kept)
       await this.keptFile.set(this.keptFile.get().filter((k) => k.id !== kept))
       await rm(path, { force: true })
+    },
+    dataChecks: (id, database, schema, table) => this.checksFile.get().find((c) => sameTable(c, { connectionId: id, database, schema, table }))?.checks ?? [],
+    saveDataChecks: async (id, database, schema, table, checks) => {
+      this.profiles.get(id)
+      if (checks.length > MAX_CHECKS) throw new DbError(`A table can have up to ${MAX_CHECKS} checks.`)
+      const entry: TableChecks = { connectionId: id, database, schema, table, checks }
+      await this.checksFile.set([...this.checksFile.get().filter((c) => !sameTable(c, entry)), ...(checks.length ? [entry] : [])])
     },
     users: (id, database) => { const w = this.workspace(id); return w.catalog(database, (s) => readUsers(s, w.profile.engine)) },
     userRights: (id, database, account, dialect) => { const w = this.workspace(id); return w.catalog(database, (s) => readRights(s, w.profile.engine, account, dialect)) },
