@@ -4,6 +4,8 @@ Newest first. Small fixes are left out.
 
 ## 1.69 (28 December 2026)
 
+- Move a whole database to another kind: right-click a database, *Move to another database*. Tables, rows, foreign keys and views go from any of MySQL, MariaDB, PostgreSQL, SQL Server, Oracle and SQLite to any other. *See what changes on the way* lists the types that get another name and what cannot be carried over, before anything is made. Afterwards both sides are compared: the rows, the values of each column, and what the numbers add up to. A view whose query the other database does not take is kept in a report, to write it again. The database you move from stays as it is
+- Copying tables to another kind of database now makes their foreign keys again as well
 - AI tools for a team: each person connects their own Claude, Cursor or another tool to the server for teams with a key. A tool can never do more than its person, hidden columns stay hidden, and a person says yes to each change after seeing every row before and after. It can fill in the forms of the team too. The record says which tool did what
 - The page of a team fits on a phone: answer a change, fill in a form, look at a table or the record, and add the page to the home screen
 

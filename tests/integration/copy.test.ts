@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { copyTables, type Place } from '../../src/core/copy'
+import { compareSides, copyTables, type Place } from '../../src/core/copy'
 import { setSqliteProcess } from '../../src/core/sqlite'
 import type { HostReply } from '../../src/core/sqliteHost'
 import { Workspace } from '../../src/core/workspace'
@@ -111,13 +111,13 @@ describe.each(NAMES)('copying from %s', (from) => {
     expect(JSON.parse((await rows(b, 'SELECT doc FROM things ORDER BY id'))[0]![0]!)).toEqual({ n: [1, 'x'] })
 
     const same = from === to
-    if (same && from !== 'sqlite') expect(result.flatMap((r) => r.notes)).toEqual([])
-    else expect(result[0]!.notes).toEqual(['Foreign keys are left out'])
+    expect(result[0]!.notes).toEqual([])
     const goal = await b.workspace.catalog('', (s) => s.describeTable(b.schema, 'things'))
     expect(goal.rowKey).toEqual(['id'])
     expect(goal.indexes.some((i) => i.columns.join() === 'name')).toBe(true)
     const child = await b.workspace.catalog('', (s) => s.describeTable(b.schema, 'child'))
-    expect(child.foreignKeys).toHaveLength(same && from !== 'sqlite' ? 1 : 0)
+    // The key of the child is carried over to every kind, although its table came first.
+    expect(child.foreignKeys.map((k) => [k.columns, k.refTable, k.refColumns])).toEqual([[['thing'], 'things', ['id']]])
     // A new row goes on after the highest number, and takes the default that was carried over.
     if (!(same && to === 'postgres')) await rows(b, `INSERT INTO things (name) VALUES ('new')`)
     else await rows(b, `INSERT INTO things DEFAULT VALUES`)
@@ -126,6 +126,39 @@ describe.each(NAMES)('copying from %s', (from) => {
     const kept = same || to === 'postgres' || to === 'sqlite' || from === 'mysql' || from === 'mariadb'
     if (!kept) expect(result[1]!.notes.join()).toMatch(/kind.*: the default is left out/)
     expect(last).toEqual(['41', kept ? 'b' : null])
+  })
+
+  it.each(NAMES)('moves everything to %s: keys, a view, and both sides compared', async (to) => {
+    const [a, b] = [place(from, 'copy_a'), place(to, 'copy_b')]
+    await rows(b, 'DROP VIEW IF EXISTS named; DROP TABLE IF EXISTS child; DROP TABLE IF EXISTS things;')
+    await rows(a, `DROP VIEW IF EXISTS named; CREATE VIEW named AS SELECT c.id, t.name AS thing FROM child c JOIN things t ON t.id = c.thing WHERE t.name <> 'x''y'`)
+    const planned = await copy(a, b, ['child', 'things'], { views: true, check: true, plan: true })
+    expect(planned.map((r) => [r.table, r.kind, r.status])).toEqual([['child', undefined, 'copied'], ['things', undefined, 'copied'], ['named', 'view', 'copied']])
+    // A plan makes nothing, and says which types get another name.
+    expect((await b.workspace.catalog(b.database, (s) => s.listObjects(b.schema))).filter((o) => ['child', 'things', 'named'].includes(o.name))).toEqual([])
+    if (a.workspace.profile.engine !== b.workspace.profile.engine) expect(planned[1]!.types!.length).toBeGreaterThan(0)
+
+    const result = await copy(a, b, ['child', 'things'], { views: true, check: true })
+    expect(result.map((r) => [r.table, r.status, r.rows, r.error, r.differs])).toEqual([['child', 'copied', 2, undefined, []], ['things', 'copied', 2, undefined, []], ['named', 'copied', 0, undefined, undefined]])
+    expect(await rows(b, 'SELECT id, thing FROM named')).toEqual(await rows(a, 'SELECT id, thing FROM named'))
+    // The key holds there, and what it guards cannot go.
+    if (to !== 'sqlite') await expect(rows(b, 'DELETE FROM things WHERE id = 7')).rejects.toThrow()
+    await rows(a, 'DROP VIEW named')
+    await rows(b, 'DROP VIEW named')
+  })
+
+  it('says what is not the same afterwards', async () => {
+    const to = NAMES[(NAMES.indexOf(from) + 2) % NAMES.length]!
+    const [a, b] = [place(from, 'copy_a'), place(to, 'copy_b')]
+    await rows(b, 'DROP VIEW IF EXISTS named; DROP TABLE IF EXISTS child; DROP TABLE IF EXISTS things;')
+    await copy(a, b, ['things'])
+    const look = () => a.workspace.apart(a.database, signal, (s) => b.workspace.apart(b.database, signal, async (t) =>
+      compareSides(s, t, await s.describeTable(a.schema, 'things'), await t.describeTable(b.schema, 'things'), a.workspace.profile.engine, b.workspace.profile.engine)))
+    expect(await look()).toEqual({ differs: [], note: '' })
+    await rows(b, 'UPDATE things SET price = price + 1 WHERE id = 7; UPDATE things SET day = NULL')
+    expect((await look()).differs).toEqual(['price: adds up to 1234567.8912 here and 1234568.8912 there', 'day: 1 value here and 0 there'])
+    await rows(b, 'DELETE FROM things WHERE id = 40')
+    expect((await look()).differs).toEqual(['2 rows here and 1 row there'])
   })
 })
 

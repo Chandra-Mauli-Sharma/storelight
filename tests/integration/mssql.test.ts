@@ -356,6 +356,7 @@ create   trigger tidy on customers after update as begin set nocount on; end`)
     const tunnelled = new Workspace(profile({ ssh: { ...ssh, trustedFingerprint: fingerprint } }), all)
     expect((await tunnelled.connect()).encrypted).toBe(true)
     const job = tunnelled.run('t', "WAITFOR DELAY '00:00:20'", { database: '', maxRows: 1, manualCommit: false })
+    // Until the statement is on its way through the tunnel, there is nothing to stop.
     await new Promise((r) => setTimeout(r, 500))
     await tunnelled.cancel('t')
     expect((await job).outcomes[0]!.error).toMatchObject({ code: 'CANCELLED' })

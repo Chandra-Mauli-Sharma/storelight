@@ -1076,7 +1076,7 @@ export class App {
           reported = Date.now()
           this.progress({ jobId: request.jobId, rows, note: table })
         })
-        await this.remember(results.filter((r) => r.status !== 'skipped').map((r): HistoryEntry => ({
+        if (!request.plan) await this.remember(results.filter((r) => r.status !== 'skipped').map((r): HistoryEntry => ({
           id: crypto.randomUUID(), at, connectionId: request.target.connectionId, connectionName: target.profile.name, database: request.target.database,
           sql: `-- Copied ${schema}.${r.table} from ${source.profile.name} into ${request.target.schema}`, durationMs: Date.now() - at, ok: r.status === 'copied', rows: r.rows, ...(r.error ? { error: r.error } : {}),
         })))

@@ -656,15 +656,28 @@ export interface CopyRequest {
   personal?: true
   /** Takes a small piece in place of whole tables. `tables` is not used then. */
   subset?: Subset
+  /** Makes the views as well, after the tables. */
+  views?: true
+  /** Counts the rows and adds up the numbers on both sides afterwards. */
+  check?: true
+  /** Changes nothing, and only says what would be made and what cannot be carried over. */
+  plan?: true
 }
 export interface CopyResult {
   table: string
+  kind?: 'view'
   status: 'copied' | 'skipped' | 'failed'
   rows: number
   created: boolean
   /** What could not be carried over. */
   notes: string[]
   error?: string
+  /** Columns whose type has another name there, such as `price: decimal(20,4) to numeric(20,4)`. Only for a plan. */
+  types?: string[]
+  /** What a comparison of both sides found: nothing when they are the same. */
+  differs?: string[]
+  /** The statement of a view that the other database did not take. */
+  sql?: string
 }
 
 /** The table behind a query result, when its rows can be edited, or why they cannot. */

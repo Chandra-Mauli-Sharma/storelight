@@ -104,6 +104,7 @@ it('runs a query with other keys, once they are chosen', async () => {
   await d.getByRole('button', { name: 'Done' }).click()
   await d.waitFor({ state: 'detached' })
   await panel().locator('.cm-content').fill('SELECT 41 + 1 AS answer')
+  await panel().locator('.cm-content').click()
   await page.keyboard.press('F5')
   await panel().getByRole('gridcell', { name: '42' }).waitFor()
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('menu', 'shortcuts'))

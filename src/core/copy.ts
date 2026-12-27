@@ -1,6 +1,6 @@
 import { compareSchemas, parseMysqlTable, type SchemaShape, type TableDiff } from '../shared/compare'
-import { carryName, convertTable, convertValue } from '../shared/convert'
-import { createTableSql, draftFrom } from '../shared/ddl'
+import { carryName, carryView, convertKeys, convertTable, convertValue } from '../shared/convert'
+import { addKeySql, createTableSql, draftFrom } from '../shared/ddl'
 import { isRelation } from '../shared/routines'
 import { chunkRows, insertSql, rowValues, type SqlEngine } from '../shared/rows'
 import { literal, qualified, quoteIdent } from '../shared/sql'
@@ -35,7 +35,8 @@ function same(a: Place, b: Place): boolean {
  * fails, which can start a new moment. Such a table leaves nothing behind, and the others stay.
  */
 export async function copyTables(from: Place, to: Place, request: CopyRequest & { standIns?: StandIns }, signal: AbortSignal, progress: (table: string, rows: number) => void): Promise<CopyResult[]> {
-  if (to.workspace.profile.readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
+  const { plan } = request
+  if (!plan && to.workspace.profile.readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
   if (same(from, to)) throw new DbError('Choose another place to copy to.')
   const [a, b] = [from.workspace.profile.engine, to.workspace.profile.engine]
   const pgSchema = b === 'postgres' ? `SET search_path TO ${quoteIdent(to.schema, 'postgres')}` : null
@@ -48,7 +49,9 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest & 
   /** The table that was just made and is not filled yet. */
   let unfinished = ''
   return to.workspace.apart(to.database, signal, async (target) => {
-    const run = async (sql: string): Promise<void> => void (await target.execute(sql, { maxRows: 0 }))
+    const run = async (sql: string): Promise<void> => { if (!plan) await target.execute(sql, { maxRows: 0 }) }
+    // Rows of SQLite come in any order, so its keys are looked at when all of them are in.
+    if (b === 'sqlite') await run('PRAGMA foreign_keys = OFF')
     const there = new Set((await target.listObjects(to.schema)).filter((o) => isRelation(o.kind)).map((o) => o.name))
     const wanted = request.tables.filter((t) => !there.has(named(t)))
 
@@ -114,8 +117,21 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest & 
             // An index on the start of a value, or on its words, cannot be made elsewhere.
             const special = sql ? parseMysqlTable(table, sql).parts.filter((p) => p.kind === 'index' && (/^(?:FULLTEXT|SPATIAL)/.test(p.sql) || /`\(\d+\)/.test(p.sql))).map((p) => p.name)
               : a === 'mssql' ? detail.indexes.filter((i) => !/^(?:non)?clustered$/.test(i.method)).map((i) => i.name) : a === 'oracle' ? detail.indexes.filter((i) => !/^normal$/.test(i.method)).map((i) => i.name) : []
-            const made = convertTable(detail, draftFrom(detail, a, sql), a, b, special)
-            result.notes.push(...made.notes)
+            const draft = draftFrom(detail, a, sql)
+            // A column that points at a number which is given out by the server gets the same type as that one.
+            const counted: string[] = []
+            if (a !== b) for (const k of detail.foreignKeys) {
+              if (k.columns.length !== 1 || !(request.tables.includes(k.refTable) || there.has(named(k.refTable)))) continue
+              const parent = k.refTable === table ? detail : await source.describeTable(from.schema, k.refTable).catch(() => null)
+              const column = parent?.columns.find((c) => c.name === k.refColumns[0])
+              if (column?.autoIncrement && column.primaryKey && parent!.columns.filter((c) => c.primaryKey).length === 1) counted.push(k.columns[0]!)
+            }
+            const made = convertTable(detail, draft, a, b, special, counted)
+            const carried = convertKeys(table, draft.keys, a, b, { from: from.schema, to: to.schema }, (t) => request.tables.includes(t) || there.has(named(t)))
+            result.notes.push(...made.notes, ...carried.notes)
+            if (b === 'sqlite') made.draft.keys = carried.keys
+            else keys.push(...carried.keys.map((k) => ({ result, sql: addKeySql(to.schema, named(table), k, b) })))
+            if (plan) result.types = made.draft.columns.flatMap((c, n) => { const old = draft.columns[n]!.type || detail.columns[n]!.type; return old.toLowerCase() === c.type.toLowerCase() ? [] : [`${c.name}: ${old} to ${c.type}`] })
             statements = createTableSql(to.schema, made.draft, b)
           }
           for (const sql of statements) {
@@ -124,7 +140,16 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest & 
             unfinished = named(table)
           }
         }
-        if (!request.structureOnly) result.rows = await copyRows(source, target, detail, await target.describeTable(to.schema, named(table)), from, to, signal, (rows) => progress(table, rows), request.standIns, picked?.get(table))
+        if (plan) { unfinished = ''; return }
+        if (!request.structureOnly) {
+          const goal = await target.describeTable(to.schema, named(table))
+          result.rows = await copyRows(source, target, detail, goal, from, to, signal, (rows) => progress(table, rows), request.standIns, picked?.get(table))
+          if (request.check && !request.standIns && !picked) {
+            const found = await compareSides(source, target, detail, goal, a, b)
+            result.differs = found.differs
+            if (found.note) result.notes.push(found.note)
+          }
+        }
         unfinished = ''
       } catch (error) {
         signal.throwIfAborted()
@@ -146,12 +171,49 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest & 
     }
     // Keys come last, so that the order of the tables does not matter.
     for (const { result, sql } of keys) {
-      if (result.status !== 'copied') continue
+      if (result.status !== 'copied' || plan) continue
       signal.throwIfAborted()
       await run(sql).catch((error: unknown) => {
         if (!target.alive) throw error
         const name = /CONSTRAINT [`"[]?(.+?)[`"\]]? FOREIGN/.exec(sql)?.[1] ?? ''
         result.notes.push(`Foreign key ${name} is left out. ${toErrorInfo(error).message}`)
+      })
+    }
+    if (b === 'sqlite' && !plan) {
+      const [broken] = await target.execute('PRAGMA foreign_key_check', { maxRows: 1000 })
+      for (const result of out) {
+        const rows = broken!.rows.filter((r) => r[0] === named(result.table)).length
+        if (rows) result.notes.push(`${rows === 1000 ? 'Many' : rows} ${rows === 1 ? 'row points' : 'rows point'} at a row that is not there`)
+      }
+    }
+    if (request.views) {
+      await from.workspace.apart(from.database, signal, async (source) => {
+        const views = (await source.listObjects(from.schema)).filter((o) => o.kind === 'view')
+        let waiting = views.map((o) => ({ result: { table: o.name, kind: 'view', status: 'copied', rows: 0, created: false, notes: [] } as CopyResult, object: o }))
+        out.push(...waiting.map((w) => w.result))
+        // A view can read another one, so those that fail get another turn after the others.
+        for (let turn = 0; waiting.length && turn <= views.length; turn++) {
+          const failed: typeof waiting = []
+          for (const { result, object } of waiting) {
+            signal.throwIfAborted()
+            if (there.has(named(object.name))) {
+              result.status = 'skipped'
+              if (!result.notes.length) result.notes.push('It is already there')
+              continue
+            }
+            const definition = await source.definition(from.schema, object).catch(() => '')
+            const sql = definition && carryView(object.name, definition, a, b, { from: from.schema, to: to.schema })
+            if (plan) { if (a !== b) result.notes.push('Its query is tried as it is, and may have to be written again'); continue }
+            const problem = !sql ? 'Its query could not be read.' : await run(sql).then(() => '', (error: unknown) => { if (!target.alive) throw error; return toErrorInfo(error).message })
+            if (!problem) { result.status = 'copied'; result.created = true; delete result.error; delete result.sql; continue }
+            result.status = 'failed'
+            result.error = problem
+            if (definition) result.sql = definition
+            failed.push({ result, object })
+          }
+          if (failed.length === waiting.length) break
+          waiting = failed
+        }
       })
     }
     return out
@@ -163,6 +225,43 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest & 
     throw new DbError(`${info.message}${left}`, info)
   })
 }
+
+const ADDS: Partial<Record<string, (column: string) => string>> = {
+  mysql: (c) => `SUM(${c} + 0E0)`, postgres: (c) => `SUM(CAST(${c} AS double precision))`, mssql: (c) => `SUM(CAST(${c} AS float))`, oracle: (c) => `SUM(${c})`, sqlite: (c) => `TOTAL(${c})`, duckdb: (c) => `SUM(CAST(${c} AS DOUBLE))`,
+}
+
+/**
+ * Counts the rows and the values of each column on both sides, and adds up the numbers. Says what is not the same.
+ * The source is read as it was when its rows were copied.
+ */
+export async function compareSides(source: DbSession, target: DbSession, detail: TableDetail, goal: TableDetail, a: SqlEngineName, b: SqlEngineName): Promise<{ differs: string[]; note: string }> {
+  const pairs = detail.columns.flatMap((c) => {
+    const match = goal.columns.find((g) => g.name === c.name) ?? goal.columns.find((g) => g.name.toLowerCase() === c.name.toLowerCase())
+    return match && !computed(c) && !computed(match) ? [{ from: c, to: match }] : []
+  })
+  // Oracle keeps an empty text as no value, so it counts fewer of them.
+  const loose = a !== b && (a === 'oracle' || b === 'oracle')
+  const sums = ADDS[a] && ADDS[b] ? pairs.map((p) => p.from.kind === 'number' && (p.to.kind === 'number' || b === 'sqlite')) : pairs.map(() => false)
+  const ask = async (session: DbSession, engine: SqlEngineName, table: TableDetail, side: 'from' | 'to', whole: boolean): Promise<(string | null)[]> => {
+    const parts = whole ? pairs.map((p, n) => { const name = quoteIdent(p[side].name, engine); return sums[n] ? ADDS[engine]!(name) : `COUNT(${name})` }) : []
+    const [set] = await session.execute(`SELECT ${['COUNT(*)', ...parts].join(', ')} FROM ${qualified(table.schema, table.name, engine)}`, { maxRows: 1 })
+    return set!.rows[0] as (string | null)[]
+  }
+  const both = async (whole: boolean): Promise<[(string | null)[], (string | null)[]]> => [await ask(source, a, detail, 'from', whole), await ask(target, b, goal, 'to', whole)]
+  // Some types cannot be counted or added up, and then only the rows are counted.
+  let whole = true
+  const [here, there] = await both(true).catch(async (error: unknown) => { if (!source.alive || !target.alive) throw error; whole = false; return both(false) })
+  const out: string[] = []
+  if (Number(here[0]) !== Number(there[0])) return { differs: [`${formatRows(Number(here[0]))} here and ${formatRows(Number(there[0]))} there`], note: '' }
+  if (whole) pairs.forEach((p, n) => {
+    const [x, y] = [Number(here[n + 1] ?? 0), Number(there[n + 1] ?? 0)]
+    if (sums[n]) { if (Math.abs(x - y) > 1e-7 * Math.max(1, Math.abs(x), Math.abs(y))) out.push(`${p.from.name}: adds up to ${x} here and ${y} there`) }
+    else if (x !== y && !(loose && p.from.kind === 'text')) out.push(`${p.from.name}: ${x} ${x === 1 ? 'value' : 'values'} here and ${y} there`)
+  })
+  return { differs: out, note: whole ? '' : 'Only the rows were counted, because a column of it cannot be' }
+}
+const formatRows = (n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`
+type SqlEngineName = Workspace['profile']['engine']
 
 /** PostgreSQL calls a number that it always gives out itself generated too, but it can be copied. */
 const computed = (c: TableDetail['columns'][number]): boolean => c.generated && !c.autoIncrement

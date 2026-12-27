@@ -1124,19 +1124,19 @@ it('opens a SQLite file, edits it, and stops an endless query', async () => {
 
 it('copies tables from MySQL into a SQLite file', async () => {
   await page.getByRole('treeitem', { name: 'e2e', exact: true }).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Copy tables to…' }).click()
-  const d = dialog('Copy tables from e2e')
+  await page.getByRole('menuitem', { name: 'Move to another database…' }).click()
+  const d = dialog('Move e2e to another database')
   await d.getByLabel('To: connection').selectOption({ label: 'Notes' })
   // A file has only one database, so there is nothing to choose.
   await d.getByLabel('To: database').waitFor({ state: 'detached' })
   await d.getByText('These are two kinds of database').waitFor()
+  await d.getByRole('button', { name: 'See what changes on the way' }).click()
+  await d.getByRole('status', { name: 'What changes on the way' }).getByText(/: .+ to .+/).first().waitFor()
   await shot('29-copy')
-  await d.getByRole('button', { name: /^Copy \d tables/ }).click()
-  const done = dialog('Copied with remarks')
-  await done.getByText('Copied, 633 rows').waitFor()
-  await done.getByText('Foreign keys are left out').waitFor()
+  await d.getByRole('button', { name: /^Move \d tables/ }).click()
+  // Its key and its view came along, and nothing is left to remark on.
+  await page.getByText(/^Copied 2 tables and a view to Notes, [\d,]+ rows, the same on both sides$/).waitFor()
   await shot('30-copied')
-  await done.getByRole('button', { name: 'Done' }).click()
   await type('SELECT count(*), sum(total) FROM orders')
   await run()
   await panel().getByRole('gridcell', { name: '633', exact: true }).waitFor()

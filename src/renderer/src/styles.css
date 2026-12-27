@@ -618,6 +618,7 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .piece-row .field:first-child { width: 110px; }
 .copy-tables .result { flex-wrap: wrap; user-select: text; }
 .copy-tables .result .small { flex-basis: 100%; }
+.copy-tables.plan-notes { max-height: 180px; }
 .copy-to { display: grid; gap: 12px; }
 
 /* The assistant beside a query. */

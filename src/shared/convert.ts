@@ -1,7 +1,8 @@
 /** Carries tables and their values from one kind of database to another. */
-import { newColumn, type TableDraft } from './ddl'
+import { draftId, newColumn, referenceActions, type KeyDraft, type TableDraft } from './ddl'
+import { qualified, quoteIdent } from './sql'
 import { oracleWord } from './oracle'
-import { inCapitals, type Engine, type TableColumn, type TableDetail } from './types'
+import { inCapitals, type CopyResult, type Engine, type TableColumn, type TableDetail } from './types'
 
 /** What a type can hold, apart from how each server names it. */
 type Portable =
@@ -236,8 +237,11 @@ function writeDefault(value: string, p: Portable, type: string, to: Engine): str
 export const carryName = (name: string, from: Engine, to: Engine): string =>
   from === to ? name : inCapitals(to) ? oracleWord(name) : inCapitals(from) && /^[A-Z][A-Z0-9_$#]*$/.test(name) ? name.toLowerCase() : name
 
-/** The same table for another kind of database, with what had to be left out. */
-export function convertTable(detail: TableDetail, draft: TableDraft, from: Engine, to: Engine, special: string[] = []): { draft: TableDraft; notes: string[] } {
+/**
+ * The same table for another kind of database, with what had to be left out.
+ * `counted` columns point at a number that another table gives out itself, and get the type of that one.
+ */
+export function convertTable(detail: TableDetail, draft: TableDraft, from: Engine, to: Engine, special: string[] = [], counted: string[] = []): { draft: TableDraft; notes: string[] } {
   const notes: string[] = []
   const alike = from === to
   const primary = detail.columns.filter((c) => c.primaryKey)
@@ -265,17 +269,42 @@ export function convertTable(detail: TableDetail, draft: TableDraft, from: Engin
     // Oracle keeps an empty text as no value, which such a column would refuse.
     const free = to === 'oracle' && !alike && !c.nullable && !c.primaryKey && portable.is === 'text'
     if (free) loose.push(carry(c.name))
-    return { ...newColumn(to), name: carry(c.name), type: autoIncrement && to !== 'sqlite' && portable.is === 'decimal' ? (to === 'oracle' ? 'number(19)' : 'bigint') : type, nullable: c.nullable || free, primaryKey: c.primaryKey, autoIncrement, default: value, comment: old.comment }
+    return { ...newColumn(to), name: carry(c.name), type: (autoIncrement || (counted.includes(c.name) && !alike)) && to !== 'sqlite' && portable.is === 'decimal' ? (to === 'oracle' ? 'number(19)' : 'bigint') : type, nullable: c.nullable || free, primaryKey: c.primaryKey, autoIncrement, default: value, comment: old.comment }
   })
   const computed = detail.columns.filter((c) => c.generated && !c.autoIncrement).map((c) => c.name)
   if (loose.length) notes.push(`${loose.join(', ')}: can be empty there, because Oracle keeps an empty text as NULL`)
   if (computed.length) notes.push(`${computed.join(', ')}: computed columns become plain ones`)
   if (lost.length) notes.push(`${lost.join(', ')}: the default is left out`)
   if (odd.length) notes.push(`${odd.join(', ')}: this kind of index is left out`)
-  if (draft.keys.length) notes.push('Foreign keys are left out')
   // Index names are shared by a whole schema everywhere but in MySQL.
   const indexes = plain.map((i) => ({ ...i, from: null, columns: i.columns.map(carry), name: to === 'mysql' ? i.name.slice(0, 64) : `${carry(detail.name)}_${carry(i.name)}`.slice(0, 63) }))
   return { draft: { name: carry(detail.name), columns, indexes, keys: [] }, notes }
+}
+
+/** Which kinds of database take a foreign key after the rows are in, and SQLite with a new table. */
+export const carriesKeys = (to: Engine): boolean => to === 'mysql' || to === 'postgres' || to === 'mssql' || to === 'oracle' || to === 'sqlite'
+
+/** The foreign keys of a table for another kind of database. `has` says which tables will be there. */
+export function convertKeys(table: string, keys: KeyDraft[], from: Engine, to: Engine, schemas: { from: string; to: string }, has: (table: string) => boolean): { keys: KeyDraft[]; notes: string[] } {
+  if (!keys.length) return { keys: [], notes: [] }
+  if (!carriesKeys(to)) return { keys: [], notes: ['Foreign keys are left out'] }
+  const notes: string[] = []
+  const actions = referenceActions(to)
+  const out = keys.flatMap((k) => {
+    const elsewhere = k.refSchema && k.refSchema !== schemas.from && from !== 'sqlite'
+    if (elsewhere || !has(k.refTable)) {
+      notes.push(`Foreign key ${k.name || k.columns.join(', ')} is left out, because ${elsewhere ? `${k.refSchema}.` : ''}${k.refTable} is not copied`)
+      return []
+    }
+    const wanted = k.onDelete.toUpperCase()
+    const onDelete = actions.includes(wanted) ? wanted : 'NO ACTION'
+    if (wanted && onDelete !== wanted && wanted !== 'RESTRICT') notes.push(`Foreign key ${k.name || k.columns.join(', ')}: ON DELETE ${wanted} becomes NO ACTION`)
+    // Names of keys are shared by a whole schema nearly everywhere.
+    const own = carryName(k.name || k.columns.join('_'), from, to)
+    const name = (own.toLowerCase().startsWith(table.toLowerCase()) ? own : `${carryName(table, from, to)}_${own}`).slice(0, to === 'oracle' ? 30 : 63)
+    return [{ ...k, id: draftId(), from: null, name, columns: k.columns.map((c) => carryName(c, from, to)), refSchema: schemas.to, refTable: carryName(k.refTable, from, to), refColumns: k.refColumns.map((c) => carryName(c, from, to)), onDelete }]
+  })
+  return { keys: out, notes }
 }
 
 /** Rewrites one value of a column. Throws when the other database cannot hold it. */
@@ -305,4 +334,80 @@ export function convertValue(value: string | null, source: TableColumn, target: 
   if (source.kind === 'boolean') return target.kind === 'boolean' ? value : value === 'true' ? '1' : value === 'false' ? '0' : value
   if (from === 'postgres' && source.kind === 'temporal') return value.replace(/^(.*\d)[+-]\d\d(?::\d\d){0,2}$/, (all, rest: string) => (/with time zone|tz/.test(source.type) ? rest : all))
   return value
+}
+
+/** The query behind a view, out of the statement that makes it. */
+export function viewBody(definition: string): string | null {
+  const found = /\bVIEW\b[\s\S]*?\bAS\b\s*(?=\(?\s*(?:SELECT|WITH|VALUES|TABLE)\b)/i.exec(definition)
+  return found ? definition.slice(found.index + found[0].length).replace(/;\s*$/, '').replace(/\s+WITH\s+(?:(?:CASCADED|LOCAL)\s+)?CHECK\s+OPTION\s*$/i, '').trim() : null
+}
+
+/**
+ * A view for another kind of database: names are quoted as that one wants them, and the old schema is taken off.
+ * Functions and other words stay as they are, so the server there has the last word.
+ */
+export function carryView(name: string, definition: string, from: Engine, to: Engine, schemas: { from: string; to: string }): string | null {
+  const body = viewBody(definition)
+  if (body === null) return null
+  let out = ''
+  let i = 0
+  const closing: Record<string, string> = { '`': '`', '"': '"', '[': ']' }
+  while (i < body.length) {
+    const c = body[i]!
+    // Text stays as it is.
+    if (c === "'") {
+      let j = i + 1
+      while (j < body.length) {
+        if (body[j] === '\\' && from === 'mysql') j += 2
+        else if (body[j] === c && body[j + 1] === c) j += 2
+        else if (body[j] === c) break
+        else j++
+      }
+      // MySQL writes a quote inside a text with a backslash, which nobody else reads.
+      const text = body.slice(i + 1, j)
+      out += from === 'mysql' && to !== 'mysql' ? `'${text.replace(/\\(.)|''/g, (_all, c: string | undefined) => (c === undefined ? "'" : ({ n: '\n', t: '\t', r: '\r', 0: '\0' } as Record<string, string>)[c] ?? c)).replaceAll("'", "''")}'` : body.slice(i, j + 1)
+      i = j + 1
+    } else if ((c === '`' && from === 'mysql') || (c === '"' && from !== 'mysql') || (c === '[' && from === 'mssql')) {
+      const end = closing[c]!
+      let j = i + 1
+      let word = ''
+      while (j < body.length && !(body[j] === end && body[j + 1] !== end)) { word += body[j]; if (body[j] === end) j++; j++ }
+      i = j + 1
+      // MySQL and SQL Server put the schema before every table and column.
+      if (word === schemas.from && body[i] === '.' && from !== to) i++
+      else if (word === schemas.from && body[i] === '.') { out += quoteIdent(schemas.to, to) }
+      else out += quoteIdent(carryName(word, from, to), to)
+    } else if (c === ':' && body[i + 1] === ':' && from === 'postgres' && to !== 'postgres') {
+      // PostgreSQL says of every text that it is one, which the others do not read.
+      const plain = /^::(?:text|character varying|varchar|bpchar|name)(?:\(\d+\))?(?![\w[])/.exec(body.slice(i, i + 40))
+      out += plain ? '' : c
+      i += plain ? plain[0].length : 1
+    } else if (/[A-Za-z_]/.test(c)) {
+      const word = /^[\w$]+/.exec(body.slice(i, i + 200))![0]
+      i += word.length
+      // The schema can stand there without quotes too.
+      if (word.toLowerCase() === schemas.from.toLowerCase() && body[i] === '.' && out.at(-1) !== '.') { if (from === to) out += quoteIdent(schemas.to, to); else i++ } else out += word
+    } else {
+      out += c
+      i++
+    }
+  }
+  return `CREATE VIEW ${qualified(schemas.to, carryName(name, from, to), to)} AS\n${out}`
+}
+
+/** What a copy did, to keep or to pass on. */
+export function copyReport(results: CopyResult[], from: string, to: string, at: Date): string {
+  const rows = (n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`
+  const tables = results.filter((r) => !r.kind)
+  const views = results.filter((r) => r.kind === 'view')
+  const word = (r: CopyResult): string => (r.status === 'failed' ? 'Not copied' : r.status === 'skipped' ? 'Left alone' : r.kind ? 'Made' : `${rows(r.rows)}${r.differs ? (r.differs.length ? ', not the same on both sides' : ', the same on both sides') : ''}`)
+  const one = (r: CopyResult): string => [`- **${r.table}**: ${word(r)}`, ...[...(r.error ? [r.error] : []), ...(r.differs ?? []), ...r.notes].map((n) => `  - ${n}`)].join('\n')
+  const again = views.filter((r) => r.status === 'failed' && r.sql)
+  return [
+    `# ${from} to ${to}`, '', `${at.toISOString().slice(0, 16).replace('T', ' ')} UTC. ${tables.filter((r) => r.status === 'copied').length} of ${tables.length} tables copied, ${rows(tables.reduce((n, r) => n + r.rows, 0))}.`, '',
+    '## Tables', '', ...tables.map(one),
+    ...(views.length ? ['', '## Views', '', ...views.map(one)] : []),
+    ...(again.length ? ['', '## Views to write again', '', ...again.flatMap((r) => [`### ${r.table}`, '', r.error ?? '', '', '```sql', r.sql!.trim(), '```', ''])] : []),
+    '',
+  ].join('\n')
 }

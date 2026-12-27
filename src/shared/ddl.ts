@@ -302,6 +302,9 @@ function keySql(k: KeyDraft, engine: Engine): string {
   return `${name}FOREIGN KEY (${list(k.columns, engine)}) REFERENCES ${engine === 'sqlite' ? quoteIdent(k.refTable, engine) : qualified(k.refSchema, k.refTable, engine)} (${list(k.refColumns, engine)})${k.onDelete && k.onDelete !== 'NO ACTION' ? ` ON DELETE ${k.onDelete}` : ''}`
 }
 
+/** Adds one foreign key to a table that exists. Not for SQLite and DuckDB, which take keys only with a new table. */
+export const addKeySql = (schema: string, table: string, key: KeyDraft, engine: Engine): string => `ALTER TABLE ${qualified(schema, table, engine)} ADD ${keySql(key, engine)}`
+
 /** What is missing or contradictory, in words, or null when the draft can be saved. */
 export function draftProblem(draft: TableDraft): string | null {
   if (!draft.name.trim()) return 'Give the table a name.'
