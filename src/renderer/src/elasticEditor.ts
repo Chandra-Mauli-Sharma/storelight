@@ -13,6 +13,16 @@ const KEYS: [string, string][] = [
   ['date_histogram', '{}'], ['calendar_interval', '"day"'], ['fixed_interval', '"1h"'], ['histogram', '{}'], ['interval', '10'], ['sum', '{}'], ['avg', '{}'], ['min', '{}'], ['max', '{}'], ['cardinality', '{}'], ['percentiles', '{}'], ['value_count', '{}'], ['top_hits', '{}'], ['composite', '{}'],
   ['mappings', '{}'], ['properties', '{}'], ['type', '"keyword"'], ['settings', '{}'], ['script', '{}'], ['source', '""'], ['params', '{}'],
 ]
+/** The same for CouchDB. */
+const COUCH = {
+  inside: ['_find', '_all_docs?include_docs=true&limit=100', '_index', '_explain', '_design/', '_design_docs?include_docs=true', '_bulk_docs', '_changes?limit=100', '_compact', '_security'],
+  root: ['_all_dbs', '_active_tasks', '_up', '_session'],
+  keys: [
+    ['selector', '{}'], ['fields', '[]'], ['sort', '[]'], ['limit', '100'], ['skip', '0'], ['index', '{}'], ['name', '""'], ['type', '"json"'], ['docs', '[]'], ['use_index', '""'], ['execution_stats', 'true'],
+    ['$and', '[]'], ['$or', '[]'], ['$not', '{}'], ['$eq', '""'], ['$ne', '""'], ['$gt', '0'], ['$gte', '0'], ['$lt', '0'], ['$lte', '0'], ['$in', '[]'], ['$nin', '[]'], ['$exists', 'true'], ['$regex', '""'], ['$elemMatch', '{}'], ['$size', '1'], ['$type', '""'],
+    ['views', '{}'], ['map', '""'], ['reduce', '"_count"'],
+  ] as [string, string][],
+}
 const WORDS = 'select from where group order by having limit and or not in like as asc desc is null between count sum avg min max distinct show tables describe stats eval keep drop sort rename dissect grok enrich row ts metadata mv_expand lookup join on case cast match query'.split(' ')
 const SQL_WORDS = new Set(WORDS)
 
@@ -59,7 +69,9 @@ const parser = StreamLanguage.define<State>({
 export const elasticParser = parser.parser
 
 /** Offers indices and what can be done with them on the first line, and fields and parts of a query below it. */
-export function elasticLanguage(indices: Record<string, string[]>): LanguageSupport {
+export function elasticLanguage(indices: Record<string, string[]>, engine: 'elastic' | 'couch' = 'elastic'): LanguageSupport {
+  const couch = engine === 'couch'
+  const [inside, root, keys] = couch ? [COUCH.inside, COUCH.root, COUCH.keys] : [ON_INDEX, ON_CLUSTER, KEYS]
   const names: Completion[] = Object.keys(indices).map((label) => ({ label, type: 'class' }))
   const all = [...new Set(Object.values(indices).flat())]
   const complete = (context: CompletionContext): CompletionResult | null => {
@@ -72,13 +84,13 @@ export function elasticLanguage(indices: Record<string, string[]>): LanguageSupp
       const parts = path.replace(/^\//, '').split('/')
       const last = parts.at(-1)!.split(',').at(-1)!
       const from = context.pos - last.length
-      if (parts.length === 1) return { from, options: [...names.map((o) => ({ ...o, apply: path.startsWith('/') ? o.label : `/${o.label}` })), ...ON_CLUSTER.map((label) => ({ label, type: 'function', boost: -10, apply: path.startsWith('/') ? label : `/${label}` }))], validFor: /^[^/,\s]*$/ }
-      return parts.length === 2 && !parts[0]!.startsWith('_') ? { from, options: ON_INDEX.map((label) => ({ label, type: 'function' })), validFor: /^[\w]*$/ } : null
+      if (parts.length === 1) return { from, options: [...names.map((o) => ({ ...o, apply: path.startsWith('/') ? o.label : `/${o.label}` })), ...root.map((label) => ({ label, type: 'function', boost: -10, apply: path.startsWith('/') ? label : `/${label}` }))], validFor: /^[^/,\s]*$/ }
+      return parts.length === 2 && !parts[0]!.startsWith('_') ? { from, options: inside.map((label) => ({ label, type: 'function' })), validFor: /^[\w]*$/ } : null
     }
-    const word = /[\w.@-]*$/.exec(before)![0]
+    const word = /[$\w.@-]*$/.exec(before)![0]
     const from = context.pos - word.length
     if (/^\s*\w*$/.test(before) && (word || context.explicit)) {
-      const start = [...METHODS.map((label) => ({ label, type: 'keyword', apply: `${label} /` })), ...['SELECT', 'FROM'].map((label) => ({ label, type: 'keyword' }))]
+      const start = [...METHODS.map((label) => ({ label, type: 'keyword', apply: `${label} /` })), ...(couch ? [] : ['SELECT', 'FROM']).map((label) => ({ label, type: 'keyword' }))]
       if (/^[A-Z]*$/i.test(word) && !inBody(context)) return { from, options: start, validFor: /^\w*$/ }
     }
     // The fields of the index that the request is about, or else of all of them.
@@ -97,13 +109,13 @@ export function elasticLanguage(indices: Record<string, string[]>): LanguageSupp
     // Closing the quote is left to the editor, which has put one after the cursor already.
     if (/[{,]\s*"$|^\s*"$/.test(lead)) {
       const closed = context.state.sliceDoc(context.pos, context.pos + 1) === '"'
-      return { from, options: [...fields, ...KEYS.map(([label, rest]): Completion => ({
+      return { from, options: [...fields, ...keys.map(([label, rest]): Completion => ({
         label, type: 'keyword',
         apply: (view, _c, at, to) => {
           const text = `${label}": ${rest}`
           view.dispatch({ changes: { from: at, to: closed ? to + 1 : to, insert: text }, selection: { anchor: at + text.length - (/^\d|^true/.test(rest) ? 0 : 1) } })
         },
-      }))], validFor: /^[\w.@-]*$/ }
+      }))], validFor: /^[$\w.@-]*$/ }
     }
     return /"(?:field|path)"\s*:\s*"$|\[\s*(?:"[^"]*",\s*)*"$/.test(lead) ? { from, options: fields, validFor: /^[\w.@-]*$/ } : null
   }

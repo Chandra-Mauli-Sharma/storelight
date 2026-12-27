@@ -115,7 +115,7 @@ const explain = (engine: Engine, { catalog }: Known, canOpen: boolean) => hoverT
   }
 }, { hoverTime: 450 })
 
-const language = (engine: Engine, schema: Record<string, string[]>, known: Known) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : engine === 'elastic' ? elasticLanguage(schema) : sqlLanguage(engine, known))
+const language = (engine: Engine, schema: Record<string, string[]>, known: Known) => (engine === 'mongodb' ? mongoLanguage(schema) : engine === 'redis' ? redisLanguage(schema) : engine === 'elastic' || engine === 'couch' ? elasticLanguage(schema, engine) : sqlLanguage(engine, known))
 
 export function Editor({ initial, engine, schema, known, fontSize, wrap, offers, checks, still = false, onOpen, onChange, ref }: {
   initial: string
@@ -165,7 +165,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
         doc: initial,
         extensions: [
           EditorState.allowMultipleSelections.of(true), rectangularSelection(), crosshairCursor(), lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
-          autocompletion({ activateOnTyping: true }), highlightSelectionMatches(), search({ top: true }), syntaxHighlighting(highlight), placeholder(engine === 'mongodb' ? 'Write a command here, such as db.orders.find({ status: "paid" })' : engine === 'redis' ? 'Write a command on each line, such as HGETALL user:42' : engine === 'elastic' ? 'Write a request here, such as GET /orders/_search with its body below, or SQL' : engine === 'dynamo' ? `Write PartiQL here, such as SELECT * FROM "orders" WHERE "customer" = 'Asha', or an operation such as DescribeTable { "TableName": "orders" }` : engine === 'influx' ? 'Write InfluxQL here, such as SELECT mean(value) FROM temp WHERE time > now() - 1h GROUP BY time(5m)' : engine === 'cassandra' ? 'Write CQL here' : 'Write SQL here'),
+          autocompletion({ activateOnTyping: true }), highlightSelectionMatches(), search({ top: true }), syntaxHighlighting(highlight), placeholder(engine === 'mongodb' ? 'Write a command here, such as db.orders.find({ status: "paid" })' : engine === 'redis' ? 'Write a command on each line, such as HGETALL user:42' : engine === 'elastic' ? 'Write a request here, such as GET /orders/_search with its body below, or SQL' : engine === 'dynamo' ? `Write PartiQL here, such as SELECT * FROM "orders" WHERE "customer" = 'Asha', or an operation such as DescribeTable { "TableName": "orders" }` : engine === 'couch' ? 'Write a request here, such as POST /orders/_find with its body below' : engine === 'influx' ? 'Write InfluxQL here, such as SELECT mean(value) FROM temp WHERE time > now() - 1h GROUP BY time(5m)' : engine === 'cassandra' ? 'Write CQL here' : 'Write SQL here'),
           EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' }),
           Prec.highest(EditorView.domEventHandlers({
             // The menu never sees a key that the editor handles, so these are sent on by hand.

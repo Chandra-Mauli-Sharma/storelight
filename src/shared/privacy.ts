@@ -5,6 +5,7 @@
  * naming them. That is stricter than it has to be, so that a rename or a subquery cannot get around it.
  */
 import { dynamoPrivacyObjection } from './dynamo'
+import { couchPrivacyObjection } from './couch'
 import { influxPrivacyObjection } from './influx'
 import { decoded, elasticPrivacyObjection } from './elastic'
 import { plainName } from './affected'
@@ -32,10 +33,11 @@ export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): s
   const no = (name: string): string => `The user keeps ${name} private. Leave it out, and do not try another way to reach it.`
   const names = [...hidden.tables, ...hidden.columns]
   if (engine === 'redis') return null
-  if (engine === 'mongodb' || engine === 'elastic') {
-    const plain = engine === 'elastic' ? `${sql}\n${decoded(sql)}` : sql
+  if (engine === 'mongodb' || engine === 'elastic' || engine === 'couch') {
+    const plain = engine !== 'mongodb' ? `${sql}\n${decoded(sql)}` : sql
     const found = names.find((n) => new RegExp(`(?<![\\p{L}\\p{N}_])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu').test(plain))
     if (found) return no(found)
+    if (engine === 'couch') return couchPrivacyObjection(sql)
     if (engine === 'elastic') return elasticPrivacyObjection(sql, hidden)
     if (/\\[ux]/i.test(sql)) return 'Escapes in names are not accepted, because the user keeps some names private.'
     const whole = /\$\$(?:ROOT|CURRENT)|\$objectToArray|\$getField|\$function|\$accumulator|\$where/i.exec(sql)?.[0]

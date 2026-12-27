@@ -16,7 +16,7 @@ interface Place { name: string; start: number; end: number; counts: boolean }
 
 function places(sql: string, engine: Engine): Place[] {
   // Every field of a filter has a colon.
-  if (engine === 'mongodb' || engine === 'elastic') return []
+  if (engine === 'mongodb' || engine === 'elastic' || engine === 'couch') return []
   const tokens = tokenize(sql, engine)
   // The code of an Oracle trigger has :new and :old.
   const code = engine === 'oracle' ? splitStatements(sql, engine).filter((s) => unitOf(s.sql)) : []

@@ -4,7 +4,7 @@
 
 # Storelight, a universal database client
 
-**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Snowflake, Trino, InfluxDB, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis.**<br>
+**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Snowflake, Trino, InfluxDB, MongoDB, CouchDB, Cassandra, DynamoDB, Elasticsearch and Redis.**<br>
 SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, Windows and Linux.
 
 [Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions) · [Compare](https://chandra-mauli-sharma.github.io/storelight/compare/) · [What is new](https://chandra-mauli-sharma.github.io/storelight/news/)
@@ -35,10 +35,13 @@ No database at hand? [Try it in your browser](https://chandra-mauli-sharma.githu
 | **DuckDB** | Query, edit, design tables, macros, query plans, back up |
 | **ClickHouse** | Query, browse, chart, explain, import and export |
 | **BigQuery** | The same, with a limit on what a query may read and cost (new) |
+| **CouchDB** | Databases as tables, documents you can edit, `_find` with filters, views, indexes and imports (new) |
 | **InfluxDB** | Versions 1, 2 and 3: measurements as tables with the newest points first, InfluxQL, Flux and SQL, charts, imports and writing points (new) |
 | **Trino** | Every catalog, schema, table, view and function, and queries that join several databases (new) |
+| **CouchDB** | Databases as tables, documents you can edit, `_find` with filters, views, indexes and imports (new) |
 | **InfluxDB** | Versions 1, 2 and 3: measurements as tables with the newest points first, InfluxQL, Flux and SQL, charts, imports and writing points (new) |
 | **Snowflake** | The same, with an access token or a private key (new) |
+| **CouchDB** | Databases as tables, documents you can edit, `_find` with filters, views, indexes and imports (new) |
 | **InfluxDB** | Versions 1, 2 and 3: measurements as tables with the newest points first, InfluxQL, Flux and SQL, charts, imports and writing points (new) |
 | **MongoDB** | Browse and edit documents, and run commands such as `db.orders.find({ status: "paid" })` |
 | **Cassandra and ScyllaDB** | Browse, filter and edit rows, write CQL, import and export |

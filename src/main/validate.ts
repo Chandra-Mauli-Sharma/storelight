@@ -29,7 +29,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery', 'snowflake', 'trino', 'influx']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery', 'snowflake', 'trino', 'influx', 'couch']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -119,7 +119,11 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     profile.user = ''
     if (!profile.name && isGoogle(profile.host)) profile.name = bigqueryOptions(profile.options ?? '').project ?? 'BigQuery'
   }
-  if (profile.engine === 'elastic' || profile.engine === 'dynamo') profile.database = ''
+  if (profile.engine === 'couch') {
+    const only = new URLSearchParams(text(p.options ?? '')).get('only')?.trim()
+    if (only) profile.options = new URLSearchParams({ only }).toString()
+  }
+  if (profile.engine === 'elastic' || profile.engine === 'dynamo' || profile.engine === 'couch') profile.database = ''
   if (profile.engine === 'redis') profile.database = redisDatabase(profile.database)
   if (!profile.host) throw new DbError('Enter a host.')
   if (profile.ssh.enabled && !profile.ssh.host) throw new DbError('Enter an SSH host.')

@@ -250,7 +250,7 @@ function PrivateDialog({ profile, hidden, onSave, onClose }: { profile: ProfileS
   const [columns, setColumns] = useState(hidden.columns.join('\n'))
   const [tables, setTables] = useState(hidden.tables.join('\n'))
   const documents = profile.engine === 'mongodb' || profile.engine === 'elastic'
-  const tableName = profile.engine === 'elastic' ? ['index', 'indices'] : profile.engine === 'mongodb' ? ['collection', 'collections'] : ['table', 'tables']
+  const tableName = profile.engine === 'elastic' ? ['index', 'indices'] : profile.engine === 'couch' ? ['database', 'databases'] : profile.engine === 'mongodb' ? ['collection', 'collections'] : ['table', 'tables']
   return (
     <Modal title={`Keep parts of ${profile.name} private`} width={520} onClose={onClose} footer={<><span className="grow" /><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSave({ tables: readNames(tables), columns: readNames(columns) })}>Save</button></>}>
       <p className="muted">AI tools and Ask AI cannot read these on their own. One name on each line.</p>

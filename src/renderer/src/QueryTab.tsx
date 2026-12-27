@@ -159,6 +159,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (engine === 'redis') return
     if (engine === 'elastic') return toast('Add "profile": true to the body of a search to see how the server runs it.')
     if (engine === 'dynamo') return toast('DynamoDB does not show how it runs a query. One is fast and cheap when it names the partition key of the table or of an index.')
+    if (engine === 'couch') return toast('Send the same body to _explain in place of _find to see which index CouchDB uses.')
     if (engine === 'influx') return toast('Write EXPLAIN before the query to see how InfluxDB runs it.')
     if (engine === 'cassandra') return toast('Cassandra does not show how it runs a query. One is fast when it names the whole partition key.')
     if (!isSql(engine)) return toast('Add .explain() after the command to see how the server runs it.')

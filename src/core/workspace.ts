@@ -23,6 +23,7 @@ import { listProcesses, stopProcess } from './activity'
 import { columnsFor, dynamoServer, DynamoSession } from './dynamo'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
 import { CassandraSession } from './cassandra'
+import { couchColumns, CouchSession } from './couch'
 import { InfluxSession } from './influx'
 import { columnsIn, ElasticSession } from './elastic'
 import { DbError, PartlySaved, toErrorInfo } from './errors'
@@ -171,7 +172,7 @@ export class Workspace {
   private async open(database: string): Promise<DbSession> {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: TrinoSession, influx: InfluxSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: TrinoSession, influx: InfluxSession, couch: CouchSession }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
@@ -271,7 +272,7 @@ export class Workspace {
     const detail = await this.catalog(database, (s) => s.describeTable(schema, table))
     if (this.profile.engine === 'redis') return this.withKnownFields(detail)
     if (this.profile.engine === 'dynamo') return this.withKnownColumns(detail)
-    if (this.profile.engine !== 'mongodb' && this.profile.engine !== 'elastic') return detail
+    if (this.profile.engine !== 'mongodb' && this.profile.engine !== 'elastic' && this.profile.engine !== 'couch') return detail
     const place = JSON.stringify([schema, table])
     const now = new Map(detail.columns.map((c) => [c.name, c]))
     const known = (this.fields.get(place) ?? []).map((c) => (now.has(c.name) ? { ...now.get(c.name)!, ...(c.type === 'null' ? {} : { type: c.type, kind: c.kind }) } : c))
@@ -342,6 +343,16 @@ export class Workspace {
     this.fields.set(JSON.stringify([detail.schema, detail.name]), columns)
     const sql = browseSql(request, detail, 'elastic')
     return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: hits.map((h) => columns.map((c) => clip(c.name === '_id' ? h.id : jsonText(h.fields[c.name])))), durationMs }, hasMore, sql }
+  }
+
+  private async browseCouch(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
+    const { documents, durationMs } = await this.use(key, database, (session) => (session as CouchSession).documents(browseSql({ ...request, limit: request.limit + 1 }, detail, 'couch')))
+    const hasMore = documents.length > request.limit
+    documents.length = Math.min(documents.length, request.limit)
+    const columns = couchColumns(documents, detail.columns)
+    this.fields.set(JSON.stringify([detail.schema, detail.name]), columns)
+    const sql = browseSql(request, detail, 'couch')
+    return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: documents.map((d) => columns.map((c) => clip(jsonText(d[c.name])))), durationMs }, hasMore, sql }
   }
 
   run(key: string, script: string, options: RunOptions): Promise<RunReport> {
@@ -455,6 +466,7 @@ export class Workspace {
     // One extra row shows whether there is another page.
     const { engine } = this.profile
     if (engine === 'redis') return this.browseKeys(key, database, request, detail)
+    if (engine === 'couch') return this.browseCouch(key, database, request, detail)
     if (engine === 'elastic') return this.browseHits(key, database, request, detail)
     if (engine === 'mongodb') return this.browseDocuments(key, database, request, detail)
     if (engine === 'dynamo') return this.browseItems(key, database, request, detail)
@@ -490,6 +502,7 @@ export class Workspace {
 
   count(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<string> {
     if (this.profile.engine === 'redis') return this.use(key, database, (session) => (session as RedisSession).countKeys(request, detail))
+    if (this.profile.engine === 'couch') return this.use(key, database, (session) => (session as CouchSession).count(countSql(request, detail, 'couch')))
     if (this.profile.engine === 'influx') return this.use(key, database, (session) => (session as InfluxSession).count(countSql(request, detail, 'influx')))
     if (this.profile.engine === 'dynamo') return this.use(key, database, (session) => (session as DynamoSession).count(countSql(request, detail, 'dynamo')))
     return this.use(key, database, async (session) => {
@@ -560,6 +573,7 @@ export class Workspace {
     if (engine === 'elastic') return { why: 'Open the index itself to edit its documents' }
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
     if (isStateless(engine)) return { why: 'Change rows with UPDATE' }
+    if (engine === 'couch') return { why: 'Open the database itself to edit its documents' }
     if (engine === 'influx') return { why: 'Open the measurement itself to edit its points' }
     if (engine === 'cassandra') return { why: 'Open the table itself to edit its rows' }
     if (engine === 'dynamo') return { why: 'Open the table itself to edit its items' }
@@ -776,7 +790,7 @@ export class Workspace {
       await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
       const back = undo && isSql(engine) && session.atomic !== false && statements.length <= MAX_UNDO ? new Undo(session, detail, engine) : null
-      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : engine === 'cassandra' ? 'Cassandra' : engine === 'influx' ? 'InfluxDB' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
+      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : engine === 'cassandra' ? 'Cassandra' : engine === 'influx' ? 'InfluxDB' : engine === 'couch' ? 'CouchDB' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
       try {
         for (const { change, sql } of statements) {
           await back?.before(change)
@@ -871,7 +885,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx'].includes(this.profile.engine)
+    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })

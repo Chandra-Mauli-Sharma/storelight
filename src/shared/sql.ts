@@ -9,6 +9,7 @@ import { bigqueryLiteral, bigqueryOutside, bigqueryTyped, datasetParts, judgeBig
 import { splitBlocks } from './blocks'
 import { trinoLiteral, trinoOutside, trinoTyped } from './trino'
 import { judgeSnowflake, snowflakeLiteral, snowflakeOutside, splitSnowflake } from './snowflake'
+import { couchAiObjection, couchLiteral, judgeCouch, splitCouch } from './couch'
 import { influxAiObjection, influxLiteral, influxName, judgeInflux, splitInflux } from './influx'
 import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
 import { dynamoLiteral, judgeDynamo, splitDynamo } from './dynamo'
@@ -208,6 +209,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'elastic') return splitElastic(script)
   if (engine === 'cassandra') return splitCql(script)
   if (engine === 'dynamo') return splitDynamo(script)
+  if (engine === 'couch') return splitCouch(script)
   if (engine === 'influx') return splitInflux(script)
   if (engine === 'bigquery') return splitBigquery(script)
   if (engine === 'snowflake') return splitSnowflake(script)
@@ -457,6 +459,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'elastic') return judgeElastic(sql)
   if (engine === 'cassandra') return judgeCql(sql)
   if (engine === 'dynamo') return judgeDynamo(sql)
+  if (engine === 'couch') return judgeCouch(sql)
   if (engine === 'influx') return judgeInflux(sql)
   const special = engine === 'oracle' ? judgeOracle(sql) : engine === 'bigquery' ? judgeBigquery(sql) : engine === 'snowflake' ? judgeSnowflake(sql) : null
   if (special) return special
@@ -592,6 +595,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (engine === 'elastic') return elasticAiObjection(sql)
   if (engine === 'cassandra') return cqlAiObjection(sql)
   if (engine === 'dynamo') return null
+  if (engine === 'couch') return couchAiObjection(sql)
   if (engine === 'influx') return influxAiObjection(sql)
   return outsideObjection(sql, engine)
 }
@@ -648,6 +652,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'elastic') return elasticLiteral(value, kind)
   if (engine === 'cassandra') return cqlLiteral(value, kind)
   if (engine === 'dynamo') return dynamoLiteral(value, kind)
+  if (engine === 'couch') return couchLiteral(value, kind)
   if (engine === 'influx') return influxLiteral(value, kind)
   if (engine === 'oracle') return oracleLiteral(value, kind, readable)
   if (engine === 'bigquery') return bigqueryLiteral(value, kind)
@@ -736,7 +741,7 @@ export function typedLiteral(value: string | null, column: { kind: ColumnKind; t
 /** Removes passwords before a statement is written to the history file. */
 export function redact(sql: string, engine?: Engine): string {
   if (engine === 'redis') return redactRedis(sql)
-  if (engine === 'elastic') return redactElastic(sql)
+  if (engine === 'elastic' || engine === 'couch') return redactElastic(sql)
   return sql
     // MongoDB's createUser and updateUser.
     .replace(/(["']?\bpwd["']?\s*:\s*)(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/g, "$1'***'")

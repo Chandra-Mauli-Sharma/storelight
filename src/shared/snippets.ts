@@ -39,6 +39,13 @@ const ORACLE: Snippet[] = [
   ...SQL.map((s) => ({ ...s, text: s.text.replace('LIMIT 100', 'FETCH FIRST 100 ROWS ONLY') })),
   { short: 'blk', name: 'Block of PL/SQL', text: "BEGIN\n  ${statement};\n  DBMS_OUTPUT.PUT_LINE('${done}');\nEND;\n/" },
 ]
+const COUCH: Snippet[] = [
+  { short: 'find', name: 'Find documents', text: 'POST /${database}/_find\n{\n  "selector": { "${field}": { "$gt": ${value} } },\n  "limit": 100\n}' },
+  { short: 'idx', name: 'Index to sort and find by', text: 'POST /${database}/_index\n{ "index": { "fields": ["${field}"] }, "name": "${name}" }' },
+  { short: 'view', name: 'View that counts', text: 'PUT /${database}/_design/${design}\n{\n  "views": {\n    "${view}": { "map": "function (doc) { emit(doc.${field}, 1) }", "reduce": "_count" }\n  }\n}' },
+  { short: 'ask', name: 'Read a view', text: 'GET /${database}/_design/${design}/_view/${view}?group=true' },
+  { short: 'patch', name: 'Change some fields', text: 'PATCH /${database}/${id}\n{ "${field}": ${value} }' },
+]
 const INFLUX: Snippet[] = [
   { short: 'sel', name: 'Newest points', text: 'SELECT *\nFROM ${table}\nWHERE time > now() - 1h\nORDER BY time DESC\nLIMIT 100;' },
   { short: 'avg', name: 'Average for each span of time', text: 'SELECT mean(${field})\nFROM ${table}\nWHERE time > now() - 24h\nGROUP BY time(15m), ${tag} fill(none);' },
@@ -47,7 +54,7 @@ const INFLUX: Snippet[] = [
   { short: 'tags', name: 'Values of a tag', text: 'SHOW TAG VALUES FROM ${table} WITH KEY = ${tag};' },
 ]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

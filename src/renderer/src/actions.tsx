@@ -64,7 +64,7 @@ export async function connect(id: string): Promise<boolean> {
       } catch (error) {
         const info = errorInfo(error)
         // Some servers have no password, so it is asked for once the server wants one.
-        const wanted = info.code === 'NOAUTH' || ((['clickhouse', 'elastic', 'cassandra', 'dynamo', 'snowflake', 'trino', 'influx'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
+        const wanted = info.code === 'NOAUTH' || ((['clickhouse', 'elastic', 'cassandra', 'dynamo', 'snowflake', 'trino', 'influx', 'couch'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
         if (wanted && secrets.password === undefined) {
           if (!(await askPassword())) return false
           continue
@@ -214,7 +214,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   const mongo = engine === 'mongodb'
   if (action === 'rename' && mongo && object.kind !== 'table') return toast('MongoDB cannot rename a view. Create it again with the new name.', 'bad')
   const elastic = engine === 'elastic'
-  const [table, row] = mongo ? ['collection', 'document'] : elastic ? ['index', 'document'] : ['table', engine === 'dynamo' ? 'item' : 'row']
+  const [table, row] = mongo ? ['collection', 'document'] : elastic ? ['index', 'document'] : engine === 'couch' ? ['database', 'document'] : engine === 'influx' ? ['measurement', 'point'] : ['table', engine === 'dynamo' ? 'item' : 'row']
   const said = object.kind === 'table' ? table : elastic ? 'alias' : object.kind
   let sql: string
   let next: string | null = object.name

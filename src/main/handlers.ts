@@ -39,6 +39,7 @@ import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
 import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { dynamoColumn } from '../shared/dynamo'
+import { couchColumn } from '../shared/couch'
 import { influxFields } from '../shared/influx'
 import { canBeOpen, hasSchemas, isFile, mainSchema } from '../shared/types'
 import type { Timing } from '../shared/speedup'
@@ -814,7 +815,7 @@ export class App {
       }
       const remember = (rows: number, into: string): Promise<void> => this.remember([{
         id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
-        sql: `${engine === 'redis' || engine === 'elastic' ? '#' : '--'} Imported ${basename(path)} into ${into}`, durationMs: Date.now() - at, ok: true, rows,
+        sql: `${engine === 'redis' || engine === 'elastic' || engine === 'couch' ? '#' : '--'} Imported ${basename(path)} into ${into}`, durationMs: Date.now() - at, ok: true, rows,
       }])
       if (engine === 'redis') {
         const keyColumn = Number(request.keyColumn)
@@ -856,6 +857,7 @@ export class App {
           fields = draft.columns
         }
         let detail: TableDetail = engine === 'influx' && fields ? { schema, name: table, kind: 'table', indexes: [], foreignKeys: [], referencedBy: [], rowKey: [], columns: influxFields({ columns: fields }) } : await this.describe(id, database, schema, table)
+        if (engine === 'couch' && fields) detail = { ...detail, columns: fields.map((f) => couchColumn(f.name, f.type)) }
         // An empty collection cannot say what its fields hold, so the file does.
         if (engine === 'mongodb' && fields) detail = { ...detail, columns: fields.map((f) => mongoColumn(f.name, f.type, '')) }
         if (engine === 'dynamo' && fields) detail = { ...detail, columns: fields.map((f) => dynamoColumn(f.name, f.type, { primaryKey: f.primaryKey, autoIncrement: f.autoIncrement })) }

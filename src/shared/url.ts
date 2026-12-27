@@ -4,7 +4,7 @@ import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowfl
 import { regionOf, writeDynamoOptions } from './dynamo'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -210,6 +210,18 @@ function dynamoUrl(url: string): ParsedUrl | null {
   }
 }
 
+/** couchdb://user:password@host:port/database, or the address in a browser when it has the usual port. */
+function couchUrl(url: string): ParsedUrl | null {
+  const parts = /^(couchdbs?(?:\+https?)?|https?):\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@]+)(?::(\d+))?(?:\/([^?#]*))?(?:\?[^#]*)?(?:#.*)?$/i.exec(url)
+  if (!parts) return null
+  const [, scheme, user, secret, host, given, path] = parts
+  const secure = /^couchdbs|https$/i.test(scheme!)
+  const port = Number(given ?? (secure ? (/https/i.test(scheme!) ? 443 : 6984) : PORTS.couch))
+  if (port < 1 || port > 65535) return null
+  const only = decode((path ?? '').split('/')[0]!)
+  return { engine: 'couch', host: host!.replace(/^\[|\]$/g, ''), port, database: '', user: user ? decode(user) : '', ...(secret ? { password: decode(secret) } : {}), ...(only && !only.startsWith('_') ? { options: new URLSearchParams({ only }).toString() } : {}), tls: { mode: secure ? 'verify' : 'prefer' } }
+}
+
 /** influxdb://user:password@host:port/database, and without a user the password is a token. */
 function influxUrl(url: string): ParsedUrl | null {
   const parts = /^influx(?:db)?(?:\+(https?))?:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@]+)(?::(\d+))?(?:\/([^/?#]*))?\/?(?:\?(.*))?$/i.exec(url)
@@ -327,6 +339,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^(?:jdbc:oracle:(?:thin|oci):|oracle(?:\+\w+)?:\/\/)|^(?:[^\s@]+@)?\(\s*DESCRIPTION\s*=|^[^\s/@:]+\/[^\s]*@(?:\/\/)?[^\s/@:]+:\d+\/[\w.$#]+$/i.test(bare)) return oracleUrl(bare)
   if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
   if (/^(?:jdbc:)?snowflake:\/\//i.test(bare)) return snowflakeUrl(bare)
+  if (/^couchdbs?(?:\+https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*:(?:5984|6984)(?:[/?]|$)/i.test(bare)) return couchUrl(bare)
   if (/^influx(?:db)?(?:\+https?)?:\/\//i.test(bare)) return influxUrl(bare)
   if (/^(?:jdbc:)?trino(?:\+\w+)?:\/\//i.test(bare)) return trinoUrl(bare)
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)

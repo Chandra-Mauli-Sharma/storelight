@@ -150,3 +150,9 @@ services:
     image: influxdb:3-core
     command: ['influxdb3', 'serve', '--node-id', 'test', '--object-store', 'memory', '--without-auth']
     ports: ['127.0.0.1:18088:8181']
+
+  # Its system databases are made by the tests.
+  couch:
+    image: couchdb:3
+    environment: { COUCHDB_USER: root, COUCHDB_PASSWORD: testpw }
+    ports: ['127.0.0.1:15984:5984']

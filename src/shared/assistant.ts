@@ -84,6 +84,7 @@ const LANGUAGE: Record<Engine, string> = {
   dynamo: `Write PartiQL as DynamoDB takes it. One statement reads or changes one table. There is no JOIN, GROUP BY, count, sum, LIMIT, LIKE, subquery or function other than contains("a", 'x'), begins_with("a", 'x'), size("a") and attribute_type. Names go in double quotes and texts in single quotes. A SELECT whose WHERE does not name the partition key with = or IN reads the whole table, which costs money, so say so when you write one. An index is read as "table"."index". ORDER BY only works on the sort key, and only when the partition key is in the WHERE. A missing attribute is found with IS MISSING. UPDATE and DELETE change one item, whose whole key has to be in the WHERE. INSERT INTO "t" VALUE {'id': 'a', 'n': 1} adds one, with lists as [1], maps as {'a': 1} and sets as <<1, 2>>. BEGIN; … COMMIT; makes up to 100 changes together. For a count, write the operation Scan { "TableName": "t", "Select": "COUNT" }, and other operations of the DynamoDB API are written in the same way, a name and then its JSON.`,
   elastic: 'Write requests as in the console of Kibana: a line such as GET /orders/_search, and its JSON body on the lines after it. One request is one statement. SQL that starts with SELECT also works, and so does ES|QL that starts with FROM when the server is Elasticsearch and not OpenSearch. Tables are indices and columns are fields. A field of type "text, keyword" is searched with match on its own name, and filtered with term, sorted and grouped on its name with .keyword after it. Use "size": 0 when only aggregations matter. Never use scripts in a query that you run yourself.',
   influx: `Write InfluxQL, which InfluxDB 1, 2 and 3 all read. Tables are measurements, and columns are the time, tags and fields. There is no JOIN, OR between spans of time, IN, LIKE, CASE, HAVING or ORDER BY anything but time. Names go in double quotes and texts in single quotes. Always limit the time, such as WHERE time > now() - 1h, and group with GROUP BY time(5m), "tag" fill(none). Search in texts with =~ /pattern/. Tags are always texts, fields cannot be grouped by, and every SELECT needs at least one field. Points are written with INSERT and the line protocol, such as INSERT temp,room=kitchen value=21.5. Only on InfluxDB 3, whose version starts with 3, plain SQL also works, with JOIN, CASE and date_bin(INTERVAL '5 minutes', time).`,
+  couch: `Write requests to CouchDB: a line such as POST /orders/_find, and its JSON body on the lines after it. One request is one statement. Tables are databases, columns are fields, and names of databases go in the path. Find documents with _find and a Mango "selector" ($eq, $ne, $gt, $gte, $lt, $lte, $in, $nin, $exists, $regex, $elemMatch, $and, $or, $not), with "fields", "limit" and "skip". "sort" needs an index on the field, except for _id. Always give a "limit", because the server otherwise stops at 25. There is no JOIN, sum or count in _find. Those need a view in a design document, made with PUT /orders/_design/name and read with GET /orders/_design/name/_view/view?group=true. PATCH /orders/id with some fields changes only them.`,
   redis: 'Write Redis commands, one on each line, without quotes around the whole and without redis-cli. A name that ends in * is a group of keys that start in the same way.',
 }
 
@@ -131,7 +132,7 @@ export function describeSchema(all: Record<string, string[]>, details: TableDeta
   for (const d of details) {
     lines.push(`${d.kind} ${d.schema}.${d.name}`)
     for (const c of d.columns.slice(0, 300)) {
-      lines.push(`  ${c.name} ${c.type}${c.primaryKey ? ', key' : ''}${c.nullable || engine === 'mongodb' || engine === 'redis' || engine === 'elastic' || engine === 'dynamo' ? '' : ', never empty'}${c.generated ? ', generated' : ''}${c.comment ? ` (${c.comment.replace(/\s+/g, ' ').slice(0, 200)})` : ''}`)
+      lines.push(`  ${c.name} ${c.type}${c.primaryKey ? ', key' : ''}${c.nullable || engine === 'mongodb' || engine === 'redis' || engine === 'elastic' || engine === 'couch' || engine === 'dynamo' ? '' : ', never empty'}${c.generated ? ', generated' : ''}${c.comment ? ` (${c.comment.replace(/\s+/g, ' ').slice(0, 200)})` : ''}`)
     }
     for (const k of d.foreignKeys) lines.push(`  ${k.columns.join(', ')} points at ${k.refSchema}.${k.refTable} (${k.refColumns.join(', ')})`)
     for (const i of d.indexes) if (isStateless(engine)) lines.push(`  ${i.name} on ${i.columns.join(', ')}, ${i.method}`)
@@ -200,7 +201,7 @@ export function describeRows(set: ResultSet): string {
 }
 
 /** The words that ask for a filter, and the filter from the answer. */
-export const filterQuestion = (words: string, table: string, engine: Engine): string => `Write a filter for ${table}. ${engine === 'mongodb' ? 'Answer with only the filter document that goes in find(), in one code block.' : engine === 'elastic' ? 'Answer with only the JSON that is the value of "query" in a search, in one code block, without "query" itself.' : 'Answer with only the condition that comes after WHERE, in one code block, without WHERE and without other clauses.'} The filter: ${words}`
+export const filterQuestion = (words: string, table: string, engine: Engine): string => `Write a filter for ${table}. ${engine === 'mongodb' ? 'Answer with only the filter document that goes in find(), in one code block.' : engine === 'couch' ? 'Answer with only the JSON that is the value of "selector" in a _find request, in one code block, without "selector" itself.' : engine === 'elastic' ? 'Answer with only the JSON that is the value of "query" in a search, in one code block, without "query" itself.' : 'Answer with only the condition that comes after WHERE, in one code block, without WHERE and without other clauses.'} The filter: ${words}`
 export function filterFrom(answer: string): string | null {
   const code = readAnswer(answer).find((p) => p.type === 'code')?.text
   return code?.replace(/^\s*WHERE\s+/i, '').replace(/\s*;\s*$/, '').replace(/\s*\n\s*/g, ' ').trim() || null
@@ -236,7 +237,7 @@ export interface WritingTask {
 
 /** The comment at the cursor that says which query to write, or null. */
 export function commentAt(text: string, engine: Engine, cursor: number): WritingTask | null {
-  const mark = engine === 'mongodb' ? /^\s*\/\/+ ?/ : engine === 'elastic' ? /^\s*(?:#+|\/\/+) ?/ : engine === 'mysql' ? /^\s*(?:--+|#+) ?/ : /^\s*--+ ?/
+  const mark = engine === 'mongodb' ? /^\s*\/\/+ ?/ : engine === 'elastic' || engine === 'couch' ? /^\s*(?:#+|\/\/+) ?/ : engine === 'mysql' ? /^\s*(?:--+|#+) ?/ : /^\s*--+ ?/
   if (engine === 'redis') return null
   const lines = text.split('\n')
   const starts: number[] = []

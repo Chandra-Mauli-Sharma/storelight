@@ -1,4 +1,5 @@
 import { rowCql } from './cassandra'
+import { couchColumn, couchKind, couchLine, insertCouch } from './couch'
 import { influxColumn, rowLine } from './influx'
 import { rowDynamo } from './dynamo'
 import { elasticColumn, elasticLines, insertElastic } from './elastic'
@@ -137,6 +138,18 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
           const documents = rows.slice(i, i + 100).map((r) => `  { ${r.flatMap((v, n) => (v === null ? [] : [`${mongoKey(columns[n]!.name)}: ${mongoLiteral(text(v), columns[n]!.type)}`])).join(', ')} }`)
           out += `${insertMongo(documents, { name: table?.name ?? 'exported' })};\n`
         }
+        return out
+      },
+      close: () => '',
+    }
+  }
+  if (engine === 'couch') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        const detail = { name: table?.name ?? 'exported', columns: columns.map((c) => couchColumn(c.name, c.type, { kind: couchKind(c.type) === 'text' ? c.kind : couchKind(c.type) })) }
+        let out = ''
+        for (let i = 0; i < rows.length; i += 500) out += `${insertCouch(rows.slice(i, i + 500).map((r) => couchLine(r.map(text), columns.map((c) => c.name), detail)), detail)}\n`
         return out
       },
       close: () => '',
