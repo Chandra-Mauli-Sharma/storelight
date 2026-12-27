@@ -1,12 +1,12 @@
 import { mssqlSignIn, signsInElsewhere } from './mssql'
 import type { CustomKeys } from './keys'
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'oracle' | 'bigquery' | 'snowflake'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'oracle' | 'bigquery' | 'snowflake' | 'trino'
 /** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. The languages of Cassandra and DynamoDB look like SQL and lack most of it. */
 export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo'
-/** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse, BigQuery and Snowflake have none of those that hold. */
+/** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse, BigQuery, Snowflake and Trino have none of those that hold. */
 export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse' && !isStateless(engine)
 /** Is asked over the web and keeps nothing between two requests: no transaction, variable or temporary table. */
-export const isStateless = (engine: Engine | undefined): boolean => engine === 'bigquery' || engine === 'snowflake'
+export const isStateless = (engine: Engine | undefined): boolean => engine === 'bigquery' || engine === 'snowflake' || engine === 'trino'
 /** Names without quotes mean capitals there. */
 export const inCapitals = (engine: Engine | undefined): boolean => engine === 'oracle' || engine === 'snowflake'
 /** Whether tables can point at each other, even when the server does not check that they do. */
@@ -16,11 +16,11 @@ export const isFile = (engine: Engine | undefined): boolean => engine === 'sqlit
 /** What one row is called. */
 export const rowNoun = (engine: Engine | undefined): string => (engine === 'mongodb' || engine === 'elastic' ? 'document' : engine === 'redis' ? 'key' : engine === 'dynamo' ? 'item' : 'row')
 /** Whether these servers can be used without a user name or password. */
-export const canBeOpen = (profile: { engine: Engine; user: string; aws?: object; options?: string; before?: { use: string } }): boolean => profile.before?.use === 'password' || isFile(profile.engine) || profile.aws !== undefined || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'bigquery' || (profile.engine === 'snowflake' && new URLSearchParams(profile.options ?? '').has('key')) || profile.engine === 'elastic' || profile.engine === 'dynamo' || (profile.engine === 'mssql' && signsInElsewhere(mssqlSignIn(profile.options))) || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
+export const canBeOpen = (profile: { engine: Engine; user: string; aws?: object; options?: string; before?: { use: string } }): boolean => profile.before?.use === 'password' || isFile(profile.engine) || profile.aws !== undefined || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'bigquery' || (profile.engine === 'snowflake' && new URLSearchParams(profile.options ?? '').has('key')) || profile.engine === 'elastic' || profile.engine === 'dynamo' || profile.engine === 'trino' || (profile.engine === 'mssql' && signsInElsewhere(mssqlSignIn(profile.options))) || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
-export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql' || engine === 'duckdb' || engine === 'oracle' || engine === 'snowflake'
-/** In Oracle each user has a schema of their own, which is the first in the list. */
-export const mainSchema = (engine: Engine, schemas: string[]): string => (engine === 'oracle' ? (schemas[0] ?? '') : engine === 'mssql' ? 'dbo' : engine === 'duckdb' ? 'main' : engine === 'snowflake' ? (schemas.includes('PUBLIC') ? 'PUBLIC' : schemas[0] ?? '') : 'public')
+export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'mssql' || engine === 'duckdb' || engine === 'oracle' || engine === 'snowflake' || engine === 'trino'
+/** In Oracle each user has a schema of their own, which is the first in the list. Trino's is put first by its connection. */
+export const mainSchema = (engine: Engine, schemas: string[]): string => (engine === 'oracle' || engine === 'trino' ? (schemas[0] ?? '') : engine === 'mssql' ? 'dbo' : engine === 'duckdb' ? 'main' : engine === 'snowflake' ? (schemas.includes('PUBLIC') ? 'PUBLIC' : schemas[0] ?? '') : 'public')
 export type Environment = 'development' | 'staging' | 'production'
 export type TlsMode = 'disable' | 'prefer' | 'require' | 'verify'
 
@@ -63,7 +63,7 @@ export interface ConnectionProfile {
   file?: string
   /** Only for MongoDB. The host is then a name whose DNS records say where the servers are, as in mongodb+srv:// */
   srv?: boolean
-  /** For MongoDB what comes after the ? of its URL, such as authSource=admin&replicaSet=rs0. For DynamoDB the AWS profile and region, such as profile=work. For BigQuery the project, the key file and more, as in shared/bigquery.ts, and for Snowflake the same in shared/snowflake.ts. For SQL Server the way to sign in and the instance, as in shared/mssql.ts */
+  /** For MongoDB what comes after the ? of its URL, such as authSource=admin&replicaSet=rs0. For DynamoDB the AWS profile and region, such as profile=work. For BigQuery the project, the key file and more, as in shared/bigquery.ts, and for Snowflake the same in shared/snowflake.ts. For Trino the schema, such as schema=sales. For SQL Server the way to sign in and the instance, as in shared/mssql.ts */
   options?: string
   environment: Environment
   readOnly: boolean
@@ -169,6 +169,8 @@ export interface DbObject {
   rows?: true
   /** What a trigger belongs to. */
   table?: string
+  /** The catalog of a function of Trino, which needs all three parts of its name. */
+  catalog?: string
   rowEstimate: number | null
   sizeBytes: number | null
 }
@@ -226,7 +228,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle' | 'BigQuery' | 'Snowflake'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle' | 'BigQuery' | 'Snowflake' | 'Trino'
   encrypted: boolean
   database: string
   databases: string[]

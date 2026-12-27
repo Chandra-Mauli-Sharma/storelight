@@ -128,3 +128,9 @@ services:
     environment: { ORACLE_PASSWORD: testpw, APP_USER: shop, APP_USER_PASSWORD: testpw }
     ports: ['127.0.0.1:11521:1521']
     healthcheck: { test: ['CMD', 'healthcheck.sh'], interval: 3s, timeout: 5s, retries: 60 }
+
+  trino:
+    image: trinodb/trino:latest
+    ports: ['127.0.0.1:18081:8080']
+    mem_limit: 2300m
+    healthcheck: { test: ['CMD', '/usr/lib/trino/bin/health-check'], interval: 3s, timeout: 5s, retries: 60, start_period: 10s }

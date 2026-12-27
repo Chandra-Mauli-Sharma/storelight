@@ -1,4 +1,4 @@
-import { Agent, request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders } from 'node:http'
+import { Agent, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders } from 'node:http'
 import { connect as netConnect, isIP } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
@@ -58,7 +58,7 @@ const MAX_ANSWER = 200 * 1024 * 1024
 export interface Letter { method: string; host: string; port: number; path: string; headers: OutgoingHttpHeaders; body?: string }
 
 /** Sends one request and reads the whole answer. Stops with the reason of `signal`. */
-export function send(door: Door, { body, headers, ...to }: Letter, signal: AbortSignal): Promise<{ status: number; answer: string }> {
+export function send(door: Door, { body, headers, ...to }: Letter, signal: AbortSignal): Promise<{ status: number; answer: string; headers: IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
     const req = httpRequest({ ...to, agent: door, headers: { 'user-agent': 'Storelight', ...headers, ...(body !== undefined ? { 'content-length': Buffer.byteLength(body) } : {}) } })
@@ -78,7 +78,7 @@ export function send(door: Door, { body, headers, ...to }: Letter, signal: Abort
       response.on('end', () => {
         signal.removeEventListener('abort', stop)
         const whole = Buffer.concat(parts)
-        const done = (plain: Buffer): void => resolve({ status: response.statusCode ?? 0, answer: plain.toString() })
+        const done = (plain: Buffer): void => resolve({ status: response.statusCode ?? 0, answer: plain.toString(), headers: response.headers })
         if (response.headers['content-encoding'] !== 'gzip') return done(whole)
         gunzip(whole, { maxOutputLength: MAX_ANSWER }, (error, plain) => (error ? reject(new DbError('This answer could not be unpacked, or is larger than 200 MB. Ask for less at a time.')) : done(plain)))
       })

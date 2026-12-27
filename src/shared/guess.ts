@@ -141,6 +141,19 @@ class Column {
         default: return 'VARCHAR'
       }
     }
+    if (engine === 'trino') {
+      switch (this.kind) {
+        case 'whole': return 'bigint'
+        case 'decimal': return this.digits + this.scale > 38 ? 'varchar' : `decimal(38,${this.scale})`
+        case 'float': return 'double'
+        case 'bool': return 'boolean'
+        case 'day': return 'date'
+        case 'moment': return `timestamp(${this.fraction ? 6 : 3})`
+        case 'zoned': return `timestamp(${this.fraction ? 6 : 3}) with time zone`
+        // Few of the places that it writes to can keep JSON.
+        default: return 'varchar'
+      }
+    }
     if (engine === 'duckdb') {
       switch (this.kind) {
         case 'whole': return 'bigint'
@@ -217,17 +230,17 @@ export class TableGuess {
   }
   /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'bigquery', 'snowflake'].includes(this.engine))
+    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'bigquery', 'snowflake', 'trino'].includes(this.engine))
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {
     const own = this.names.findIndex((n, i) => /^(?:id|_id|uid|key)$/i.test(n) && this.columns[i]!.key)
     const columns = this.columns.map((c, i): ColumnDraft => ({
-      ...newColumn(this.engine), name: this.names[i]!, type: c.type(this.engine, this.columns.length > 40), nullable: i !== own && (this.engine !== 'clickhouse' || c.missing), primaryKey: i === own && this.engine !== 'bigquery',
+      ...newColumn(this.engine), name: this.names[i]!, type: c.type(this.engine, this.columns.length > 40), nullable: i !== own && (this.engine !== 'clickhouse' || c.missing), primaryKey: i === own && this.engine !== 'bigquery' && this.engine !== 'trino',
     }))
-    // BigQuery does not number rows, and does not check a key. Elasticsearch gives every document an _id itself.
+    // BigQuery and Trino do not number rows, and do not check a key. Elasticsearch gives every document an _id itself.
     // The key of a ClickHouse table does not tell its rows apart, so one that is made up would be of no use.
-    if (own < 0 && this.engine !== 'clickhouse' && this.engine !== 'elastic' && this.engine !== 'bigquery') {
+    if (own < 0 && this.engine !== 'clickhouse' && this.engine !== 'elastic' && this.engine !== 'bigquery' && this.engine !== 'trino') {
       const taken = new Set(this.names.map((n) => n.toLowerCase()))
       let key = 'id'
       while (taken.has(key)) key = `row_${key}`

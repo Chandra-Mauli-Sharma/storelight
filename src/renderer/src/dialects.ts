@@ -32,6 +32,13 @@ const Snowflake = SQLDialect.define({
   backslashEscapes: true, doubleQuotedStrings: false, identifierQuotes: '"', hashComments: false, slashComments: true, doubleDollarQuotedStrings: true, caseInsensitiveIdentifiers: true,
 })
 
+const Trino = SQLDialect.define({
+  keywords: 'add all alter analyze and any array as asc at begin between by call case cast catalogs column columns comment commit create cross cube current current_catalog current_date current_role current_schema current_time current_timestamp current_user data deallocate default define delete deny desc describe distinct drop else empty end escape except execute exists explain extract false fetch filter first following for format from full function functions grant group grouping having if ignore immediate in inner input insert intersect interval into is join json_array json_exists json_object json_query json_table json_value last lateral left like limit listagg localtime localtimestamp loop match_recognize matched materialized measures merge natural next not null nullif nulls offset on or order ordinality outer output over overflow partition partitions pattern preceding prepare range recursive refresh rename replace reset respect return returns revoke right role rollback rollup row rows schema schemas security select session set sets show skip some start stats table tables tablesample then to transaction trim true truncate try try_cast type uescape unbounded union unnest until update use using values version view when where while window with within without zone',
+  types: 'bigint boolean char date decimal double geometry hyperloglog int integer ipaddress json map number real row smallint time timestamp tinyint uuid varbinary varchar',
+  builtin: 'abs any_match approx_distinct approx_percentile arbitrary array_agg array_join array_sort at_timezone avg cardinality ceil coalesce concat contains corr count count_if cume_dist date_add date_diff date_format date_parse date_trunc day day_of_week dense_rank element_at every filter first_value flatten floor format_datetime from_iso8601_date from_iso8601_timestamp from_unixtime geometric_mean greatest hour is_json_scalar json_extract json_extract_scalar json_format json_parse lag last_value lead least length lower lpad map_agg map_keys max max_by md5 min min_by minute mod month now ntile parse_datetime percent_rank position power quarter rank reduce regexp_extract regexp_like regexp_replace reverse round row_number rpad sequence sha256 split split_part sqrt starts_with stddev strpos substring sum to_hex to_iso8601 to_unixtime transform typeof upper url_extract_host uuid variance week year zip',
+  doubleQuotedStrings: false, identifierQuotes: '"', slashComments: false, caseInsensitiveIdentifiers: true,
+})
+
 const Cassandra = SQLDialect.define({
   keywords: 'add aggregate all allow alter and any apply as asc ascii authorize batch begin by called clustering columnfamily compact contains consistency counter create cast custom default delete desc describe distinct drop each_quorum entries execute exists filtering finalfunc from frozen full function functions grant group if in index inet infinity initcond input insert into is json key keys keyspace keyspaces language like limit list local_one local_quorum login materialized modify nan nologin norecursive nosuperuser not null of on one options or order partition password per permission permissions primary quorum rename replace returns revoke role roles schema select set sfunc static storage stype superuser table three to token truncate ttl two type unlogged unset update use user users using values view where with writetime ann false true',
   types: 'ascii bigint blob boolean counter date decimal double duration float frozen inet int list map set smallint text time timestamp timeuuid tinyint tuple uuid varchar varint vector',
@@ -50,7 +57,7 @@ const Oracle = SQLDialect.define({
   types: PLSQL.spec.types ?? '', builtin: PLSQL.spec.builtin ?? '', doubleDollarQuotedStrings: false, doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~:', caseInsensitiveIdentifiers: true, plsqlQuotingMechanism: true, unquotedBitLiterals: false,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery, snowflake: Snowflake }
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery, snowflake: Snowflake, trino: Trino }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -74,7 +81,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'snowflake' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

@@ -6,6 +6,7 @@ import { browseMongo, changeMongo, countMongo, documentText, findMongo, insertMo
 import { changeRedis } from './redis'
 import { oracleValue } from './oracle'
 import { fromText } from './snowflake'
+import { trinoAsText, trinoTyped } from './trino'
 import { firstRows, literal, qualified, quoteIdent, typedLiteral } from './sql'
 import { FIND_LIMIT, isClipped, isStateless, type BrowseRequest, type Cell, type ColumnFilter, type Engine, type FindRequest, type RowChange, type TableColumn, type TableDetail } from './types'
 
@@ -23,7 +24,7 @@ export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassa
 
 /** A value as the text that people see. In Oracle, large text is cut, because it cannot be compared otherwise. */
 export const asText = (name: string, engine: SqlEngine, type = ''): string =>
-  ({ oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)`, snowflake: /^(?:VARIANT|OBJECT|ARRAY|MAP|VECTOR)/.test(type) ? `TO_JSON(${name})` : /^(?:GEOGRAPHY|GEOMETRY)/.test(type) ? `ST_ASTEXT(${name})` : `TO_VARCHAR(${name})`, bigquery: /^(?:ARRAY|STRUCT|JSON|RANGE)/.test(type) ? `TO_JSON_STRING(${name})` : /^BYTES/.test(type) ? `TO_HEX(${name})` : /^GEOGRAPHY/.test(type) ? `ST_ASTEXT(${name})` : `CAST(${name} AS STRING)` })[engine]
+  ({ trino: trinoAsText(name, type), oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)`, snowflake: /^(?:VARIANT|OBJECT|ARRAY|MAP|VECTOR)/.test(type) ? `TO_JSON(${name})` : /^(?:GEOGRAPHY|GEOMETRY)/.test(type) ? `ST_ASTEXT(${name})` : `TO_VARCHAR(${name})`, bigquery: /^(?:ARRAY|STRUCT|JSON|RANGE)/.test(type) ? `TO_JSON_STRING(${name})` : /^BYTES/.test(type) ? `TO_HEX(${name})` : /^GEOGRAPHY/.test(type) ? `ST_ASTEXT(${name})` : `CAST(${name} AS STRING)` })[engine]
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
@@ -50,6 +51,16 @@ export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind
   }
   // Lists, objects and shapes cannot be compared themselves.
   if (engine === 'snowflake' && (col.kind === 'json' || col.kind === 'other') && /^[<>=!]/.test(filter.op)) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${literal(filter.value, 'text', engine)}`
+  if (engine === 'trino') {
+    const text = col.kind === 'text' ? name : words
+    const like = (pattern: string): string => `lower(${text}) LIKE lower(${literal(pattern, 'text', engine)}) ESCAPE '!'`
+    if (filter.op === 'contains') return like(`%${escapeLike(filter.value)}%`)
+    if (filter.op === 'starts with') return like(`${escapeLike(filter.value)}%`)
+    // It never reads text as a date or anything else, so the type is said, or both sides are text.
+    const typed = col.type !== undefined && (col.kind === 'temporal' || col.kind === 'other' || col.kind === 'number' || col.kind === 'binary')
+    if (/^[<>=!]/.test(filter.op) && col.kind !== 'boolean' && col.kind !== 'text') return `${typed ? name : words} ${filter.op === '!=' ? '<>' : filter.op} ${typed ? trinoTyped(filter.value, col.type!) : literal(filter.value, 'text', engine)}`
+    if (filter.op === 'in' && col.kind !== 'number' && col.kind !== 'boolean' && col.kind !== 'text') return conditionSql(words, { name: col.name, kind: 'text' }, filter, engine)
+  }
   if (engine === 'oracle') {
     const whole = oracleValue(name, col.type ?? '', true)
     const like = (pattern: string): string => `UPPER(${col.kind === 'text' ? name : whole}) LIKE UPPER(${literal(pattern, 'text', engine)}) ESCAPE '!'`
@@ -102,6 +113,7 @@ export function browseSql(request: BrowseRequest, detail: TableDetail, engine: E
   if (order.length) sql += ` ORDER BY ${order.join(', ')}`
   if (paged && engine === 'mssql') return `${sql}${order.length ? '' : ' ORDER BY (SELECT NULL)'} OFFSET ${Math.trunc(request.offset)} ROWS FETCH NEXT ${Math.trunc(request.limit)} ROWS ONLY`
   if (paged && engine === 'oracle') return `${sql} OFFSET ${Math.trunc(request.offset)} ROWS FETCH NEXT ${Math.trunc(request.limit)} ROWS ONLY`
+  if (paged && engine === 'trino') return `${sql} OFFSET ${Math.trunc(request.offset)} LIMIT ${Math.trunc(request.limit)}`
   if (paged) sql += ` LIMIT ${Math.trunc(request.limit)} OFFSET ${Math.trunc(request.offset)}`
   return sql
 }
@@ -140,7 +152,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
     const value = literal(text, 'text', engine)
     if (engine === 'oracle') return c.kind === 'text' ? filterSql({ column: c.name, op: '=', value: text }, detail, engine) : `${asText(name, engine, c.type)} = ${value}`
     if (engine === 'duckdb') return c.type === 'varchar' ? `${name} = ${value}` : `CAST(${name} AS VARCHAR) = ${value}`
-    if (engine === 'bigquery' || engine === 'snowflake') return c.kind === 'text' ? `${name} = ${value}` : `${asText(name, engine, c.type)} = ${value}`
+    if (engine === 'bigquery' || engine === 'snowflake' || engine === 'trino') return c.kind === 'text' ? `${name} = ${value}` : `${asText(name, engine, c.type)} = ${value}`
     if (c.kind === 'text' && engine !== 'postgres' && !/^n?text$/.test(engine === 'mssql' ? c.type : '')) return `${name} = ${value}`
     return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : engine === 'clickhouse' ? `toString(${name})` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
   })

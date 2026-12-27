@@ -1,7 +1,7 @@
 import { judge, tokenize, type Judgement, type Statement, type Token } from './sql'
 import type { Engine } from './types'
 
-/** Scripts of BigQuery and Snowflake, whose servers keep nothing between two requests and have blocks of statements. */
+/** Scripts of BigQuery, Snowflake and Trino, whose servers keep nothing between two requests and have blocks of statements. */
 const word = (t: Token | undefined): string => (t?.kind === 'word' ? t.text.toUpperCase() : '')
 const LOOPS = new Set(['IF', 'LOOP', 'WHILE', 'REPEAT', 'FOR'])
 
@@ -44,7 +44,7 @@ export function splitBlocks(script: string, engine: Engine, holds: (words: strin
     else if (snow && w === 'BEGIN' && declared && declared === open.length) { declared = 0; starts = true }
     else if (snow && w === 'BEGIN' && (!tokens[i + 1] || tokens[i + 1]!.kind === 'semicolon' || /^(?:TRANSACTION|WORK|NAME)$/.test(word(tokens[i + 1])))) continue
     else if (w === 'CASE') open.push(began ? 'block' : 'case')
-    else if (w === 'BEGIN' && t.depth === 0 && (began || word(tokens[from]) === 'CREATE')) { open.push('block'); starts = true }
+    else if (w === 'BEGIN' && t.depth === 0 && (began || ['CREATE', 'WITH'].includes(word(tokens[from])))) { open.push('block'); starts = true }
     else if (began && LOOPS.has(w)) { open.push('block'); starts = w === 'LOOP' || w === 'REPEAT' }
     else if (w === 'THEN' || w === 'ELSE' || w === 'DO') starts = open.at(-1) === 'block'
     else if (t.text === ':' && open.length === 0) starts = true

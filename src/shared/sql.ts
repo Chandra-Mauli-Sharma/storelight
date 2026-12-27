@@ -6,6 +6,8 @@
  * and statements begin and end.
  */
 import { bigqueryLiteral, bigqueryOutside, bigqueryTyped, datasetParts, judgeBigquery, splitBigquery } from './bigquery'
+import { splitBlocks } from './blocks'
+import { trinoLiteral, trinoOutside, trinoTyped } from './trino'
 import { judgeSnowflake, snowflakeLiteral, snowflakeOutside, splitSnowflake } from './snowflake'
 import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
 import { dynamoLiteral, judgeDynamo, splitDynamo } from './dynamo'
@@ -44,6 +46,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const oracle = engine === 'oracle'
   const big = engine === 'bigquery'
   const snow = engine === 'snowflake'
+  const trino = engine === 'trino'
   const starts = oracle ? ORACLE_START : WORD_START
   const inside = oracle ? ORACLE_WORD : WORD
   let i = from
@@ -115,7 +118,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql || click))
       continue
     }
-    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow) {
+    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino) {
       push('ident', i, quoted(i, '`', click || big))
       continue
     }
@@ -195,6 +198,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'dynamo') return splitDynamo(script)
   if (engine === 'bigquery') return splitBigquery(script)
   if (engine === 'snowflake') return splitSnowflake(script)
+  if (engine === 'trino') return splitBlocks(script, engine, () => false)
   const out: Statement[] = []
   const add = (start: number, end: number): void => {
     const raw = script.slice(start, end)
@@ -487,6 +491,9 @@ export function judge(sql: string, engine: Engine): Judgement {
     return judge(sql.slice(tokens.filter((t) => t.kind === 'word')[1]!.start), engine)
   }
 
+  // What a procedure does, or a statement that was prepared earlier, cannot be told from here.
+  if (engine === 'trino' && (verb === 'CALL' || verb === 'EXECUTE')) return { verb, effect: 'unknown', dangers }
+
   if (engine === 'clickhouse') {
     // A query can start with the table. EXISTS and CHECK TABLE only look.
     if (verb === 'FROM' || verb === 'EXISTS' || verb === 'CHECK') return { verb, effect: 'read', dangers }
@@ -583,12 +590,13 @@ export function outsideObjection(sql: string, engine: Engine): string | null {
   if (engine === 'oracle') return oracleOutside(sql)
   if (engine === 'bigquery') return bigqueryOutside(sql)
   if (engine === 'snowflake') return snowflakeOutside(sql)
+  if (engine === 'trino' && trinoOutside(sql)) return trinoOutside(sql)
   if (engine === 'duckdb') {
     const file = duckdbFile(sql)
     if (file) return `${file} would be read as a file, which can hold more than this database does.`
   }
   // U&"..." can spell any name in escapes, which would hide it from the check above.
-  if (engine === 'postgres' && /\bu&"/i.test(sql)) return 'Names written as U&"..." are not accepted.'
+  if ((engine === 'postgres' || engine === 'trino') && /\bu&"/i.test(sql)) return 'Names written as U&"..." are not accepted.'
   return null
 }
 
@@ -627,6 +635,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'oracle') return oracleLiteral(value, kind, readable)
   if (engine === 'bigquery') return bigqueryLiteral(value, kind)
   if (engine === 'snowflake') return snowflakeLiteral(value, kind)
+  if (engine === 'trino') return trinoLiteral(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {
@@ -700,6 +709,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
 /** A value of ClickHouse or BigQuery with parts, such as an array. It is shown as JSON, but is not written like that. */
 export function typedLiteral(value: string | null, column: { kind: ColumnKind; type: string }, engine: Engine): string {
   if (engine === 'bigquery') return bigqueryTyped(value, column.type)
+  if (engine === 'trino') return trinoTyped(value, column.type)
   const plain = literal(value, column.kind, engine)
   if (engine !== 'clickhouse' || column.kind !== 'json' || value === null || /^JSON|^Object/.test(column.type)) return plain
   try { JSON.parse(value) } catch { return plain }

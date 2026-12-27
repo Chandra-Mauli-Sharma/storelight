@@ -29,7 +29,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery', 'snowflake']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery', 'snowflake', 'trino']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -108,6 +108,10 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     } catch (error) { throw new DbError((error as Error).message) }
     if (!profile.options) delete profile.options
     if (!profile.name && isSnowflake(profile.host)) profile.name = profile.host.replace(/\.snowflakecomputing.*$/i, '')
+  }
+  if (profile.engine === 'trino') {
+    const schema = new URLSearchParams(text(p.options ?? '')).get('schema')?.trim()
+    if (schema) profile.options = new URLSearchParams({ schema }).toString()
   }
   if (profile.engine === 'bigquery') {
     try { profile.options = writeBigqueryOptions(bigqueryOptions(text(p.options ?? ''))) } catch (error) { throw new DbError((error as Error).message) }

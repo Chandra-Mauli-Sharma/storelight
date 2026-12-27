@@ -57,6 +57,7 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
   sqlite: ['integer', 'text', 'real', 'numeric', 'blob', 'boolean', 'date', 'datetime', 'json'],
   duckdb: ['integer', 'bigint', 'hugeint', 'smallint', 'boolean', 'decimal(10,2)', 'double', 'varchar', 'uuid', 'date', 'time', 'timestamp', 'timestamptz', 'json', 'blob', 'varchar[]', 'struct(a integer, b varchar)', 'map(varchar, integer)', "enum('a', 'b')"],
   oracle: ['number', 'number(10)', 'number(19)', 'number(10,2)', 'varchar2(255 char)', 'nvarchar2(255)', 'char(1)', 'clob', 'date', 'timestamp(6)', 'timestamp(6) with time zone', 'interval day to second', 'binary_double', 'raw(16)', 'blob', 'json', 'boolean', 'xmltype'],
+  trino: ['bigint', 'integer', 'varchar', 'varchar(255)', 'boolean', 'decimal(12,2)', 'double', 'real', 'date', 'timestamp(3)', 'timestamp(3) with time zone', 'time(3)', 'uuid', 'varbinary', 'json', 'array(varchar)', 'map(varchar, varchar)', 'row(name varchar, amount decimal(12,2))'],
   bigquery: ['INT64', 'STRING', 'NUMERIC', 'BIGNUMERIC', 'FLOAT64', 'BOOL', 'DATE', 'DATETIME', 'TIME', 'TIMESTAMP', 'BYTES', 'JSON', 'ARRAY<STRING>', 'STRUCT<name STRING, amount NUMERIC>', 'GEOGRAPHY', 'INTERVAL', 'RANGE<DATE>'],
   snowflake: ['NUMBER(38,0)', 'NUMBER(12,2)', 'VARCHAR', 'VARCHAR(255)', 'BOOLEAN', 'FLOAT', 'DATE', 'TIME', 'TIMESTAMP_NTZ', 'TIMESTAMP_TZ', 'TIMESTAMP_LTZ', 'VARIANT', 'OBJECT', 'ARRAY', 'BINARY', 'GEOGRAPHY', 'GEOMETRY', 'VECTOR(FLOAT, 256)'],
   mongodb: [],
@@ -70,13 +71,13 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
 let next = 0
 export const draftId = (): string => `draft-${++next}`
 export const newColumn = (engine: Engine): ColumnDraft => ({
-  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' ? 'varchar' : engine === 'dynamo' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
+  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
   keep: { charset: '', onUpdate: '', invisible: false },
 })
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', oracle: 'number(19)', bigquery: 'INT64', snowflake: 'NUMBER(38,0)' }[engine], nullable: false, primaryKey: engine !== 'bigquery', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', oracle: 'number(19)', bigquery: 'INT64', snowflake: 'NUMBER(38,0)', trino: 'bigint' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
     newColumn(engine),
   ],
 })
@@ -228,6 +229,10 @@ function snowflakeColumn(c: ColumnDraft): string {
   return `${c.type.trim()}${value}${c.nullable ? '' : ' NOT NULL'}${c.comment ? ` COMMENT ${literal(c.comment, 'text', 'snowflake')}` : ''}`
 }
 
+function trinoColumn(c: ColumnDraft): string {
+  return `${c.type.trim()}${c.default.trim() ? ` DEFAULT ${c.default.trim()}` : ''}${c.nullable ? '' : ' NOT NULL'}${c.comment ? ` COMMENT ${literal(c.comment, 'text', 'trino')}` : ''}`
+}
+
 function mssqlColumn(c: ColumnDraft): string {
   const value = c.autoIncrement ? ' IDENTITY(1,1)' : c.default.trim() ? ` DEFAULT ${c.default.trim()}` : ''
   return `${c.type.trim()}${value}${c.nullable && !c.primaryKey ? ' NULL' : ' NOT NULL'}`
@@ -320,9 +325,10 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
   const columns = draft.columns.filter((c) => c.name.trim())
   const primary = columns.filter((c) => c.primaryKey).map((c) => c.name.trim())
   const numbered = engine === 'sqlite' && primary.length === 1 && columns.some((c) => c.primaryKey && c.autoIncrement)
-  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, mssql: mssqlColumn, oracle: oracleColumn, clickhouse: clickhouseColumn, bigquery: bigqueryColumn, snowflake: snowflakeColumn, duckdb: () => duckdbColumn(schema, draft.name.trim(), c), sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
+  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, mssql: mssqlColumn, oracle: oracleColumn, clickhouse: clickhouseColumn, bigquery: bigqueryColumn, snowflake: snowflakeColumn, trino: trinoColumn, duckdb: () => duckdbColumn(schema, draft.name.trim(), c), sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
   // Rows are stored in this order, which is what makes a search by it fast.
   if (engine === 'clickhouse') return [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)\nENGINE = MergeTree\nORDER BY ${primary.length > 1 ? `(${list(primary, engine)})` : primary.length ? list(primary, engine) : 'tuple()'}`]
+  if (engine === 'trino') return [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
   if (engine === 'bigquery') {
     if (primary.length) lines.push(`  PRIMARY KEY (${list(primary, engine)}) NOT ENFORCED`)
     return [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
@@ -485,6 +491,23 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
       if (c.comment !== was.comment) out.push(`${column} COMMENT ${literal(c.comment, 'text', engine)}`)
     }
     for (const c of added) out.push(`ALTER TABLE ${table} ADD COLUMN ${q(c.name)} ${snowflakeColumn(c)}`)
+    if (after.name.trim() !== before.name) out.push(`ALTER TABLE ${table} RENAME TO ${qualified(schema, after.name.trim(), engine)}`)
+    return out
+  }
+
+  if (engine === 'trino') {
+    for (const c of dropped) out.push(`ALTER TABLE ${table} DROP COLUMN ${q(c.from!)}`)
+    for (const c of kept) if (c.name.trim() !== c.from) out.push(`ALTER TABLE ${table} RENAME COLUMN ${q(c.from!)} TO ${q(c.name)}`)
+    for (const c of kept) {
+      const was = old.get(c.from!)!
+      const column = `ALTER TABLE ${table} ALTER COLUMN ${q(c.name)}`
+      if (c.type.trim() !== was.type.trim()) out.push(`${column} SET DATA TYPE ${c.type.trim()}`)
+      if (c.default.trim() !== was.default.trim()) out.push(c.default.trim() ? `${column} SET DEFAULT ${c.default.trim()}` : `${column} DROP DEFAULT`)
+      // It can be told that a value may be missing, but not the other way round.
+      if (c.nullable && !was.nullable) out.push(`${column} DROP NOT NULL`)
+      if (c.comment !== was.comment) out.push(`COMMENT ON COLUMN ${table}.${q(c.name)} IS ${literal(c.comment, 'text', engine)}`)
+    }
+    for (const c of added) out.push(`ALTER TABLE ${table} ADD COLUMN ${q(c.name)} ${trinoColumn(c)}`)
     if (after.name.trim() !== before.name) out.push(`ALTER TABLE ${table} RENAME TO ${qualified(schema, after.name.trim(), engine)}`)
     return out
   }

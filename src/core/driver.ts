@@ -6,7 +6,7 @@ import type {
 
 export interface ExecuteOptions {
   maxRows: number
-  /** Asks the server to refuse every change. Only for ClickHouse, BigQuery and Snowflake, where a transaction cannot do that. */
+  /** Asks the server to refuse every change. Only for ClickHouse, BigQuery, Snowflake and Trino, where a transaction cannot do that. */
   readOnly?: boolean
 }
 

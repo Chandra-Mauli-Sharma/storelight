@@ -1,3 +1,4 @@
+import { trinoPlan } from './trino'
 /** Reads the query plans of each server into one shape. */
 export interface PlanNode {
   title: string
@@ -15,7 +16,7 @@ export interface PlanNode {
   children: PlanNode[]
 }
 /** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
-export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle' | 'bigquery' | 'snowflake'
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle' | 'bigquery' | 'snowflake' | 'trino'
 
 export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'PostgreSQL') return 'postgres'
@@ -26,6 +27,7 @@ export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'Oracle') return 'oracle'
   if (flavor === 'BigQuery') return 'bigquery'
   if (flavor === 'Snowflake') return 'snowflake'
+  if (flavor === 'Trino') return 'trino'
   if (flavor === 'MariaDB') return 'mariadb'
   const [major = 0, minor = 0, patch = 0] = version.split(/[^\d]+/).map(Number)
   return major > 8 || (major === 8 && (minor > 0 || patch >= 18)) ? 'mysql' : 'table'
@@ -40,6 +42,7 @@ export function explainSql(sql: string, style: PlanStyle, analyze: boolean): str
   // BigQuery has no EXPLAIN. The connection asks what the query would read, and for the stages when it was run.
   if (style === 'bigquery') return `EXPLAIN ${analyze ? 'ANALYZE ' : ''}${sql}`
   // It cannot measure a query while running it.
+  if (style === 'trino') return `EXPLAIN (TYPE LOGICAL, FORMAT JSON) ${sql}`
   if (style === 'snowflake') return `EXPLAIN USING TABULAR ${sql}`
   // The connection has the plan written to a table and reads it from there.
   if (style === 'oracle') return `EXPLAIN ${sql}`
@@ -221,6 +224,7 @@ export function readPlan(columns: string[], rows: (string | null)[][], style: Pl
   if (style === 'sqlite') return fromSqlite(rows)
   if (style === 'mssql') return fromMssql(columns, rows)
   if (style === 'oracle') return fromOracle(columns, rows)
+  if (style === 'trino') return trinoPlan(rows.map((r) => r[0]).join('\n'))
   if (style === 'snowflake') return fromSnowflake(columns, rows)
   if (style === 'bigquery') {
     const [first, ...steps] = rows.map(([title, detail, read, , ms]): PlanNode => ({ title: title ?? '', detail: detail ?? '', estimatedRows: null, actualRows: number(read), ms: number(ms), cost: null, fullScan: false, children: [] }))
