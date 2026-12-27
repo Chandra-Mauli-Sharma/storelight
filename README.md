@@ -91,6 +91,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Back up, restore, and copy tables between kinds of database
 - Import and export CSV, Excel and JSON, or query the files with SQL
 - Run queries on a schedule, with alerts
+- Review a query before it runs: likely mistakes are marked as you write, and missing indexes are found
 - Check the data of a table, now or on a schedule: empty values, duplicates, links that lead nowhere, and your own rules
 - Fill tables with realistic test data
 - Manage users and rights, and stop what the server is running

@@ -3,6 +3,7 @@ import { dropSql, isRelation } from '../../shared/routines'
 import { definitionPath } from '../../shared/elastic'
 import { oracleWord } from '../../shared/oracle'
 import { mongoCollection } from '../../shared/mongo'
+import { reviewSql } from '../../shared/review'
 import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
 import { renameSql } from '../../shared/ddl'
@@ -168,7 +169,11 @@ export async function removeProfile(profile: ProfileSummary): Promise<void> {
 /** Stops before statements that are destructive, and before any write to production. */
 export async function confirmRun(script: string, profile: ProfileSummary, database?: string): Promise<boolean> {
   if (profile.readOnly) return true
-  const judged = splitStatements(script, profile.engine).map((s) => ({ ...judge(s.sql, profile.engine), sql: s.sql }))
+  const judged = splitStatements(script, profile.engine).map((s) => {
+    const { dangers, ...rest } = judge(s.sql, profile.engine)
+    const mistakes = rest.effect === 'write' ? reviewSql(s.sql, profile.engine, { main: '', schemas: [], tables: [], routines: [] }).filter((f) => f.level === 'wrong' && !dangers.includes(f.why)).map((f) => `${f.title}. ${f.why}`) : []
+    return { ...rest, dangers: [...dangers, ...mistakes], sql: s.sql }
+  })
   const production = profile.environment === 'production'
   const risky = judged.filter((j) => j.dangers.length > 0 || (production && !['read', 'transaction', 'session'].includes(j.effect)))
   if (!risky.length) return true

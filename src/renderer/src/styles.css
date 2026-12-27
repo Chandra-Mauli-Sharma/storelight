@@ -1100,3 +1100,16 @@ code.plain { font: inherit; }
 .check-form .row input { width: 110px; }
 .check-form .row input.count { width: 80px; }
 .check-form textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.review { margin: 12px 0 0; padding: 0; list-style: none; }
+.review li { display: flex; gap: 10px; padding: 11px 0; border-top: 1px solid var(--line-soft); }
+.review li > svg { flex: none; margin-top: 2px; color: var(--ink-soft); }
+.review li[data-level='wrong'] > svg { color: var(--production); }
+.review li[data-level='slow'] > svg { color: var(--staging); }
+.review li > div { min-width: 0; }
+.review strong { font-weight: 550; }
+.review code { margin-left: 8px; padding: 1px 6px; font: 11.5px var(--mono); color: var(--ink-soft); background: var(--well); border-radius: 5px; overflow-wrap: anywhere; }
+.review p { margin: 3px 0 0; line-height: 1.45; }
+.review li button { margin-top: 8px; }
+.review-fine { display: flex; gap: 9px; margin-top: 14px; line-height: 1.45; }
+.review-fine svg { flex: none; margin-top: 2px; color: var(--accent); }
+.cm-tooltip-lint { max-width: 460px; }

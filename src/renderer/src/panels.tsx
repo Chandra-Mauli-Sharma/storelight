@@ -143,7 +143,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
       <label className="check"><input type="checkbox" checked={draft.checkUpdates} onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })} />Tell me when a new version is out</label>
       <label className="check"><input type="checkbox" checked={draft.keepRunning} onChange={(e) => setDraft({ ...draft, keepRunning: e.target.checked })} />Keep running in the {window.bridge.platform === 'darwin' ? 'menu bar' : 'tray'} when the window is closed, for schedules and AI tools</label>
       <label className="check"><input type="checkbox" checked={draft.keepUndo} onChange={(e) => setDraft({ ...draft, keepUndo: e.target.checked })} />Offer to undo an INSERT, UPDATE or DELETE of up to 1,000 rows</label>
-      <label className="check"><input type="checkbox" checked={draft.checkNames} onChange={(e) => setDraft({ ...draft, checkNames: e.target.checked })} />Mark names in a query that the database does not have</label>
+      <label className="check"><input type="checkbox" checked={draft.checkNames} onChange={(e) => setDraft({ ...draft, checkNames: e.target.checked })} />Mark likely mistakes in a query, and names that the database does not have</label>
       <label className="check"><input type="checkbox" checked={draft.veil} onChange={(e) => setDraft({ ...draft, veil: e.target.checked })} />Hide personal data, such as names, email addresses and phone numbers</label>
       <label className="check"><input type="checkbox" checked={draft.vim} onChange={(e) => setDraft({ ...draft, vim: e.target.checked })} />Use the keys of Vim in the editor</label>
     </Modal>

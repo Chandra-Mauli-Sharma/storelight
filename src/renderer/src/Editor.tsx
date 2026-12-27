@@ -10,6 +10,7 @@ import { getCM, Vim, vim } from '@replit/codemirror-vim'
 import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } from 'react'
 import { commentAt } from '../../shared/assistant'
 import { nameAt, unknownNames } from '../../shared/names'
+import { reviewSql } from '../../shared/review'
 import type { Engine } from '../../shared/types'
 import { sendCommand } from './commands'
 import { sqlLanguage, type Known } from './dialects'
@@ -82,11 +83,15 @@ const offer = (engine: Engine) => EditorView.decorations.compute(['doc', 'select
   return Decoration.set([Decoration.widget({ widget: new Offer(task.old !== ''), side: 1 }).range(task.to)])
 })
 
-/** Marks the tables and columns that the database does not have, once typing has paused. */
-const check = (engine: Engine, { catalog }: Known) => linter(({ state }) => unknownNames(state.doc.toString(), engine, catalog, state.selection.main.head).map(({ from, to, message, instead }) => ({
+/** Marks the tables and columns that the database does not have, and likely mistakes, once typing has paused. */
+const check = (engine: Engine, { catalog }: Known) => linter(({ state }) => [...unknownNames(state.doc.toString(), engine, catalog, state.selection.main.head).map(({ from, to, message, instead }) => ({
   from, to, message, severity: 'warning' as const,
   ...(instead === undefined ? {} : { actions: [{ name: `Change to ${instead}`, apply: (view: EditorView, start: number, end: number) => view.dispatch({ changes: { from: start, to: end, insert: instead }, userEvent: 'input.complete' }) }] }),
-})), { delay: 600 })
+})), ...reviewSql(state.doc.toString(), engine, catalog).filter((f) => f.level === 'wrong' && !(state.selection.main.head >= f.from && state.selection.main.head <= f.to)).map(({ from, to, title, why, fix }) => ({
+  from, to, message: `${title}. ${why}`, severity: 'warning' as const,
+  // Where it stands now is what the editor gives, so the change moves along with it.
+  ...(fix ? { actions: [{ name: fix.name, apply: (view: EditorView, start: number) => view.dispatch({ changes: { from: start + fix.from - from, to: start + fix.to - from, insert: fix.text }, userEvent: 'input.complete' }) }] } : {}),
+}))], { delay: 600 })
 
 const LISTED = 14
 /** Shows what a table holds, or the type of a column, below the pointer. */

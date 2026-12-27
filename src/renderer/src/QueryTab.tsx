@@ -33,6 +33,7 @@ import { unknownNames } from '../../shared/names'
 import { KeysFor, titled } from './shortcuts'
 import { Icon } from './icons'
 import { FasterDialog } from './FasterDialog'
+import { ReviewDialog } from './ReviewDialog'
 import { PlanView } from './PlanView'
 import { GraphView } from './GraphView'
 import { readGraph } from '../../shared/graph'
@@ -340,6 +341,13 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!profile) return toast('Choose a connection first.', 'bad')
     if (await connect(profile.id)) setBuilding(true)
   }
+  const [reviewing, setReviewing] = useState<string | null>(null)
+  const review = async (): Promise<void> => {
+    if (!profile) return toast('Choose a connection first.', 'bad')
+    const sql = (editor.current?.selection()?.text ?? currentSql()).trim()
+    if (!sql) return toast('Write a query first.')
+    if (await connect(profile.id)) setReviewing(sql)
+  }
   const [faster, setFaster] = useState<{ sql: string; nodes: PlanNode[]; measured: boolean } | null>(null)
   const explainPlan = async (plan: { nodes: PlanNode[]; measured: boolean }, sql: string): Promise<void> => {
     setAsking(true)
@@ -410,11 +418,12 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           : <button className="primary" onClick={() => void run(false)} title={tab.whole ? 'Run the selection, or every statement here' : 'Run the selection, or the statement at the cursor'}><Icon name="play" />{tab.whole ? 'Run all' : 'Run'}</button>}
         {!tab.whole && <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>}
         {(isSql(engine) || engine === 'neo4j') && <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>}
+        {isSql(engine) && <button className="quiet" title="Look for mistakes and missing indexes before you run it" onClick={() => void review()}>Review</button>}
         {isSql(engine) && <button className="quiet" onClick={tidy}>Format</button>}
         {isSql(engine) && <button className="quiet" title="Make a query by clicking" onClick={() => void build()}>Build</button>}
         <button className="quiet" aria-pressed={asking} title={titled('Get help with a query', 'ask-ai')} onClick={() => setAsking(!asking)}><Icon name="spark" />Ask AI</button>
         {writing && <button className="quiet" role="status" title="Stop" onClick={() => void api.stopAssistant(writing)}><span className="spinner" />Writing. Stop</button>}
-        <button className="quiet" onClick={() => void saveForLater()}><Icon name="saved" />Save query</button>
+        <button className="icon-button" aria-label="Save query" title={titled('Save query', 'save-query')} onClick={() => void saveForLater()}><Icon name="saved" /></button>
         <span className="grow" />
         {status?.transaction && (
           <span className="transaction">
@@ -470,6 +479,9 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           lastBuilt.current = { sql, built }
           if (now) void run(false)
         }} />}
+      {reviewing !== null && profile && <ReviewDialog connection={profile.id} database={catalogDatabase(profile.id, database)} engine={engine} sql={reviewing} known={names} onClose={() => setReviewing(null)}
+        onFix={(sql) => { useAnswer(sql, reviewing); setReviewing(sql) }}
+        onAsk={() => { const sql = reviewing; setReviewing(null); setAsking(true); requestAnimationFrame(() => void asker.current?.ask('Review this query before I run it. Is anything wrong, risky or slow about it?', { sql })) }} />}
       {faster && profile && <FasterDialog connection={profile.id} database={database} sql={faster.sql} plan={faster.nodes} measured={faster.measured} onUse={(code) => useAnswer(code, faster.sql)} onClose={() => setFaster(null)} />}
       {asking && <AskPanel ref={asker} connection={profile?.id ?? null} database={tab.database} current={currentSql} result={result?.set?.columns.length ? { sql: result.sql, set: result.set } : null} connect={() => (profile ? connect(profile.id) : Promise.resolve(false))} onUse={useAnswer} catalog={names.catalog} keys={names.keys} onRun={(code, old) => { useAnswer(code, old); void run(false) }} onClose={() => setAsking(false)} />}
       </div>

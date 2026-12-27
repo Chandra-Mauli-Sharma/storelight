@@ -15,8 +15,8 @@ export interface UnknownName {
   /** What was most likely meant, as it is written in SQL. */
   instead?: string
 }
-interface Source { path: string[]; token: Token; as: string; table: KnownTable | null; from: number; to: number }
-interface Read {
+export interface Source { path: string[]; token: Token; as: string; table: KnownTable | null; from: number; to: number }
+export interface Read {
   tokens: Token[]
   sources: Source[]
   /** Something after FROM has columns that are not known: a subquery, a function or a name from WITH. */
@@ -66,7 +66,7 @@ export function closest(name: string, all: string[]): string | null {
 }
 
 /** Whether a name in a query is this one. PostgreSQL, Oracle and Snowflake change the letters of a name without quotes. */
-const means = (token: Token, name: string, engine: Engine): boolean => {
+export const means = (token: Token, name: string, engine: Engine): boolean => {
   const text = bare(token.text)
   if (engine === 'postgres') return (token.kind === 'ident' ? text : text.toLowerCase()) === name
   if (inCapitals(engine)) return (token.kind === 'ident' ? text : text.toUpperCase()) === name
@@ -75,7 +75,8 @@ const means = (token: Token, name: string, engine: Engine): boolean => {
 const isName = (t: Token | undefined): t is Token => t?.kind === 'ident' || (t?.kind === 'word' && !ENDS_FROM.has(t.text.toLowerCase()) && !/^[@$#]/.test(t.text))
 const lower = (t: Token | undefined): string => (t?.kind === 'word' ? t.text.toLowerCase() : '')
 
-function read(sql: string, start: number, engine: Engine, catalog: Catalog): Read {
+/** Reads which tables a statement names. */
+export function read(sql: string, start: number, engine: Engine, catalog: Catalog): Read {
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment').map((t) => ({ ...t, start: t.start + start, end: t.end + start }))
   const out: Read = { tokens, sources: [], open: false, given: [] }
   /** For every open bracket, whether a query stands in it. In extract(year FROM x) none does. */
