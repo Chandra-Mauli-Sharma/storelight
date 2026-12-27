@@ -2,6 +2,10 @@
 
 Newest first. Small fixes are left out.
 
+## 1.70 (28 December 2026)
+
+- An extension for VS Code: it underlines the statements in a SQL file that lose data, stop an app or rewrite a table, says what is usually done in their place, and has a quick fix for a change that is meant. It also offers Storelight to the AI tools of VS Code through MCP. Each release has it as a `.vsix` file
+
 ## 1.69 (28 December 2026)
 
 - A safety check for database changes: `npx storelight check db/migrations` reads migration files and says which statements lose data, stop an app that is running or hold a table up, such as a dropped column, a required column without a default or an index that makes writes wait. A [GitHub Action](docs/CHECK.md) does it in every pull request, marks the lines and writes one comment. It needs no database and not the app

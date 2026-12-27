@@ -139,6 +139,10 @@ The [guide for teams](docs/TEAMS.md) covers people, https and backups.
 
 The [guide to the check](docs/CHECK.md) lists what it finds and how to allow a change that is meant.
 
+## In VS Code
+
+The Storelight extension underlines the same statements while you write a migration, with the reason and what is usually done in its place, and a quick fix for a change that is meant. It also offers the app to the AI tools of VS Code through MCP. Each release has it as a `.vsix` file: in VS Code, choose *Extensions: Install from VSIX…*. The [page of the extension](vscode/README.md) says more.
+
 ## Careful with your data
 
 - **You see the SQL first.** Row and structure edits show their SQL before anything runs.

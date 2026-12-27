@@ -1,0 +1,33 @@
+{
+  "name": "storelight",
+  "displayName": "Storelight: safety check for SQL migrations",
+  "description": "Underlines the statements in a SQL file that lose data, stop an app or need a rewrite of the table, and adds the Storelight database client to AI tools through MCP.",
+  "version": "1.70.0",
+  "publisher": "cmsdev",
+  "license": "MIT",
+  "icon": "icon.png",
+  "repository": { "type": "git", "url": "https://github.com/Chandra-Mauli-Sharma/storelight.git", "directory": "vscode" },
+  "homepage": "https://chandra-mauli-sharma.github.io/storelight/",
+  "bugs": { "url": "https://github.com/Chandra-Mauli-Sharma/storelight/issues" },
+  "engines": { "vscode": "^1.101.0" },
+  "categories": ["Linters", "Other"],
+  "keywords": ["sql", "migration", "database", "postgresql", "mysql", "mcp", "linter", "schema"],
+  "main": "./dist/extension.js",
+  "activationEvents": ["onLanguage:sql"],
+  "contributes": {
+    "commands": [
+      { "command": "storelight.checkFile", "title": "Check this SQL file", "category": "Storelight" },
+      { "command": "storelight.open", "title": "Open the database client", "category": "Storelight" }
+    ],
+    "configuration": {
+      "title": "Storelight",
+      "properties": {
+        "storelight.check.enabled": { "type": "boolean", "default": true, "description": "Underline statements in SQL files that lose data, stop an app while they run, or rewrite a whole table." },
+        "storelight.check.files": { "type": "string", "default": "**/*.sql", "description": "Which SQL files are checked, as a glob. For only your migrations, something like **/migrations/**/*.sql." },
+        "storelight.check.engine": { "type": "string", "enum": ["auto", "postgres", "mysql", "mssql", "oracle", "sqlite"], "default": "auto", "description": "The kind of database the files are for. With auto, Storelight tells from how each file is written." },
+        "storelight.mcp.enabled": { "type": "boolean", "default": true, "description": "Offer the Storelight app to AI tools in this editor as an MCP server. The app must be open, with MCP turned on in it." }
+      }
+    },
+    "mcpServerDefinitionProviders": [{ "id": "storelight.mcp", "label": "Storelight" }]
+  }
+}
