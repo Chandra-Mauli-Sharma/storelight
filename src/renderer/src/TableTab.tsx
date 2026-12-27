@@ -3,13 +3,14 @@ import { createPortal } from 'react-dom'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
 import { filterFrom, filterQuestion } from '../../shared/assistant'
 import { isHashTable } from '../../shared/redis'
-import { hasSchemas, isClipped, isRelational, isSql, rowNoun, type Engine } from '../../shared/types'
+import { hasSchemas, isClipped, isRelational, isSql, isStateless, rowNoun, type Engine } from '../../shared/types'
 import { connect, formatCount, formatDuration, keepEditsFirst } from './actions'
 import { useCommands } from './commands'
 import { Designer } from './Designer'
 import { ask } from './dialogs'
 import { CombineDialog } from './CombineDialog'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
+import { CopyMenu } from './copying'
 import { Grid, Inspector, NothingPicked, wholeValue, type CellRef, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import { useUndo } from './undo'
@@ -128,7 +129,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const noun = rowNoun(profile?.engine)
   const redis = profile?.engine === 'redis'
   const editable = detail.kind === 'table' && detail.rowKey.length > 0 && !profile?.readOnly
-  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? (profile?.engine === 'elastic' ? 'Open the index behind this alias to edit its documents' : 'Views cannot be edited here') : profile?.engine === 'elastic' ? 'A data stream only takes new documents' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : profile?.engine === 'clickhouse' ? 'ClickHouse has no unique keys, so change rows with a query' : profile?.engine === 'bigquery' ? 'BigQuery does not check its keys, so change rows with a query' : profile?.engine === 'cassandra' ? 'Counters and tables of the server cannot be edited here' : profile?.engine === 'dynamo' ? 'This table has no key that can be used here' : 'No primary key, so rows cannot be edited safely'
+  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? (profile?.engine === 'elastic' ? 'Open the index behind this alias to edit its documents' : 'Views cannot be edited here') : profile?.engine === 'elastic' ? 'A data stream only takes new documents' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : profile?.engine === 'clickhouse' ? 'ClickHouse has no unique keys, so change rows with a query' : isStateless(profile?.engine) ? 'This server does not check its keys, so change rows with a query' : profile?.engine === 'cassandra' ? 'Counters and tables of the server cannot be edited here' : profile?.engine === 'dynamo' ? 'This table has no key that can be used here' : 'No primary key, so rows cannot be edited safely'
 
   useEffect(() => setStatus(tab.id, { edits: pending }), [pending, tab.id])
 
@@ -227,7 +228,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
       setSelection(null)
     }
   }
-  const pasteAt = (at: CellRef, block: (string | null)[][]): void => {
+  const pasteAt = (at: CellRef, block: (string | null)[][], exact: boolean): void => {
     const extra = at.row + block.length - rows.length
     if (extra > 0) setAdded((all) => [...all, ...Array.from({ length: extra }, (): Draft => ({}))])
     let skipped = 0
@@ -236,7 +237,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         const column = columns[at.col + c]
         if (!column || !canEdit(at.row + r, at.col + c)) skipped++
         // A spreadsheet has no NULL. An empty cell can only be text in a text column.
-        else edit(at.row + r, at.col + c, value ?? (column.kind === 'text' ? '' : null))
+        else edit(at.row + r, at.col + c, value ?? (column.kind === 'text' && !exact ? '' : null))
       }
     }
     if (skipped) toast(`${skipped} ${skipped === 1 ? 'value does' : 'values do'} not fit here and ${skipped === 1 ? 'was' : 'were'} left out.`)
@@ -347,6 +348,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const estimate = useApp((s) => s.objects[JSON.stringify([tab.connectionId, tab.database, tab.schema])]?.find((o) => o.name === tab.table)?.rowEstimate)
   const filters = request.filters.length + (request.rawWhere.trim() ? 1 : 0)
   const from = request.offset + 1
+  const whole = isRelational(profile?.engine) ? (row: number) => (row < loaded.length ? wholeValue(tab.connectionId, database, detail, columns.map((c) => c.name), loaded[row]) : undefined) : undefined
   const to = request.offset + loaded.length
   // The last page shows how many rows there are, unless the server did not look at all of them.
   const total = counted ?? (page && !page.hasMore && !page.note && loaded.length ? String(to) : null)
@@ -381,13 +383,13 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         <div className="with-inspector" aria-busy={loading}>
           {page && !outOfDate && (
             <Grid columns={columns} rows={rows} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
-              engine={profile?.engine ?? 'mysql'} table={{ schema: tab.schema, name: tab.table }} menu={menu} follow={follow}
+              engine={profile?.engine ?? 'mysql'} table={{ schema: tab.schema, name: tab.table }} whole={whole} menu={menu} follow={follow}
               sort={request.sort} setSort={(sort) => void go({ offset: 0, sort })} hidden={hiddenColumns} onHide={setHiddenColumns} changed={changed}
               {...(redis ? {} : { onSummary: (col: number) => { if (canSummarise(columns[col]!.kind, profile?.engine ?? 'mysql')) setSummed(columns[col]!.name); else toast('A column of this type cannot be summarized.') } })}
               onSort={(column) => void go({ offset: 0, sort: request.sort?.column !== column ? { column, descending: false } : request.sort.descending ? null : { column, descending: true } })}
               editing={{
                 onUndo: () => { if (history.undo()) return true; if (saves && !pending) void putBack(); return saves > 0 }, onRedo: history.redo, optionsOf: (c) => optionsOf(columns[c]!.type),
-                canEdit, onEdit: edit, onPaste: (at, block) => (editable ? pasteAt(at, block) : toast(why, 'bad')),
+                canEdit, onEdit: edit, onPaste: (at, block, exact) => (editable ? pasteAt(at, block, exact) : toast(why, 'bad')),
                 isDirty: (r, c) => (r < loaded.length ? edits[r]?.[columns[c]!.name] !== undefined : added[r - loaded.length]?.[columns[c]!.name] !== undefined),
                 rowState: (r) => (deleted.has(r) ? 'deleted' : r >= loaded.length ? 'new' : null),
               }} />
@@ -400,7 +402,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
           {inspect && focus && columns[focus.col] && (
             <Inspector columns={columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)}
               canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)}
-              {...(isRelational(profile?.engine) && focus.row < loaded.length ? { load: wholeValue(tab.connectionId, database, detail, columns.map((c) => c.name), loaded[focus.row]) } : {})} />
+              load={whole?.(focus.row)} />
           )}
         </div>
       )}
@@ -425,6 +427,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         <span className="grow" />
         <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Read these rows again every few seconds, and mark what changed" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
+        <CopyMenu {...{ columns, rows, selection, whole }} hidden={hiddenColumns} engine={profile?.engine ?? 'mysql'} keyColumns={detail.rowKey} table={{ schema: tab.schema, name: tab.table }} />
         <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format) => void exporter.start(tab.connectionId, database, { format, source: { browse: request }, suggestedName: tab.table })} onCombine={() => setCombining(true)} />
         <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>
       </div>

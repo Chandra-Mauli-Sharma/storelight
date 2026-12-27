@@ -2,7 +2,7 @@
 import type { SchemaShape, TableDiff } from './compare'
 import { dropSql, editScript } from './routines'
 import { quoteIdent, tokenize, type Token } from './sql'
-import type { Engine, ServerInfo } from './types'
+import { inCapitals, type Engine, type ServerInfo } from './types'
 
 export type CodeKind = 'view' | 'materialized view' | 'function' | 'procedure' | 'package' | 'trigger'
 export interface CodeShape {
@@ -38,7 +38,7 @@ export function cutSchema(sql: string, engine: Engine, schema: string, names: Se
   const parts = ['']
   const fold = (name: string): string => (engine === 'mssql' ? name.toLowerCase() : name)
   // A name without quotes means capitals there.
-  const read = (t: Token): string => (engine === 'oracle' && t.kind === 'word' ? t.text.toUpperCase() : fold(plainName(t.text)))
+  const read = (t: Token): string => (inCapitals(engine) && t.kind === 'word' ? t.text.toUpperCase() : fold(plainName(t.text)))
   const known = new Set([...names].map(fold))
   const put = (text: string): void => { parts[parts.length - 1] += text }
   const walk = (text: string): void => {

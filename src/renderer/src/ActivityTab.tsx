@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import type { DbErrorInfo, ServerProcess } from '../../shared/types'
+import { isStateless, type DbErrorInfo, type ServerProcess } from '../../shared/types'
 import { formatCount } from './actions'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
@@ -115,9 +115,9 @@ export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): Rea
       {current && (
         <div className="process">
           <div className="toolbar">
-            <strong>{engine === 'mongodb' && current.state === 'transaction' ? 'Session' : engine === 'clickhouse' || engine === 'bigquery' ? 'Query' : 'Connection'} {current.id}</strong>
+            <strong>{engine === 'mongodb' && current.state === 'transaction' ? 'Session' : engine === 'clickhouse' || isStateless(engine) ? 'Query' : 'Connection'} {current.id}</strong>
             {engine !== 'mssql' && <button disabled={profile?.readOnly || (engine === 'redis' ? current.detail !== 'Waiting for data' : current.state !== 'running')} onClick={() => void stop(current, 'query')}><Icon name="stop" size={13} />Stop query</button>}
-            {engine !== 'clickhouse' && engine !== 'bigquery' && <button disabled={profile?.readOnly || (engine === 'mongodb' && current.state !== 'transaction')} onClick={() => void stop(current, 'connection')}>{engine === 'mongodb' ? 'End transaction' : 'Close connection'}</button>}
+            {engine !== 'clickhouse' && !isStateless(engine) && <button disabled={profile?.readOnly || (engine === 'mongodb' && current.state !== 'transaction')} onClick={() => void stop(current, 'connection')}>{engine === 'mongodb' ? 'End transaction' : 'Close connection'}</button>}
             {current.sql && engine !== 'redis' && <button className="quiet" onClick={() => newQuery({ connectionId: tab.connectionId, database: current.database, sql: current.sql })}>Open as a query</button>}
             <span className="muted">{[current.app, current.detail].filter(Boolean).join(', ')}</span>
           </div>

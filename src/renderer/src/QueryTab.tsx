@@ -15,6 +15,7 @@ import { ask } from './dialogs'
 import { Editor, type EditorHandle } from './Editor'
 import { CombineDialog } from './CombineDialog'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
+import { CopyMenu } from './copying'
 import { Grid, Inspector, wholeValue, NothingPicked, type CellRef, isBlock, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
 import { useKnown } from './known'
@@ -217,7 +218,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!isSql(engine)) return
     const text = editor.current?.text() ?? ''
     try {
-      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse', duckdb: 'duckdb', oracle: 'plsql', bigquery: 'bigquery' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
+      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse', duckdb: 'duckdb', oracle: 'plsql', bigquery: 'bigquery', snowflake: 'snowflake' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
     } catch {
       toast('This SQL could not be formatted. Check it for a syntax error.', 'bad')
     }
@@ -450,7 +451,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><KeysFor command="run">{tab.whole ? 'runs everything' : 'runs the statement at the cursor'}</KeysFor></p><p><KeysFor command="ask-ai">asks AI to write it</KeysFor></p></div>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} meant={meant(result.sql)} onMeant={(m) => void mean(result.sql, m)} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
-                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle'].includes(planStyle(info.flavor, info.version)))} />
+                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle', 'snowflake'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} undo={result.undo} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={(repeated, maxRows) => reload(shown, result.sql, repeated, maxRows)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
@@ -613,6 +614,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const summary = useCallback(() => Promise.resolve(summariseRows(rows, summed!, set.columns[summed!]!)), [rows, summed, set])
   /** New rows come after the ones from the server. This is the place among them, or below zero. */
   const newAt = (row: number): number => row - order.length
+  const whole = from && profile ? (row: number) => (newAt(row) < 0 ? wholeValue(profile.id, catalogDatabase(profile.id, tab.database) || (engine === 'mysql' ? from.detail.schema : ''), from.detail, from.columns, set.rows[order[row]!]) : undefined) : undefined
   const canEdit = (row: number, col: number): boolean => {
     const name = from?.columns[col]
     const target = name ? from!.detail.columns.find((c) => c.name === name) : undefined
@@ -632,13 +634,13 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
     return { ...all, edits }
   }
   const edit = (row: number, col: number, value: string | null): void => setDrafts(withEdit(drafts, row, col, value))
-  const paste = (at: CellRef, block: (string | null)[][]): void => {
+  const paste = (at: CellRef, block: (string | null)[][], exact: boolean): void => {
     if (!from) return toast(why ?? 'These rows cannot be edited', 'bad')
     let next = drafts
     let left = 0
     for (const [r, line] of block.entries()) {
       for (const [c, value] of line.entries()) {
-        if (at.row + r < rows.length && canEdit(at.row + r, at.col + c)) next = withEdit(next, at.row + r, at.col + c, value ?? (set.columns[at.col + c]!.kind === 'text' ? '' : null))
+        if (at.row + r < rows.length && canEdit(at.row + r, at.col + c)) next = withEdit(next, at.row + r, at.col + c, value ?? (set.columns[at.col + c]!.kind === 'text' && !exact ? '' : null))
         else left++
       }
     }
@@ -729,7 +731,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
     <>
       {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : mapped ? <MapView set={set} config={mapped} onChange={(map) => setChart({ columns: columnsOf(set), config: null, map })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
         <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection}
-          {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})}
+          {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})} whole={whole}
           editing={{
             canEdit, onEdit: edit, onPaste: paste, onUndo: history.undo, onRedo: history.redo, optionsOf: (c) => optionsOf(set.columns[c]!.type), isDirty: (r, c) => (newAt(r) < 0 ? drafts.edits[order[r]!] : drafts.added[newAt(r)])?.[c] !== undefined, rowState: (r) => (newAt(r) >= 0 ? 'new' : drafts.deleted.has(order[r]!) ? 'deleted' : null),
           }}
@@ -748,7 +750,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         {summed !== null && set.columns[summed] && <ColumnPanel column={set.columns[summed]} load={summary} of={set.truncated ? ' shown. The query has more' : ''} onClose={() => setSummed(null)} />}
         {inspect && !(column && focus) && <NothingPicked onClose={() => setInspect(false)} />}
         {inspect && column && focus && <Inspector columns={set.columns} row={rows[focus.row]} col={focus.col} onPick={(col) => setSelection({ anchor: { row: focus.row, col }, focus: { row: focus.row, col } })} onClose={() => setInspect(false)} canEdit={(col) => canEdit(focus.row, col)} onChange={(col, value) => edit(focus.row, col, value)}
-          {...(from && profile && newAt(focus.row) < 0 ? { load: wholeValue(profile.id, catalogDatabase(profile.id, tab.database) || (engine === 'mysql' ? from.detail.schema : ''), from.detail, from.columns, set.rows[order[focus.row]!]) } : {})} />}
+          load={whole?.(focus.row)} />}
       </div>}
       {choosing && <ContextMenu x={choosing.x} y={choosing.y} close={() => setChoosing(null)} items={others.map((o) => ({ label: o.label, checked: against?.set === o.set, run: () => setAgainst(o) }))} />}
       {scheduling && profile && <ScheduleDialog schedule={newSchedule({ name: /^Query \d+$/.test(tab.title) ? '' : tab.title, connectionId: profile.id, database: tab.database, sql })} onClose={() => setScheduling(false)} />}
@@ -775,6 +777,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         {undoButton}
         {repeats && !locked && <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Run this query again every few seconds, and mark what changed" />}
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
+        {plain && <CopyMenu columns={set.columns} rows={rows} selection={selection} whole={whole} hidden={hiddenColumns} engine={engine} table={from ? { schema: from.detail.schema, name: from.detail.name } : undefined} />}
         <ExportMenu engine={engine} onPick={(f) => void exportAs(f)} onCombine={repeats && !locked && profile ? () => setCombining(true) : undefined} disabled={exporter.running !== null} />
         {repeats && !locked && profile && <button className="quiet" title="Put this on a dashboard" onClick={() => setPinning(true)}><Icon name="dashboards" />Pin</button>}
         {repeats && !locked && profile && <button className="icon-button" aria-label="Run on a schedule" title="Run this on a schedule" onClick={() => setScheduling(true)}><Icon name="schedule" /></button>}

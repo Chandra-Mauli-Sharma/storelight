@@ -137,7 +137,10 @@ export interface Requests {
   openSql(): { path: string; content: string } | null
   saveSql(path: string | null, suggestedName: string, content: string): string | null
   pickFile(kind: FileKind): string | null
-  copy(text: string): void
+  /** With `html`, programs that take tables or styled text get that instead. */
+  copy(text: string, html?: string): void
+  /** Copies as the keys for it would, so that the page can say what goes on the clipboard. */
+  copySelection(): void
   /** Puts a PNG, given as a data URL, on the clipboard. */
   copyImage(dataUrl: string): void
 

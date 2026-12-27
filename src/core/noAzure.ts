@@ -1,2 +1,2 @@
-/** Takes the place of Microsoft's cloud sign-in in the app. See electron.vite.config.ts. */
+/** Takes the place of Azure Key Vault in the app. See electron.vite.config.ts. */
 export {}

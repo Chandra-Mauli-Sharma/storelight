@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { KnownTable } from '../../shared/entities'
-import { hasSchemas, isRelational, mainSchema, type Engine } from '../../shared/types'
+import { hasSchemas, hasLinks, mainSchema, type Engine } from '../../shared/types'
 import { NOTHING_KNOWN, type Known } from './dialects'
 import { api } from './request'
 import { catalogDatabase, objectsKey, useApp } from './state'
@@ -22,7 +22,7 @@ export function useKnown(connectionId: string | null, chosen: string, engine: En
     const places = !hasSchemas(engine) ? (database ? [database] : []) : info.schemas.filter((s) => !['pg_catalog', 'information_schema', 'sys', 'INFORMATION_SCHEMA', 'SYS', 'SYSTEM'].includes(s)).slice(0, 5)
     const read = async (place: string): Promise<KnownTable[]> => {
       // The columns come from both, because only the first knows the views and only the second knows the types.
-      const [columns, drawn] = await Promise.all([api.columns(id, at, place), isRelational(engine) ? api.diagram(id, at, place).catch(() => null) : null])
+      const [columns, drawn] = await Promise.all([api.columns(id, at, place), hasLinks(engine) ? api.diagram(id, at, place).catch(() => null) : null])
       const types = new Map(drawn?.tables.map((t) => [t.name, new Map(t.columns.map((c) => [c.name, c.type]))]))
       if (drawn && place === main) setNames((n) => (stale ? n : { ...n, keys: drawn.keys }))
       return Object.entries(columns).map(([name, list]) => ({

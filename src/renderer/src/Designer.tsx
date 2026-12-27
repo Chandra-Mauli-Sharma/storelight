@@ -26,6 +26,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
   const click = engine === 'clickhouse'
   const duck = engine === 'duckdb'
   const big = engine === 'bigquery'
+  const snow = engine === 'snowflake'
   const [before, setBefore] = useState<TableDraft | null>(null)
   const [draft, setDraft] = useState<TableDraft | null>(() => (detail ? null : blankTable(engine)))
   const [tables, setTables] = useState<Record<string, string[]>>({})
@@ -128,8 +129,8 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
 
           {click && <p className="muted small">The key is the order that the rows are stored in. Searching by its first column is fast. It does not have to be unique, and stays as it is once the table exists.</p>}
 
-          {big && <p className="muted small">BigQuery has no indexes, and does not check that the values of a key are unique. It only uses a key to plan its queries.</p>}
-          {!click && !big && <><h3>Indexes</h3>
+          {(big || snow) && <p className="muted small">{big ? 'BigQuery' : 'Snowflake'} has no indexes, and does not check that the values of a key are unique. It only uses a key to plan its queries.</p>}
+          {!click && !big && !snow && <><h3>Indexes</h3>
           {draft.indexes.map((x, i) => {
             const set = (part: Partial<typeof x>): void => change({ indexes: draft.indexes.map((y) => (y.id === x.id ? { ...y, ...part } : y)) })
             return (

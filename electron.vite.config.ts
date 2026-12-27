@@ -7,8 +7,8 @@ import { defineConfig } from 'electron-vite'
 process.env['VITE_APP_VERSION'] = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version
 
 export default defineConfig({
-  // The SQL Server driver loads 47 MB of code for Microsoft's cloud sign-in, which is not offered.
-  main: { resolve: { alias: [{ find: /^@azure\/.*/, replacement: resolve('src/core/noAzure.ts') }] }, build: { rollupOptions: { input: { index: 'src/main/index.ts', sqliteHost: 'src/core/sqliteHost.ts', duckdbHost: 'src/core/duckdbHost.ts' } } } },
+  // The SQL Server driver can keep column keys in Azure Key Vault, which is not offered.
+  main: { resolve: { alias: [{ find: /^@azure\/keyvault-.*/, replacement: resolve('src/core/noAzure.ts') }] }, build: { rollupOptions: { input: { index: 'src/main/index.ts', sqliteHost: 'src/core/sqliteHost.ts', duckdbHost: 'src/core/duckdbHost.ts' } } } },
   preload: { build: { rollupOptions: { input: 'src/preload/index.ts', output: { format: 'cjs', entryFileNames: 'index.cjs' } } } },
   renderer: {
     root: 'src/renderer',

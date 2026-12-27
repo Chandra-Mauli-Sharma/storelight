@@ -954,7 +954,11 @@ export class App {
       if (kind === 'backup' && !canceled && filePaths[0]) this.pickedBackups.add(filePaths[0])
       return canceled ? null : (filePaths[0] ?? null)
     },
-    copy: (text) => clipboard.writeText(text),
+    copy: async (text, html) => {
+      if (!html) return clipboard.writeText(text)
+      await clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })])
+    },
+    copySelection: () => this.window().webContents.copy(),
     copyImage: async (url) => {
       const [, data] = /^data:image\/png;base64,([\w+/=]+)$/.exec(url) ?? []
       if (!data) throw new DbError('The picture could not be made.')

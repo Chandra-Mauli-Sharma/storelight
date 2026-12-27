@@ -3,7 +3,7 @@ import { matchColumns } from '../../shared/csv'
 import { holdsWholeKeys } from '../../shared/redis'
 import { columnNames } from '../../shared/guess'
 import { oracleWord } from '../../shared/oracle'
-import type { DbErrorInfo, FilePreview, ImportSource, ProfileSummary, TableDetail } from '../../shared/types'
+import { inCapitals, type DbErrorInfo, type FilePreview, type ImportSource, type ProfileSummary, type TableDetail } from '../../shared/types'
 import { formatCount } from './actions'
 import { Modal } from './dialogs'
 import { ErrorPanel } from './QueryTab'
@@ -26,7 +26,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
 }): ReactElement {
   const redis = profile.engine === 'redis'
   // A name in capitals needs no quotes in Oracle.
-  const plainly = (name: string): string => (profile.engine === 'oracle' ? oracleWord(name) : name)
+  const plainly = (name: string): string => (inCapitals(profile.engine) ? oracleWord(name) : name)
   const elastic = profile.engine === 'elastic'
   const cassandra = profile.engine === 'cassandra'
   const dynamo = profile.engine === 'dynamo'

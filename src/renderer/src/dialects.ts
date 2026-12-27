@@ -25,6 +25,13 @@ const BigQuery = SQLDialect.define({
   backslashEscapes: true, doubleQuotedStrings: true, identifierQuotes: '`', hashComments: true, slashComments: false, caseInsensitiveIdentifiers: true,
 })
 
+const Snowflake = SQLDialect.define({
+  keywords: 'all alter and any as asc asof at before begin between by call case cast clone cluster column comment commit connect copy create cross cube current_date current_role current_schema current_timestamp current_user current_warehouse database declare default delete desc describe distinct do drop dynamic else elseif end except exception execute exists explain false fetch file first flatten following for foreign format from full function grant group having ilike immediate in increment inner insert integration intersect into is join key language last lateral left let like limit list local masking match_recognize matched materialized merge minus natural not null nulls offset on or order outer over overwrite partition pattern pipe pivot preceding primary procedure qualify range recluster references regexp rename replace resultset return returns revoke right rlike role rollback rollup row rows sample schema secure select sequence set sets show stage start stream swap table tablesample tag task temporary then to transaction transient trigger true truncate unbounded undrop union unique unpivot unset update use using values view warehouse when where while window with within',
+  types: 'array bigint binary boolean char date datetime decfloat decimal double float geography geometry int integer map number numeric object real smallint string text time timestamp timestamp_ltz timestamp_ntz timestamp_tz tinyint varbinary varchar variant vector',
+  builtin: 'abs any_value approx_count_distinct array_agg array_construct array_contains array_size arrayagg avg ceil coalesce concat contains convert_timezone count count_if dateadd datediff date_part date_trunc dayname decode dense_rank div0 endswith equal_null first_value floor get get_ddl get_path greatest hash iff ifnull initcap is_null_value lag last_value lead least left len length listagg lower max md5 median min mod monthname nullif nvl nvl2 object_agg object_construct object_keys parse_json percentile_cont position rank ratio_to_report regexp_replace regexp_substr replace round row_number split split_part startswith sum sysdate to_char to_date to_json to_number to_timestamp to_varchar to_variant trim try_cast try_parse_json try_to_date try_to_number try_to_timestamp typeof uniform upper uuid_string year zeroifnull',
+  backslashEscapes: true, doubleQuotedStrings: false, identifierQuotes: '"', hashComments: false, slashComments: true, doubleDollarQuotedStrings: true, caseInsensitiveIdentifiers: true,
+})
+
 const Cassandra = SQLDialect.define({
   keywords: 'add aggregate all allow alter and any apply as asc ascii authorize batch begin by called clustering columnfamily compact contains consistency counter create cast custom default delete desc describe distinct drop each_quorum entries execute exists filtering finalfunc from frozen full function functions grant group if in index inet infinity initcond input insert into is json key keys keyspace keyspaces language like limit list local_one local_quorum login materialized modify nan nologin norecursive nosuperuser not null of on one options or order partition password per permission permissions primary quorum rename replace returns revoke role roles schema select set sfunc static storage stype superuser table three to token truncate ttl two type unlogged unset update use user users using values view where with writetime ann false true',
   types: 'ascii bigint blob boolean counter date decimal double duration float frozen inet int list map set smallint text time timestamp timeuuid tinyint tuple uuid varchar varint vector',
@@ -43,7 +50,7 @@ const Oracle = SQLDialect.define({
   types: PLSQL.spec.types ?? '', builtin: PLSQL.spec.builtin ?? '', doubleDollarQuotedStrings: false, doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~:', caseInsensitiveIdentifiers: true, plsqlQuotingMechanism: true, unquotedBitLiterals: false,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery }
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery, snowflake: Snowflake }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -67,7 +74,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'snowflake' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

@@ -309,7 +309,9 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .connection-form details > *:not(summary) { margin-top: 10px; }
 .connection-form summary { font-weight: 550; }
 .outcome { padding: 9px 12px; border-radius: 6px; background: var(--gone); user-select: text; overflow-wrap: anywhere; }
-.outcome[data-good='true'] { background: var(--new); }
+/* Stays in sight, however far down the form goes. */
+.connection-form .outcome { position: sticky; bottom: 0; z-index: 1; background: linear-gradient(var(--gone), var(--gone)), var(--raised); box-shadow: 0 0 0 1px var(--line); }
+.connection-form .outcome[data-good='true'] { background: linear-gradient(var(--new), var(--new)), var(--raised); }
 .risk { color: var(--production); font-weight: 550; }
 .menu-anchor { position: relative; }
 .menu { font: 13px/1.45 var(--sans); }
@@ -724,6 +726,9 @@ code.plain { font: inherit; }
 /* Rows that are read again by themselves */
 .grid-td[data-changed] { animation: changed 2.5s ease-out; }
 @keyframes changed { from, 30% { background: var(--accent-wash); } }
+.grid[data-copied] .grid-td[data-selected] { animation: copied 0.45s ease-out; }
+@keyframes copied { from { background: color-mix(in srgb, var(--accent) 45%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .grid[data-copied] .grid-td[data-selected] { animation: none; } }
 .repeat .turning { animation: spin 2.4s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .repeat .turning { animation: none; } }
 

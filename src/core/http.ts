@@ -2,6 +2,7 @@ import { Agent, request as httpRequest, type IncomingMessage, type OutgoingHttpH
 import { connect as netConnect, isIP } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
+import { gunzip } from 'node:zlib'
 import type { OpenOptions } from './driver'
 import { DbError } from './errors'
 import { tlsOptions, type TlsOptions } from './tls'
@@ -74,7 +75,13 @@ export function send(door: Door, { body, headers, ...to }: Letter, signal: Abort
         else parts.push(part)
       })
       response.on('error', fail)
-      response.on('end', () => { signal.removeEventListener('abort', stop); resolve({ status: response.statusCode ?? 0, answer: Buffer.concat(parts).toString() }) })
+      response.on('end', () => {
+        signal.removeEventListener('abort', stop)
+        const whole = Buffer.concat(parts)
+        const done = (plain: Buffer): void => resolve({ status: response.statusCode ?? 0, answer: plain.toString() })
+        if (response.headers['content-encoding'] !== 'gzip') return done(whole)
+        gunzip(whole, { maxOutputLength: MAX_ANSWER }, (error, plain) => (error ? reject(new DbError('This answer could not be unpacked, or is larger than 200 MB. Ask for less at a time.')) : done(plain)))
+      })
     })
     req.end(body)
   })

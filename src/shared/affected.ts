@@ -1,9 +1,9 @@
 import { firstRows, quoteIdent, splitStatements, tokenize } from './sql'
-import { isRelational, type Engine, type TableColumn, type TableDetail } from './types'
+import { inCapitals, isRelational, type Engine, type TableColumn, type TableDetail } from './types'
 
 /** A name as the server knows it. */
 export function plainName(text: string, quoted: boolean, engine: Engine): string {
-  if (!quoted) return engine === 'postgres' ? text.toLowerCase() : engine === 'oracle' ? text.toUpperCase() : text
+  if (!quoted) return engine === 'postgres' ? text.toLowerCase() : inCapitals(engine) ? text.toUpperCase() : text
   const close = text.at(-1)!
   return text.slice(1, -1).replaceAll(close + close, close)
 }

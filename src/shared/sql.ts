@@ -6,6 +6,7 @@
  * and statements begin and end.
  */
 import { bigqueryLiteral, bigqueryOutside, bigqueryTyped, datasetParts, judgeBigquery, splitBigquery } from './bigquery'
+import { judgeSnowflake, snowflakeLiteral, snowflakeOutside, splitSnowflake } from './snowflake'
 import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
 import { dynamoLiteral, judgeDynamo, splitDynamo } from './dynamo'
 import { elasticAiObjection, elasticLiteral, judgeElastic, redactElastic, splitElastic } from './elastic'
@@ -42,6 +43,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const cql = engine === 'cassandra'
   const oracle = engine === 'oracle'
   const big = engine === 'bigquery'
+  const snow = engine === 'snowflake'
   const starts = oracle ? ORACLE_START : WORD_START
   const inside = oracle ? ORACLE_WORD : WORD
   let i = from
@@ -72,7 +74,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (
-      (c === '/' && next === '/' && cql) ||
+      (c === '/' && next === '/' && (cql || snow)) ||
       (c === '#' && (mysql || big || (click && (next === ' ' || next === '!')))) ||
       (c === '-' && next === '-' && (!mysql || sql[i + 2] === undefined || /[\s\x00-\x1f]/.test(sql[i + 2]!)))
     ) {
@@ -106,14 +108,14 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (c === "'") {
-      push('string', i, quoted(i, "'", mysql || click))
+      push('string', i, quoted(i, "'", mysql || click || snow))
       continue
     }
     if (c === '"') {
       push(mysql ? 'string' : 'ident', i, quoted(i, '"', mysql || click))
       continue
     }
-    if (c === '`' && !postgres && !mssql && !cql && !oracle) {
+    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow) {
       push('ident', i, quoted(i, '`', click || big))
       continue
     }
@@ -130,8 +132,8 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push('string', i, quoted(i + 1, "'", true))
       continue
     }
-    if ((postgres || click || duck || cql) && c === '$') {
-      const tag = /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.exec(sql.slice(i, i + 80))?.[0]
+    if ((postgres || click || duck || cql || snow) && c === '$') {
+      const tag = snow ? (next === '$' ? '$$' : undefined) : /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.exec(sql.slice(i, i + 80))?.[0]
       if (tag) {
         const close = sql.indexOf(tag, i + tag.length)
         push('string', i, close < 0 ? n : close + tag.length)
@@ -192,6 +194,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'cassandra') return splitCql(script)
   if (engine === 'dynamo') return splitDynamo(script)
   if (engine === 'bigquery') return splitBigquery(script)
+  if (engine === 'snowflake') return splitSnowflake(script)
   const out: Statement[] = []
   const add = (start: number, end: number): void => {
     const raw = script.slice(start, end)
@@ -437,7 +440,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'elastic') return judgeElastic(sql)
   if (engine === 'cassandra') return judgeCql(sql)
   if (engine === 'dynamo') return judgeDynamo(sql)
-  const special = engine === 'oracle' ? judgeOracle(sql) : engine === 'bigquery' ? judgeBigquery(sql) : null
+  const special = engine === 'oracle' ? judgeOracle(sql) : engine === 'bigquery' ? judgeBigquery(sql) : engine === 'snowflake' ? judgeSnowflake(sql) : null
   if (special) return special
   const tokens = tokenize(sql, engine).filter((t) => t.kind !== 'comment')
   const words = tokens.filter((t) => t.kind === 'word').map((t) => ({ text: t.text.toUpperCase(), depth: t.depth }))
@@ -579,6 +582,7 @@ export function outsideObjection(sql: string, engine: Engine): string | null {
   if (outside) return `${outside} can affect more than this query.`
   if (engine === 'oracle') return oracleOutside(sql)
   if (engine === 'bigquery') return bigqueryOutside(sql)
+  if (engine === 'snowflake') return snowflakeOutside(sql)
   if (engine === 'duckdb') {
     const file = duckdbFile(sql)
     if (file) return `${file} would be read as a file, which can hold more than this database does.`
@@ -622,6 +626,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'dynamo') return dynamoLiteral(value, kind)
   if (engine === 'oracle') return oracleLiteral(value, kind, readable)
   if (engine === 'bigquery') return bigqueryLiteral(value, kind)
+  if (engine === 'snowflake') return snowflakeLiteral(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {

@@ -128,6 +128,19 @@ class Column {
         default: return 'STRING'
       }
     }
+    if (engine === 'snowflake') {
+      switch (this.kind) {
+        case 'whole': return 'NUMBER(38,0)'
+        case 'decimal': return this.digits + this.scale <= 38 && this.scale <= 37 ? `NUMBER(38,${this.scale})` : 'VARCHAR'
+        case 'float': return 'FLOAT'
+        case 'bool': return 'BOOLEAN'
+        case 'day': return 'DATE'
+        case 'moment': return 'TIMESTAMP_NTZ'
+        case 'zoned': return 'TIMESTAMP_TZ'
+        case 'json': return 'VARIANT'
+        default: return 'VARCHAR'
+      }
+    }
     if (engine === 'duckdb') {
       switch (this.kind) {
         case 'whole': return 'bigint'
@@ -204,7 +217,7 @@ export class TableGuess {
   }
   /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'bigquery'].includes(this.engine))
+    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'bigquery', 'snowflake'].includes(this.engine))
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {
@@ -218,7 +231,7 @@ export class TableGuess {
       const taken = new Set(this.names.map((n) => n.toLowerCase()))
       let key = 'id'
       while (taken.has(key)) key = `row_${key}`
-      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : this.engine === 'cassandra' ? 'uuid' : this.engine === 'dynamo' ? 'string' : this.engine === 'oracle' ? 'number(19)' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
+      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : this.engine === 'cassandra' ? 'uuid' : this.engine === 'dynamo' ? 'string' : this.engine === 'oracle' ? 'number(19)' : this.engine === 'snowflake' ? 'NUMBER(38,0)' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
     }
     return { name, columns, indexes: [], keys: [] }
   }

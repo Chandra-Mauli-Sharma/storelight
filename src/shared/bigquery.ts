@@ -1,4 +1,5 @@
-import { judge, tokenize, type Judgement, type Statement } from './sql'
+import { tokenize, type Judgement, type Statement } from './sql'
+import { judgeScript, splitBlocks } from './blocks'
 import type { ColumnKind } from './types'
 
 /** Where Google answers. Any other host is a server for testing, which needs no sign-in. */
@@ -209,51 +210,8 @@ export function bigqueryTyped(value: string | null, type: string): string {
 }
 
 const word = (t: { kind: string; text: string } | undefined): string => (t?.kind === 'word' ? t.text.toUpperCase() : '')
-const LOOPS = new Set(['IF', 'LOOP', 'WHILE', 'REPEAT', 'FOR'])
 
-/**
- * Splits a script into statements. The server keeps nothing between two requests, so whatever a later statement
- * could use, such as a variable, a temporary table or a transaction, makes the rest of the script one request.
- */
-export function splitBigquery(script: string): Statement[] {
-  const tokens = tokenize(script, 'bigquery').filter((t) => t.kind !== 'comment')
-  const out: Statement[] = []
-  const add = (from: number, to: number): void => {
-    const [first, last] = [tokens[from], tokens[to - 1]]
-    if (first && last && from < to) out.push({ sql: script.slice(first.start, last.end), start: first.start, end: last.end })
-  }
-  /** What is open: a block of statements, or a CASE inside an expression. */
-  const open: ('block' | 'case')[] = []
-  let from = 0
-  let starts = true
-  for (const [i, t] of tokens.entries()) {
-    const w = word(t)
-    if (t.kind === 'semicolon') {
-      if (!open.length) { add(from, i); from = i + 1 }
-      starts = true
-      continue
-    }
-    if (from === i && holdsOn(tokens.slice(i, i + 5).map(word))) {
-      let end = tokens.length
-      while (end > i && tokens[end - 1]!.kind === 'semicolon') end--
-      add(i, end)
-      return out
-    }
-    const began = starts
-    starts = false
-    if (word(tokens[i - 1]) === 'END' && (LOOPS.has(w) || w === 'CASE')) continue
-    if (w === 'END') open.pop()
-    else if (w === 'CASE') open.push(began ? 'block' : 'case')
-    else if (w === 'BEGIN' && t.depth === 0 && (began || word(tokens[from]) === 'CREATE')) { open.push('block'); starts = true }
-    else if (began && LOOPS.has(w)) { open.push('block'); starts = w === 'LOOP' || w === 'REPEAT' }
-    else if (w === 'THEN' || w === 'ELSE' || w === 'DO') starts = open.at(-1) === 'block'
-    else if (t.text === ':' && open.length === 0) starts = true
-  }
-  let end = tokens.length
-  while (end > from && tokens[end - 1]!.kind === 'semicolon') end--
-  add(from, end)
-  return out
-}
+export const splitBigquery = (script: string): Statement[] => splitBlocks(script, 'bigquery', holdsOn)
 
 /** Whether what follows this start needs what it makes. */
 function holdsOn(words: string[]): boolean {
@@ -266,9 +224,6 @@ function holdsOn(words: string[]): boolean {
 }
 
 const CONTROL = new Set(['DECLARE', 'SET', 'BEGIN', 'IF', 'LOOP', 'WHILE', 'REPEAT', 'FOR', 'CASE'])
-const TABLES = new Set(['CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'GRANT', 'REVOKE', 'UNDROP'])
-const ROWS = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE', 'EXPORT', 'LOAD'])
-const HIDDEN = new Set(['CALL', 'EXECUTE'])
 
 /** What only BigQuery has. Null leaves the statement to the rules that all databases share. */
 export function judgeBigquery(sql: string): Judgement | null {
@@ -287,23 +242,7 @@ export function judgeBigquery(sql: string): Judgement | null {
     return verb === 'FROM' ? { verb, effect: 'read', dangers: [] } : null
   }
   if (tokens.length === 1) return null
-  const found = new Set<string>()
-  const dangers = new Set<string>()
-  let merging = false
-  for (const [i, t] of tokens.entries()) {
-    if (t.kind === 'semicolon') merging = false
-    const w = word(t)
-    const before = tokens[i - 1]?.text
-    if (t.depth > 0 || before === '.' || before === '>' || tokens[i + 1]?.text === '(' || tokens[i + 1]?.text === '.') continue
-    if (!TABLES.has(w) && !ROWS.has(w) && !HIDDEN.has(w)) continue
-    found.add(w)
-    if (merging || HIDDEN.has(w)) continue
-    if (w === 'MERGE') merging = true
-    const end = tokens.findIndex((x, n) => n > i && x.kind === 'semicolon')
-    for (const d of judge(sql.slice(t.start, end < 0 ? undefined : tokens[end]!.start), 'bigquery').dangers) dangers.add(d)
-  }
-  const any = (set: Set<string>): boolean => [...found].some((w) => set.has(w))
-  return { verb: verb || 'SCRIPT', effect: any(HIDDEN) ? 'unknown' : any(TABLES) ? 'schema' : any(ROWS) ? 'write' : 'read', dangers: [...dangers] }
+  return judgeScript(sql, 'bigquery', tokens)
 }
 
 /** Functions of a query that ask other servers, or models that are paid for each row. */

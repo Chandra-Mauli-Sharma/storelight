@@ -20,7 +20,7 @@ import {
   FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PauseIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
-import { siClickhouse, siGooglebigquery, siDuckdb, siApachecassandra, siElasticsearch, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
+import { siClickhouse, siGooglebigquery, siDuckdb, siSnowflake, siApachecassandra, siElasticsearch, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
 
 // Things in a database are two-tone and coloured by kind. Actions are plain lines in the text colour.
 const icons = {
@@ -101,6 +101,7 @@ const logos = {
   mongodb: { path: siMongodb.path, box: '0 0 24 24', outline: 0 },
   clickhouse: { path: siClickhouse.path, box: '0 0 24 24', outline: 0 },
   bigquery: { path: siGooglebigquery.path, box: '0 0 24 24', outline: 0 },
+  snowflake: { path: siSnowflake.path, box: '0 0 24 24', outline: 0 },
   duckdb: { path: siDuckdb.path, box: '0 0 24 24', outline: 0 },
   cassandra: { path: siApachecassandra.path, box: '0 0 24 24', outline: 0 },
   // Not a logo, because Oracle does not allow its own to be used: a database with a ring.

@@ -3,7 +3,7 @@ import { dropDynamo } from './dynamo'
 import { dropElastic } from './elastic'
 import { mongoCollection } from './mongo'
 import { freeDelimiter, literal, qualified, quoteIdent, tokenize } from './sql'
-import type { DbObject, Engine, ObjectKind } from './types'
+import { inCapitals, type DbObject, type Engine, type ObjectKind } from './types'
 
 export type WrittenKind = 'view' | 'function' | 'procedure' | 'trigger' | 'event' | 'package'
 type Named = Pick<DbObject, 'name' | 'kind' | 'signature' | 'table' | 'rows'>
@@ -36,7 +36,7 @@ export function dropSql(engine: Engine, schema: string, object: Named): string {
   // A macro that stands for a table is of a kind of its own.
   if (engine === 'duckdb' && routine) return `DROP MACRO ${object.rows ? 'TABLE ' : ''}${name}`
   if (engine === 'duckdb' && object.kind === 'trigger') return `DROP TRIGGER ${quoteIdent(object.name, engine)} ON ${qualified(schema, object.table ?? '', engine)}`
-  const rest = engine === 'cassandra' && routine ? `(${object.signature ?? ''})` : engine !== 'postgres' ? '' : object.kind === 'trigger' ? ` ON ${qualified(schema, object.table ?? '', engine)}` : routine ? `(${object.signature ?? ''})` : ''
+  const rest = engine === 'cassandra' && routine ? `(${object.signature ?? ''})` : engine === 'snowflake' && routine ? `(${object.signature ?? ''})` : engine !== 'postgres' ? '' : object.kind === 'trigger' ? ` ON ${qualified(schema, object.table ?? '', engine)}` : routine ? `(${object.signature ?? ''})` : ''
   return `DROP ${object.kind.toUpperCase()} ${name}${rest}`
 }
 
@@ -61,7 +61,7 @@ export function editScript(engine: Engine, schema: string, object: Named, defini
     return `-- ClickHouse cannot undo the first of these when the second fails.\n-- Rows that arrive in between are missed, and a view that keeps its own rows loses them.\n${dropSql(engine, schema, object)};\n\n${sql};\n`
   }
   if (engine === 'mssql') return `${tsqlEdit(schema, object, sql)};\n`
-  if (engine === 'bigquery') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
+  if (engine === 'bigquery' || engine === 'snowflake') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   if (engine === 'duckdb' && object.kind === 'view') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   if ((engine === 'postgres' || engine === 'duckdb' || engine === 'oracle') && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
   // Both of these undo the whole script when a part of it fails.
@@ -84,7 +84,7 @@ function tsqlEdit(schema: string, object: Named, sql: string): string {
 
 export function newScript(engine: Engine, schema: string, kind: WrittenKind): string {
   const name = (n: string): string => qualified(schema, n, engine)
-  if (kind === 'view') return `CREATE VIEW ${name(engine === 'oracle' ? 'NEW_VIEW' : 'new_view')} AS\nSELECT *\nFROM some_table\nWHERE some_column > 0;\n`
+  if (kind === 'view') return `CREATE VIEW ${name(inCapitals(engine) ? 'NEW_VIEW' : 'new_view')} AS\nSELECT *\nFROM some_table\nWHERE some_column > 0;\n`
   if (engine === 'mysql') {
     if (kind === 'trigger') return delimited(`CREATE TRIGGER ${name('new_trigger')} BEFORE INSERT ON some_table FOR EACH ROW\nBEGIN\n  SET NEW.some_column = TRIM(NEW.some_column);\nEND`)
     if (kind === 'event') return `-- Events only run while SHOW VARIABLES LIKE 'event_scheduler' says ON.\n${delimited(`CREATE EVENT ${name('new_event')} ON SCHEDULE EVERY 1 DAY\nDO BEGIN\n  DELETE FROM some_table WHERE some_column < NOW() - INTERVAL 90 DAY;\nEND`)}`
@@ -107,6 +107,10 @@ export function newScript(engine: Engine, schema: string, kind: WrittenKind): st
     if (kind === 'function') return `CREATE FUNCTION ${name('new_function')}(@amount decimal(10,2)) RETURNS decimal(10,2) AS\nBEGIN\n  RETURN @amount * 2;\nEND\n`
     return `CREATE PROCEDURE ${name('new_procedure')} @some_id bigint AS\nBEGIN\n  SET NOCOUNT ON;\n  SELECT * FROM some_table WHERE id = @some_id;\nEND\n`
   }
+  if (engine === 'snowflake') {
+    if (kind === 'function') return `CREATE FUNCTION ${name('NEW_FUNCTION')}(amount NUMBER(12,2))\nRETURNS NUMBER(12,2)\nAS $$\n  amount * 2\n$$;\n`
+    return `CREATE PROCEDURE ${name('NEW_PROCEDURE')}(some_id NUMBER)\nRETURNS VARCHAR\nLANGUAGE SQL\nAS $$\nBEGIN\n  UPDATE some_table SET some_column = 0 WHERE id = :some_id;\n  RETURN 'Done';\nEND\n$$;\n`
+  }
   if (kind === 'trigger') {
     return `CREATE FUNCTION ${name('new_trigger_function')}() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  NEW.some_column := trim(NEW.some_column);\n  RETURN NEW;\nEND\n$$;\n\nCREATE TRIGGER new_trigger BEFORE INSERT ON ${name('some_table')}\nFOR EACH ROW EXECUTE FUNCTION ${name('new_trigger_function')}();\n`
   }
@@ -115,7 +119,7 @@ export function newScript(engine: Engine, schema: string, kind: WrittenKind): st
 }
 
 /** An argument that has no name starts with its type. */
-const TYPE = /^(?:small|big)?int(?:eger)?\b|^(?:text|numeric|real|boolean|date|uuid|jsonb?|bytea|interval|"?char(?:acter)?\b|double precision|time(?:stamp)?\b|any\w*|record|name|oid|money|inet|cidr|xml|regclass)/i
+const TYPE = /^(?:small|big)?int(?:eger)?\b|^(?:text|numeric|real|boolean|date|uuid|jsonb?|bytea|interval|"?char(?:acter)?\b|double precision|time(?:stamp)?\b|any\w*|record|name|oid|money|inet|cidr|xml|regclass|number|varchar|string|variant|object|array|map|float|double|decimal|(?:var)?binary|timestamp_\w+|geography|geometry|vector)/i
 
 /** Runs a routine. Each argument is written as :name, so the app asks for its value. */
 export function callScript(engine: Engine, schema: string, object: Named): string {
@@ -154,7 +158,7 @@ export function callScript(engine: Engine, schema: string, object: Named): strin
   const args = parts.map((p) => p.trim()).filter(Boolean).map((part, i): string => {
     const mode = /^(INOUT|IN|OUT|VARIADIC)\s+/i.exec(part)
     const rest = part.slice(mode?.[0].length ?? 0)
-    const nameless = engine === 'postgres' && (TYPE.test(rest) || !/\s/.test(rest))
+    const nameless = (engine === 'postgres' || engine === 'snowflake') && (TYPE.test(rest) || !/\s/.test(rest))
     const named = nameless ? null : /^("(?:[^"]|"")+"|\S+)\s+(.*)$/s.exec(rest)
     const name = (named?.[1] ?? `arg${i + 1}`).replace(/[^\p{L}\p{N}_]/gu, '_').replace(/^(?=\d)/, '_')
     const way = mode?.[1]?.toUpperCase()
@@ -163,6 +167,7 @@ export function callScript(engine: Engine, schema: string, object: Named): strin
     return `${way === 'VARIADIC' ? 'VARIADIC ' : ''}:${name}${engine === 'postgres' ? `::${named?.[2] ?? rest}` : ''}`
   })
   const call = `${qualified(schema, object.name, engine)}(${args.join(', ')})`
+  if (engine === 'snowflake' && object.rows) return `SELECT * FROM TABLE(${call});\n`
   if (object.kind === 'function') return engine === 'postgres' ? `SELECT * FROM ${call};\n` : `SELECT ${call} AS result;\n`
   return `CALL ${call};\n${outs.length ? `SELECT ${outs.map((n) => `@${n} AS ${quoteIdent(n, engine)}`).join(', ')};\n` : ''}`
 }
@@ -192,7 +197,7 @@ export function singleTable(sql: string, engine: Engine): string | null {
   // What is left between the name and the next clause can only be another name for it.
   const alias = tokens.slice(at + 1, end < 0 ? undefined : end)
   if (alias.length > 2 || alias.some((t) => t.kind !== 'word' && t.kind !== 'ident') || (alias.length === 2 && alias[0]!.text.toUpperCase() !== 'AS')) return null
-  if (name.kind === 'word') return engine === 'oracle' ? name.text.toUpperCase() : name.text
+  if (name.kind === 'word') return inCapitals(engine) ? name.text.toUpperCase() : name.text
   const q = name.text[0] === '[' ? ']' : name.text[0]!
   return name.text.slice(1, -1).replaceAll(q + q, q)
 }

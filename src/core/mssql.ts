@@ -3,9 +3,11 @@ import type { Socket } from 'node:net'
 import { Connection, Request, type ConnectionConfiguration } from 'tedious'
 import './tdsValues'
 import type { Diagram } from '../shared/diagram'
+import { mssqlOptions, windowsAccount } from '../shared/mssql'
 import { judge, literal, qualified, quoteIdent } from '../shared/sql'
 import type { Cell, ColumnKind, DbErrorInfo, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableColumn, TableDetail, TableIndex } from '../shared/types'
 import { cellSize, clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
+import { entraToken } from './entra'
 import { DbError } from './errors'
 import { tlsOptions } from './tls'
 
@@ -53,18 +55,32 @@ function asSocket(stream: Duplex): Socket {
   return socket
 }
 
+/** Who signs in, in the words of the driver. */
+export async function signInFor({ profile, secrets }: Pick<OpenOptions, 'profile' | 'secrets'>): Promise<NonNullable<ConnectionConfiguration['authentication']>> {
+  const { signin = 'sql' } = mssqlOptions(profile.options ?? '')
+  const password = secrets.password ?? ''
+  if (signin === 'sql') return { type: 'default', options: { userName: profile.user, password } }
+  if (signin === 'windows') return { type: 'ntlm', options: { ...windowsAccount(profile.user), password } }
+  // The token would let anyone in who reads it on the way.
+  if (profile.tls.mode === 'disable') throw new DbError('Signing in with Microsoft Entra needs an encrypted connection. Choose another setting under Encryption.', { code: 'TLS_NEEDED' })
+  return { type: 'azure-active-directory-access-token', options: { token: await entraToken(profile, secrets) } }
+}
+
 async function dialServer(options: OpenOptions): Promise<{ connection: Connection; encrypted: boolean; current: string }> {
-  const { profile, secrets, database } = options
+  const { profile, database } = options
   let current = ''
   const tls = await tlsOptions(profile)
+  const { instance, signin = 'sql' } = mssqlOptions(profile.options ?? '')
+  if (instance && options.dial) throw new DbError(`The port of the instance ${instance} cannot be asked for through a tunnel or a proxy. Enter its port in place of the name.`, { code: 'NO_INSTANCE' })
+  const authentication = await signInFor(options)
   const attempt = (encrypt: boolean): Promise<Connection> => new Promise((resolve, reject) => {
     const { rejectUnauthorized: _verify, ...credentials } = tls ?? { rejectUnauthorized: false }
     const wanted = database || profile.database
     const config: ConnectionConfiguration = {
       server: profile.host,
-      authentication: { type: 'default', options: { userName: profile.user, password: secrets.password ?? '' } },
+      authentication,
       options: {
-        port: profile.port, encrypt, trustServerCertificate: profile.tls.mode !== 'verify', cryptoCredentialsDetails: credentials,
+        ...(instance ? { instanceName: instance } : { port: profile.port }), encrypt, trustServerCertificate: profile.tls.mode !== 'verify', cryptoCredentialsDetails: credentials,
         connectTimeout: profile.connectTimeoutMs, requestTimeout: 0, appName: 'Storelight', useUTC: true, enableArithAbort: true,
         ...(wanted ? { database: wanted } : {}), ...(options.dial ? { connector: async () => asSocket(await options.dial!()) } : {}),
       },
@@ -84,10 +100,16 @@ async function dialServer(options: OpenOptions): Promise<{ connection: Connectio
       return { connection: await attempt(true), encrypted: true, current }
     } catch (error) {
       if (!/does not support encryption|encryption is (?:not|required)/i.test((error as Error).message)) throw error
-      if (profile.tls.mode !== 'prefer') throw new DbError('This server does not support encrypted connections.', { code: 'TLS_UNSUPPORTED' })
+      if (profile.tls.mode !== 'prefer' || !/^(?:sql|windows)$/.test(signin)) throw new DbError('This server does not support encrypted connections.', { code: 'TLS_UNSUPPORTED' })
       return { connection: await attempt(false), encrypted: false, current }
     }
   } catch (error) {
+    if (instance && /SQL Server Browser|Port for .* not found/.test((error as Error).message)) {
+      throw new DbError(/not found in/.test((error as Error).message) ? `There is no instance ${instance} on ${profile.host}, or it takes no connections over the network.` : `${profile.host} did not say on which port the instance ${instance} is. Its SQL Server Browser service has to run, and UDP port 1434 has to be open. You can also enter the port in place of the name.`, { code: 'NO_INSTANCE' })
+    }
+    if (!/^(?:sql|windows)$/.test(signin) && /^Login failed for user/i.test((error as Error).message)) {
+      throw new DbError('Microsoft Entra gave access, but this server did not let you in. Your account needs a user in the database, so enter the name of that database too.', { code: '18456', detail: (error as Error).message })
+    }
     const { cause: found } = error as { cause?: unknown }
     const cause: unknown = found instanceof AggregateError ? found.errors[0] : found
     const code = (cause as { code?: string } | undefined)?.code

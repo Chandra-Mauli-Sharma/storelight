@@ -1,8 +1,10 @@
 import { BIGQUERY_HOST, bigqueryOptions, writeBigqueryOptions } from './bigquery'
+import { mssqlOptions, signInOf, writeMssqlOptions } from './mssql'
+import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowflake'
 import { regionOf, writeDynamoOptions } from './dynamo'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -72,16 +74,24 @@ function sqlServerSettings(text: string): ParsedUrl | null {
   const settings = pairs(jdbc ? (jdbc[2] ?? '') : bare)
   const pick = (...names: string[]): string | undefined => names.map((n) => settings.get(n)).find((v) => v)
   const server = jdbc ? jdbc[1] || pick('servername', 'server') : /^(?:driver|server|data source|address|addr)\s*=/i.test(bare) ? pick('server', 'datasource', 'address', 'addr') : undefined
-  const found = server && /^(?:tcp:)?(\[[0-9a-f:.%]+\]|[^\\,:]+)(?:\\[^,:]*)?(?:[,:]\s*(\d+))?$/i.exec(server.trim())
+  const found = server && /^(?:tcp:)?(\[[0-9a-f:.%]+\]|[^\\,:]+)(?:\\([^,:]*))?(?:[,:]\s*(\d+))?$/i.exec(server.trim())
   if (!found) return null
-  const port = Number(found[2] ?? pick('port', 'portnumber') ?? PORTS.mssql)
+  const given = found[3] ?? pick('port', 'portnumber')
+  // A port says more than the name of the instance.
+  const instance = given ? '' : found[2] || pick('instancename', 'instance') || ''
+  const port = Number(given ?? PORTS.mssql)
   if (port < 1 || port > 65535) return null
   const mode = sqlServerTls(pick('encrypt'), pick('trustservercertificate'))
   const host = found[1]!.replace(/^\[|\]$/g, '')
   const result: ParsedUrl = { engine: 'mssql', host: host === '.' || host === '(local)' ? 'localhost' : host, port, database: pick('database', 'databasename', 'initialcatalog') ?? '', tls: mode ? { mode } : {} }
+  const signin = signInOf(pick('authentication'), pick('integratedsecurity', 'trusted_connection')) ?? (/^ntlm$/i.test(pick('authenticationscheme') ?? '') ? 'windows' : undefined)
+  const options = writeMssqlOptions({ ...(signin ? { signin } : {}), instance })
+  try { mssqlOptions(options) } catch { return null }
+  if (options) result.options = options
   const user = pick('userid', 'user', 'uid', 'username')
   const password = pick('password', 'pwd')
-  if (user) result.user = user
+  const domain = signin === 'windows' && user && !/[\\@]/.test(user) ? pick('domain', 'domainname') : undefined
+  if (user) result.user = domain ? `${domain}\\${user}` : user
   if (password) result.password = password
   return result
 }
@@ -211,6 +221,19 @@ function bigqueryUrl(url: string): ParsedUrl | null {
   return { engine: 'bigquery', host: BIGQUERY_HOST, port: PORTS.bigquery, database: decode(dataset ?? '') || (settings.get('defaultdataset') ?? ''), user: '', options, tls: { mode: 'verify' } }
 }
 
+/** snowflake://user:token@account/database/schema?warehouse=…&role=…, and the one for JDBC, which has all of it after the ? */
+function snowflakeUrl(url: string): ParsedUrl | null {
+  const parts = /^(?:jdbc:)?snowflake:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?([^/?#:@]+)(?::(\d+))?(?:\/([^/?#]*))?(?:\/([^/?#]*))?\/?(?:\?(.*))?$/i.exec(url)
+  if (!parts) return null
+  const [, user, secret, account, given, database, schema, query] = parts
+  const asked = new Map([...new URLSearchParams(query ?? '')].map(([k, v]) => [k.toLowerCase(), v]))
+  const { host, account: named } = snowflakeHost(decode(account!))
+  const password = secret ? decode(secret) : asked.get('password') ?? asked.get('token')
+  const options = writeSnowflakeOptions({ key: asked.get('private_key_file') ?? asked.get('private_key_path') ?? '', warehouse: asked.get('warehouse') ?? '', role: asked.get('role') ?? '', schema: decode(schema ?? '') || (asked.get('schema') ?? ''), account: named ?? '' })
+  try { snowflakeOptions(options) } catch { return null }
+  return { engine: 'snowflake', host, port: Number(given ?? 443), database: decode(database ?? '') || (asked.get('db') ?? asked.get('database') ?? ''), user: user ? decode(user) : asked.get('user') ?? '', ...(password ? { password } : {}), options, tls: { mode: 'verify' } }
+}
+
 /** The address of a Cassandra or ScyllaDB server. Drivers for Java also name the data centre, which one server does not need. */
 function cassandraUrl(url: string): ParsedUrl | null {
   const rest = url.replace(/^[^/]*\/\//, '').replace(/,[^/?@]*(?=[/?]|$)/, '')
@@ -263,7 +286,7 @@ function oracleUrl(text: string): ParsedUrl | null {
 }
 
 /**
- * Reads an Oracle, DynamoDB, Cassandra, DuckDB, Elasticsearch, OpenSearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
+ * Reads a BigQuery, Snowflake, Oracle, DynamoDB, Cassandra, DuckDB, Elasticsearch, OpenSearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
@@ -272,6 +295,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
   if (/^(?:jdbc:oracle:(?:thin|oci):|oracle(?:\+\w+)?:\/\/)|^(?:[^\s@]+@)?\(\s*DESCRIPTION\s*=|^[^\s/@:]+\/[^\s]*@(?:\/\/)?[^\s/@:]+:\d+\/[\w.$#]+$/i.test(bare)) return oracleUrl(bare)
   if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
+  if (/^(?:jdbc:)?snowflake:\/\//i.test(bare)) return snowflakeUrl(bare)
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
   if (/^(?:jdbc:)?(?:clickhouses?|ch|clickhouse\+\w+)(?::https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:8123|8443)(?:[/?]|$)|\.clickhouse\.cloud(?:[:/?]|$))/i.test(bare)) return clickhouseUrl(bare)
   if (/^(?:jdbc:)?(?:cassandra|scylla(?:db)?|cql):\/\//i.test(bare)) return cassandraUrl(bare)

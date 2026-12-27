@@ -3,7 +3,7 @@ import type { DiagramKey } from './diagram'
 import { sqlName } from './entities'
 import { conditionSql, type SqlEngine } from './rows'
 import { firstRows } from './sql'
-import type { ColumnFilter, ColumnKind } from './types'
+import { inCapitals, type ColumnFilter, type ColumnKind } from './types'
 
 export type How = 'value' | 'count' | 'different' | 'sum' | 'avg' | 'min' | 'max' | 'day' | 'month' | 'year'
 export const HOWS: Record<How, string> = { value: 'As it is', count: 'Count', different: 'Count different', sum: 'Sum', avg: 'Average', min: 'Lowest', max: 'Highest', day: 'By day', month: 'By month', year: 'By year' }
@@ -93,6 +93,7 @@ const PERIODS: Record<SqlEngine, Record<'day' | 'month' | 'year', (x: string) =>
   clickhouse: { day: (x) => `toDate(${x})`, month: (x) => `formatDateTime(${x}, '%Y-%m')`, year: (x) => `toYear(${x})` },
   oracle: { day: (x) => `TO_CHAR(${x}, 'YYYY-MM-DD')`, month: (x) => `TO_CHAR(${x}, 'YYYY-MM')`, year: (x) => `EXTRACT(YEAR FROM ${x})` },
   bigquery: { day: (x) => `DATE(${x})`, month: (x) => `FORMAT_DATE('%Y-%m', DATE(${x}))`, year: (x) => `EXTRACT(YEAR FROM ${x})` },
+  snowflake: { day: (x) => `TO_DATE(${x})`, month: (x) => `TO_CHAR(${x}, 'YYYY-MM')`, year: (x) => `YEAR(${x})` },
   duckdb: { day: (x) => `CAST(${x} AS DATE)`, month: (x) => `strftime(${x}, '%Y-%m')`, year: (x) => `year(${x})` },
 }
 /** Numbers are written without quotes, because people read this and go on from it. */
@@ -127,8 +128,8 @@ export function buildSql(built: Built, engine: SqlEngine, main: string, kindOf: 
   const named = built.columns.map((c) => {
     const plain = c.how === 'value' && c.column !== ''
     const own = !c.column ? 'rows_count' : plain ? c.column : `${c.how === 'different' ? 'different' : c.how}_${c.column}`
-    // Without quotes, Oracle writes every name in capitals.
-    const wish = engine === 'oracle' && !plain ? own.toUpperCase() : own
+    // Without quotes, Oracle and Snowflake write every name in capitals.
+    const wish = inCapitals(engine) && !plain ? own.toUpperCase() : own
     let name = wish
     if (taken.has(name.toLowerCase())) name = `${c.table}_${wish}`
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${wish}_${n}`

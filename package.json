@@ -1,8 +1,8 @@
 {
   "name": "db-client",
   "productName": "DB Client",
-  "version": "1.60.0",
-  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis",
+  "version": "1.61.0",
+  "description": "Desktop client for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Snowflake, MongoDB, Cassandra, DynamoDB, Elasticsearch and Redis",
   "private": true,
   "license": "MIT",
   "homepage": "https://chandra-mauli-sharma.github.io/storelight/",
@@ -25,6 +25,7 @@
     "package:mac": "npm run build && electron-builder --mac --arm64 --publish never"
   },
   "devDependencies": {
+    "@azure/identity": "4.14.1",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-sql": "^6.10.0",

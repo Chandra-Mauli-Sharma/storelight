@@ -13,7 +13,7 @@ import type {
   BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
 import { elasticColumn, jsonText } from '../shared/elastic'
-import { FIND_LIMIT, hasSchemas, isClipped, isRelational, isSql, rowNoun } from '../shared/types'
+import { FIND_LIMIT, hasSchemas, isClipped, isRelational, isSql, isStateless, rowNoun } from '../shared/types'
 import { MAX_UNDO, Undo } from './undo'
 import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
@@ -26,6 +26,7 @@ import { CassandraSession } from './cassandra'
 import { columnsIn, ElasticSession } from './elastic'
 import { DbError, PartlySaved, toErrorInfo } from './errors'
 import { BigquerySession } from './bigquery'
+import { SnowflakeSession } from './snowflake'
 import { ClickhouseSession } from './clickhouse'
 import { MongoSession, mongoColumn } from './mongo'
 import { RedisSession } from './redis'
@@ -151,7 +152,7 @@ export class Workspace {
   private async open(database: string): Promise<DbSession> {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession }[this.profile.engine]
     const opened: DbSession = await session.open(options)
     try {
       await this.prepare(opened)
@@ -376,7 +377,7 @@ export class Workspace {
       signal.throwIfAborted()
       const abort = (): void => void session.cancel()
       signal.addEventListener('abort', abort, { once: true })
-      // Commands that change something were refused before this. MongoDB and Redis have no transaction that is only for reading, and ClickHouse and BigQuery are told with the query.
+      // Commands that change something were refused before this. MongoDB and Redis have no transaction that is only for reading, and ClickHouse, BigQuery and Snowflake are told with the query.
       if (!isRelational(this.profile.engine)) {
         try {
           const [result] = await session.execute(sql, { maxRows, readOnly: true })
@@ -525,7 +526,7 @@ export class Workspace {
     if (engine === 'redis') return { why: 'Open the group of keys to edit them' }
     if (engine === 'elastic') return { why: 'Open the index itself to edit its documents' }
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
-    if (engine === 'bigquery') return { why: 'Change rows with UPDATE' }
+    if (isStateless(engine)) return { why: 'Change rows with UPDATE' }
     if (engine === 'cassandra') return { why: 'Open the table itself to edit its rows' }
     if (engine === 'dynamo') return { why: 'Open the table itself to edit its items' }
     const table = singleTable(sql, engine)
@@ -836,7 +837,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'elastic', 'cassandra', 'dynamo'].includes(this.profile.engine)
+    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'elastic', 'cassandra', 'dynamo'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })
@@ -877,10 +878,10 @@ export class Workspace {
       }
       try {
         const click = engine === 'clickhouse'
-        const whole = !click && engine !== 'dynamo' && engine !== 'bigquery'
+        const whole = !click && engine !== 'dynamo' && !isStateless(engine)
         if (whole) await session.execute('BEGIN', { maxRows: 0 })
         for await (const rows of click ? together(batches) : batches) {
-          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : engine === 'bigquery' ? 5000 : undefined)) {
+          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : isStateless(engine) ? 5000 : undefined)) {
             if (signal.aborted) fail(null, 0, 0)
             const values: string[] = []
             for (const [i, row] of part.entries()) {
@@ -915,7 +916,7 @@ export class Workspace {
         if (whole) await session.execute('COMMIT', { maxRows: 0 })
         return done
       } catch (error) {
-        if (session.alive && engine !== 'clickhouse' && engine !== 'bigquery') await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
+        if (session.alive && engine !== 'clickhouse' && !isStateless(engine)) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
         if (signal.aborted) throw new DbError(`Import stopped. ${kept('added')}`, { code: 'CANCELLED' })
         throw error
       } finally {

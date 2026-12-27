@@ -6,7 +6,7 @@
  */
 import { bare, BEFORE_VALUE, ENDS_FROM, RESERVED, same, SERVER_OWN, sqlName, type Catalog, type KnownTable } from './entities'
 import { splitStatements, tokenize, type Token } from './sql'
-import { hasSchemas, isSql, type Engine } from './types'
+import { hasSchemas, inCapitals, isSql, type Engine } from './types'
 
 export interface UnknownName {
   from: number
@@ -32,7 +32,7 @@ yy yyyy qq mm dd ww wk hh mi ss ms ns dayofyear dy weekday dw iso_week isoweek e
 leading trailing both binary signed unsigned char varchar nvarchar text int integer bigint smallint tinyint decimal numeric float real double date time datetime timestamp json jsonb xml uuid boolean interval array row rows range distinct all any some exists not case when then else end
 nolock recompile rowlock updlock holdlock tablock paglock readpast first last next only following preceding unbounded current ties nulls separator collate escape similar glob regexp rlike match against div mod xor sounds columns struct map list lambda filename partition skip locked nowait sets separator format share mode lock`.split(/\s+/))
 const WRITES_INTO = /^(?:insert|replace|merge|ignore|overwrite)$/
-const QUOTES: Partial<Record<Engine, string>> = { postgres: 'PostgreSQL', oracle: 'Oracle' }
+const QUOTES: Partial<Record<Engine, string>> = { postgres: 'PostgreSQL', oracle: 'Oracle', snowflake: 'Snowflake' }
 
 /** Letters that have to change to make one word of the other, where two swapped ones count once. */
 export function distance(a: string, b: string): number {
@@ -65,11 +65,11 @@ export function closest(name: string, all: string[]): string | null {
   return best
 }
 
-/** Whether a name in a query is this one. PostgreSQL and Oracle change the letters of a name without quotes. */
+/** Whether a name in a query is this one. PostgreSQL, Oracle and Snowflake change the letters of a name without quotes. */
 const means = (token: Token, name: string, engine: Engine): boolean => {
   const text = bare(token.text)
   if (engine === 'postgres') return (token.kind === 'ident' ? text : text.toLowerCase()) === name
-  if (engine === 'oracle') return (token.kind === 'ident' ? text : text.toUpperCase()) === name
+  if (inCapitals(engine)) return (token.kind === 'ident' ? text : text.toUpperCase()) === name
   return same(text, name)
 }
 const isName = (t: Token | undefined): t is Token => t?.kind === 'ident' || (t?.kind === 'word' && !ENDS_FROM.has(t.text.toLowerCase()) && !/^[@$#]/.test(t.text))
@@ -147,11 +147,11 @@ export function unknownNames(sql: string, engine: Engine, catalog: Catalog, curs
     if (cursor >= from && cursor <= token.end) return
     out.push({ from, to: token.end, message, ...(instead === null ? {} : { instead }) })
   }
-  /** Explains a name that is right but for its capitals, which matter to PostgreSQL and Oracle. */
+  /** Explains a name that is right but for its capitals, which matter to PostgreSQL, Oracle and Snowflake. */
   const capitals = (token: Token, right: string): string | null => {
     const server = QUOTES[engine]
     if (!server || !same(bare(token.text), right)) return null
-    const seen = token.kind === 'ident' ? bare(token.text) : engine === 'oracle' ? token.text.toUpperCase() : token.text.toLowerCase()
+    const seen = token.kind === 'ident' ? bare(token.text) : inCapitals(engine) ? token.text.toUpperCase() : token.text.toLowerCase()
     return `${server} looks for ${seen} here, and the name is ${right}.`
   }
   const loaded = new Set(catalog.tables.map((t) => t.schema.toLowerCase()))

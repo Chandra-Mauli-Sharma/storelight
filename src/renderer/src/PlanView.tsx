@@ -37,7 +37,7 @@ export function PlanView({ plan, measured, canMeasure, measure, onAsk, onFaster 
                   <td style={{ paddingLeft: 14 + depth * 20 }}>
                     <strong>{node.title}</strong>
                     {node.detail && <div className="mono muted">{node.detail}</div>}
-                    {node.fullScan && (!counted || rows >= LARGE) && <div className="warn">Reads the whole table. If it is large, an index on the filtered column may help.</div>}
+                    {node.fullScan && (!counted || rows >= LARGE) && <div className="warn">Reads the whole table. {node.advice ?? 'If it is large, an index on the filtered column may help.'}</div>}
                     {(off >= 10 || off <= 0.1) && Math.max(node.actualRows ?? 0, guess ?? 0) >= 1000 && <div className="warn">The server expected {formatCount(Math.round(guess ?? 0))} rows. Its statistics may be out of date.</div>}
                   </td>
                   {total > 0 && <td><span className="share"><i style={{ width: `${Math.round(share * 100)}%` }} /><span>{Math.round(share * 100)}%</span></span></td>}

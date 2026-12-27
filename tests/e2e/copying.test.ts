@@ -1,0 +1,119 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { mainWindow } from './window'
+
+const SHOTS = process.env['SHOTS']
+let app: ElectronApplication
+let page: Page
+let folder: string
+const problems: string[] = []
+const LONG = `start ${'long text '.repeat(40_000)}end`
+const shot = async (name: string): Promise<void> => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `copying-${name}.png`) }) }
+const panel = () => page.locator('.tab-panel:not([hidden])')
+const cell = (row: number, col: number) => panel().locator('.grid-row').nth(row).getByRole('gridcell').nth(col)
+const text = () => app.evaluate(({ clipboard }) => clipboard.readText())
+const html = () => app.evaluate(async ({ clipboard }) => { for (const item of await clipboard.read()) if (item.types.includes('text/html')) return (await item.getType('text/html')).text(); return '' })
+const select = async (from: [number, number], to: [number, number]): Promise<void> => { await cell(...from).click(); await cell(...to).click({ modifiers: ['Shift'] }) }
+const run = async (sql: string): Promise<void> => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await panel().locator('.cm-content').fill(sql)
+  await page.keyboard.press('ControlOrMeta+Enter')
+}
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'db-client-copying-'))
+  const { DuckDBInstance } = await import('@duckdb/node-api')
+  const db = await DuckDBInstance.create(join(folder, 'shop.duckdb'))
+  const connection = await db.connect()
+  await connection.run(`CREATE TABLE people (id INTEGER PRIMARY KEY, name VARCHAR, code VARCHAR, note VARCHAR); INSERT INTO people VALUES (1, 'Asha', '007', NULL), (2, 'Ben', '1-2', ''), (3, 'Mei', '+49', 'a' || chr(10) || 'b'), (4, 'Asha', '9', '${LONG}')`)
+  connection.closeSync()
+  db.closeSync()
+  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: join(folder, 'data'), DB_CLIENT_CHECK_UPDATES: '1' } })
+  page = await mainWindow(app)
+  page.setDefaultTimeout(8000)
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
+  page.on('pageerror', (e) => problems.push(e.message))
+  await app.evaluate(({ dialog: d }, file) => { d.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [file] })) as never }, join(folder, 'shop.duckdb'))
+})
+afterAll(async () => {
+  await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
+  await app?.close().catch(() => {})
+  await rm(folder, { recursive: true, force: true })
+})
+
+it('copies a block as text and as a table', async () => {
+  await page.getByRole('main').getByRole('button', { name: 'New connection' }).click()
+  const d = page.getByRole('dialog', { name: 'New connection' })
+  await d.getByLabel('Paste a connection URL').fill(`duckdb://${join(folder, 'shop.duckdb')}`)
+  await d.getByLabel('Paste a connection URL').press('Enter')
+  await d.getByLabel('Name', { exact: true }).fill('Shop')
+  await d.getByRole('button', { name: 'Save and connect' }).click()
+  await page.getByRole('treeitem', { name: /^people/ }).click()
+  await cell(0, 0).waitFor()
+  await select([0, 0], [1, 2])
+  await page.keyboard.press('ControlOrMeta+c')
+  await page.getByText('Copied 2 rows of 3 columns').waitFor()
+  await expect.poll(text).toBe('1\tAsha\t007\n2\tBen\t1-2')
+  expect(await html()).toMatch(/<td style="mso-number-format:'\\@'">007<\/td>/)
+  await page.keyboard.press('ControlOrMeta+Shift+C')
+  await expect.poll(text).toBe('id\tname\tcode\n1\tAsha\t007\n2\tBen\t1-2')
+  expect(await html()).toContain('>code</th>')
+})
+
+it('pastes into another cell without losing NULL, an empty text or a line break', async () => {
+  await select([0, 3], [2, 3])
+  await page.keyboard.press('ControlOrMeta+c')
+  await expect.poll(text).toBe('\n\n"a\nb"')
+  await cell(0, 1).click()
+  await page.keyboard.press('ControlOrMeta+v')
+  await panel().getByText('3 unsaved').waitFor()
+  expect(await cell(0, 1).textContent()).toBe('NULL')
+  expect(await cell(1, 1).textContent()).toBe('')
+  expect(await cell(2, 1).textContent()).toBe('a ⏎ b')
+  await panel().getByRole('button', { name: 'Discard' }).click()
+  await cell(0, 1).getByText('Asha').waitFor()
+})
+
+it('copies updates, a list and the values of a column', async () => {
+  await select([0, 1], [1, 2])
+  await cell(1, 2).click({ button: 'right' })
+  await shot('menu')
+  await page.getByRole('menuitem', { name: 'Copy as SQL updates' }).click()
+  await expect.poll(text).toBe(`UPDATE "main"."people" SET "name" = 'Asha', "code" = '007' WHERE "id" = 1;\nUPDATE "main"."people" SET "name" = 'Ben', "code" = '1-2' WHERE "id" = 2;`)
+  await select([0, 1], [3, 1])
+  await cell(3, 1).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy as a list for IN (…)' }).click()
+  await expect.poll(text).toBe(`('Asha', 'Ben', 'Mei')`)
+  await page.getByText('Copied 3 different values').waitFor()
+  await cell(0, 0).click({ button: 'right' })
+  expect(await page.getByRole('menuitem', { name: 'Copy as SQL updates' }).count()).toBe(0)
+  await page.getByRole('menuitem', { name: 'Copy', exact: true }).click()
+  await expect.poll(text).toBe('1')
+  await panel().getByRole('columnheader', { name: 'name' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy its values' }).click()
+  await expect.poll(text).toBe('Asha\nBen\nMei\nAsha')
+})
+
+it('reads a large value in full before it is copied', async () => {
+  await cell(3, 3).click()
+  await page.keyboard.press('ControlOrMeta+c')
+  await expect.poll(async () => (await text()).length).toBe(LONG.length)
+  expect(await text()).toBe(LONG)
+})
+
+it('copies every row from below the table', async () => {
+  await run('SELECT id, name FROM people ORDER BY id LIMIT 2')
+  await cell(0, 0).waitFor()
+  await panel().getByRole('button', { name: 'Copy', exact: true }).click()
+  await shot('button')
+  await page.getByRole('menuitem', { name: 'Copy with column names' }).click()
+  await expect.poll(text).toBe('id\tname\n1\tAsha\n2\tBen')
+  expect(await html()).toContain('<td>Ben</td>')
+  await panel().getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Copy as JSON' }).click()
+  await expect.poll(text).toContain('{"id": 1, "name": "Asha"}')
+  expect(problems).toEqual([])
+})

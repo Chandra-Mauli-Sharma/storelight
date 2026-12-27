@@ -1,8 +1,10 @@
 import { BIGQUERY_HOST, isGoogle, USUAL_LIMIT_GB, writeBigqueryOptions, type BigqueryOptions } from '../../shared/bigquery'
+import { MSSQL_SIGN_INS, mssqlSignIn, signsInElsewhere, writeMssqlOptions, type MssqlOptions, type MssqlSignIn } from '../../shared/mssql'
+import { isSnowflake, snowflakeHost, writeSnowflakeOptions, type SnowflakeOptions } from '../../shared/snowflake'
 import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/dynamo'
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
-import { isFile, isSql, type ConnectionProfile, type Engine, type ProfileSummary, type ProxyConfig, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
+import { isFile, isSql, isStateless, type ConnectionProfile, type Engine, type ProfileSummary, type ProxyConfig, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
 import { parseConnectionUrl, PORTS } from '../../shared/url'
 import { closeTabs, connect, forgetConnection } from './actions'
 import { ask, Modal } from './dialogs'
@@ -18,10 +20,10 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a database file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '', snowflake: '' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo']
 
 export function ConnectionDialog({ existing, copied, onClose }: { existing: ProfileSummary | null; copied?: ProfileSummary; onClose: () => void }): ReactElement {
   const [p, setP] = useState<ConnectionProfile>(() => {
@@ -65,6 +67,11 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   const cloud = new URLSearchParams(big ? p.options ?? '' : '')
   // What is typed stays as it is, because the setting is only checked when it is saved.
   const setCloud = (name: keyof BigqueryOptions, value: string): void => set({ options: writeBigqueryOptions({ ...(Object.fromEntries(cloud) as BigqueryOptions), [name]: value }) })
+  const snow = p.engine === 'snowflake'
+  /** Either of these has a known address and certificate. */
+  const hosted = google || (snow && (!p.host.trim() || isSnowflake(snowflakeHost(p.host).host)))
+  const flake = new URLSearchParams(snow ? p.options ?? '' : '')
+  const setFlake = (name: keyof SnowflakeOptions, value: string): void => set({ options: writeSnowflakeOptions({ ...(Object.fromEntries(flake) as SnowflakeOptions), [name]: value }) })
   const rds = p.engine === 'mysql' || p.engine === 'postgres'
   const setProxy = (change: Partial<ProxyConfig>): void => set({ proxy: { type: 'socks5', host: '', port: 1080, user: '', ...p.proxy, ...change } })
   const without = (name: 'proxy' | 'aws'): void => { setP(({ [name]: _gone, ...rest }) => rest as ConnectionProfile); setOutcome(null) }
@@ -77,9 +84,13 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   }
   const setAws = (change: DynamoOptions): void => set({ options: writeDynamoOptions({ profile: aws.get('profile') ?? '', region: aws.get('region') ?? '', ...change }) })
   const folders = [...new Set(getState().profiles.flatMap((x) => x.folder ?? []))]
+  const ms = p.engine === 'mssql'
+  const msOptions = Object.fromEntries(ms ? new URLSearchParams(p.options ?? '') : []) as MssqlOptions
+  const signin = mssqlSignIn(ms ? p.options : '')
+  const setMs = (change: MssqlOptions): void => set({ options: writeMssqlOptions({ ...msOptions, ...change }) })
   const setEngine = (engine: Engine): void => set({
-    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: engine === 'bigquery' ? BIGQUERY_HOST : big && engine !== p.engine ? '127.0.0.1' : p.host || '127.0.0.1',
-    ...(engine !== p.engine && (big || engine === 'bigquery') ? { options: '', database: '' } : {}),
+    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: engine === 'bigquery' ? BIGQUERY_HOST : engine === 'snowflake' && !snow ? '' : (big || snow) && engine !== p.engine ? '127.0.0.1' : p.host || '127.0.0.1',
+    ...(engine !== p.engine && (big || snow || isStateless(engine)) ? { options: '', database: '' } : engine !== p.engine && (ms || engine === 'mssql') ? { options: '' } : {}),
     user: p.user === DEFAULT_USER[p.engine] ? DEFAULT_USER[engine] : p.user,
   })
   /** Fills in the form from a URL. The URL itself is not kept, because it usually shows the password. */
@@ -101,7 +112,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Snowflake, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -153,8 +164,8 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     }
   }
 
-  // BigQuery keeps no session, so there is nothing that a start could prepare.
-  const startSql = isSql(p.engine) && !big && (
+  // These keep no session, so there is nothing that a start could prepare.
+  const startSql = isSql(p.engine) && !isStateless(p.engine) && (
     <label className="field"><span>Start-up SQL, run by every new session of this connection</span>
       <textarea className="mono" rows={2} spellCheck={false} value={p.startSql ?? ''} placeholder={p.engine === 'mysql' ? "SET time_zone = '+05:30';" : p.engine === 'postgres' ? 'SET search_path TO shop, public; SET ROLE reader;' : p.engine === 'oracle' ? 'ALTER SESSION SET CURRENT_SCHEMA = SHOP;' : p.engine === 'sqlite' ? 'PRAGMA foreign_keys = ON;' : p.engine === 'mssql' ? 'SET LOCK_TIMEOUT 5000;' : ''} onChange={(e) => set({ startSql: e.target.value })} />
     </label>
@@ -202,7 +213,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={onFile ? p.file?.split(/[\\/]/).at(-1) : big ? cloud.get('project') || 'BigQuery' : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={onFile ? p.file?.split(/[\\/]/).at(-1) : big ? cloud.get('project') || 'BigQuery' : snow ? snowflakeHost(p.host).host.split('.')[0] : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
@@ -241,16 +252,48 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
               <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>
             </div>
           </details>
+        </>) : snow ? (<>
+          <div className="row">
+            <label className="field wide"><span>Account</span><input value={p.host} placeholder="myorg-myaccount, or the address of the web page" title="In Snowflake, open the menu at the bottom left, then Account, then View account details." onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) set({ host: e.target.value }) }} /></label>
+            <label className="field"><span>User</span><input value={p.user} placeholder={flake.get('key') ? '' : 'Not needed with an access token'} onChange={(e) => set({ user: e.target.value })} /></label>
+          </div>
+          <div className="row">
+            <label className="field"><span>{flake.get('key') ? 'Passphrase of the key' : 'Access token'}</span><span className="with-button">
+              <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (flake.get('key') ? 'If the key has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+              {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
+            </span></label>
+            {file('Private key, in place of a token', flake.get('key') ?? '', 'key', (path) => setFlake('key', path))}
+          </div>
+          <p className="muted small">{flake.get('key') ? 'The file stays where it is, and only its place is saved.' : 'Make a programmatic access token in Snowflake, under Governance & security, Users & roles. The password of a user does not work here.'}</p>
+          <div className="row">
+            <label className="field"><span>Warehouse</span><input value={flake.get('warehouse') ?? ''} placeholder="The usual one of the user" title="What runs the queries. Snowflake charges for it while it runs. Browsing tables and their columns does not need it." onChange={(e) => setFlake('warehouse', e.target.value)} /></label>
+            <label className="field"><span>Role</span><input value={flake.get('role') ?? ''} placeholder="The usual one of the user" onChange={(e) => setFlake('role', e.target.value)} /></label>
+          </div>
+          <div className="row">
+            <label className="field"><span>Database</span><input value={p.database} placeholder="Optional" onChange={(e) => set({ database: e.target.value })} /></label>
+            <label className="field"><span>Schema</span><input value={flake.get('schema') ?? ''} placeholder="PUBLIC" onChange={(e) => setFlake('schema', e.target.value)} /></label>
+          </div>
+          <div className="row">
+            <div className="field checks"><label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
+              <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {flake.get('key') ? 'passphrase' : 'access token'} {SAVED_IN}</label></div>
+            {!hosted && <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>}
+          </div>
         </>) : (<>
         <div className="row">
           <label className="field wide"><span>{dynamo ? 'Region or host' : 'Host'}</span>
-            <input value={p.host} placeholder={dynamo ? 'ap-south-1, or 127.0.0.1 for DynamoDB Local' : ''} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) setHost(e.target.value) }} />
+            <input value={msOptions.instance && !p.host.includes('\\') ? `${p.host}\\${msOptions.instance}` : p.host} placeholder={dynamo ? 'ap-south-1, or 127.0.0.1 for DynamoDB Local' : ''} title={ms ? 'For a named instance, write the name behind it, as in db\\SALES' : undefined} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (fillFrom(e.target.value)) return; setHost(e.target.value); if (msOptions.instance) setMs({ instance: '' }) }} />
           </label>
-          {!region && <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} disabled={mongo && p.srv === true} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>}
+          {!region && <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} disabled={(mongo && p.srv === true) || (ms && (p.host.includes('\\') || msOptions.instance !== undefined))} title={ms ? 'Not needed for a named instance' : undefined} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>}
         </div>
+        {ms && <div className="row">
+          <label className="field"><span>Sign in with</span><select value={signin} onChange={(e) => { const way = e.target.value as MssqlSignIn; setMs({ signin: way }); set({ user: way === 'sql' ? DEFAULT_USER.mssql : '' }) }}>
+            {Object.entries(MSSQL_SIGN_INS).map(([way, name]) => <option key={way} value={way}>{name}</option>)}
+          </select></label>
+          {(signin === 'app' || signsInElsewhere(signin)) && <label className="field"><span>Directory (tenant)</span><input value={msOptions.tenant ?? ''} placeholder={signin === 'app' ? 'Its ID, or a domain such as shop.example' : 'Optional'} onChange={(e) => setMs({ tenant: e.target.value })} /></label>}
+        </div>}
         <div className="row">
-          <label className="field"><span>{dynamo ? 'Access key ID' : 'User'}</span><input value={p.user} placeholder={dynamo ? (region ? 'Empty to use an AWS profile' : 'Any, or empty') : redis ? 'Usually empty' : elastic ? 'Empty for an API key' : cassandra ? 'Empty if there are no users' : ''} onChange={(e) => set({ user: e.target.value })} /></label>
-          {!p.aws && <label className="field"><span>{dynamo ? 'Secret access key' : elastic && !p.user ? 'API key' : 'Password'}</span><span className="with-button">
+          {signin !== 'cli' && <label className="field"><span>{dynamo ? 'Access key ID' : signin === 'windows' ? 'Windows account' : signin === 'browser' ? 'Email' : signin === 'app' ? 'Application (client) ID' : 'User'}</span><input value={p.user} placeholder={dynamo ? (region ? 'Empty to use an AWS profile' : 'Any, or empty') : redis ? 'Usually empty' : elastic ? 'Empty for an API key' : cassandra ? 'Empty if there are no users' : signin === 'windows' ? 'SHOP\\asha' : signin === 'browser' ? 'Optional' : ''} onChange={(e) => set({ user: e.target.value })} /></label>}
+          {!p.aws && !signsInElsewhere(signin) && <label className="field"><span>{signin === 'app' ? 'Secret' : dynamo ? 'Secret access key' : elastic && !p.user ? 'API key' : 'Password'}</span><span className="with-button">
             <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (dynamo ? '' : redis || click || elastic || cassandra ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
             {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
           </span></label>}
@@ -263,10 +306,11 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           {!elastic && !dynamo && <label className="field"><span>{cassandra ? 'Keyspace' : oracle ? 'Service name or SID' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : oracle ? 'FREEPDB1' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
           <div className="field checks">
             {rds && <label className="check" title="For MySQL, MariaDB and PostgreSQL on Amazon RDS and Aurora, with IAM database authentication"><input type="checkbox" checked={p.aws !== undefined} onChange={(e) => (e.target.checked ? set({ aws: { profile: '', region: '' } }) : without('aws'))} />Sign in with AWS (IAM) instead of a password</label>}
-            <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {dynamo ? 'secret key' : 'password'} {SAVED_IN}</label>
+            {!signsInElsewhere(signin) && <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {signin === 'app' ? 'secret' : dynamo ? 'secret key' : 'password'} {SAVED_IN}</label>}
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
           </div>
         </div>
+        {ms && signin !== 'sql' && <p className="muted small">{signin === 'windows' ? 'Type the password too. Storelight cannot use the account that you are signed in to Windows with by itself.' : signin === 'browser' ? 'Your browser opens when you connect. You stay signed in until you close Storelight.' : signin === 'cli' ? 'Uses the account that you chose in a terminal with: az login' : 'The application needs a user in the database.'}</p>}
         </>)}
 
         {mongo && (
@@ -276,7 +320,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
           </div>
         )}
 
-        {!google && <details open={p.ssh.enabled}>
+        {!hosted && <details open={p.ssh.enabled}>
           <summary>SSH tunnel</summary>
           <label className="check"><input type="checkbox" checked={p.ssh.enabled} onChange={(e) => setSsh({ enabled: e.target.checked })} />Connect through an SSH server</label>
           {p.ssh.enabled && (
@@ -327,9 +371,9 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
             </>
           )}
         </details>
-        <details open={(p.tls.mode === 'verify' && !region && !big) || Boolean(existing?.startSql)}>
-          <summary>{google ? 'Timeouts' : isSql(p.engine) && !big ? 'Encryption, timeouts and start-up SQL' : 'Encryption and timeouts'}</summary>
-          {!google && <label className="field"><span>Encryption (TLS)</span>
+        <details open={(p.tls.mode === 'verify' && !region && !big && !snow) || Boolean(existing?.startSql)}>
+          <summary>{hosted ? 'Timeouts' : isSql(p.engine) && !isStateless(p.engine) ? 'Encryption, timeouts and start-up SQL' : 'Encryption and timeouts'}</summary>
+          {!hosted && <label className="field"><span>Encryption (TLS)</span>
             <select value={p.tls.mode} onChange={(e) => setTls({ mode: e.target.value as ConnectionProfile['tls']['mode'] })}>
               <option value="prefer">Use it when the server supports it</option>
               <option value="require">Always encrypt</option>
@@ -337,7 +381,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
               <option value="disable">Never encrypt</option>
             </select>
           </label>}
-          {!google && p.tls.mode !== 'disable' && (
+          {!hosted && p.tls.mode !== 'disable' && (
             <>
               {file('CA certificate', p.tls.caPath, 'certificate', (caPath) => setTls({ caPath }))}
               <div className="row">

@@ -2,6 +2,16 @@
 
 Newest first. Small fixes are left out.
 
+## 1.61 (27 December 2026)
+
+- Snowflake: browse databases and schemas, run queries and scripts, read plans, make and change tables, import files, and use it with Ask AI and MCP. Sign in with an access token or a private key. It was tested against a server of our own and not yet against Snowflake's, so please report what does not work
+- SQL Server: sign in with a Windows account or with Microsoft Entra, in your browser, with the Azure CLI or as an application, and connect to a named instance without its port. These sign-ins were tested against a server of our own and not yet against a real domain or Azure
+- Copied cells arrive as a real table in spreadsheets, documents and mail, and numbers such as 007 or an account of 20 digits stay as they are
+- ⇧⌘C copies with the column names, and *Copy* below the rows copies everything that is shown
+- Copy rows as SQL updates, and the different values of a column as a list for `IN (…)`
+- The result of testing a connection is always in sight
+- Large values are copied in full, and a paste from one table to another keeps NULL apart from an empty text
+
 ## 1.60 (27 December 2026)
 
 - BigQuery: browse datasets, run queries and scripts, import files, make tables, and use it with Ask AI and MCP. Sign in with a key file or with the Google sign-in of your computer. It was tested against a server of our own and not yet against Google's, so please report what does not work

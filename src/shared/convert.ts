@@ -1,7 +1,7 @@
 /** Carries tables and their values from one kind of database to another. */
 import { newColumn, type TableDraft } from './ddl'
 import { oracleWord } from './oracle'
-import type { Engine, TableColumn, TableDetail } from './types'
+import { inCapitals, type Engine, type TableColumn, type TableDetail } from './types'
 
 /** What a type can hold, apart from how each server names it. */
 type Portable =
@@ -234,7 +234,7 @@ function writeDefault(value: string, p: Portable, type: string, to: Engine): str
 
 /** A name as people write it on the other server. Oracle has its plain names in capitals, where others have small letters. */
 export const carryName = (name: string, from: Engine, to: Engine): string =>
-  from === to ? name : to === 'oracle' ? oracleWord(name) : from === 'oracle' && /^[A-Z][A-Z0-9_$#]*$/.test(name) ? name.toLowerCase() : name
+  from === to ? name : inCapitals(to) ? oracleWord(name) : inCapitals(from) && /^[A-Z][A-Z0-9_$#]*$/.test(name) ? name.toLowerCase() : name
 
 /** The same table for another kind of database, with what had to be left out. */
 export function convertTable(detail: TableDetail, draft: TableDraft, from: Engine, to: Engine, special: string[] = []): { draft: TableDraft; notes: string[] } {

@@ -5,8 +5,9 @@ import { browseElastic, changeElastic, countElastic, elasticLines, findElastic, 
 import { browseMongo, changeMongo, countMongo, documentText, findMongo, insertMongo } from './mongo'
 import { changeRedis } from './redis'
 import { oracleValue } from './oracle'
+import { fromText } from './snowflake'
 import { firstRows, literal, qualified, quoteIdent, typedLiteral } from './sql'
-import { FIND_LIMIT, isClipped, type BrowseRequest, type Cell, type ColumnFilter, type Engine, type FindRequest, type RowChange, type TableColumn, type TableDetail } from './types'
+import { FIND_LIMIT, isClipped, isStateless, type BrowseRequest, type Cell, type ColumnFilter, type Engine, type FindRequest, type RowChange, type TableColumn, type TableDetail } from './types'
 
 function column(detail: TableDetail, name: string): TableColumn {
   const found = detail.columns.find((c) => c.name === name)
@@ -22,7 +23,7 @@ export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassa
 
 /** A value as the text that people see. In Oracle, large text is cut, because it cannot be compared otherwise. */
 export const asText = (name: string, engine: SqlEngine, type = ''): string =>
-  ({ oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)`, bigquery: /^(?:ARRAY|STRUCT|JSON|RANGE)/.test(type) ? `TO_JSON_STRING(${name})` : /^BYTES/.test(type) ? `TO_HEX(${name})` : /^GEOGRAPHY/.test(type) ? `ST_ASTEXT(${name})` : `CAST(${name} AS STRING)` })[engine]
+  ({ oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)`, snowflake: /^(?:VARIANT|OBJECT|ARRAY|MAP|VECTOR)/.test(type) ? `TO_JSON(${name})` : /^(?:GEOGRAPHY|GEOMETRY)/.test(type) ? `ST_ASTEXT(${name})` : `TO_VARCHAR(${name})`, bigquery: /^(?:ARRAY|STRUCT|JSON|RANGE)/.test(type) ? `TO_JSON_STRING(${name})` : /^BYTES/.test(type) ? `TO_HEX(${name})` : /^GEOGRAPHY/.test(type) ? `ST_ASTEXT(${name})` : `CAST(${name} AS STRING)` })[engine]
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
@@ -31,8 +32,8 @@ function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine)
 
 /** A condition on something that is written as `name`, such as a quoted column. */
 export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind'> & { type?: string }, filter: Omit<ColumnFilter, 'column'>, engine: SqlEngine): string {
-  const words = asText(name, engine, engine === 'bigquery' ? col.type : '')
-  const like = engine === 'postgres' || engine === 'duckdb' ? 'ILIKE' : 'LIKE'
+  const words = asText(name, engine, isStateless(engine) ? col.type : '')
+  const like = engine === 'postgres' || engine === 'duckdb' || engine === 'snowflake' ? 'ILIKE' : 'LIKE'
   if (engine === 'clickhouse') {
     const value = literal(filter.value, 'text', engine)
     if (filter.op === 'contains') return `positionCaseInsensitiveUTF8(${words}, ${value}) > 0`
@@ -47,6 +48,8 @@ export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind
     // Lists, records and shapes cannot be compared themselves.
     if ((col.kind === 'json' || col.kind === 'other') && filter.op !== 'in' && !filter.op.startsWith('is')) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${value}`
   }
+  // Lists, objects and shapes cannot be compared themselves.
+  if (engine === 'snowflake' && (col.kind === 'json' || col.kind === 'other') && /^[<>=!]/.test(filter.op)) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${literal(filter.value, 'text', engine)}`
   if (engine === 'oracle') {
     const whole = oracleValue(name, col.type ?? '', true)
     const like = (pattern: string): string => `UPPER(${col.kind === 'text' ? name : whole}) LIKE UPPER(${literal(pattern, 'text', engine)}) ESCAPE '!'`
@@ -137,7 +140,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
     const value = literal(text, 'text', engine)
     if (engine === 'oracle') return c.kind === 'text' ? filterSql({ column: c.name, op: '=', value: text }, detail, engine) : `${asText(name, engine, c.type)} = ${value}`
     if (engine === 'duckdb') return c.type === 'varchar' ? `${name} = ${value}` : `CAST(${name} AS VARCHAR) = ${value}`
-    if (engine === 'bigquery') return c.kind === 'text' ? `${name} = ${value}` : `${asText(name, engine, c.type)} = ${value}`
+    if (engine === 'bigquery' || engine === 'snowflake') return c.kind === 'text' ? `${name} = ${value}` : `${asText(name, engine, c.type)} = ${value}`
     if (c.kind === 'text' && engine !== 'postgres' && !/^n?text$/.test(engine === 'mssql' ? c.type : '')) return `${name} = ${value}`
     return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : engine === 'clickhouse' ? `toString(${name})` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
   })
@@ -234,6 +237,10 @@ export function insertSql(columns: string[], values: string[], detail: TableDeta
   if (engine === 'cassandra' || engine === 'dynamo') return values.map((v) => `${v};`).join('\n')
   // Oracle takes a list of rows only since 23ai.
   if (engine === 'oracle' && values.length > 1) return `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})\n${values.map((v) => `SELECT ${v.slice(1, -1)} FROM DUAL`).join(' UNION ALL\n')}`
+  if (engine === 'snowflake') {
+    const read = columns.map((n, i) => fromText(`column${i + 1}`, column(detail, n).type))
+    if (read.some((r) => !r.startsWith('column'))) return `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})\nSELECT ${read.join(', ')} FROM VALUES\n${values.join(',\n')}`
+  }
   return numbered(columns, detail, engine, `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})${given && engine === 'postgres' ? ' OVERRIDING SYSTEM VALUE' : ''} VALUES\n${values.join(',\n')}`)
 }
 

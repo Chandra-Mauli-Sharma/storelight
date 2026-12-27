@@ -9,6 +9,7 @@ import { canBeOpen, isClipped } from '../../shared/types'
 import { ask } from './dialogs'
 import { AffectsOf } from './Affects'
 import { Sql } from './Sql'
+import { mssqlSignIn } from '../../shared/mssql'
 import { api, errorInfo, SAVED_IN } from './request'
 import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
 
@@ -33,9 +34,10 @@ export async function connect(id: string): Promise<boolean> {
       remember = answer.checked
     }
     const askPassword = async (): Promise<boolean> => {
+      const what = profile!.engine === 'mssql' && mssqlSignIn(profile!.options) === 'app' ? 'Secret' : profile!.engine !== 'snowflake' ? 'Password' : new URLSearchParams(profile!.options ?? '').get('key') ? 'Passphrase of the key' : 'Access token'
       const answer = await ask({
         title: `Connect to ${profile!.name}`, confirm: 'Connect',
-        input: { label: `Password for ${profile!.user && `${profile!.user}@`}${profile!.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
+        input: { label: `${what} for ${profile!.user && `${profile!.user}@`}${profile!.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
       })
       if (!answer) return false
       secrets.password = answer.text
@@ -62,7 +64,7 @@ export async function connect(id: string): Promise<boolean> {
       } catch (error) {
         const info = errorInfo(error)
         // Some servers have no password, so it is asked for once the server wants one.
-        const wanted = info.code === 'NOAUTH' || ((['clickhouse', 'elastic', 'cassandra', 'dynamo'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
+        const wanted = info.code === 'NOAUTH' || ((['clickhouse', 'elastic', 'cassandra', 'dynamo', 'snowflake'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
         if (wanted && secrets.password === undefined) {
           if (!(await askPassword())) return false
           continue

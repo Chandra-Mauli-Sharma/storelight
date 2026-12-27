@@ -1,7 +1,7 @@
 import { optionsOf } from './options'
 import { ORACLE_RESERVED } from './oracle'
 import { quoteIdent, tokenize } from './sql'
-import type { Engine } from './types'
+import { inCapitals, type Engine } from './types'
 
 export interface KnownTable {
   schema: string
@@ -37,7 +37,7 @@ export const RESERVED = new Set(['add', 'all', 'and', 'any', 'as', 'asc', 'betwe
 
 /** A name as it is written in SQL, with quotes only where it needs them. */
 export function sqlName(name: string, engine: Engine): string {
-  const plain = engine === 'postgres' ? /^[a-z_][a-z0-9_]*$/ : engine === 'oracle' ? /^[A-Z][A-Z0-9_$#]*$/ : /^[A-Za-z_][A-Za-z0-9_]*$/
+  const plain = engine === 'postgres' ? /^[a-z_][a-z0-9_]*$/ : inCapitals(engine) ? /^[A-Z][A-Z0-9_$#]*$/ : /^[A-Za-z_][A-Za-z0-9_]*$/
   return plain.test(name) && !RESERVED.has(name.toLowerCase()) && !(engine === 'oracle' && ORACLE_RESERVED.has(name.toLowerCase())) ? name : quoteIdent(name, engine)
 }
 
@@ -166,7 +166,7 @@ export function entityHints(sql: string, at: number, engine: Engine, catalog: Ca
     ...given.map((g) => hint('table', g, 70, 'WITH')),
     ...tablesOf(catalog.main, place ? 60 : 20),
     ...catalog.tables.filter((t) => t.schema !== catalog.main && !catalog.tables.some((o) => o.schema === catalog.main && o.name === t.name)).map((t) => hint(t.view ? 'view' : 'table', t.name, place ? 30 : 0, t.schema, `${sqlName(t.schema, engine)}.`)),
-    ...catalog.schemas.map((s) => hint('schema', s, SERVER_OWN.has(s.toLowerCase()) ? -80 : place ? 10 : -10, engine === 'postgres' || engine === 'mssql' || engine === 'oracle' ? 'schema' : 'database')),
+    ...catalog.schemas.map((s) => hint('schema', s, SERVER_OWN.has(s.toLowerCase()) ? -80 : place ? 10 : -10, engine === 'postgres' || engine === 'mssql' || inCapitals(engine) ? 'schema' : 'database')),
   ]
   if (place) return done([...everywhere, ...catalog.routines.filter((r) => r.table).map((r) => ({ ...hint('routine', r.name, 20, r.detail), apply: `${write(r.name)}(` }))])
   if (last && (last.kind === 'word' ? !BEFORE_VALUE.has(word) : ['ident', 'string'].includes(last.kind) || /[)\]\d]$/.test(last.text))) return null

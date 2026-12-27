@@ -1,10 +1,12 @@
 import { DbError } from '../core/errors'
 import { mongoOptions } from '../core/mongo'
 import { bigqueryOptions, isGoogle, writeBigqueryOptions } from '../shared/bigquery'
+import { isSnowflake, snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from '../shared/snowflake'
 import { dynamoOptions, writeDynamoOptions } from '../shared/dynamo'
 import { redisDatabase } from '../core/redis'
 import { parseKeys } from '../shared/keys'
-import { isFile, isSql, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
+import { mssqlOptions, writeMssqlOptions } from '../shared/mssql'
+import { isFile, isSql, isStateless, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
 
 const text = (value: unknown, max = 1000): string => {
   if (typeof value !== 'string' || value.length > max || value.includes('\0')) throw new DbError('A connection setting is not valid text.')
@@ -27,7 +29,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery', 'snowflake']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -55,7 +57,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   if (folder) profile.folder = folder
   if (p.ssh?.trustedFingerprint) profile.ssh.trustedFingerprint = text(p.ssh.trustedFingerprint, 200)
   const startSql = text(p.startSql ?? '', 10_000).trim()
-  if (startSql && isSql(profile.engine) && profile.engine !== 'bigquery') profile.startSql = startSql
+  if (startSql && isSql(profile.engine) && !isStateless(profile.engine)) profile.startSql = startSql
   if (isFile(profile.engine)) {
     profile.file = text(p.file ?? '').trim()
     if (!profile.file) throw new DbError('Choose a database file.')
@@ -81,9 +83,29 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     if (options) profile.options = options
     mongoOptions(options)
   }
+  if (profile.engine === 'mssql') {
+    try {
+      const options = mssqlOptions(text(p.options ?? ''))
+      // People write a named instance behind the host.
+      const [, host, instance] = /^([^\\]+)\\([^\\]+)$/.exec(profile.host) ?? []
+      if (host && instance) profile.host = host
+      profile.options = writeMssqlOptions({ ...options, ...(instance ? mssqlOptions(new URLSearchParams({ instance }).toString()) : {}) })
+      if (options.signin === 'app' && !options.tenant) throw new Error('Enter the directory of the application.')
+    } catch (error) { throw new DbError((error as Error).message) }
+    if (!profile.options) delete profile.options
+  }
   if (profile.engine === 'dynamo') {
     try { profile.options = writeDynamoOptions(dynamoOptions(text(p.options ?? ''))) } catch (error) { throw new DbError((error as Error).message) }
     if (!profile.options) delete profile.options
+  }
+  if (profile.engine === 'snowflake') {
+    try {
+      const { host, account } = snowflakeHost(profile.host)
+      profile.host = host
+      profile.options = writeSnowflakeOptions({ ...(account ? { account } : {}), ...snowflakeOptions(text(p.options ?? '')) })
+    } catch (error) { throw new DbError((error as Error).message) }
+    if (!profile.options) delete profile.options
+    if (!profile.name && isSnowflake(profile.host)) profile.name = profile.host.replace(/\.snowflakecomputing.*$/i, '')
   }
   if (profile.engine === 'bigquery') {
     try { profile.options = writeBigqueryOptions(bigqueryOptions(text(p.options ?? ''))) } catch (error) { throw new DbError((error as Error).message) }

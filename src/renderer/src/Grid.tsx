@@ -1,11 +1,12 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
 import { pictureIn, pictureUrl } from '../../shared/picture'
-import { isClipped, type Cell, type Engine, type ResultColumn, type TableDetail, type TextFormat } from '../../shared/types'
-import { formatter } from '../../shared/export'
+import { isClipped, type Cell, type Engine, type ResultColumn, type TableDetail } from '../../shared/types'
+import { BLOCK_TYPE, htmlTable, packBlock, plainText, unpackBlock } from '../../shared/copy'
 import { readCsv } from '../../shared/csv'
 import { summarise } from '../../shared/summary'
 import { cellText } from './actions'
+import { copyItems, copyValues, say, type Copyable } from './copying'
 import { Icon } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
@@ -20,8 +21,8 @@ export interface GridEditing {
   isDirty: (row: number, col: number) => boolean
   rowState: (row: number) => 'new' | 'deleted' | 'total' | null
   onEdit: (row: number, col: number, value: string | null) => void
-  /** Writes a block of values from the clipboard, starting at a cell. */
-  onPaste: (at: CellRef, block: (string | null)[][]) => void
+  /** Writes a block of values from the clipboard, starting at a cell. An exact one tells NULL from an empty text. */
+  onPaste: (at: CellRef, block: (string | null)[][], exact: boolean) => void
   /** Both say whether there was anything to go back or forward to. */
   onUndo?: () => boolean
   onRedo?: () => boolean
@@ -40,6 +41,8 @@ interface Props {
   engine: Engine
   /** The table that copied INSERT statements name. */
   table?: { schema: string; name: string }
+  /** Reads values of a row that were too large to come with the others. */
+  whole?: ((row: number) => ((column: number) => Promise<string>) | undefined) | undefined
   /** More entries for the menu of a cell. */
   menu?: (at: CellRef) => MenuItem[]
   /** Follows the foreign key in a cell. */
@@ -86,7 +89,7 @@ function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontS
   return clamp(Math.round(Math.max(longest * fontSize * 0.61 + 22, head)), 72, 380)
 }
 
-export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed }: Props): ReactElement {
+export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, engine, table, whole, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed }: Props): ReactElement {
   const fontSize = useApp((s) => s.settings.fontSize)
   const compactRows = useApp((s) => s.settings.compactRows)
   const rowHeight = fontSize + (compactRows ? 8 : 14)
@@ -174,6 +177,11 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   const onKeyDown = (e: KeyboardEvent): void => {
     if (editor || (!rows.length && !((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z'))) return
     const command = e.metaKey || e.ctrlKey
+    if (command && e.shiftKey && e.key.toLowerCase() === 'c') {
+      e.preventDefault()
+      if (selection) copyNow(true)
+      return
+    }
     if (command && e.key.toLowerCase() === 'f') {
       e.preventDefault()
       e.stopPropagation()
@@ -218,33 +226,46 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     }
   }
 
+  const copyable: Copyable = { columns, rows, hidden, engine, keyColumns, whole, table, selection }
+  /** A short light on the cells that were copied. */
+  const [lit, setLit] = useState(false)
+  useEffect(() => {
+    if (!lit) return
+    const later = setTimeout(() => setLit(false), 450)
+    return () => clearTimeout(later)
+  }, [lit])
+  const withNames = useRef(false)
+  /** Goes through the copy event, where a page can put more than text on the clipboard. */
+  const copyNow = (names: boolean): void => {
+    scroller.current?.focus({ preventScroll: true })
+    withNames.current = names
+    void attempt(() => api.copySelection())
+  }
   const onCopy = (e: ClipboardEvent): void => {
     if (editor || !range) return
     e.preventDefault()
-    const single = range.top === range.bottom && range.left === range.right
-    let clipped = false
-    const lines: string[] = []
-    for (let r = range.top; r <= range.bottom; r++) {
-      const line: string[] = []
-      for (let c = range.left; c <= range.right; c++) {
-        if (isHidden(c) && !single) continue
-        const cell = rows[r]?.[c]
-        clipped ||= isClipped(cell)
-        const text = cellText(cell)
-        line.push(single || !/[\t\n\r"]/.test(text) ? text : `"${text.replaceAll('"', '""')}"`)
-      }
-      lines.push(line.join('\t'))
-    }
-    e.clipboardData.setData('text/plain', lines.join('\n'))
-    toast(clipped ? 'Copied, but very large values were shortened. Export to get them in full.' : single ? 'Copied' : `Copied ${lines.length} ${lines.length === 1 ? 'row' : 'rows'}`)
+    const names = withNames.current
+    withNames.current = false
+    const shown = columns.map((_, i) => i).filter((i) => i >= range.left && i <= range.right && (!isHidden(i) || range.left === range.right))
+    const picked = rows.slice(range.top, range.bottom + 1)
+    const block = { columns: shown.map((i) => columns[i]!), rows: picked.map((r) => shown.map((i) => r[i] ?? null)) }
+    setLit(true)
+    if (block.rows.some((r) => r.some(isClipped)) && whole) return void copyValues(copyable, names ? 'names' : 'plain')
+    e.clipboardData.setData('text/plain', plainText(block, names))
+    const html = htmlTable(block, names)
+    if (html) e.clipboardData.setData('text/html', html)
+    // With the names as a first row, it is no longer the same block.
+    if (!names && (html || (block.columns.length === 1 && block.rows.length === 1))) e.clipboardData.setData(BLOCK_TYPE, packBlock(block))
+    say(block, names, block.rows.some((r) => r.some(isClipped)))
   }
 
   const onPaste = (e: ClipboardEvent): void => {
     if (editor || !editing || !range) return
     e.preventDefault()
+    const own = unpackBlock(e.clipboardData.getData(BLOCK_TYPE))
     let block: (string | null)[][]
     try {
-      block = readCsv(e.clipboardData.getData('text/plain').replace(/\r?\n$/, ''), '\t')
+      block = own ?? readCsv(e.clipboardData.getData('text/plain').replace(/\r?\n$/, ''), '\t')
     } catch {
       return toast('The copied cells could not be read.', 'bad')
     }
@@ -254,19 +275,8 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
       const value = block[0]![0]!
       block = Array.from({ length: range.bottom - range.top + 1 }, () => Array.from({ length: range.right - range.left + 1 }, () => value))
     }
-    editing.onPaste({ row: range.top, col: range.left }, block)
+    editing.onPaste({ row: range.top, col: range.left }, block, own !== null)
   }
-  const copyAs = (format: TextFormat): void => {
-    if (!range) return
-    const shown = columns.map((_, i) => i).filter((i) => i >= range.left && i <= range.right && !isHidden(i))
-    const picked = shown.map((i) => columns[i]!)
-    const block = rows.slice(range.top, range.bottom + 1).map((r) => shown.map((i) => r[i] ?? null))
-    const out = formatter(format, engine, table ?? null)
-    const text = (out.open(picked) + out.rows(block) + out.close()).trimEnd()
-    void api.copy(text)
-    toast(block.some((r) => r.some(isClipped)) ? 'Copied, but very large values were shortened. Export to get them in full.' : `Copied ${block.length} ${block.length === 1 ? 'row' : 'rows'}`)
-  }
-
   const resize = (e: PointerEvent, index: number): void => {
     e.preventDefault()
     e.stopPropagation()
@@ -299,7 +309,8 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
         ...(now ? [{ label: 'Remove sorting', run: () => setSort(null) }] : []), 'line' as const,
       ] : []),
       ...(onSummary ? [{ label: 'Summarize column', run: () => onSummary(index) }, 'line' as const] : []),
-      { label: 'Copy name', run: () => { void api.copy(name); toast('Copied') } },
+      { label: 'Copy name', run: () => { void api.copy(name); toast('Copied the name') } },
+      { label: 'Copy its values', disabled: !rows.length, run: () => void copyValues({ ...copyable, selection: { anchor: { row: 0, col: index }, focus: { row: rows.length - 1, col: index } } }, 'plain') },
       { label: 'Fit to its values', run: () => fit(index) },
       { label: 'Hide column', disabled: hidden.size >= columns.length - 1, run: () => { onSelect(null); onHide(new Set([...hidden, columnKey(columns[index]!, index)])) } },
       ...(hidden.size ? [{ label: `Show ${hidden.size} hidden ${hidden.size === 1 ? 'column' : 'columns'}`, run: () => onHide(new Set()) }] : []),
@@ -320,7 +331,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
         <button className="icon-button" aria-label="Close search" onClick={() => { setFind(null); scroller.current?.focus({ preventScroll: true }) }}><Icon name="close" size={13} /></button>
       </div>
     )}
-    <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} style={{ fontSize }}>
+    <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} data-copied={lit ? '' : undefined} style={{ fontSize }}>
       <div className="grid-head" style={{ width: colsV.getTotalSize(), height: headHeight }}>
         <div className="grid-corner" style={{ width: GUTTER }} />
         {cols.map((v) => {
@@ -397,10 +408,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
         <ContextMenu x={context.x} y={context.y} close={() => setContext(null)} items={[
           ...(menu?.(context.at) ?? []),
           ...(onSummary ? [{ label: `Summarize ${columns[context.at.col]!.name}`, run: () => onSummary(context.at.col) }, 'line' as const] : []),
-          { label: 'Copy as CSV with names', run: () => copyAs('csv') },
-          { label: 'Copy as JSON', run: () => copyAs('json') },
-          ...(engine === 'redis' ? [] : [{ label: engine === 'mongodb' ? 'Copy as insertMany' : engine === 'elastic' ? 'Copy as a _bulk request' : engine === 'cassandra' ? 'Copy as CQL inserts' : engine === 'dynamo' ? 'Copy as PartiQL inserts' : 'Copy as SQL inserts', run: () => copyAs('sql') }]),
-          { label: 'Copy as a Markdown table', run: () => copyAs('markdown') },
+          ...copyItems(copyable, context.at.col, copyNow),
         ]} />
       )}
       {headMenu && <ContextMenu x={headMenu.x} y={headMenu.y} close={() => setHeadMenu(null)} items={headItems(headMenu.col)} />}
