@@ -107,7 +107,8 @@ describe.each(NAMES)('a small piece of %s', (name) => {
     expect((await ask(goal, 'SELECT id FROM piece_orders ORDER BY id')).flat()).toEqual(['28', '29', '30'])
     expect((await ask(goal, 'SELECT code FROM piece_products ORDER BY code')).flat()).toEqual(["it's 10", "it's 8", "it's 9"])
     expect(await ask(goal, 'PRAGMA foreign_key_check')).toEqual([])
-    for (const t of ['piece_items', 'piece_orders', 'piece_products', 'piece_people']) await ask(goal, `DROP TABLE ${T(name, t)}`)
+    // The copy has the foreign keys too, and people point at people, so the keys are not asked while the tables go.
+    await ask(goal, `PRAGMA foreign_keys = OFF; ${['piece_items', 'piece_orders', 'piece_products', 'piece_people'].map((t) => `DROP TABLE ${T(name, t)}`).join('; ')}; PRAGMA foreign_keys = ON`)
   })
 })
 
