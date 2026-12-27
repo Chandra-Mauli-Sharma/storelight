@@ -885,6 +885,12 @@ code.plain { font: inherit; }
 .affects-rows tr:last-child td { border-bottom: 0; }
 .modal-body .field textarea { height: auto; padding: 7px 9px; line-height: 1.45; }
 
+/* Rules for AI tools */
+.ai-rules { display: grid; margin: 8px 0; padding: 0; list-style: none; }
+.ai-rules li { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
+.ai-rules .grow { display: grid; min-width: 0; }
+.form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
 /* Rehearsals */
 .rehearsed { display: grid; gap: 14px; margin-top: 10px; }
 .rehearsed section { margin: 0; padding: 0; border: 0; }

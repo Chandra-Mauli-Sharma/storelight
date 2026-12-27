@@ -94,6 +94,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
 - Import and export CSV, Excel and JSON, or query the files with SQL
 - Run queries on a schedule, with alerts
+- Give each AI tool its own rules: what it sees, how many rows it may change, and at what hours
 - Rehearse a change, by you or by an AI tool: see every row before and after, then save exactly that or nothing
 - Review a query before it runs: likely mistakes are marked as you write, and missing indexes are found
 - Follow a column back to the tables it comes from, and see what uses a table before you change it

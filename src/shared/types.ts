@@ -375,6 +375,24 @@ export interface AiSettings {
   /** What AI tools may not see on a connection, by its id. */
   hidden?: Record<string, Hidden>
   limits?: AiLimits
+  rules?: AiRule[]
+}
+/** What one AI tool may do, on top of what counts for all of them. */
+export interface AiRule {
+  /** The name that the tool gives itself, or `*` for every tool without a rule. */
+  tool: string
+  blocked?: true
+  /** The only connections it sees, by id. Without this, all that are shared. */
+  connections?: string[]
+  readOnly?: true
+  /** The most rows that one approved change may reach. */
+  changes?: number
+  /** The most rows in one answer. */
+  rows?: number
+  hidden: Hidden
+  /** Times of the day, such as 18:00. */
+  from?: string
+  until?: string
 }
 export interface AiLimits {
   /** The most rows that one answer holds. */

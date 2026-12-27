@@ -27,6 +27,8 @@ export interface Gateway {
   /** Fails when the user turned this tool off. */
   allow(tool: string): void
   isOff(tool: string): boolean
+  /** Does the work under the rules that the user set for this AI tool. */
+  as<T>(client: string, work: () => T): T
 
   connections(): AiConnection[]
   schemas(connection: string, database: string): Promise<{ databases: string[]; schemas: string[] }>
@@ -139,7 +141,8 @@ export function createServer(gateway: Gateway, version: string, session: string,
   }
   const reply = async (ctx: ServerContext, work: (caller: Caller) => unknown): Promise<{ content: { type: 'text'; text: string }[]; isError?: true }> => {
     try {
-      return { content: [{ type: 'text', text: JSON.stringify(await work(caller(ctx))) }] }
+      const who = caller(ctx)
+      return { content: [{ type: 'text', text: JSON.stringify(await gateway.as(who.client, () => work(who))) }] }
     } catch (error) {
       const { message, detail, hint, code } = toErrorInfo(error)
       return { content: [{ type: 'text', text: [message, detail, hint, code && `(${code})`].filter(Boolean).join(' ') }], isError: true }
@@ -315,10 +318,10 @@ export function createServer(gateway: Gateway, version: string, session: string,
   }))
 
   server.registerResource('schema', new ResourceTemplate('storelight://{connection}/schema', {
-    list: () => ({ resources: gateway.connections().filter((c) => c.engine !== 'Redis').map((c) => ({ uri: `storelight://${encodeURIComponent(c.id)}/schema`, name: `${c.name} schema`, title: `Tables of ${c.name}`, mimeType: 'text/plain' })) }),
-  }), { title: 'Tables of a connection', description: 'Every table of the default database, with columns and links.', mimeType: 'text/plain' }, async (uri, { connection: id }) => {
+    list: (ctx) => gateway.as(caller(ctx).client, () => ({ resources: gateway.connections().filter((c) => c.engine !== 'Redis').map((c) => ({ uri: `storelight://${encodeURIComponent(c.id)}/schema`, name: `${c.name} schema`, title: `Tables of ${c.name}`, mimeType: 'text/plain' })) })),
+  }), { title: 'Tables of a connection', description: 'Every table of the default database, with columns and links.', mimeType: 'text/plain' }, async (uri, { connection: id }, ctx) => {
     try {
-      return { contents: [{ uri: uri.href, mimeType: 'text/plain', text: schemaText((await gateway.overview(decodeURIComponent(String(id)), '', '')).diagram) }] }
+      return { contents: [{ uri: uri.href, mimeType: 'text/plain', text: schemaText((await gateway.as(caller(ctx).client, () => gateway.overview(decodeURIComponent(String(id)), '', ''))).diagram) }] }
     } catch (error) {
       throw new Error(toErrorInfo(error).message, { cause: error })
     }

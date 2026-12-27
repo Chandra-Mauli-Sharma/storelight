@@ -357,6 +357,55 @@ it('keeps to the limits that the person sets', async () => {
   await expect.poll(async () => (await call('find_value', { ...shop, value: 'one' })).bad).toBe(false)
 })
 
+it('keeps one tool to its own rules', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e', reason: 'Tidy up' }
+  const rules = page.getByRole('dialog', { name: 'Rules for each AI tool' })
+  const form = page.getByRole('dialog', { name: /^(?:New rule|Rule for)/ })
+  await page.getByRole('button', { name: 'MCP', exact: true }).click()
+  await page.getByRole('button', { name: 'Rules for each AI tool' }).click()
+  await rules.getByRole('button', { name: 'Add a rule' }).click()
+  await form.getByLabel('AI tool').selectOption('test-client')
+  await form.getByLabel('Changes').selectOption({ label: 'Up to 1 row at once, if you allow it' })
+  await form.getByLabel('Rows in one answer').selectOption('10')
+  await form.getByLabel('Columns it never sees').fill('body')
+  await shot('14-rule')
+  await form.getByRole('button', { name: 'Done' }).click()
+  await rules.getByText('Changes up to 1 row at once, gets up to 10 rows at once, never sees body').waitFor()
+  await shot('14-rules')
+  await rules.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(async () => (await call('run_query', { ...shop, sql: 'SELECT body FROM notes' })).text).toContain('keeps body private')
+  expect(JSON.parse((await call('run_query', { ...shop, max_rows: 500, sql: 'SELECT a.id FROM notes a, notes b, notes c' })).text)).toMatchObject({ row_count: 10 })
+  // Too many are refused without a question.
+  expect((await call('execute_statement', { ...shop, sql: 'DELETE FROM notes WHERE id > 0' })).text).toContain('at most 1 row at once')
+  expect((await call('execute_statement', { ...shop, sql: 'CREATE TABLE extra (id int)' })).text).toContain('change only rows')
+  // What cannot be told before is counted while it runs, and taken back.
+  const d = page.getByRole('dialog', { name: /wants to change Shop/ })
+  const copy = call('execute_statement', { ...shop, sql: 'INSERT INTO notes (id) SELECT id + 1000 FROM notes' })
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
+  expect((await copy).text).toContain('nothing was saved')
+  const count = async (): Promise<unknown> => JSON.parse((await call('run_query', { ...shop, sql: 'SELECT count(*) FROM notes WHERE id > 1000' })).text).rows
+  expect(await count()).toEqual([['0']])
+  const one = call('execute_statement', { ...shop, sql: 'INSERT INTO notes (id) VALUES (1001)' })
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
+  expect((await one).bad).toBe(false)
+  expect(await count()).toEqual([['1']])
+  const gone = call('execute_statement', { ...shop, sql: 'DELETE FROM notes WHERE id = 1001' })
+  await d.getByRole('button', { name: 'Allow', exact: true }).click()
+  expect((await gone).bad).toBe(false)
+
+  await page.getByRole('button', { name: 'Rules for each AI tool' }).click()
+  await rules.getByRole('listitem', { name: 'test-client' }).getByRole('button', { name: 'Change' }).click()
+  await form.getByLabel('Keep it out of Storelight').check()
+  await form.getByRole('button', { name: 'Done' }).click()
+  await rules.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(async () => (await call('list_connections')).text).toContain('does not let this AI tool')
+  expect((await call('saved_queries')).bad).toBe(true)
+  await page.getByRole('button', { name: 'Rules for each AI tool' }).click()
+  await rules.getByRole('button', { name: 'Remove the rule for test-client' }).click()
+  await rules.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(async () => (await call('list_connections')).bad).toBe(false)
+})
+
 it('keeps private columns and tables out of every answer', async () => {
   const shop = { connection: 'Shop', database: 'mcp_e2e' }
   await page.getByRole('button', { name: 'MCP', exact: true }).click()

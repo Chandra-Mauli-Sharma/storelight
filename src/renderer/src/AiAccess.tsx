@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
+import { nameOfTool } from '../../shared/aiRules'
 import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../../shared/aiLimits'
 import { TRUST_MINUTES, type AiLimits } from '../../shared/types'
 import type { AiAccess, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, Hidden, HistoryEntry, ProfileSummary } from '../../shared/types'
@@ -6,6 +7,7 @@ import { hidesAnything, NOTHING_HIDDEN, readNames } from '../../shared/privacy'
 import { Affects } from './Affects'
 import { RehearseApproval } from './Rehearse'
 import { AiReport } from './AiReport'
+import { AiRulesDialog } from './AiRules'
 import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { api } from './request'
@@ -84,7 +86,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
     if (!status) return
     // Shown at once, then corrected by what was really saved.
     onChange({ ...status, ...change })
-    const next = await attempt(() => api.saveAi({ enabled: status.enabled, access: status.access, hidden: status.hidden ?? {}, limits: status.limits ?? NO_LIMITS, ...change }))
+    const next = await attempt(() => api.saveAi({ enabled: status.enabled, access: status.access, hidden: status.hidden ?? {}, limits: status.limits ?? NO_LIMITS, rules: status.rules ?? [], ...change }))
     onChange(next ?? status)
   }
   const setAccess = (id: string, value: AiAccess | 'none'): void => {
@@ -92,6 +94,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
     void save({ access: value === 'none' ? rest : { ...rest, [id]: value } })
   }
   const [limiting, setLimiting] = useState(false)
+  const [ruling, setRuling] = useState(false)
   const limited = limitsAnything(status?.limits)
   const putBack = async (h: HistoryEntry): Promise<void> => {
     const look = await attempt(() => api.aiUndoSql(h.id))
@@ -171,6 +174,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
                 <p key={t.id} className="mcp-trust" role="status"><Icon name="schedule" /><span>{t.client} may make small changes to {t.connectionName} until {new Date(t.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} without asking.</span><button onClick={() => void attempt(() => api.endTrust(t.id)).then((s) => s && onChange(s))}>Stop</button></p>
               ))}
               <div className="mcp-limits"><button className="quiet" onClick={() => setLimiting(true)}><Icon name="settings" />{limited ? 'Limits are set' : 'Set limits'}</button><span className="muted small">{limited ? limitText(status.limits!) : 'Choose which tools AI may use, and how many rows it gets at once.'}</span></div>
+              <div className="mcp-limits"><button className="quiet" onClick={() => setRuling(true)}><Icon name="lock" />Rules for each AI tool</button><span className="muted small">{status.rules?.length ? status.rules.map((r) => nameOfTool(r.tool)).join(', ') : 'Say what one tool may see and change, and when it may work.'}</span></div>
               <p className="muted small">Rows that a tool reads are sent to the AI service behind it. Share only what may leave this computer.</p>
             </section>
             <section aria-label="Connect an AI tool">
@@ -220,6 +224,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
         )}
       </div>
       {limiting && <LimitsDialog limits={status.limits ?? NO_LIMITS} onClose={() => setLimiting(false)} onSave={(limits) => { void save({ limits }); setLimiting(false) }} />}
+      {ruling && <AiRulesDialog rules={status.rules ?? []} tools={[...new Set([...status.clients, ...recent.map((h) => h.source!)])]} connections={shared} onClose={() => setRuling(false)} onSave={(rules) => { void save({ rules }); setRuling(false) }} />}
       {reporting && <AiReport onClose={() => setReporting(false)} />}
       {hiding && <PrivateDialog profile={hiding} hidden={hiddenOn(hiding.id)} onClose={() => setHiding(null)} onSave={(h) => { void save({ hidden: { ...status.hidden, [hiding.id]: h } }); setHiding(null) }} />}
     </div>

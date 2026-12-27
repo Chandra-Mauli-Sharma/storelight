@@ -1,4 +1,5 @@
 import { coverCell, personalColumns } from '../shared/personal'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { chmodSync, rmSync } from 'node:fs'
 import net from 'node:net'
 import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/stdio'
@@ -18,11 +19,12 @@ import { explainSql, planStyle, readPlan, type PlanNode } from '../shared/plan'
 import { affectedSql, undoableSql, type AffectedSql } from '../shared/affected'
 import { detailWithoutHidden, hidesAnything, isHiddenColumn, isHiddenTable, NOTHING_HIDDEN, plainStar, privacyObjection, readNames, withoutHidden } from '../shared/privacy'
 import { unknownNames } from '../shared/names'
+import { hoursText, inHours, joinHidden, parseRules, ruleFor } from '../shared/aiRules'
 import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
 import { dynamoPlace } from '../shared/dynamo'
-import { hasSchemas, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type Rehearsal, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { hasSchemas, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiRule, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type Rehearsal, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -59,7 +61,8 @@ function parseAi(raw: unknown): AiSettings {
   const within = (value: unknown, low: number, high: number, usual: number): number => (typeof value === 'number' && Number.isInteger(value) ? Math.min(high, Math.max(low, value)) : usual)
   const limits: AiLimits = { rows: within(l?.rows, 1, NO_LIMITS.rows, NO_LIMITS.rows), seconds: within(l?.seconds, 1, NO_LIMITS.seconds, NO_LIMITS.seconds), // A tool that came later goes with the ones it is listed with.
     off: TOOLS_TO_CHOOSE.filter((t) => t.names.some((name) => names(l?.off).includes(name))).flatMap((t) => t.names) }
-  return { enabled: r?.enabled === true, access, ...(Object.keys(hidden).length ? { hidden } : {}), ...(limitsAnything(limits) ? { limits } : {}) }
+  const rules = parseRules(r?.rules)
+  return { enabled: r?.enabled === true, access, ...(rules.length ? { rules } : {}), ...(Object.keys(hidden).length ? { hidden } : {}), ...(limitsAnything(limits) ? { limits } : {}) }
 }
 
 /** A change of a few rows outside production, which a person may choose not to be asked about for a while. */
@@ -77,6 +80,8 @@ export class AiAccessServer implements Gateway {
   private readonly file: JsonFile<AiSettings>
   private readonly workspaces = new Map<string, Workspace>()
   private readonly sockets = new Map<net.Socket, string>()
+  /** The AI tool whose request is being answered. */
+  private readonly tool = new AsyncLocalStorage<string>()
   private readonly approvals = new Map<string, (allow: boolean, trust: boolean) => void>()
   private readonly trusts = new Map<string, Trust & { session: string }>()
   /** By the id in the history. They hold rows, so they are never written to disk. */
@@ -180,7 +185,30 @@ export class AiAccessServer implements Gateway {
     if (this.isOff(tool)) throw new DbError(`The user turned ${tool} off in Storelight.`, { code: 'TURNED_OFF' })
   }
   private limits(): AiLimits {
-    return this.file.get().limits ?? NO_LIMITS
+    const all = this.file.get().limits ?? NO_LIMITS
+    return { ...all, rows: Math.min(all.rows, this.rule()?.rows ?? all.rows) }
+  }
+
+  as<T>(client: string, work: () => T): T {
+    return this.tool.run(client, () => { this.mayWork(); return work() })
+  }
+  /** What the person set for the tool that is being answered. Nothing, when the person does something here themselves. */
+  private rule(): AiRule | undefined {
+    return ruleFor(this.file.get().rules, this.tool.getStore())
+  }
+  private mayWork(): void {
+    const rule = this.rule()
+    if (rule?.blocked) throw new DbError('The user does not let this AI tool use Storelight.', { code: 'NOT_ALLOWED' })
+    if (rule && !inHours(rule, new Date())) throw new DbError(`The user lets this AI tool work only ${hoursText(rule)}. Try again then.`, { code: 'NOT_NOW' })
+  }
+  /** Changes of a tool with a limit are counted while they run, and taken back when they reach further. */
+  private guardChange(rule: AiRule | undefined, profile: ConnectionProfile, sql: string[], affects: (Affected | undefined)[]): void {
+    if (rule?.changes === undefined) return
+    const limit = `${rule.changes.toLocaleString('en-US')} ${rule.changes === 1 ? 'row' : 'rows'}`
+    if (!isRelational(profile.engine)) throw new DbError(`The user lets this AI tool change at most ${limit} at once, which cannot be made sure of on ${profile.name}. Ask the user to do it.`, { code: 'TOO_MANY_ROWS' })
+    if (sql.some((s) => judge(s, profile.engine).effect !== 'write')) throw new DbError(`The user lets this AI tool change only rows, at most ${limit} at once, and nothing else.`, { code: 'NOT_ALLOWED' })
+    const known = affects.reduce((sum, a) => sum + Number(a?.rows ?? 0), 0)
+    if (known > rule.changes) throw new DbError(`This would change ${known.toLocaleString('en-US')} rows. The user lets this AI tool change at most ${limit} at once.`, { code: 'TOO_MANY_ROWS' })
   }
 
   private trustsNow(): (Trust & { session: string })[] {
@@ -199,10 +227,20 @@ export class AiAccessServer implements Gateway {
     return workspace.rehearse(database, sql, (names) => this.tableOf(workspace, profile, database, names), new AbortController().signal, keep)
   }
   /** Saves what the person saw, or nothing. */
-  private async asSeen(seen: Rehearsed, request: ApprovalRequest, profile: ConnectionProfile, database: string, caller: Caller, asked: string, started: number): Promise<ResultSet[]> {
-    const about = { decision: 'approved', reason: request.reason } as const
+  private async asSeen(seen: Rehearsed | undefined, most: number | undefined, request: ApprovalRequest, profile: ConnectionProfile, database: string, caller: Caller, asked: string, started: number, decision: 'approved' | 'trusted' = 'approved'): Promise<ResultSet[]> {
+    const about = { decision, reason: request.reason }
+    let tooMany = ''
     try {
-      const done = await this.rehearsing({ profile, database, sql: request.sql }, (now) => sameOutcome(seen, now))
+      const done = await this.rehearsing({ profile, database, sql: request.sql }, (now) => {
+        if (most !== undefined) {
+          const reached = Math.max(countOf(now), now.tables.reduce((sum, t) => sum + t.rows.length, 0))
+          if (reached > most) tooMany = `This changed ${reached.toLocaleString('en-US')} rows, with those that go along with it.`
+          else if (now.notes.length || now.tables.some((t) => t.gap && t.why)) tooMany = 'How many rows this changes in all could not be told.'
+          if (tooMany) return false
+        }
+        return !seen || sameOutcome(seen, now)
+      })
+      if (tooMany) throw new DbError(`${tooMany} The user lets this AI tool change at most ${most!.toLocaleString('en-US')} at once, so it was taken back and nothing was saved.`, { code: 'TOO_MANY_ROWS' })
       if (!done.kept) throw new DbError('The user looked at what this would change and allowed it, but the data has changed since then, so it would now do something else. Nothing was saved. You may ask again.', { code: 'CHANGED_SINCE' })
       const results = splitStatements(request.sql, profile.engine).map((s, i): ResultSet => ({ statement: s.sql, columns: [], rows: [], affected: done.counts[i] ?? null, insertId: null, durationMs: done.ms, truncated: false, cancelled: false, notices: [] }))
       const id = this.record(profile, request.database, asked, caller, started, { ...results.at(-1)!, affected: countOf(done) }, undefined, about)
@@ -273,7 +311,9 @@ export class AiAccessServer implements Gateway {
 
   private shared(): { profile: ConnectionProfile; access: AiAccess }[] {
     const { access } = this.file.get()
-    return this.host.profiles().flatMap((profile) => (access[profile.id] ? [{ profile, access: access[profile.id]! }] : []))
+    this.mayWork()
+    const rule = this.rule()
+    return this.host.profiles().flatMap((profile) => (access[profile.id] && (rule?.connections?.includes(profile.id) ?? true) ? [{ profile, access: rule?.readOnly ? 'read' as const : access[profile.id]! }] : []))
   }
 
   private find(connection: string): { profile: ConnectionProfile; access: AiAccess } {
@@ -317,7 +357,7 @@ export class AiAccessServer implements Gateway {
   }
 
   hiddenOn(id: string): Hidden {
-    return this.file.get().hidden?.[id] ?? NOTHING_HIDDEN
+    return joinHidden(this.file.get().hidden?.[id] ?? NOTHING_HIDDEN, this.rule()?.hidden)
   }
 
   /** Stops a statement that mentions something private, or that could show it without a mention. */
@@ -591,6 +631,8 @@ export class AiAccessServer implements Gateway {
       database: database || profile.database, sql: statements[0]!.sql, reason, dangers, ...(affects ? { affects } : {}),
       canTrust: isSmall(statements[0]!.sql, profile, dangers, affects),
     }
+    const most = this.rule()?.changes
+    this.guardChange(this.rule(), profile, [request.sql], [affects])
     const started = performance.now()
     const trusted = request.canTrust && this.trustsNow().some((t) => t.session === caller.session && t.connectionId === profile.id)
     const waits: { profile: ConnectionProfile; database: string; sql: string; seen?: Rehearsed } = { profile, database, sql: request.sql }
@@ -601,7 +643,7 @@ export class AiAccessServer implements Gateway {
     }
     // Access can be withdrawn while the question is open.
     if (this.find(profile.id).access !== 'approve') throw new DbError('The user has withdrawn access.')
-    if (waits.seen) return this.asSeen(waits.seen, request, profile, database, caller, sql, started)
+    if (waits.seen || most !== undefined) return this.asSeen(waits.seen, most, request, profile, database, caller, sql, started, trusted ? 'trusted' : 'approved')
     const about = { decision: trusted ? 'trusted' : 'approved', reason } as const
     const workspace = await this.workspace(profile, 'write')
     let results: ResultSet[]
@@ -654,6 +696,8 @@ export class AiAccessServer implements Gateway {
       const affects = await this.preview(profile, database, sql)
       parts.push({ sql, ...(affects ? { affects } : {}) })
     }
+    const most = this.rule()?.changes
+    this.guardChange(this.rule(), profile, statements, parts.map((p) => p.affects))
     const sql = statements.map((s) => `${s};`).join('\n')
     const where = database || profile.database
     const started = performance.now()
@@ -666,7 +710,7 @@ export class AiAccessServer implements Gateway {
     }
     // Access can be withdrawn while the question is open.
     if (this.find(profile.id).access !== 'approve') throw new DbError('The user has withdrawn access.')
-    if (waits.seen) return this.asSeen(waits.seen, request, profile, database, caller, sql, started)
+    if (waits.seen || most !== undefined) return this.asSeen(waits.seen, most, request, profile, database, caller, sql, started)
     try {
       const workspace = await this.workspace(profile, 'write')
       const items = await Promise.all(statements.map(async (one) => { const look = undoableSql(one, engine); return { sql: one, look, detail: look && (await this.tableOf(workspace, profile, database, look.table)) } }))
