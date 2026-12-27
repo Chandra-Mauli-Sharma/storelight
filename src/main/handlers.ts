@@ -13,6 +13,7 @@ import { fillFrom } from './combine'
 import { MAX_CHECKS, sameTable, type TableChecks } from '../shared/dataChecks'
 import { MAX_KEPT, type KeptShape, type SchemaShape } from '../shared/compare'
 import { copyTables } from '../core/copy'
+import { pickSubset } from '../core/subset'
 import { mongoColumn } from '../core/mongo'
 import { readRights, readUsers } from '../core/users'
 import { testDataContext, testRows } from '../core/testData'
@@ -23,7 +24,7 @@ import { TableGuess } from '../shared/guess'
 import { standInRows, type PersonalNames } from '../shared/personal'
 import { extensionOf } from '../shared/export'
 import { SheetWriter } from '../core/xlsxWrite'
-import { browseSql } from '../shared/rows'
+import { browseSql, type SqlEngine } from '../shared/rows'
 import { changeRedis, rowToKey } from '../shared/redis'
 import { judge, quoteIdent, redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
@@ -125,7 +126,7 @@ export class App {
     this.assistant = new Assistant(folder)
     this.toolServers = new ToolServers(folder, (channel, value) => this.ui.notify(channel, value))
     const secrets = async (id: string): Promise<Secrets | null> => {
-      const found = this.openSecrets.get(id) ?? (await this.profiles.secrets(id))
+      const found = this.openSecrets.get(id) ?? (await this.profiles.secrets(id, { quiet: true }))
       return found.password === undefined && !canBeOpen(this.profiles.get(id)) ? null : found
     }
     this.schedules = new Scheduler(folder, {
@@ -419,7 +420,7 @@ export class App {
     },
     testProfile: async (raw, secrets) => {
       const profile = parseProfile(raw)
-      const workspace = new Workspace(profile, { ...(await this.profiles.secrets(profile.id)), ...parseSecrets(secrets) })
+      const workspace = new Workspace(profile, await this.profiles.secrets(profile.id, { typed: parseSecrets(secrets) }))
       try {
         return await workspace.connect()
       } finally {
@@ -430,7 +431,7 @@ export class App {
       const existing = this.workspaces.get(id)
       if (existing) return existing.connect()
       const secrets = parseSecrets(rawSecrets)
-      const all = { ...(await this.profiles.secrets(id)), ...secrets }
+      const all = await this.profiles.secrets(id, { typed: secrets })
       const workspace = new Workspace(this.profiles.get(id), all)
       try {
         const info = await workspace.connect()
@@ -996,6 +997,17 @@ export class App {
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(data, 'base64')], { type: 'image/png' }) })])
     },
     find: async (id, tab, database, schema, table, request) => this.workspace(id).find(tab, database, await this.describe(id, database, schema, table), request),
+    pickSubset: async (id, database, schema, subset, jobId) => {
+      const workspace = this.workspace(id)
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      try {
+        return (await workspace.apart(database, job.signal, (s) => pickSubset(s, workspace.profile.engine as SqlEngine, schema, subset, job.signal))).report
+      } catch (error) {
+        if (job.signal.aborted) throw new DbError('Stopped.', { code: 'STOPPED' })
+        throw error
+      } finally { this.exports.delete(jobId) }
+    },
     copyTables: async (id, database, schema, request) => {
       const [source, target] = [this.workspace(id), this.workspace(request.target.connectionId)]
       const job = new AbortController()

@@ -2,13 +2,14 @@ import { compareSchemas, parseMysqlTable, type SchemaShape, type TableDiff } fro
 import { carryName, convertTable, convertValue } from '../shared/convert'
 import { createTableSql, draftFrom } from '../shared/ddl'
 import { isRelation } from '../shared/routines'
-import { chunkRows, insertSql, rowValues } from '../shared/rows'
+import { chunkRows, insertSql, rowValues, type SqlEngine } from '../shared/rows'
 import { literal, qualified, quoteIdent } from '../shared/sql'
 import { standInRows, type PersonalNames } from '../shared/personal'
 import { textLimit } from '../shared/testData'
 import { hasSchemas, isFile, type Cell, type CopyRequest, type CopyResult, type TableDetail } from '../shared/types'
 import type { DbSession } from './driver'
 import { DbError, toErrorInfo } from './errors'
+import { conditionsFor, pickSubset, type Picked } from './subset'
 import { readShape } from './shape'
 import type { Workspace } from './workspace'
 
@@ -40,6 +41,9 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest & 
   const pgSchema = b === 'postgres' ? `SET search_path TO ${quoteIdent(to.schema, 'postgres')}` : null
 
   const named = (table: string): string => carryName(table, a, b)
+  const { subset } = request
+  const picked = subset ? await from.workspace.apart(from.database, signal, async (source) => (await pickSubset(source, a as SqlEngine, from.schema, subset, signal)).picked) : null
+  if (picked) request = { ...request, tables: [...picked.keys()] }
 
   /** The table that was just made and is not filled yet. */
   let unfinished = ''
@@ -120,7 +124,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest & 
             unfinished = named(table)
           }
         }
-        if (!request.structureOnly) result.rows = await copyRows(source, target, detail, await target.describeTable(to.schema, named(table)), from, to, signal, (rows) => progress(table, rows), request.standIns)
+        if (!request.structureOnly) result.rows = await copyRows(source, target, detail, await target.describeTable(to.schema, named(table)), from, to, signal, (rows) => progress(table, rows), request.standIns, picked?.get(table))
         unfinished = ''
       } catch (error) {
         signal.throwIfAborted()
@@ -165,7 +169,7 @@ const computed = (c: TableDetail['columns'][number]): boolean => c.generated && 
 
 /** Copies every row in one transaction. */
 async function copyRows(
-  source: DbSession, target: DbSession, detail: TableDetail, goal: TableDetail, from: Place, to: Place, signal: AbortSignal, progress: (rows: number) => void, standIns?: StandIns,
+  source: DbSession, target: DbSession, detail: TableDetail, goal: TableDetail, from: Place, to: Place, signal: AbortSignal, progress: (rows: number) => void, standIns?: StandIns, picked?: Picked,
 ): Promise<number> {
   const [a, b] = [from.workspace.profile.engine, to.workspace.profile.engine]
   const pairs = detail.columns.flatMap((c) => {
@@ -183,7 +187,7 @@ async function copyRows(
   let done = 0
   await target.execute('BEGIN', { maxRows: 0 })
   try {
-    await source.stream(`SELECT ${pairs.map((p) => quoteIdent(p.from.name, a)).join(', ')} FROM ${qualified(detail.schema, detail.name, a)}`, {
+    for (const condition of picked ? conditionsFor(picked, detail, a as SqlEngine) : ['']) await source.stream(`SELECT ${pairs.map((p) => quoteIdent(p.from.name, a)).join(', ')} FROM ${qualified(detail.schema, detail.name, a)}${condition ? ` WHERE ${condition}` : ''}`, {
       columns: () => {},
       rows: async (rows) => {
         const plain = (swap(rows) as (string | null)[][]).map((row) => row.map((v, i) => convertValue(v, pairs[i]!.from, pairs[i]!.to, a, b)))

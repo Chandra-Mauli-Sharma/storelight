@@ -8,7 +8,7 @@ import { judge, qualified, quoteIdent, splitStatements } from '../../shared/sql'
 import type { Cell, DbObject, ProfileSummary, ResultSet, Secrets } from '../../shared/types'
 import { renameSql } from '../../shared/ddl'
 import { canBeOpen, isClipped } from '../../shared/types'
-import { ask } from './dialogs'
+import { ask, withKeychain } from './dialogs'
 import { AffectsOf } from './Affects'
 import { Sql } from './Sql'
 import { mssqlSignIn } from '../../shared/mssql'
@@ -35,11 +35,13 @@ export async function connect(id: string): Promise<boolean> {
       secrets[sshSecret] = answer.text
       remember = answer.checked
     }
-    const askPassword = async (): Promise<boolean> => {
+    /** Typed in place of a password that is locked in the keychain, so there is no use in saving it. */
+    let typedOnly = false
+    const askPassword = async (saves = true): Promise<boolean> => {
       const what = profile!.engine === 'mssql' && mssqlSignIn(profile!.options) === 'app' ? 'Secret' : profile!.engine !== 'snowflake' ? 'Password' : new URLSearchParams(profile!.options ?? '').get('key') ? 'Passphrase of the key' : 'Access token'
       const answer = await ask({
         title: `Connect to ${profile!.name}`, confirm: 'Connect',
-        input: { label: `${what} for ${profile!.user && `${profile!.user}@`}${profile!.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
+        input: { label: `${what} for ${profile!.user && `${profile!.user}@`}${profile!.host}`, password: true, ...(saves ? { checkbox: `Save ${SAVED_IN}` } : {}) },
       })
       if (!answer) return false
       secrets.password = answer.text
@@ -59,7 +61,9 @@ export async function connect(id: string): Promise<boolean> {
     for (;;) {
       try {
         const keep = remember && Object.keys(secrets).length > 0
-        const info = await api.connect(id, secrets, keep)
+        const opened = await withKeychain(() => api.connect(id, secrets, keep && !typedOnly), secrets.password === undefined && profile.savedSecrets.includes('password') ? { label: 'Type the password', run: async () => (typedOnly = await askPassword(false)) } : undefined)
+        if (!opened) return false
+        const info = opened.value
         const profiles = keep ? await api.listProfiles() : getState().profiles
         setState((s) => ({ connected: { ...s.connected, [id]: info }, profiles }))
         return true

@@ -542,6 +542,17 @@ export interface Found {
 }
 export const FIND_LIMIT = 200
 
+/** Some rows of a table, with those that they belong to. */
+export interface Subset {
+  table: string
+  /** The newest this many, by their key. */
+  count: number
+  /** A condition in SQL. */
+  where?: string
+  /** Takes the rows along that point at the picked ones, such as the items of an order. */
+  children: boolean
+}
+export interface SubsetReport { tables: { name: string; rows: number; /** Found by the name of a column, not by a foreign key. */ guessed?: true }[] }
 export interface CopyRequest {
   jobId: string
   tables: string[]
@@ -552,6 +563,8 @@ export interface CopyRequest {
   structureOnly: boolean
   /** Puts made-up values in place of personal ones. */
   personal?: true
+  /** Takes a small piece in place of whole tables. `tables` is not used then. */
+  subset?: Subset
 }
 export interface CopyResult {
   table: string

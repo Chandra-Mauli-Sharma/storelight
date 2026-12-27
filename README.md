@@ -89,6 +89,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - See what changed in a database, and save it as a migration
 - Find missing, duplicate and unused indexes
 - Back up, restore, and copy tables between kinds of database
+- Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
 - Import and export CSV, Excel and JSON, or query the files with SQL
 - Run queries on a schedule, with alerts
 - Review a query before it runs: likely mistakes are marked as you write, and missing indexes are found

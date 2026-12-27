@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { Icon } from './icons'
+import { errorInfo } from './request'
 
 export function Modal({ title, onClose, children, footer, width = 480, bare = false }: {
   title: string
@@ -44,6 +45,8 @@ export interface Question {
   body?: ReactNode
   confirm: string
   dismiss?: string
+  /** A second way to go on. The answer then has `other`. */
+  other?: string
   danger?: boolean
   /** Enter does not agree by itself. For questions about trust, and those that appear while someone types. */
   deliberate?: boolean
@@ -57,6 +60,21 @@ export interface Question {
 export interface Answer {
   text: string
   checked: boolean
+  other?: true
+}
+
+/** Runs `work` again for as long as the person wants to be asked by the keychain once more. Null when they do not, or take the other way. */
+export async function withKeychain<T>(work: () => Promise<T>, other?: { label: string; run: () => Promise<boolean> }): Promise<{ value: T } | null> {
+  for (;;) {
+    try { return { value: await work() } } catch (error) {
+      if (errorInfo(error).code !== 'KEYCHAIN') throw error
+      const answer = await ask({
+        title: 'Storelight needs the keychain', confirm: 'Ask me again', ...(other ? { other: other.label } : {}),
+        body: <><p>Passwords are saved in the keychain, and it did not let Storelight in.</p><p className="muted">Your computer will ask you once more.{window.bridge.platform === 'darwin' && <> With <strong>Always Allow</strong> it will not ask the next time.</>}</p></>,
+      })
+      if (!answer || (answer.other && !(await other!.run()))) return null
+    }
+  }
 }
 
 let open: { question: Question; resolve: (answer: Answer | null) => void; id: number }[] = []
@@ -107,6 +125,7 @@ function QuestionDialog({ question: q, finish }: { question: Question; finish: (
     <Modal title={q.title} width={q.width ?? 440} onClose={() => finish(null)} footer={
       <>
         <button onClick={() => finish(null)}>{q.dismiss ?? 'Cancel'}</button>
+        {q.other && <button onClick={() => finish({ text, checked, other: true })}>{q.other}</button>}
         <button className={q.danger ? 'danger' : 'primary'} disabled={blocked} onClick={submit} data-deliberate={q.deliberate || undefined}>{q.confirm}</button>
       </>
     }>

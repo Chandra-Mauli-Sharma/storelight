@@ -16,7 +16,7 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  Affected, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
+  Affected, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, Settings, TableDetail,
   ResultSet,
 } from './types'
@@ -127,6 +127,8 @@ export interface Requests {
   applySchema(id: string, database: string, statements: string[]): void
   /** Looks for a value in every column of one table. */
   find(id: string, tab: string, database: string, schema: string, table: string, request: FindRequest): Found[]
+  /** Counts the rows that a small piece would take. `cancelExport` stops it. */
+  pickSubset(id: string, database: string, schema: string, subset: Subset, jobId: string): SubsetReport
   /** Copies tables with their rows to another place, one after the other. */
   copyTables(id: string, database: string, schema: string, request: CopyRequest): CopyResult[]
   /** Adds every row or none, and returns how many. */

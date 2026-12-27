@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import type { CopyResult, DbErrorInfo, ProfileSummary } from '../../shared/types'
+import type { CopyResult, DbErrorInfo, ProfileSummary, Subset, SubsetReport } from '../../shared/types'
 import { formatCount } from './actions'
 import { SidePicker, type Side } from './CompareTab'
 import { Modal } from './dialogs'
@@ -13,6 +13,8 @@ export interface CopySource {
   schema: string
   /** The one table to copy. Without it, the person picks from all of them. */
   table?: string
+  /** Starts with some rows and what belongs to them, not with whole tables. */
+  piece?: true
 }
 
 /** Copies tables with their rows into another database, also into one of another kind. */
@@ -39,14 +41,36 @@ export function CopyDialog({ source, onClose }: { source: CopySource; onClose: (
     })
   }, [])
 
-  const [personal, setPersonal] = useState(() => getState().settings.veil)
+  const [personal, setPersonal] = useState(() => source.piece || getState().settings.veil)
+  const [piece, setPiece] = useState(!!source.piece)
+  const [first, setFirst] = useState(source.table ?? '')
+  const [count, setCount] = useState('500')
+  const [where, setWhere] = useState('')
+  const [children, setChildren] = useState(true)
+  const [plan, setPlan] = useState<SubsetReport | null>(null)
+  const root = first || tables[0] || ''
+  const subset: Subset = { table: root, count: Number(count), children, ...(where.trim() ? { where: where.trim() } : {}) }
+  const pieceReady = !!root && Number.isInteger(subset.count) && subset.count > 0 && subset.count <= 50_000
+  useEffect(() => setPlan(null), [first, count, where, children, piece])
+  const look = async (): Promise<void> => {
+    job.current = crypto.randomUUID()
+    setError(null)
+    setProgress('Finding the rows')
+    try {
+      setPlan(await api.pickSubset(source.profile.id, catalogDatabase(source.profile.id, source.database), source.schema, subset, job.current))
+    } catch (e) {
+      const info = errorInfo(e)
+      if (info.code === 'STOPPED') toast(info.message)
+      else setError(info)
+    } finally { setProgress(null) }
+  }
   const start = async (): Promise<void> => {
     job.current = crypto.randomUUID()
     setError(null)
     setProgress('')
     try {
       const done = await api.copyTables(source.profile.id, catalogDatabase(source.profile.id, source.database), source.schema, {
-        jobId: job.current, tables: tables.filter((t) => chosen.has(t)), existing, structureOnly, ...(personal ? { personal: true } : {}),
+        jobId: job.current, tables: piece ? [] : tables.filter((t) => chosen.has(t)), existing, structureOnly: structureOnly && !piece, ...(piece ? { subset } : {}), ...(personal ? { personal: true } : {}),
         target: { ...target, database: catalogDatabase(target.connectionId, target.database) || (profile?.engine === 'mysql' ? target.database : '') },
       })
       const copied = done.filter((r) => r.status === 'copied')
@@ -86,19 +110,42 @@ export function CopyDialog({ source, onClose }: { source: CopySource; onClose: (
     )
   }
   return (
-    <Modal title={source.table ? `Copy ${source.table}` : `Copy tables from ${from}`} width={620} onClose={() => { if (!busy) onClose() }} footer={
+    <Modal title={source.piece ? `Copy a small piece of ${from}` : source.table ? `Copy ${source.table}` : `Copy tables from ${from}`} width={620} onClose={() => { if (!busy) onClose() }} footer={
       <>
         {busy && <span className="exporting" role="status"><span className="spinner" /> {progress || 'Copying'}</span>}
         <span className="grow" />
         {busy ? <button onClick={() => void api.cancelExport(job.current)}>Stop</button> : <button onClick={onClose}>Cancel</button>}
-        <button className={production ? 'danger' : 'primary'} disabled={busy || !chosen.size || !target.schema || profile?.readOnly || (production && typed !== profile.name)} onClick={() => void start()}>
-          Copy {chosen.size === 1 ? 'table' : `${formatCount(chosen.size)} tables`}
+        <button className={production ? 'danger' : 'primary'} disabled={busy || (piece ? !pieceReady : !chosen.size) || !target.schema || profile?.readOnly || (production && typed !== profile.name)} onClick={() => void start()}>
+          Copy {piece ? 'this piece' : chosen.size === 1 ? 'table' : `${formatCount(chosen.size)} tables`}
         </button>
       </>
     }>
       <div className="copy-to">
         <SidePicker label="To" side={target} busy={busy} onChange={(s) => { setTarget(s); setTyped(''); setError(null) }} />
-        {!source.table && (
+        <label className="field"><span>What to copy</span>
+          <select value={piece ? 'piece' : 'all'} disabled={busy} onChange={(e) => { setPiece(e.target.value === 'piece'); if (e.target.value === 'piece') setPersonal(true) }}>
+            <option value="all">{source.table ? 'The whole table' : 'Whole tables'}</option><option value="piece">A small piece: some rows, with what belongs to them</option>
+          </select>
+        </label>
+        {piece && (
+          <>
+            <div className="piece-row">
+              <label className="field"><span>Rows</span><input type="number" min={1} max={50000} value={count} disabled={busy} onChange={(e) => setCount(e.target.value)} /></label>
+              <label className="field grow"><span>The newest of</span><select value={root} disabled={busy || !!source.table} onChange={(e) => setFirst(e.target.value)}>{tables.map((t) => <option key={t}>{t}</option>)}</select></label>
+            </div>
+            <label className="field"><span>Only rows where (optional)</span><input value={where} disabled={busy} spellCheck={false} placeholder="status = 'paid'" onChange={(e) => setWhere(e.target.value)} /></label>
+            <label className="check"><input type="checkbox" checked={children} disabled={busy} onChange={(e) => setChildren(e.target.checked)} />Also rows that point at these, such as the items of an order</label>
+            <p className="muted small">Every row that these point at comes along, such as the customer of an order, so nothing is left hanging.</p>
+            {plan && (
+              <div className="copy-tables plan" role="status" aria-label="What will be copied">
+                {plan.tables.map((t) => <div key={t.name}><strong>{t.name}</strong><span className="muted">{formatCount(t.rows)} {t.rows === 1 ? 'row' : 'rows'}{t.guessed ? ', found by the name of a column' : ''}</span></div>)}
+                {!plan.tables.length && <div className="muted">No rows match.</div>}
+              </div>
+            )}
+            <div><button disabled={busy || !pieceReady} onClick={() => void look()}>See what will be copied</button></div>
+          </>
+        )}
+        {!source.table && !piece && (
           <div>
             <label className="check"><input type="checkbox" checked={chosen.size === tables.length && tables.length > 0} disabled={busy} onChange={(e) => setChosen(new Set(e.target.checked ? tables : []))} />Every table</label>
             <div className="copy-tables">{tables.map((t) => <label key={t}><input type="checkbox" checked={chosen.has(t)} disabled={busy} onChange={() => toggle(t)} />{t}</label>)}</div>
@@ -109,9 +156,9 @@ export function CopyDialog({ source, onClose }: { source: CopySource; onClose: (
             <option value="skip">Leave it alone</option><option value="add">Add the rows to it</option>
           </select>
         </label>
-        <label className="check"><input type="checkbox" checked={structureOnly} disabled={busy} onChange={(e) => setStructureOnly(e.target.checked)} />Only the structure, without rows</label>
-        {!structureOnly && <label className="check"><input type="checkbox" checked={personal} disabled={busy} onChange={(e) => setPersonal(e.target.checked)} />Replace personal data with made-up values</label>}
-        {!structureOnly && personal && <p className="muted small">Names, email addresses, phone numbers and the like are found by the names of columns and the look of values. The same person gets the same made-up values in every table. Free text, such as notes, is copied as it is.</p>}
+        {!piece && <label className="check"><input type="checkbox" checked={structureOnly} disabled={busy} onChange={(e) => setStructureOnly(e.target.checked)} />Only the structure, without rows</label>}
+        {(piece || !structureOnly) && <label className="check"><input type="checkbox" checked={personal} disabled={busy} onChange={(e) => setPersonal(e.target.checked)} />Replace personal data with made-up values</label>}
+        {(piece || !structureOnly) && personal && <p className="muted small">Names, email addresses, phone numbers and the like are found by the names of columns and the look of values. The same person gets the same made-up values in every table. Free text, such as notes, is copied as it is.</p>}
         {profile?.readOnly && <p className="bad small">{profile.name} is read-only.</p>}
         {other && <p className="muted small">These are two kinds of database, so types are translated. Foreign keys, special indexes and defaults that mean nothing there are left out, and you are told which.</p>}
         <p className="muted small">Each table is copied in full or not at all.</p>

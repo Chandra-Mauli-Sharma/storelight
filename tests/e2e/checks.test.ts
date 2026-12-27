@@ -25,6 +25,7 @@ beforeAll(async () => {
   const connection = await db.connect()
   await connection.run(`CREATE TABLE customers (id INTEGER PRIMARY KEY, email VARCHAR); INSERT INTO customers SELECT i, 'c' || i || '@shop.in' FROM range(1, 11) r(i);
     CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, email VARCHAR, status VARCHAR, total DECIMAL(9,2)); INSERT INTO orders SELECT i, 1 + i % 10, 'o' || i || '@shop.in', CASE WHEN i % 3 = 0 THEN 'new' ELSE 'paid' END, i FROM range(1, 1101) r(i);
+    CREATE SCHEMA small;
     CREATE VIEW paid AS SELECT c.email AS customer, o.total * 1.2 AS with_tax FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'paid';
     UPDATE orders SET email = NULL WHERE id IN (1050, 1051); UPDATE orders SET customer_id = 99 WHERE id = 1060`)
   connection.closeSync()
@@ -130,5 +131,27 @@ it('shows what uses a table or one of its columns, and opens it', async () => {
   await expect.poll(() => d.getByRole('button', { name: 'Newest orders' }).count()).toBe(0)
   await d.getByRole('button', { name: 'paid' }).click()
   await page.locator('.tab-panel:not([hidden]) .cm-content').getByText(/VIEW/).first().waitFor()
+})
+it('copies some rows with what belongs to them, and says first what that will be', async () => {
+  await page.getByRole('treeitem', { name: /^orders/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy some rows with what belongs to them…' }).click()
+  const d = page.getByRole('dialog', { name: 'Copy a small piece of main' })
+  await d.getByLabel('Rows', { exact: true }).fill('5')
+  await d.getByLabel('Only rows where (optional)').fill('id < 1055')
+  await d.getByRole('button', { name: 'See what will be copied' }).click()
+  const plan = d.getByRole('status', { name: 'What will be copied' })
+  await plan.getByText('5 rows, found by the name of a column').waitFor()
+  expect(await plan.locator('div').count()).toBe(2)
+  await d.getByLabel('To: connection').selectOption({ label: 'Shop' })
+  await d.getByLabel('To: schema').selectOption('small')
+  await page.waitForTimeout(250)
+  await page.screenshot({ path: join(SHOTS ?? folder, 'piece.png') })
+  await d.getByRole('button', { name: 'Copy this piece' }).click()
+  await d.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'New query' }).click()
+  const panel = page.locator('.tab-panel:not([hidden])')
+  await panel.locator('.cm-content').fill("SELECT count(*) || ' of ' || max(o.id) || ' with ' || count(c.id) || ', ' || count(*) FILTER (o.email LIKE '%@shop.in') AS found FROM small.orders o JOIN small.customers c ON c.id = o.customer_id")
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await panel.getByRole('gridcell', { name: '5 of 1054 with 5, 0' }).waitFor()
   expect(problems).toEqual([])
 })

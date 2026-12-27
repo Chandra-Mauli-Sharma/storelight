@@ -1,12 +1,12 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/client/stdio'
-import { app, net, safeStorage } from 'electron'
+import { app, net } from 'electron'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { DbError } from '../core/errors'
 import { urlProblem } from '../shared/assistant'
 import { isAddress, MAX_SERVERS, readVariables, splitCommand, toolNames, type ToolQuestion, type ToolServer, type ToolServerState } from '../shared/askTools'
-import { canEncrypt } from './profiles'
+import { canEncrypt, decrypt, encrypt } from './vault'
 import { inFolder, JsonFile } from './store'
 
 interface Stored extends ToolServer { /** Encrypted with a key held in the system keychain. */ secret?: string }
@@ -63,7 +63,7 @@ export class ToolServers {
     if (!same) next.allowed = []
     if (typed) {
       if (!(await canEncrypt())) throw new DbError('There is no keychain on this computer to keep the secret in, so it was not saved.')
-      next.secret = (await safeStorage.encryptStringAsync(typed)).toString('base64')
+      next.secret = await encrypt(typed)
     } else if (same && before?.secret) next.secret = before.secret
     await this.close(next.id)
     const keep = async (): Promise<void> => this.file.set([...this.file.get().filter((s) => s.id !== next.id), next].sort((a, b) => a.name.localeCompare(b.name)))
@@ -89,9 +89,7 @@ export class ToolServers {
 
   private async dial(server: Stored): Promise<Open> {
     let secret = ''
-    if (server.secret) {
-      try { secret = (await safeStorage.decryptStringAsync(Buffer.from(server.secret, 'base64'))).result } catch { throw new DbError(`The secret of ${server.name} could not be unlocked from the keychain. Enter it again.`) }
-    }
+    if (server.secret) secret = await decrypt(server.secret, `The secret of ${server.name} cannot be read any more. Enter it again.`)
     const client = new Client({ name: 'storelight', version: app.getVersion() })
     try {
       if (isAddress(server.target)) {

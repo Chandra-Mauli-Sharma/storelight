@@ -7,7 +7,7 @@ import type { FileKind } from '../../shared/api'
 import { type BeforeCommand, isFile, isSql, isStateless, type ConnectionProfile, type Engine, type ProfileSummary, type ProxyConfig, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
 import { parseConnectionUrl, PORTS } from '../../shared/url'
 import { closeTabs, connect, forgetConnection } from './actions'
-import { ask, Modal } from './dialogs'
+import { ask, Modal, withKeychain } from './dialogs'
 import { api, errorInfo, SAVED_IN } from './request'
 import { EngineLogo } from './icons'
 import { attempt, getState, setState } from './state'
@@ -126,7 +126,9 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     let profile = p
     for (;;) {
       try {
-        const info: ServerInfo = await api.testProfile(profile, secrets)
+        const answered = await withKeychain(() => api.testProfile(profile, secrets))
+        if (!answered) break
+        const info: ServerInfo = answered.value
         setOutcome({ good: true, text: isFile(profile.engine) ? `The file opens with ${info.flavor} ${info.version}.` : `Connected to ${`${info.flavor} ${info.version}`.trim()}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
         break
       } catch (error) {
@@ -157,7 +159,7 @@ export function ConnectionDialog({ existing, copied, onClose }: { existing: Prof
     try {
       const forget: SecretName[] = remember ? [] : ['password', 'sshPassword', 'sshPassphrase', 'proxyPassword']
       // With nothing typed, a new connection asks for its password when it opens.
-      await api.saveProfile(p, remember ? secrets : {}, forget)
+      if (!(await withKeychain(() => api.saveProfile(p, remember ? secrets : {}, forget)))) return setBusy(null)
       forgetConnection(p.id)
       setState({ profiles: await api.listProfiles() })
       onClose()

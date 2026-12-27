@@ -332,7 +332,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         { label: 'Copy name', run: () => void api.copy(object.name) },
         ...(owner.engine === 'redis' ? [] : [{ label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) }]),
         ...(relation ? [{ label: 'Combine with other data…', run: () => setCombining({ connectionId: id, database: catalogDatabase(id, database), name: object.name === ALL_KEYS ? 'keys' : object.name, source: { browse: { schema, table: object.name, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 } } }) }] : []),
-        ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
+        ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Copy some rows with what belongs to them…', run: () => setCopying({ profile: owner, database, schema, table: object.name, piece: true }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
         ...(relation && canTrace(owner.engine) ? [{ label: 'Where it is used…', run: () => setTracing({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(relation && canCheck(owner.engine) ? [{ label: 'Check the data…', run: () => setChecking({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(owner.readOnly || owner.engine === 'redis' ? [] : [
@@ -377,7 +377,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(hasLinks(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }] : []),
         ...(isRelational(owner.engine) ? [{ label: 'Check up…', run: () => openCheckup(id, database, schema) }] : []),
         ...(owner.engine === 'redis' || system ? [] : [{ label: owner.engine === 'mongodb' ? 'Describe collections…' : owner.engine === 'elastic' ? 'Describe indices…' : 'Describe tables…', run: () => openDescribe(id, database, schema) }]),
-        ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }]),
+        ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }, { label: 'Copy a small piece to…', run: () => setCopying({ profile: owner, database, schema, piece: true }) }]),
         ...(!isRelational(owner.engine) || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }, { label: 'Keep this structure…', run: () => void keepStructure({ connectionId: id, database, schema }) }, { label: 'See what changed…', run: () => openSince(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },

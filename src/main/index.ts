@@ -12,6 +12,7 @@ import { log, startLog } from './log'
 import { pageUrl } from './updates'
 import { Profiles } from './profiles'
 import { showSplash } from './splash'
+import { runVault } from './vault'
 
 const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 // `app.name` is still "DB Client", the name before 1.2 (it was Rowlight until 1.22). The data folder and the keychain entry depend
@@ -224,6 +225,7 @@ function buildMenu(): void {
 
 if (process.argv.includes('--mcp')) runBridge(app.getPath('userData'))
 else if (process.argv.includes('--cli')) runCli(app.getPath('userData'), process.argv.slice(process.argv.indexOf('--cli') + 1))
+else if (process.argv.includes('--vault')) runVault()
 else if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {

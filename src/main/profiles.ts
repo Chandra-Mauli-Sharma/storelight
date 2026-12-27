@@ -1,5 +1,5 @@
-import { safeStorage } from 'electron'
 import { DbError } from '../core/errors'
+import { canEncrypt, decrypt, encrypt } from './vault'
 import type { ConnectionProfile, ProfileSummary, SecretName, Secrets } from '../shared/types'
 import { inFolder, JsonFile } from './store'
 import { parseProfile } from './validate'
@@ -38,15 +38,15 @@ export class Profiles {
     return this.find(id).profile
   }
 
-  async secrets(id: string): Promise<Secrets> {
+  /**
+   * What is saved for a connection, but not what was `typed` just now. With `quiet`, a person who
+   * did not let the app use the keychain is not asked again.
+   */
+  async secrets(id: string, { typed = {}, quiet = false }: { typed?: Secrets; quiet?: boolean } = {}): Promise<Secrets> {
     const stored = this.file.get().find((s) => s.profile.id === id)
-    const out: Secrets = {}
+    const out: Secrets = { ...typed }
     for (const [name, value] of Object.entries(stored?.secrets ?? {}) as [SecretName, string][]) {
-      try {
-        out[name] = (await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'))).result
-      } catch {
-        throw new DbError('The saved password could not be unlocked from the keychain. Edit the connection and enter it again.', { code: 'KEYCHAIN' })
-      }
+      out[name] ??= await decrypt(value, 'The saved password was made with another key of the keychain, so it cannot be read any more. Edit the connection and enter it again.', quiet)
     }
     return out
   }
@@ -61,7 +61,7 @@ export class Profiles {
       if (!(await canEncrypt())) {
         throw new DbError('The system keychain is not available, so the password cannot be saved. Turn off “Save password” to continue.', { code: 'KEYCHAIN' })
       }
-      stored.secrets[name] = (await safeStorage.encryptStringAsync(value)).toString('base64')
+      stored.secrets[name] = await encrypt(value)
     }
     if (index >= 0) all[index] = stored
     else all.push(stored)
@@ -72,10 +72,4 @@ export class Profiles {
   async remove(id: string): Promise<void> {
     await this.file.set(this.file.get().filter((s) => s.profile.id !== id))
   }
-}
-
-export async function canEncrypt(): Promise<boolean> {
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) return false
-  // On Linux without a keyring Electron falls back to a fixed key, which protects nothing.
-  return process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'
 }

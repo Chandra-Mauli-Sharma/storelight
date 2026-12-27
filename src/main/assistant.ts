@@ -1,8 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { app, net, safeStorage } from 'electron'
+import { app, net } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
 import { addressOf, MAX_STEPS, sameService, SERVICES, urlProblem, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../shared/assistant'
-import { canEncrypt } from './profiles'
+import { canEncrypt, decrypt, encrypt } from './vault'
 import { inFolder, JsonFile } from './store'
 
 interface Stored extends AssistantSettings {
@@ -65,7 +65,7 @@ export class Assistant {
     delete next.key
     if (key) {
       this.held = null
-      if (await canEncrypt()) next.key = (await safeStorage.encryptStringAsync(key)).toString('base64')
+      if (await canEncrypt()) next.key = await encrypt(key)
       else this.held = key
     } else if (sameService(before, next)) {
       if (before.key) next.key = before.key
@@ -92,11 +92,7 @@ export class Assistant {
     if (!sameService(stored, settings)) return ''
     if (this.held !== null) return this.held
     if (!stored.key) return ''
-    try {
-      return (await safeStorage.decryptStringAsync(Buffer.from(stored.key, 'base64'))).result
-    } catch {
-      throw new DbError('The saved key could not be unlocked from the keychain. Enter it again in the settings of the assistant.', { code: 'KEYCHAIN' })
-    }
+    return decrypt(stored.key, 'The saved key cannot be read any more. Enter it again in the settings of the assistant.')
   }
 
   private claude(apiKey: string): Anthropic {

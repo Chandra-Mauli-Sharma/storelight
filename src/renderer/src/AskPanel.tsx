@@ -208,7 +208,8 @@ function Answer({ exchange: e, engine, catalog, onFix, onUse, onRun, onRetry, on
           <div className="ask-problem" role="alert">
             <p className="bad">{e.problem.message}</p>
             {e.problem.detail && <p className="muted small">{e.problem.detail}</p>}
-            <button onClick={e.problem.code === 'AI_KEY' || e.problem.code === 'KEYCHAIN' ? onSetUp : onRetry}>{e.problem.code === 'AI_KEY' || e.problem.code === 'KEYCHAIN' ? 'Enter another key' : 'Try again'}</button>
+            <button onClick={e.problem.code === 'AI_KEY' ? onSetUp : onRetry}>{e.problem.code === 'AI_KEY' ? 'Enter another key' : e.problem.code === 'KEYCHAIN' ? 'Ask the keychain again' : 'Try again'}</button>
+            {e.problem.code === 'KEYCHAIN' && <button onClick={onSetUp}>Enter another key</button>}
           </div>
         )}
       </div>

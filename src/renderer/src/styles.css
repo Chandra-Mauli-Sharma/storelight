@@ -612,6 +612,9 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .bring .copy-tables input:not([type='checkbox']) { width: 130px; }
 .bring-name { display: grid; min-width: 0; }
 .bring-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copy-tables.plan > * { justify-content: space-between; }
+.piece-row { display: flex; gap: 12px; }
+.piece-row .field:first-child { width: 110px; }
 .copy-tables .result { flex-wrap: wrap; user-select: text; }
 .copy-tables .result .small { flex-basis: 100%; }
 .copy-to { display: grid; gap: 12px; }
