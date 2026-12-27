@@ -323,7 +323,7 @@ export class AiAccessServer implements Gateway {
 
   connections(): ReturnType<Gateway['connections']> {
     return this.shared().map(({ profile: p, access }) => ({
-      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', influx: 'InfluxDB, asked in InfluxQL', couch: 'CouchDB, asked with requests such as POST /orders/_find', oracle: 'Oracle Database', bigquery: 'BigQuery, which is paid for by what a query reads, so name only the columns you need', snowflake: 'Snowflake, whose warehouse is paid for while it runs, so name only the columns you need', trino: 'Trino, which reads several databases and files through one server, each as a catalog' }[p.engine], environment: p.environment, default_database: p.database,
+      id: p.id, name: p.name, engine: { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', influx: 'InfluxDB, asked in InfluxQL', neo4j: 'Neo4j, asked in Cypher', couch: 'CouchDB, asked with requests such as POST /orders/_find', oracle: 'Oracle Database', bigquery: 'BigQuery, which is paid for by what a query reads, so name only the columns you need', snowflake: 'Snowflake, whose warehouse is paid for while it runs, so name only the columns you need', trino: 'Trino, which reads several databases and files through one server, each as a catalog' }[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
       ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query. SELECT * works on one table, and leaves them out.' } : {}),
     }))
@@ -433,7 +433,7 @@ export class AiAccessServer implements Gateway {
     const { profile } = this.find(connection)
     const { cells } = fromMarkdown(markdown, profile.engine)
     const queries = cells.filter((c) => c.kind === 'query').length
-    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : profile.engine === 'elastic' ? 'es' : profile.engine === 'cassandra' ? 'cql' : profile.engine === 'couch' ? 'http' : profile.engine === 'influx' ? 'influxql' : profile.engine === 'dynamo' ? 'partiql' : 'sql'}.`)
+    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : profile.engine === 'elastic' ? 'es' : profile.engine === 'cassandra' ? 'cql' : profile.engine === 'neo4j' ? 'cypher' : profile.engine === 'couch' ? 'http' : profile.engine === 'influx' ? 'influxql' : profile.engine === 'dynamo' ? 'partiql' : 'sql'}.`)
     await this.host.addNotebook({ id: crypto.randomUUID(), name, connectionId: profile.id, database, cells })
     return { name, queries }
   }
@@ -489,10 +489,10 @@ export class AiAccessServer implements Gateway {
     if (engine === 'dynamo') throw new DbError('explain_query does not work for DynamoDB. A query is fast and cheap when it names the partition key of the table or of an index.')
     if (engine === 'couch') throw new DbError('explain_query does not work for CouchDB. Use run_query with POST /database/_explain and the body of the _find.')
     if (engine === 'influx') throw new DbError('explain_query does not work for InfluxDB. Use run_query with EXPLAIN before the SELECT.')
-    if (!isSql(engine)) throw new DbError('explain_query is only for SQL databases. For MongoDB, add .explain() to the command and use run_query.')
+    if (!isSql(engine) && engine !== 'neo4j') throw new DbError('explain_query is only for SQL databases. For MongoDB, add .explain() to the command and use run_query.')
     const [statement] = splitStatements(sql, engine)
     // Whatever stands first would otherwise become an option of EXPLAIN, and ANALYZE runs the query.
-    if (!['SELECT', 'WITH'].includes(judge(sql, engine).verb)) throw new DbError('Send one SELECT, without EXPLAIN before it.', { code: 'NOT_A_READ' })
+    if (engine === 'neo4j' ? judge(sql, engine).effect !== 'read' || /^\s*(?:explain|profile|cypher|show)\b/i.test(sql) : !['SELECT', 'WITH'].includes(judge(sql, engine).verb)) throw new DbError(`Send one ${engine === 'neo4j' ? 'query that reads' : 'SELECT'}, without EXPLAIN before it.`, { code: 'NOT_A_READ' })
     const info = await (await this.workspace(profile, 'read')).info(hasSchemas(engine) ? database : '')
     const style = planStyle(info.flavor, info.version)
     const objection = aiReadObjection(sql, engine)

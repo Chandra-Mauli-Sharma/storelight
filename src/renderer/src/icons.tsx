@@ -20,7 +20,7 @@ import {
   FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PauseIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
-import { siClickhouse, siGooglebigquery, siDuckdb, siSnowflake, siTrino, siInfluxdb, siApachecouchdb, siApachecassandra, siElasticsearch, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
+import { siClickhouse, siGooglebigquery, siDuckdb, siSnowflake, siTrino, siInfluxdb, siApachecouchdb, siNeo4j, siApachecassandra, siElasticsearch, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
 
 // Things in a database are two-tone and coloured by kind. Actions are plain lines in the text colour.
 const icons = {
@@ -41,6 +41,7 @@ const icons = {
   find: [MagnifyingGlassIcon, 'bold', '--kind-query'],
   chart: [ChartBarIcon, 'regular'],
   map: [MapPinIcon, 'regular'],
+  graph: [GraphIcon, 'regular'],
   dashboard: [SquaresFourIcon, 'duotone', '--kind-query'],
   dashboards: [SquaresFourIcon, 'regular'],
   notebook: [NotebookIcon, 'duotone', '--kind-query'],
@@ -101,6 +102,7 @@ const logos = {
   mongodb: { path: siMongodb.path, box: '0 0 24 24', outline: 0 },
   clickhouse: { path: siClickhouse.path, box: '0 0 24 24', outline: 0 },
   bigquery: { path: siGooglebigquery.path, box: '0 0 24 24', outline: 0 },
+  neo4j: { path: siNeo4j.path, box: '0 0 24 24', outline: 0 },
   couch: { path: siApachecouchdb.path, box: '0 0 24 24', outline: 0 },
   influx: { path: siInfluxdb.path, box: '0 0 24 24', outline: 0 },
   trino: { path: siTrino.path, box: '0 0 24 24', outline: 0 },

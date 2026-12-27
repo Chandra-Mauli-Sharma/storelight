@@ -40,6 +40,7 @@ import { ToolServers } from './askTools'
 import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { dynamoColumn } from '../shared/dynamo'
 import { couchColumn } from '../shared/couch'
+import { cypherFields } from '../shared/cypher'
 import { influxFields } from '../shared/influx'
 import { canBeOpen, hasSchemas, isFile, mainSchema } from '../shared/types'
 import type { Timing } from '../shared/speedup'
@@ -856,7 +857,7 @@ export class App {
           booleans = guess.booleans
           fields = draft.columns
         }
-        let detail: TableDetail = engine === 'influx' && fields ? { schema, name: table, kind: 'table', indexes: [], foreignKeys: [], referencedBy: [], rowKey: [], columns: influxFields({ columns: fields }) } : await this.describe(id, database, schema, table)
+        let detail: TableDetail = (engine === 'influx' || engine === 'neo4j') && fields ? { schema, name: table, kind: 'table', indexes: [], foreignKeys: [], referencedBy: [], rowKey: [], columns: engine === 'influx' ? influxFields({ columns: fields }) : cypherFields({ columns: fields }) } : await this.describe(id, database, schema, table)
         if (engine === 'couch' && fields) detail = { ...detail, columns: fields.map((f) => couchColumn(f.name, f.type)) }
         // An empty collection cannot say what its fields hold, so the file does.
         if (engine === 'mongodb' && fields) detail = { ...detail, columns: fields.map((f) => mongoColumn(f.name, f.type, '')) }

@@ -24,6 +24,8 @@ import { columnsFor, dynamoServer, DynamoSession } from './dynamo'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
 import { CassandraSession } from './cassandra'
 import { couchColumns, CouchSession } from './couch'
+import { Neo4jSession } from './neo4j'
+import { cypherSource } from '../shared/cypher'
 import { InfluxSession } from './influx'
 import { columnsIn, ElasticSession } from './elastic'
 import { DbError, PartlySaved, toErrorInfo } from './errors'
@@ -172,7 +174,7 @@ export class Workspace {
   private async open(database: string): Promise<DbSession> {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: TrinoSession, influx: InfluxSession, couch: CouchSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: TrinoSession, influx: InfluxSession, couch: CouchSession, neo4j: Neo4jSession }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
@@ -573,6 +575,14 @@ export class Workspace {
     if (engine === 'elastic') return { why: 'Open the index itself to edit its documents' }
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
     if (isStateless(engine)) return { why: 'Change rows with UPDATE' }
+    if (engine === 'neo4j') {
+      const source = columns[0]?.name === '<id>' ? cypherSource(sql) : null
+      if (!source) return { why: 'Return one node or relationship with its label, such as MATCH (n:Person) RETURN n, to edit it' }
+      const names = columns.map((c) => c.name)
+      const detail = await this.catalog(database, (session) => session.describeTable(source.schema, source.name))
+      // What is only in these rows can be edited as well.
+      return { detail: { ...detail, columns: [...detail.columns, ...columns.filter((c) => !detail.columns.some((d) => d.name === c.name)).map((c) => ({ ...c, nullable: true, default: null, primaryKey: false, generated: false, autoIncrement: false, comment: '' }))] }, columns: names }
+    }
     if (engine === 'couch') return { why: 'Open the database itself to edit its documents' }
     if (engine === 'influx') return { why: 'Open the measurement itself to edit its points' }
     if (engine === 'cassandra') return { why: 'Open the table itself to edit its rows' }
@@ -885,7 +895,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch'].includes(this.profile.engine)
+    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })

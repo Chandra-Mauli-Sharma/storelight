@@ -1,4 +1,5 @@
 import { rowCql } from './cassandra'
+import { cypherColumn, cypherRow, insertCypher, NODES } from './cypher'
 import { couchColumn, couchKind, couchLine, insertCouch } from './couch'
 import { influxColumn, rowLine } from './influx'
 import { rowDynamo } from './dynamo'
@@ -138,6 +139,19 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
           const documents = rows.slice(i, i + 100).map((r) => `  { ${r.flatMap((v, n) => (v === null ? [] : [`${mongoKey(columns[n]!.name)}: ${mongoLiteral(text(v), columns[n]!.type)}`])).join(', ')} }`)
           out += `${insertMongo(documents, { name: table?.name ?? 'exported' })};\n`
         }
+        return out
+      },
+      close: () => '',
+    }
+  }
+  if (engine === 'neo4j') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        const detail = { schema: table?.schema ?? NODES, name: table?.name ?? 'Exported', columns: columns.map((c) => cypherColumn(c.name, c.type)) }
+        const names = columns.map((c) => c.name)
+        let out = ''
+        for (let i = 0; i < rows.length; i += 500) out += `${insertCypher(names, rows.slice(i, i + 500).map((r) => cypherRow(r.map(text), names, detail)), detail)};\n`
         return out
       },
       close: () => '',

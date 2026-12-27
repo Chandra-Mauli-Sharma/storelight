@@ -1050,3 +1050,30 @@ code.plain { font: inherit; }
 .readings { flex: 0 1 auto; max-height: 45%; margin: 8px 10px 0; overflow: auto; }
 .readings dt { display: flex; align-items: center; justify-content: space-between; color: var(--ink-soft); font-size: 12px; }
 .readings dd { margin: 0 0 8px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+.graph-view { flex: 1; min-height: 0; display: flex; }
+.graph-box { position: relative; flex: 1; min-width: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.graph-box:active { cursor: grabbing; }
+.graph-box svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.graph-box marker path { fill: var(--ink-soft); }
+.graph-line { fill: none; stroke: var(--ink-soft); stroke-width: 1.4; opacity: 0.75; }
+.graph-catch { fill: none; stroke: transparent; stroke-width: 14; }
+.graph-link { cursor: pointer; }
+.graph-link text, .graph-node text { text-anchor: middle; dominant-baseline: middle; font-size: 11px; fill: var(--ink); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
+.graph-link text { font-size: 9.5px; fill: var(--ink-soft); }
+.graph-link[data-on] .graph-line { stroke: var(--accent); stroke-width: 2.6; opacity: 1; }
+.graph-node { cursor: pointer; }
+.graph-node circle { fill: color-mix(in oklab, currentColor 24%, var(--panel)); stroke: currentColor; stroke-width: 2; }
+.graph-node .graph-letter { font-size: 13px; font-weight: 600; stroke: none; }
+.graph-node[data-on] circle { stroke-width: 4; fill: color-mix(in oklab, currentColor 42%, var(--panel)); }
+.graph-link[data-dim], .graph-node[data-dim] { opacity: 0.22; }
+.graph-legend { position: absolute; left: 12px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; pointer-events: none; font-size: 12px; }
+.graph-legend i, .graph-label i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.graph-label { margin-right: 12px; }
+.graph-about { width: 280px; border-left: 1px solid var(--line); overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.graph-about header { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; }
+.graph-about header strong { overflow-wrap: anywhere; }
+.graph-about p { margin: 0; }
+.graph-about dl { margin: 0; width: 100%; display: grid; gap: 8px; }
+.graph-about dt { color: var(--ink-soft); font-size: 12px; }
+.graph-about dd { margin: 0; overflow-wrap: anywhere; }

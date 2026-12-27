@@ -16,7 +16,7 @@ export interface PlanNode {
   children: PlanNode[]
 }
 /** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
-export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle' | 'bigquery' | 'snowflake' | 'trino'
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle' | 'bigquery' | 'snowflake' | 'trino' | 'neo4j'
 
 export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'PostgreSQL') return 'postgres'
@@ -28,6 +28,7 @@ export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'BigQuery') return 'bigquery'
   if (flavor === 'Snowflake') return 'snowflake'
   if (flavor === 'Trino') return 'trino'
+  if (flavor === 'Neo4j') return 'neo4j'
   if (flavor === 'MariaDB') return 'mariadb'
   const [major = 0, minor = 0, patch = 0] = version.split(/[^\d]+/).map(Number)
   return major > 8 || (major === 8 && (minor > 0 || patch >= 18)) ? 'mysql' : 'table'
@@ -43,6 +44,7 @@ export function explainSql(sql: string, style: PlanStyle, analyze: boolean): str
   if (style === 'bigquery') return `EXPLAIN ${analyze ? 'ANALYZE ' : ''}${sql}`
   // It cannot measure a query while running it.
   if (style === 'trino') return `EXPLAIN (TYPE LOGICAL, FORMAT JSON) ${sql}`
+  if (style === 'neo4j') return `${analyze ? 'PROFILE' : 'EXPLAIN'} ${sql}`
   if (style === 'snowflake') return `EXPLAIN USING TABULAR ${sql}`
   // The connection has the plan written to a table and reads it from there.
   if (style === 'oracle') return `EXPLAIN ${sql}`
@@ -210,6 +212,23 @@ function fromSnowflake(columns: string[], rows: (string | null)[][]): PlanNode[]
   return roots
 }
 
+interface CypherPlan { operatorType: string; arguments: Record<string, { _value?: unknown } | undefined>; children?: CypherPlan[] }
+function cypherPlan(p: CypherPlan): PlanNode {
+  const at = (name: string): unknown => p.arguments[name]?._value
+  const title = p.operatorType.replace(/@.*$/, '')
+  const hits = number(at('DbHits'))
+  const spent = number(at('Time'))
+  const rows = (v: unknown): number | null => { const n = number(v); return n === null ? null : Math.round(n) }
+  return {
+    title: title.replace(/([a-z])([A-Z])/g, (_all, a: string, b: string) => `${a} ${b.toLowerCase()}`),
+    detail: [String(at('Details') ?? '').replaceAll('`', ''), ...(hits === null ? [] : [`${hits.toLocaleString('en')} looks into the store`])].filter(Boolean).join('. ').slice(0, 600),
+    estimatedRows: rows(at('EstimatedRows')), actualRows: rows(at('Rows')), ms: spent === null ? null : spent / 1e6, cost: null,
+    fullScan: /^(?:AllNodesScan|NodeByLabelScan|(?:Partitioned|Union|Undirected|Directed)?(?:All|Union)?\w*(?:NodeByLabelScan|AllNodesScan|RelationshipTypeScan|AllRelationshipsScan))$/.test(title),
+    advice: /AllNodes|AllRelationships/.test(title) ? 'It looks at everything in the database. Name a label or a type.' : 'It looks at every node with this label. An index on the property that is searched for finds them directly.',
+    children: (p.children ?? []).map(cypherPlan),
+  }
+}
+
 const ACCESS: Record<string, string> = { ALL: 'Table scan', index: 'Index scan', range: 'Index range', ref: 'Index lookup', eq_ref: 'Unique index lookup', const: 'One row', system: 'One row' }
 
 export function readPlan(columns: string[], rows: (string | null)[][], style: PlanStyle): PlanNode[] {
@@ -224,6 +243,7 @@ export function readPlan(columns: string[], rows: (string | null)[][], style: Pl
   if (style === 'sqlite') return fromSqlite(rows)
   if (style === 'mssql') return fromMssql(columns, rows)
   if (style === 'oracle') return fromOracle(columns, rows)
+  if (style === 'neo4j') return [cypherPlan(JSON.parse(rows[0]![0]!) as CypherPlan)]
   if (style === 'trino') return trinoPlan(rows.map((r) => r[0]).join('\n'))
   if (style === 'snowflake') return fromSnowflake(columns, rows)
   if (style === 'bigquery') {

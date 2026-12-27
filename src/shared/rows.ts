@@ -1,4 +1,5 @@
 /** Builds the SQL for browsing and editing table rows. Used for both the preview and the real run. */
+import { browseCypher, changeCypher, countCypher, cypherRow, findCypher, insertCypher } from './cypher'
 import { browseCouch, changeCouch, couchLine, countCouch, findCouch, insertCouch } from './couch'
 import { browseInflux, changeInflux, countInflux, insertLines, rowLine } from './influx'
 import { browseCql, changeCql, countCql, rowCql } from './cassandra'
@@ -22,7 +23,7 @@ const escapeLike = (value: string): string => value.replace(/[!%_]/g, '!$&')
 
 /** Keys are read step by step, which no single command can say. */
 const NO_SQL = 'Redis keys are not read with a statement.'
-export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'influx' | 'couch'>
+export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'influx' | 'couch' | 'neo4j'>
 
 /** A value as the text that people see. In Oracle, large text is cut, because it cannot be compared otherwise. */
 export const asText = (name: string, engine: SqlEngine, type = ''): string =>
@@ -104,6 +105,7 @@ export function browseSql(request: BrowseRequest, detail: TableDetail, engine: E
   if (engine === 'elastic') return browseElastic(request, detail, paged)
   if (engine === 'cassandra') return browseCql(request, detail, paged)
   if (engine === 'dynamo') return browseDynamo(request, detail)
+  if (engine === 'neo4j') return browseCypher(request, detail, paged)
   if (engine === 'couch') return browseCouch(request, detail, paged)
   if (engine === 'influx') return browseInflux(request, detail, paged)
   if (engine === 'redis') throw new Error(NO_SQL)
@@ -127,6 +129,7 @@ export function countSql(request: BrowseRequest, detail: TableDetail, engine: En
   if (engine === 'elastic') return countElastic(request, detail)
   if (engine === 'cassandra') return countCql(request, detail)
   if (engine === 'dynamo') return countDynamo(request, detail)
+  if (engine === 'neo4j') return countCypher(request, detail)
   if (engine === 'couch') return countCouch(request, detail)
   if (engine === 'influx') return countInflux(request, detail)
   if (engine === 'redis') throw new Error(NO_SQL)
@@ -139,6 +142,7 @@ export function countSql(request: BrowseRequest, detail: TableDetail, engine: En
  */
 export function findSql(detail: TableDetail, { text, exact }: FindRequest, engine: Engine): { sql: string; columns: string[] } | null {
   if (engine === 'mongodb') return findMongo(detail, { text, exact }, FIND_LIMIT + 1)
+  if (engine === 'neo4j') return findCypher(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'couch') return findCouch(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'elastic') return findElastic(detail, { text, exact }, FIND_LIMIT + 1)
   // Redis and Cassandra cannot look inside every value, and AWS charges for each item that DynamoDB looks at.
@@ -206,6 +210,7 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   if (engine === 'elastic') return changeElastic(change, detail)
   if (engine === 'cassandra') return changeCql(change, detail)
   if (engine === 'dynamo') return changeDynamo(change, detail)
+  if (engine === 'neo4j') return changeCypher(change, detail)
   if (engine === 'couch') return changeCouch(change, detail)
   if (engine === 'influx') return changeInflux(change, detail)
   if (engine === 'redis') return changeRedis(change, detail)
@@ -243,6 +248,7 @@ export function rowValues(row: (string | null)[], columns: string[], detail: Tab
   if (engine === 'elastic') return elasticLines(row, columns, detail)
   if (engine === 'cassandra') return rowCql(row, columns, detail)
   if (engine === 'dynamo') return rowDynamo(row, columns, detail)
+  if (engine === 'neo4j') return cypherRow(row, columns, detail)
   if (engine === 'couch') return couchLine(row, columns, detail)
   if (engine === 'influx') return rowLine(row, columns, detail)
   return `(${columns.map((name, i) => {
@@ -258,6 +264,7 @@ export function insertSql(columns: string[], values: string[], detail: TableDeta
   if (engine === 'mongodb') return insertMongo(values, detail)
   if (engine === 'elastic') return insertElastic(values, detail)
   if (engine === 'cassandra' || engine === 'dynamo') return values.map((v) => `${v};`).join('\n')
+  if (engine === 'neo4j') return insertCypher(columns, values, detail)
   if (engine === 'couch') return insertCouch(values, detail)
   if (engine === 'influx') return insertLines(values)
   // Oracle takes a list of rows only since 23ai.

@@ -6,7 +6,7 @@ import { useCommands } from './commands'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
-import { attempt, catalogDatabase, openTable, toast, type DiagramTab as Tab } from './state'
+import { attempt, catalogDatabase, openTable, toast, useApp, type DiagramTab as Tab } from './state'
 
 interface View { x: number; y: number; zoom: number }
 const clamp = (zoom: number): number => Math.max(0.15, Math.min(2, zoom))
@@ -30,6 +30,8 @@ export function DiagramTab({ tab, active }: { tab: Tab; active: boolean }): Reac
     const zoom = Math.min(1, clamp(Math.min((width - 110) / (right - left), (height - 60) / (bottom - top))))
     setView({ zoom, x: (width - (right - left) * zoom) / 2 - left * zoom, y: Math.max(30, (height - (bottom - top) * zoom) / 2) - top * zoom })
   }
+  const graph = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId)?.engine === 'neo4j')
+  const plural = (n: number, word: string): string => `${formatCount(n)} ${word}${n === 1 ? '' : 's'}`
   const place = `diagram/${JSON.stringify([tab.connectionId, tab.database, tab.schema])}`
   const [moved, setMoved] = useState(() => localStorage.getItem(place) !== null)
   const load = (): void => {
@@ -116,7 +118,7 @@ export function DiagramTab({ tab, active }: { tab: Tab; active: boolean }): Reac
     <div className="tab-body">
       <div className="toolbar">
         <div className="search"><Icon name="search" size={14} /><input aria-label="Find a table" placeholder="Find a table" value={find} onChange={(e) => setFind(e.target.value)} /></div>
-        <span className="muted">{formatCount(diagram.tables.length)} {diagram.tables.length === 1 ? 'table' : 'tables'}, {formatCount(diagram.keys.length)} {diagram.keys.length === 1 ? 'foreign key' : 'foreign keys'}</span>
+        <span className="muted">{plural(diagram.tables.length, graph ? 'label' : 'table')}, {plural(diagram.keys.length, graph ? 'connection' : 'foreign key')}</span>
         <span className="grow" />
         {moved && <button className="quiet" title="Put every table back in its first place" onClick={tidy}>Tidy up</button>}
         <button className="quiet" onClick={() => void attempt(async () => { await api.copyImage(picture(pane.current!, diagram, at, lines)); toast('Copied the diagram as an image', 'good') })}><Icon name="copy" />Copy image</button>

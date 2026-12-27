@@ -39,6 +39,15 @@ const ORACLE: Snippet[] = [
   ...SQL.map((s) => ({ ...s, text: s.text.replace('LIMIT 100', 'FETCH FIRST 100 ROWS ONLY') })),
   { short: 'blk', name: 'Block of PL/SQL', text: "BEGIN\n  ${statement};\n  DBMS_OUTPUT.PUT_LINE('${done}');\nEND;\n/" },
 ]
+const CYPHER: Snippet[] = [
+  { short: 'match', name: 'Find nodes', text: 'MATCH (n:${Label})\nWHERE n.${property} = ${value}\nRETURN n\nLIMIT 100;' },
+  { short: 'rel', name: 'Follow relationships', text: 'MATCH (a:${Label})-[r:${TYPE}]->(b)\nRETURN a, r, b\nLIMIT 100;' },
+  { short: 'path', name: 'Shortest path between two nodes', text: 'MATCH p = shortestPath((a:${Label} {${property}: ${first}})-[*..6]-(b:${Label} {${property}: ${second}}))\nRETURN p;' },
+  { short: 'near', name: 'Everything around a node', text: 'MATCH (n:${Label} {${property}: ${value}})-[r]-(m)\nRETURN n, r, m\nLIMIT 100;' },
+  { short: 'merge', name: 'Make a node if it is not there', text: 'MERGE (n:${Label} {${property}: ${value}})\nON CREATE SET n.created = datetime()\nRETURN n;' },
+  { short: 'cnt', name: 'Count by a value', text: 'MATCH (n:${Label})\nRETURN n.${property} AS value, count(*) AS count\nORDER BY count DESC\nLIMIT 100;' },
+  { short: 'idx', name: 'Index', text: 'CREATE INDEX ${name} IF NOT EXISTS FOR (n:${Label}) ON (n.${property});' },
+]
 const COUCH: Snippet[] = [
   { short: 'find', name: 'Find documents', text: 'POST /${database}/_find\n{\n  "selector": { "${field}": { "$gt": ${value} } },\n  "limit": 100\n}' },
   { short: 'idx', name: 'Index to sort and find by', text: 'POST /${database}/_index\n{ "index": { "fields": ["${field}"] }, "name": "${name}" }' },
@@ -54,7 +63,7 @@ const INFLUX: Snippet[] = [
   { short: 'tags', name: 'Values of a tag', text: 'SHOW TAG VALUES FROM ${table} WITH KEY = ${tag};' },
 ]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'neo4j' ? CYPHER : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

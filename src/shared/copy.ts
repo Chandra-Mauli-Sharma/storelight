@@ -81,7 +81,7 @@ export function updateStatements(block: Block, keys: { column: ResultColumn; cel
 /** The different values of a column, to paste between the brackets of IN, or as a list of the language of the database. */
 export function valueList(cells: (Cell | undefined)[], column: ResultColumn, engine: Engine): { text: string; count: number } {
   const values = [...new Set(cells.filter((c) => c !== null && c !== undefined).map(textOf))]
-  if (isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'influx') return { text: `(${values.map((v) => (isSql(engine) ? written(v, column, engine) : literal(v, column.kind, engine))).join(', ')})`, count: values.length }
+  if (isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'influx' || engine === 'neo4j') return { text: `(${values.map((v) => (isSql(engine) ? written(v, column, engine) : literal(v, column.kind, engine))).join(', ')})`, count: values.length }
   if (engine === 'mongodb') return { text: `[${values.map((v) => mongoLiteral(v, column.type)).join(', ')}]`, count: values.length }
   return { text: `[${values.map((v) => (column.kind === 'number' && /^-?\d+(?:\.\d+)?$/.test(v) ? v : JSON.stringify(v))).join(', ')}]`, count: values.length }
 }

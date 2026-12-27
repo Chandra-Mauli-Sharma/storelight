@@ -1,3 +1,4 @@
+import { RELATIONSHIPS } from '../../shared/cypher'
 import { dropSql, isRelation } from '../../shared/routines'
 import { definitionPath } from '../../shared/elastic'
 import { oracleWord } from '../../shared/oracle'
@@ -64,7 +65,7 @@ export async function connect(id: string): Promise<boolean> {
       } catch (error) {
         const info = errorInfo(error)
         // Some servers have no password, so it is asked for once the server wants one.
-        const wanted = info.code === 'NOAUTH' || ((['clickhouse', 'elastic', 'cassandra', 'dynamo', 'snowflake', 'trino', 'influx', 'couch'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
+        const wanted = info.code === 'NOAUTH' || ((['clickhouse', 'elastic', 'cassandra', 'dynamo', 'snowflake', 'trino', 'influx', 'couch', 'neo4j'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
         if (wanted && secrets.password === undefined) {
           if (!(await askPassword())) return false
           continue
@@ -214,7 +215,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   const mongo = engine === 'mongodb'
   if (action === 'rename' && mongo && object.kind !== 'table') return toast('MongoDB cannot rename a view. Create it again with the new name.', 'bad')
   const elastic = engine === 'elastic'
-  const [table, row] = mongo ? ['collection', 'document'] : elastic ? ['index', 'document'] : engine === 'couch' ? ['database', 'document'] : engine === 'influx' ? ['measurement', 'point'] : ['table', engine === 'dynamo' ? 'item' : 'row']
+  const [table, row] = mongo ? ['collection', 'document'] : elastic ? ['index', 'document'] : engine === 'neo4j' ? (schema === RELATIONSHIPS ? ['type', 'relationship'] : ['label', 'node']) : engine === 'couch' ? ['database', 'document'] : engine === 'influx' ? ['measurement', 'point'] : ['table', engine === 'dynamo' ? 'item' : 'row']
   const said = object.kind === 'table' ? table : elastic ? 'alias' : object.kind
   let sql: string
   let next: string | null = object.name
@@ -228,9 +229,9 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
     const drop = action === 'drop'
     const production = profile.environment === 'production'
     const yes = await ask({
-      title: drop ? `Drop ${object.name}?` : `Empty ${object.name}?`, danger: true, confirm: drop ? `Drop ${said}` : `Delete every ${row}`,
+      title: drop ? `${engine === 'neo4j' ? 'Delete' : 'Drop'} ${object.name}?` : `Empty ${object.name}?`, danger: true, confirm: drop && engine !== 'neo4j' ? `Drop ${said}` : `Delete every ${row}`,
       ...(production || object.kind === 'table' ? { typeToConfirm: object.name } : {}),
-      body: <p>{drop ? (object.kind === 'table' ? `This deletes the ${table} and every ${row} in it.` : `This deletes the ${said}. ${relation ? `The ${elastic ? 'indices behind it' : `${table}s it reads`} are` : 'Tables and rows are'} not touched.`) : `This deletes every ${row} and keeps the ${table}.`} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
+      body: <p>{drop ? (object.kind === 'table' ? engine === 'neo4j' ? `This deletes every ${row} with this ${table}${row === 'node' ? ', and the relationships of those nodes' : ''}.` : `This deletes the ${table} and every ${row} in it.` : `This deletes the ${said}. ${relation ? `The ${elastic ? 'indices behind it' : `${table}s it reads`} are` : 'Tables and rows are'} not touched.`) : `This deletes every ${row} and keeps the ${table}.`} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
     })
     if (!yes) return
     sql = drop ? dropSql(engine, schema, object) : mongo ? `${mongoCollection(object.name)}.deleteMany({})` : elastic ? `POST ${definitionPath(object.name)}/_delete_by_query?refresh=true&conflicts=proceed\n{ "query": { "match_all": {} } }` : engine === 'sqlite' || engine === 'influx' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
@@ -238,7 +239,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   }
   const done = await attempt(async () => { await api.applySchema(profile.id, database, [sql]); return true })
   if (!done) return
-  toast(action === 'rename' ? `Renamed to ${next}` : action === 'drop' ? `Dropped ${object.name}` : `Emptied ${object.name}`, 'good')
+  toast(action === 'rename' ? `Renamed to ${next}` : action === 'drop' ? `${engine === 'neo4j' ? 'Deleted' : 'Dropped'} ${object.name}` : `Emptied ${object.name}`, 'good')
   if (relation) await tableChanged(profile.id, database, schema, object.name, next)
   else await attempt(() => loadObjects(profile.id, database, schema, true))
 }

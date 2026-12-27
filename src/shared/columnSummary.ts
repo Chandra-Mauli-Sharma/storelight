@@ -1,4 +1,5 @@
 /** What a column holds, counted by the server or from the rows of a result. */
+import { summaryCypher } from './cypher'
 import { summaryElastic } from './elastic'
 import { mongoCollection, whereText } from './mongo'
 import { asText, whereSql, type SqlEngine } from './rows'
@@ -19,7 +20,7 @@ export interface ColumnSummary {
 }
 export const TOP_VALUES = 10
 
-export const canSummarise = (kind: ColumnKind, engine: Engine): boolean => engine !== 'redis' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' && engine !== 'couch' && kind !== 'binary' && !(engine === 'elastic' && kind === 'json') && !((engine === 'mysql' || engine === 'oracle') && kind === 'other')
+export const canSummarise = (kind: ColumnKind, engine: Engine): boolean => engine !== 'redis' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' && engine !== 'couch' && kind !== 'binary' && !((engine === 'elastic' || engine === 'neo4j') && kind === 'json') && !((engine === 'mysql' || engine === 'oracle') && kind === 'other')
 /** Some types cannot be compared or sorted, so their text is. */
 const plainKind = (kind: ColumnKind, type: string, engine: Engine): boolean => (kind === 'number' || kind === 'temporal' || kind === 'boolean' || kind === 'text') && !(engine === 'mssql' ? /^(?:n?text|xml)$/ : engine === 'oracle' ? /^(?:n?clob|long|xmltype)$/ : /^xml$/).test(type)
 const ranged = (kind: ColumnKind, type: string): boolean => (kind === 'number' && type !== 'bit') || kind === 'temporal'
@@ -38,6 +39,7 @@ export function columnSummarySql(request: BrowseRequest, detail: TableDetail, na
       `${start}, { $match: { _id: { $ne: null } } }, { $sort: { n: -1, _id: 1 } }, { $limit: ${TOP_VALUES} }, { $project: { _id: 0, s_value: "$_id", s_n: "$n" } }])`,
     ]
   }
+  if (engine === 'neo4j') return summaryCypher(request, detail, column, ranged(column.kind, column.type), TOP_VALUES)
   if (engine === 'elastic') return summaryElastic(request, detail, column, ranged(column.kind, column.type), TOP_VALUES)
   const sql = engine as SqlEngine
   const raw = quoteIdent(name, engine)

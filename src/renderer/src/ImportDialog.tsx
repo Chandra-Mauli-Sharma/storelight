@@ -32,6 +32,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
   const dynamo = profile.engine === 'dynamo'
   const influx = profile.engine === 'influx'
   const couch = profile.engine === 'couch'
+  const neo = profile.engine === 'neo4j'
   const [preview, setPreview] = useState(first)
   const [header, setHeader] = useState(true)
   const [name, setName] = useState(() => {
@@ -83,7 +84,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
   const keyNote = `${examples.length ? `This makes keys such as ${examples.join(' and ')}. ` : ''}${holdsWholeKeys(mapping) ? 'The type and value of each key are read from the file.' : 'Each row becomes a hash, with the names on the right as its fields. Empty values are left out.'}${mapping.includes('ttl') ? ' The ttl column says after how many seconds a key is deleted.' : ''} Keys that exist already are never replaced: if there is one, nothing is added.`
   const close = (): void => { if (rows === null) onClose() }
   return (
-    <Modal title={detail ? `Import ${file} into ${table}` : redis ? `Import ${file} as keys` : `Import ${file} into a new ${elastic ? 'index' : influx ? 'measurement' : couch ? 'database' : 'table'}`} width={720} onClose={close} footer={
+    <Modal title={detail ? `Import ${file} into ${table}` : redis ? `Import ${file} as keys` : `Import ${file} into a new ${elastic ? 'index' : influx ? 'measurement' : couch ? 'database' : neo ? 'label' : 'table'}`} width={720} onClose={close} footer={
       <>
         {rows !== null && <span className="exporting">Importing, {formatCount(rows)} {redis ? 'keys' : 'rows'}</span>}
         <span className="grow" />
@@ -92,7 +93,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
       </>
     }>
       <div className="import-options">
-        {!detail && <label className="field"><span>{redis ? 'Keys start with' : elastic ? 'Name of the new index' : influx ? 'Name of the new measurement' : couch ? 'Name of the new database' : 'Name of the new table'}</span><input value={name} disabled={rows !== null} onChange={(e) => setName(e.target.value)} /></label>}
+        {!detail && <label className="field"><span>{redis ? 'Keys start with' : elastic ? 'Name of the new index' : influx ? 'Name of the new measurement' : couch ? 'Name of the new database' : neo ? 'Label of the new nodes' : 'Name of the new table'}</span><input value={name} disabled={rows !== null} onChange={(e) => setName(e.target.value)} /></label>}
         {redis && (
           <label className="field"><span>The rest of the key is in</span>
             <select value={keyColumn} disabled={rows !== null} onChange={(e) => setKeyColumn(Number(e.target.value))}>

@@ -156,3 +156,8 @@ services:
     image: couchdb:3
     environment: { COUCHDB_USER: root, COUCHDB_PASSWORD: testpw }
     ports: ['127.0.0.1:15984:5984']
+
+  neo4j:
+    image: neo4j:community
+    environment: { NEO4J_AUTH: neo4j/testpassword, NEO4J_server_memory_heap_max__size: 512m, NEO4J_server_memory_pagecache_size: 128m }
+    ports: ['127.0.0.1:17474:7474']

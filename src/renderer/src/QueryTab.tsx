@@ -34,6 +34,8 @@ import { KeysFor, titled } from './shortcuts'
 import { Icon } from './icons'
 import { FasterDialog } from './FasterDialog'
 import { PlanView } from './PlanView'
+import { GraphView } from './GraphView'
+import { readGraph } from '../../shared/graph'
 import { MapView } from './MapView'
 import { PivotView } from './PivotView'
 import { ResultCompare, type OtherResult } from './ResultCompare'
@@ -162,13 +164,13 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (engine === 'couch') return toast('Send the same body to _explain in place of _find to see which index CouchDB uses.')
     if (engine === 'influx') return toast('Write EXPLAIN before the query to see how InfluxDB runs it.')
     if (engine === 'cassandra') return toast('Cassandra does not show how it runs a query. One is fast when it names the whole partition key.')
-    if (!isSql(engine)) return toast('Add .explain() after the command to see how the server runs it.')
+    if (!isSql(engine) && engine !== 'neo4j') return toast('Add .explain() after the command to see how the server runs it.')
     const selected = editor.current.selection()?.text ?? statementAt(editor.current.text(), engine, editor.current.cursor())?.sql ?? ''
     const found = splitStatements(measuredSql ?? selected, engine)
     let sql = found[0]?.sql
     if (!sql) return toast('Write a query first.')
     if (found.length > 1) return toast('Select one statement to explain.', 'bad')
-    if (/^explain\b/i.test(sql)) return void run(false)
+    if (/^(?:explain|profile)\b/i.test(sql)) return void run(false)
     busy.current = true
     try {
       if (!(await leaveEdits()) || !(await connect(profile.id))) return
@@ -281,7 +283,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       const below = from + comment.length
       if (task.old && text.startsWith(task.old, below + 1)) return at.put(query, below + 1, below + 1 + task.old.length)
       at.put('\n', below, below)
-      at.put(`${query}${isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'influx' ? ';' : ''}`, below + 1, below + 1)
+      at.put(`${query}${isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'influx' || engine === 'neo4j' ? ';' : ''}`, below + 1, below + 1)
     } catch (error) {
       toast(errorInfo(error).message, 'bad')
     } finally {
@@ -352,7 +354,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (from >= 0) return at.put(/^\s*;/.test(text.slice(from + old.length)) ? code.replace(/\s*;\s*$/, '') : code, from, from + old.length)
     const last = splitStatements(text, engine).length > 0 ? text.trimEnd() : ''
     if (!last && !text.trim()) return at.put(code, 0, text.length)
-    const end = !last || (!isSql(engine) && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx') || last.endsWith(';') ? '' : /(?:--|#|\/\/).*$/.test(last) ? '\n;' : ';'
+    const end = !last || (!isSql(engine) && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' && engine !== 'neo4j') || last.endsWith(';') ? '' : /(?:--|#|\/\/).*$/.test(last) ? '\n;' : ';'
     const start = text.trimEnd().length
     const lead = `${end}\n\n`
     at.put(lead, start, text.length)
@@ -406,7 +408,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           ? <button className="stop" onClick={stop}><Icon name="stop" />Stop</button>
           : <button className="primary" onClick={() => void run(false)} title={tab.whole ? 'Run the selection, or every statement here' : 'Run the selection, or the statement at the cursor'}><Icon name="play" />{tab.whole ? 'Run all' : 'Run'}</button>}
         {!tab.whole && <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>}
-        {isSql(engine) && <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>}
+        {(isSql(engine) || engine === 'neo4j') && <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>}
         {isSql(engine) && <button className="quiet" onClick={tidy}>Format</button>}
         {isSql(engine) && <button className="quiet" title="Make a query by clicking" onClick={() => void build()}>Build</button>}
         <button className="quiet" aria-pressed={asking} title={titled('Get help with a query', 'ask-ai')} onClick={() => setAsking(!asking)}><Icon name="spark" />Ask AI</button>
@@ -453,7 +455,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           )}
           {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><KeysFor command="run">{tab.whole ? 'runs everything' : 'runs the statement at the cursor'}</KeysFor></p><p><KeysFor command="ask-ai">asks AI to write it</KeysFor></p></div>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} meant={meant(result.sql)} onMeant={(m) => void mean(result.sql, m)} onFix={() => void fix(result.error, result.sql)} />
-            : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
+            : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={engine !== 'neo4j' && judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle', 'snowflake', 'trino'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} undo={result.undo} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={(repeated, maxRows) => reload(shown, result.sql, repeated, maxRows)}
@@ -538,7 +540,7 @@ interface ResultProps {
   reload: (repeated?: boolean, maxRows?: number) => Promise<void>
 }
 /** How the last result with these columns was looked at. */
-interface ChartMemory { columns: string; config: ChartConfig | null; pivot?: PivotConfig; map?: MapConfig }
+interface ChartMemory { columns: string; config: ChartConfig | null; pivot?: PivotConfig; map?: MapConfig; graph?: true }
 const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c) => c.name))
 
 function ResultView({ set, sql, written, undo, tab, engine, profile, locked, chart, setChart, others, drafts, setDrafts, reload }: ResultProps): ReactElement {
@@ -548,9 +550,11 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const pivoted = against ? null : kept?.pivot ?? null
   const mapped = against || pivoted ? null : kept?.map ?? null
   const places = useMemo(() => suggestMap(set.columns, set.rows), [set])
-  const drawn = against || pivoted || mapped ? null : kept?.config ?? null
+  const graph = useMemo(() => (engine === 'neo4j' ? readGraph(set.columns, set.rows) : null), [set, engine])
+  const netted = against || pivoted || mapped || !kept?.graph ? null : graph
+  const drawn = against || pivoted || mapped || netted ? null : kept?.config ?? null
   /** The rows as they came, which can be edited. */
-  const plain = !against && !pivoted && !drawn && !mapped
+  const plain = !against && !pivoted && !drawn && !mapped && !netted
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [inspect, setInspect] = useState(false)
   const [look, setLook] = useState<Look>('table')
@@ -734,7 +738,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   }
   return (
     <>
-      {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : mapped ? <MapView set={set} config={mapped} onChange={(map) => setChart({ columns: columnsOf(set), config: null, map })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
+      {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : netted ? <GraphView key={sql} graph={netted} connectionId={profile?.id ?? null} database={catalogDatabase(profile?.id ?? '', tab.database)} /> : mapped ? <MapView set={set} config={mapped} onChange={(map) => setChart({ columns: columnsOf(set), config: null, map })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
         {look !== 'table' ? <OtherLook {...{ look, rows, selection, engine }} columns={set.columns} onSelect={setSelection} hidden={hiddenColumns} /> : <Grid engine={engine} columns={set.columns} rows={rows} selection={selection} onSelect={setSelection} tall={tall}
           {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})} whole={whole}
           editing={{
@@ -791,6 +795,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         <button className="quiet" aria-pressed={pivoted !== null} disabled={!set.rows.length || pending > 0} title="Group the rows, with the values of a column across the top" onClick={() => { setAgainst(null); setChart(pivoted ? null : { columns: columnsOf(set), config: null, pivot: suggestPivot(set.columns, set.rows) }) }}><Icon name="table" />Pivot</button>
         <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => { setAgainst(null); setChart(drawn ? null : { columns: columnsOf(set), config: suggestChart(set.columns, set.rows) }) }}><Icon name="chart" />Chart</button>
         {(places || mapped) && <button className="quiet" aria-pressed={mapped !== null} title="Show the places in this result on a map" onClick={() => { setAgainst(null); setChart(mapped ? null : { columns: columnsOf(set), config: null, map: places! }) }}><Icon name="map" />Map</button>}
+        {(graph || netted) && <button className="quiet" aria-pressed={netted !== null} title="Draw the nodes and how they are connected" onClick={() => { setAgainst(null); setChart(netted ? null : { columns: columnsOf(set), config: null, graph: true }) }}><Icon name="graph" />Graph</button>}
         {plain && <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>}
       </div>
     </>

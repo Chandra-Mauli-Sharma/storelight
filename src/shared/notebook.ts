@@ -25,8 +25,8 @@ export const WRITTEN_ROWS = 100
 
 export const newCell = (kind: NotebookCell['kind'], text = ''): NotebookCell => ({ id: crypto.randomUUID(), kind, text })
 
-const FENCE: Record<Engine, string> = { mysql: 'sql', postgres: 'sql', sqlite: 'sql', mssql: 'sql', clickhouse: 'sql', duckdb: 'sql', oracle: 'sql', mongodb: 'js', redis: 'redis', elastic: 'es', cassandra: 'cql', dynamo: 'partiql', bigquery: 'sql', snowflake: 'sql', trino: 'sql', influx: 'influxql', couch: 'http' }
-const QUERY_FENCES = new Set(['sql', 'mysql', 'mariadb', 'postgres', 'postgresql', 'pgsql', 'psql', 'plpgsql', 'sqlite', 'tsql', 'mssql', 'clickhouse', 'duckdb', 'oracle', 'plsql', 'mongodb', 'mongo', 'mongosh', 'redis', 'es', 'elasticsearch', 'opensearch', 'esql', 'cql', 'cassandra', 'scylla', 'partiql', 'dynamodb', 'bigquery', 'googlesql', 'snowflake', 'trino', 'influxql', 'influxdb', 'flux', 'couchdb'])
+const FENCE: Record<Engine, string> = { mysql: 'sql', postgres: 'sql', sqlite: 'sql', mssql: 'sql', clickhouse: 'sql', duckdb: 'sql', oracle: 'sql', mongodb: 'js', redis: 'redis', elastic: 'es', cassandra: 'cql', dynamo: 'partiql', bigquery: 'sql', snowflake: 'sql', trino: 'sql', influx: 'influxql', couch: 'http', neo4j: 'cypher' }
+const QUERY_FENCES = new Set(['sql', 'mysql', 'mariadb', 'postgres', 'postgresql', 'pgsql', 'psql', 'plpgsql', 'sqlite', 'tsql', 'mssql', 'clickhouse', 'duckdb', 'oracle', 'plsql', 'mongodb', 'mongo', 'mongosh', 'redis', 'es', 'elasticsearch', 'opensearch', 'esql', 'cql', 'cassandra', 'scylla', 'partiql', 'dynamodb', 'bigquery', 'googlesql', 'snowflake', 'trino', 'influxql', 'influxdb', 'flux', 'couchdb', 'cypher', 'neo4j'])
 
 /** The notebook as Markdown, with the results that are there. */
 export function toMarkdown(notebook: Notebook, engine: Engine, results: ReadonlyMap<string, ResultSet[]>): string {

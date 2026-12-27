@@ -5,6 +5,7 @@ Newest first. Small fixes are left out.
 ## 1.65 (27 December 2026)
 
 - CouchDB: see databases as tables, filter and edit documents, write `_find` and other requests, read views, make indexes, import files, and use it with Ask AI and MCP
+- Neo4j: see nodes and relationships as tables, edit them, write Cypher with suggestions, see how a query runs, and draw any result as a graph. Double-click a node to bring what it is connected to
 
 ## 1.64 (27 December 2026)
 

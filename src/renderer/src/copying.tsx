@@ -90,7 +90,7 @@ async function copyList(from: Copyable, col: number): Promise<void> {
 }
 
 function insertsOf(engine: Engine): string {
-  return engine === 'mongodb' ? 'Copy as insertMany' : engine === 'elastic' ? 'Copy as a _bulk request' : engine === 'couch' ? 'Copy as a _bulk_docs request' : engine === 'influx' ? 'Copy as line protocol' : engine === 'cassandra' ? 'Copy as CQL inserts' : engine === 'dynamo' ? 'Copy as PartiQL inserts' : 'Copy as SQL inserts'
+  return engine === 'mongodb' ? 'Copy as insertMany' : engine === 'elastic' ? 'Copy as a _bulk request' : engine === 'neo4j' ? 'Copy as Cypher that creates them' : engine === 'couch' ? 'Copy as a _bulk_docs request' : engine === 'influx' ? 'Copy as line protocol' : engine === 'cassandra' ? 'Copy as CQL inserts' : engine === 'dynamo' ? 'Copy as PartiQL inserts' : 'Copy as SQL inserts'
 }
 
 /** The ways to copy, for a menu. `now` copies through the grid, which keeps NULL for a paste into another one. */

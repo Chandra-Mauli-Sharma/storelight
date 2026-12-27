@@ -6,6 +6,7 @@
  */
 import { dynamoPrivacyObjection } from './dynamo'
 import { couchPrivacyObjection } from './couch'
+import { cypherPrivacyObjection } from './cypher'
 import { influxPrivacyObjection } from './influx'
 import { decoded, elasticPrivacyObjection } from './elastic'
 import { plainName } from './affected'
@@ -47,6 +48,10 @@ export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): s
     const objection = dynamoPrivacyObjection(sql)
     if (objection) return objection
   }
+  if (engine === 'neo4j') {
+    const objection = cypherPrivacyObjection(sql, hidden)
+    if (objection) return objection
+  }
   if (engine === 'influx') {
     const objection = influxPrivacyObjection(sql)
     if (objection) return objection
@@ -60,7 +65,8 @@ export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): s
     if (text !== null && same(names, text)) return no(text)
     if (text !== null && SAMPLES.test(text)) return `${text} is not accepted, because it could show values that the user keeps private.`
   }
-  if (!hidden.columns.length) return null
+  // Whole nodes can be asked for, because what is private is taken out of them.
+  if (!hidden.columns.length || engine === 'neo4j') return null
 
   /** Whether a FROM has its SELECT before it, which it need not have in DuckDB. */
   const selected = (from: number): boolean => {

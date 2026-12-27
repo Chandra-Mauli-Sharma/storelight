@@ -4,7 +4,7 @@ import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowfl
 import { regionOf, writeDynamoOptions } from './dynamo'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, neo4j: 7474 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -210,6 +210,21 @@ function dynamoUrl(url: string): ParsedUrl | null {
   }
 }
 
+/** neo4j://, bolt:// and those with +s, or the address in a browser. Storelight asks over the web, which has a port of its own. */
+function neo4jUrl(url: string): ParsedUrl | null {
+  const parts = /^(neo4j|bolt|https?)(\+s(?:sc)?)?:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@]+)(?::(\d+))?(?:\/([^?#]*))?(?:\?([^#]*))?(?:#.*)?$/i.exec(url)
+  if (!parts) return null
+  const [, scheme, encrypted, user, secret, host, given, path, query] = parts
+  const aura = /\.databases\.neo4j\.io$/i.test(host!)
+  const secure = aura || Boolean(encrypted) || /^https$/i.test(scheme!)
+  // The port of Bolt is of no use here.
+  const own = /^http/i.test(scheme!) && given
+  const port = Number(own || (aura ? 443 : secure ? 7473 : PORTS.neo4j))
+  if (port < 1 || port > 65535) return null
+  const database = new URLSearchParams(query ?? '').get('database') ?? (/^(?:browser|db)?\/?$/i.test(path ?? '') ? '' : /^db\/([^/]+)/i.exec(path!)?.[1] ?? (path!.includes('/') ? '' : path!))
+  return { engine: 'neo4j', host: host!.replace(/^\[|\]$/g, ''), port, database: decode(database), user: user ? decode(user) : '', ...(secret ? { password: decode(secret) } : {}), tls: { mode: secure ? (/ssc/i.test(encrypted ?? '') ? 'require' : 'verify') : 'prefer' } }
+}
+
 /** couchdb://user:password@host:port/database, or the address in a browser when it has the usual port. */
 function couchUrl(url: string): ParsedUrl | null {
   const parts = /^(couchdbs?(?:\+https?)?|https?):\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@]+)(?::(\d+))?(?:\/([^?#]*))?(?:\?[^#]*)?(?:#.*)?$/i.exec(url)
@@ -339,6 +354,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^(?:jdbc:oracle:(?:thin|oci):|oracle(?:\+\w+)?:\/\/)|^(?:[^\s@]+@)?\(\s*DESCRIPTION\s*=|^[^\s/@:]+\/[^\s]*@(?:\/\/)?[^\s/@:]+:\d+\/[\w.$#]+$/i.test(bare)) return oracleUrl(bare)
   if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
   if (/^(?:jdbc:)?snowflake:\/\//i.test(bare)) return snowflakeUrl(bare)
+  if (/^(?:neo4j|bolt)(?:\+s(?:sc)?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::747[34](?:[/?]|$)|\.databases\.neo4j\.io(?:[:/?]|$))/i.test(bare)) return neo4jUrl(bare)
   if (/^couchdbs?(?:\+https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*:(?:5984|6984)(?:[/?]|$)/i.test(bare)) return couchUrl(bare)
   if (/^influx(?:db)?(?:\+https?)?:\/\//i.test(bare)) return influxUrl(bare)
   if (/^(?:jdbc:)?trino(?:\+\w+)?:\/\//i.test(bare)) return trinoUrl(bare)

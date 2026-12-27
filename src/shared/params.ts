@@ -21,6 +21,8 @@ function places(sql: string, engine: Engine): Place[] {
   // The code of an Oracle trigger has :new and :old.
   const code = engine === 'oracle' ? splitStatements(sql, engine).filter((s) => unitOf(s.sql)) : []
   return tokens.flatMap((t, i): Place[] => {
+    // Cypher has values with names of its own.
+    if (engine === 'neo4j') return t.kind === 'word' && /^\$[\p{L}_]/u.test(t.text) ? [{ name: t.text.slice(1), start: t.start, end: t.end, counts: /^(?:limit|skip|offset)$/i.test(tokens[i - 1]?.text ?? '') }] : []
     const word = tokens[i + 1]
     const before = sql[t.start - 1] ?? ' '
     // Not ::casts, := assignments or a[1:n] slices.
