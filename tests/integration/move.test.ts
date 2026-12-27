@@ -47,7 +47,8 @@ it('moves them on from SQL Server and Oracle to PostgreSQL', async () => {
   for (const from of [ms, ora]) {
     await run(pg, ['DROP SCHEMA IF EXISTS zz_b CASCADE', 'CREATE SCHEMA zz_b'])
     const done = await copyTables(from, { ...pg, schema: 'zz_b' }, { ...request, tables: from === ora ? ['ZZ_CHILD', 'ZZ_THINGS'] : request.tables }, signal, () => {})
-    expect(done.map((r) => [lower(r.table), r.status, r.rows, r.differs, r.error])).toEqual([['zz_child', 'copied', 2, [], undefined], ['zz_things', 'copied', 2, [], undefined], ['zz_named', 'copied', 0, undefined, undefined]])
+    // Other tests keep views of their own in the same place, which read tables that are not moved here.
+    expect(done.filter((r) => /^zz_/i.test(r.table)).map((r) => [lower(r.table), r.status, r.rows, r.differs, r.error])).toEqual([['zz_child', 'copied', 2, [], undefined], ['zz_things', 'copied', 2, [], undefined], ['zz_named', 'copied', 0, undefined, undefined]])
     const child = await pg.workspace.catalog(pg.database, (s) => s.describeTable('zz_b', 'zz_child'))
     expect(child.foreignKeys.map((k) => ({ columns: k.columns, refTable: k.refTable, refColumns: k.refColumns, onDelete: k.onDelete }))).toEqual([KEY])
     const [set] = (await pg.workspace.run('t', 'SELECT id, thing FROM zz_b.zz_named', { database: pg.database, maxRows: 10, manualCommit: false })).outcomes[0]!.results
