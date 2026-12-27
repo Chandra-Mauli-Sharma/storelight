@@ -16,7 +16,8 @@ const Value = ({ cell, most }: { cell: Cell; most: number }): ReactElement => {
 }
 const rows = (n: number): string => `${formatCount(n)} ${n === 1 ? 'row' : 'rows'}`
 
-function Rows({ table }: { table: RehearsedTable }): ReactElement {
+/** The rows of one table, before and after. */
+export function Rows({ table }: { table: RehearsedTable }): ReactElement {
   const columns = useMemo(() => table.columns.map((name): ResultColumn => ({ name, type: '', kind: 'text' })), [table])
   const [before, after] = useMemo(() => [table.rows.map((r): Cell[] => r.before ?? []), table.rows.map((r): Cell[] => r.after ?? [])], [table])
   const [old, now] = [useVeil(columns, before, table.name), useVeil(columns, after, table.name)]

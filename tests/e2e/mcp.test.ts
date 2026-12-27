@@ -340,6 +340,40 @@ it('takes out a row that an AI tool added, and reports on all of it', async () =
   await d.getByRole('button', { name: 'Close' }).click()
 })
 
+it('replays what an AI tool did, and goes back to before any step', async () => {
+  const shop = { connection: 'Shop', database: 'mcp_e2e', reason: 'Tidy the notes' }
+  const bodies = async (): Promise<unknown> => JSON.parse((await call('run_query', { ...shop, sql: 'SELECT id, body FROM notes WHERE id < 3 ORDER BY id' })).text).rows
+  const before = await bodies()
+  for (const sql of ["UPDATE notes SET body = 'first try' WHERE id = 1", "UPDATE notes SET body = 'second try' WHERE id < 3"]) {
+    const changing = call('execute_statement', { ...shop, sql })
+    await page.getByRole('dialog', { name: /wants to change Shop/ }).getByRole('button', { name: 'Allow', exact: true }).click()
+    expect((await changing).text).toContain('rows_changed')
+  }
+  expect(await bodies()).not.toEqual(before)
+  await page.getByRole('region', { name: 'Recent activity' }).getByRole('button', { name: 'Replay' }).click()
+  const d = page.getByRole('dialog', { name: 'Replay what an AI did' })
+  const steps = d.getByRole('list', { name: 'Steps' }).getByRole('button')
+  await steps.first().waitFor()
+  const [first, second, last] = (await steps.count().then((n) => [n - 3, n - 2, n - 1])) as [number, number, number]
+  await steps.nth(last).click()
+  await d.getByRole('region', { name: 'What it saw' }).getByRole('cell', { name: 'second try' }).first().waitFor()
+  await steps.nth(last).press('ArrowUp')
+  await d.getByRole('region', { name: `Step ${second + 1}` }).getByText('What it changed in notes').waitFor()
+  await d.getByRole('button', { name: 'Previous' }).click()
+  await d.getByRole('region', { name: `Step ${first + 1}` }).getByText('first try').first().waitFor()
+  await d.getByText('Its reason: “Tidy the notes”').waitFor()
+  await page.waitForTimeout(250)
+  await shot('14-replay')
+  await d.getByRole('button', { name: 'Undo from here on' }).click()
+  const sure = page.getByRole('dialog', { name: `Go back to before step ${first + 1}?` })
+  await sure.getByText('This undoes 2 changes in Shop').waitFor()
+  await sure.getByRole('button', { name: 'Undo 2 changes' }).click()
+  await steps.nth(first).getByText('Changed, then undone').waitFor()
+  await steps.nth(second).getByText('Changed, then undone').waitFor()
+  await d.getByRole('contentinfo').or(d).getByRole('button', { name: 'Close' }).last().click()
+  expect(await bodies()).toEqual(before)
+})
+
 it('keeps to the limits that the person sets', async () => {
   const shop = { connection: 'Shop', database: 'mcp_e2e' }
   await page.getByRole('button', { name: 'Set limits' }).click()

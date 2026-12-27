@@ -895,6 +895,34 @@ code.plain { font: inherit; }
 .person .affects-rows { margin-top: 6px; background: var(--panel); }
 .person-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
+/* Why is it slow? */
+.why ol { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.why ol > li { display: block; min-height: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; }
+.why ol > li[data-first] { background: var(--well); border-color: var(--accent); }
+.why li h3 { margin: 0 0 4px; }
+.why li p { max-width: 760px; margin: 0 0 8px; line-height: 1.45; }
+.why li code.block { max-height: 120px; margin-bottom: 8px; overflow: auto; }
+.why-first { display: block; margin-bottom: 4px; color: var(--accent); font-size: 12px; font-weight: 600; }
+.why-do { display: flex; flex-wrap: wrap; gap: 8px; }
+.why .small { margin-top: 18px; }
+.why .small ul { margin: 4px 0 0; padding-left: 18px; list-style: disc; }
+.why .small li { display: list-item; min-height: 0; padding: 0; border: 0; }
+
+/* Replay */
+.replay { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; height: 52vh; }
+.replay ol { margin: 0; padding: 0 6px 0 0; overflow: auto; list-style: none; border-right: 1px solid var(--line-soft); }
+.replay ol button { display: flex; justify-content: space-between; gap: 8px; width: 100%; height: auto; padding: 7px 10px; font-weight: 400; text-align: left; background: none; border: 0; border-radius: 7px; box-shadow: none; }
+.replay ol button > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.replay ol button[aria-current] { background: var(--accent-wash); }
+.replay ol button[data-kind=change] > :first-child { font-weight: 600; }
+.replay ol button[data-kind=stopped] > :first-child { color: var(--production); }
+.replay ol .muted { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.replay-step { overflow: auto; }
+.replay-step > :first-child { margin-top: 0; }
+.replay-step section { margin: 0 0 12px; padding: 0; border: 0; }
+.replay-step h3 { margin: 12px 0 6px; font-size: 13px; }
+.replay-step .affects-rows { max-height: 240px; }
+
 /* Rules for AI tools */
 .ai-rules { display: grid; margin: 8px 0; padding: 0; list-style: none; }
 .ai-rules li { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line-soft); }

@@ -24,7 +24,7 @@ import { limitsAnything, NO_LIMITS, TOOLS_TO_CHOOSE } from '../shared/aiLimits'
 import { changeSql } from '../shared/rows'
 import { aiReadObjection, judge, outsideObjection, redact, splitStatements, tokenize } from '../shared/sql'
 import { dynamoPlace } from '../shared/dynamo'
-import { hasSchemas, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiRule, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type Rehearsal, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
+import { hasSchemas, type AiStep, type Cell, type RehearsedRow, type RehearsedTable, type Affected, isClipped, isRelational, isSql, mainSchema, TRUST_MINUTES, TRUST_ROWS, type AiAccess, type AiLimits, type AiRule, type AiSettings, type UndoLook, type TableDetail, type Trust, type AiStatus, type ApprovalRequest, type ConnectionProfile, type FindRequest, type Hidden, type HistoryEntry, type Rehearsal, type ResultSet, type SavedQuery, type Secrets } from '../shared/types'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
 
@@ -32,7 +32,10 @@ const READ_TIMEOUT_MS = 30_000
 const SEARCH_TIMEOUT_MS = 50_000
 const APPROVAL_TIMEOUT_MS = 5 * 60_000
 /** How many changes are kept so that they can be put back. */
-const MAX_UNDOS = 30
+const MAX_UNDOS = 100
+/** What AI tools got to see is kept for a replay: this many answers, with so many rows each. */
+const MAX_SEEN = 300
+const SEEN_ROWS = 20
 
 export interface AiHost {
   profiles(): ConnectionProfile[]
@@ -66,6 +69,24 @@ function parseAi(raw: unknown): AiSettings {
 }
 
 /** A change of a few rows outside production, which a person may choose not to be asked about for a while. */
+/** Turns what puts rows back into what was done to them. */
+function changedBy(back: RowsBack[]): RehearsedTable[] {
+  const tables = new Map<string, RehearsedTable>()
+  for (const { detail, changes } of back) {
+    const names = detail.columns.map((c) => c.name).filter((n) => changes.some((c) => (c.type === 'insert' ? n in c.values : n in c.key || (c.type === 'update' && n in c.set) || (c.type === 'delete' && n in (c.before ?? {})))))
+    const cells = (row: Record<string, Cell | undefined>): (string | null)[] => names.map((n) => { const v = row[n]; return v === undefined || v === null ? null : isClipped(v) ? v.preview : v })
+    const rows = changes.map((c): RehearsedRow => (c.type === 'insert' ? { kind: 'removed', before: cells(c.values), after: null } : c.type === 'delete' ? { kind: 'added', before: null, after: cells({ ...c.key, ...c.before }) } : { kind: 'changed', before: cells({ ...c.key, ...c.set }), after: cells({ ...c.key, ...c.before }) }))
+    const count = (kind: RehearsedRow['kind']): number => rows.filter((r) => r.kind === kind).length
+    const at = JSON.stringify([detail.schema, detail.name, names])
+    const old = tables.get(at)
+    tables.set(at, {
+      schema: detail.schema, name: detail.name, columns: names, changed: count('changed') + (old?.changed ?? 0), added: count('added') + (old?.added ?? 0), removed: count('removed') + (old?.removed ?? 0),
+      rows: [...(old?.rows ?? []), ...rows].slice(0, 200),
+    })
+  }
+  return [...tables.values()]
+}
+
 function isSmall(sql: string, profile: ConnectionProfile, dangers: string[], affects: Affected | undefined): boolean {
   if (profile.environment === 'production' || dangers.length || !isSql(profile.engine)) return false
   const { effect, verb } = judge(sql, profile.engine)
@@ -87,6 +108,7 @@ export class AiAccessServer implements Gateway {
   /** By the id in the history. They hold rows, so they are never written to disk. */
   /** Changes that wait for an answer, and what they did when the person rehearsed them. */
   private readonly waiting = new Map<string, { profile: ConnectionProfile; database: string; sql: string; seen?: Rehearsed }>()
+  private readonly seen = new Map<string, { columns: string[]; rows: Cell[][] }>()
   private readonly undos = new Map<string, { connectionId: string; database: string; back: RowsBack[]; done: boolean }>()
   private server: net.Server | null = null
   private error: string | undefined
@@ -257,6 +279,11 @@ export class AiAccessServer implements Gateway {
     return this.status()
   }
 
+  /** What is still known about one entry of the history. */
+  stepOf(id: string): Pick<AiStep, 'seen' | 'changed'> {
+    const [seen, undo] = [this.seen.get(id), this.undos.get(id)]
+    return { ...(seen ? { seen } : {}), ...(undo ? { changed: changedBy(undo.back) } : {}) }
+  }
   undoState(id: string): HistoryEntry['undo'] {
     const found = this.undos.get(id)
     return found && (found.done ? 'done' : 'possible')
@@ -349,6 +376,12 @@ export class AiAccessServer implements Gateway {
     const entry: HistoryEntry = {
       id: crypto.randomUUID(), at: Date.now(), connectionId: profile.id, connectionName: profile.name, database, source: caller.client,
       sql: redact(sql, profile.engine).slice(0, 20_000), durationMs: performance.now() - started, ok: error === undefined, rows: set ? (set.affected ?? (set.columns.length ? set.rows.length : null)) : null,
+    }
+    if (caller.session) entry.session = caller.session
+    if (set?.columns.length) {
+      const shown = withoutHidden({ ...set, rows: set.rows.slice(0, SEEN_ROWS) }, this.hiddenOn(profile.id))
+      this.seen.set(entry.id, { columns: shown.columns.map((c) => c.name), rows: shown.rows })
+      for (const old of [...this.seen.keys()].slice(0, -MAX_SEEN)) this.seen.delete(old)
     }
     if (error !== undefined) entry.error = toErrorInfo(error).message
     Object.assign(entry, about)

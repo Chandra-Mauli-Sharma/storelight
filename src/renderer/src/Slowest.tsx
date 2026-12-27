@@ -3,6 +3,7 @@ import type { DbErrorInfo, SlowQueries, SlowQuery } from '../../shared/types'
 import { formatCount } from './actions'
 import { useCommands } from './commands'
 import { Icon } from './icons'
+import { duration, hints, mean } from '../../shared/whySlow'
 import { useKnown } from './known'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
@@ -12,27 +13,6 @@ import { catalogDatabase, newQuery, useApp, type ActivityTab as Tab } from './st
 
 const LOOKS = { ms: 'Most time in all', mean: 'Longest for one run', calls: 'Most runs' } as const
 type Look = keyof typeof LOOKS
-const mean = (q: SlowQuery): number => q.ms / q.calls
-export function duration(ms: number): string {
-  if (ms < 1) return `${ms.toPrecision(2)} ms`
-  if (ms < 1000) return `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`
-  if (ms < 120_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 0)} s`
-  return ms < 7_200_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`
-}
-
-/** What the numbers alone say about a statement. */
-export function hints(q: SlowQuery): string[] {
-  const out: string[] = []
-  const each = q.read / q.calls
-  const per = q.read / Math.max(q.given, q.calls)
-  if (!q.readsPages && each >= 1000 && per >= 100) out.push(`It reads about ${formatCount(Math.round(per))} rows for each row that it gives or changes. An index on the columns in WHERE or JOIN usually helps.`)
-  if (q.readsPages && each >= 1000) out.push(`Each run looks at about ${formatCount(Math.round(each))} pages of data. An index on the columns in WHERE or JOIN may help.`)
-  if (q.noIndex && !out.length && each >= 100) out.push('It runs without using an index.')
-  if (q.calls >= 1000 && mean(q) < 5) out.push(`One run is quick, but there are ${formatCount(q.calls)} of them. See if a program can ask for many rows at once, or keep the answer for a while.`)
-  if (q.longest !== null && q.longest > 1000 && q.longest > mean(q) * 20) out.push(`The longest run took ${duration(q.longest)}, much more than usual. It may have waited for a lock, or some values may match many more rows.`)
-  return out
-}
-
 /** The statements that cost a server the most time since it began to count. */
 export function Slowest({ tab, active, choice }: { tab: Tab; active: boolean; choice: ReactElement | null }): ReactElement {
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
@@ -110,7 +90,7 @@ export function Slowest({ tab, active, choice }: { tab: Tab; active: boolean; ch
   )
 }
 
-function Review({ connection, query, onOpen, onClose }: { connection: string; query: SlowQuery; onOpen: (sql: string) => void; onClose: () => void }): ReactElement {
+export function Review({ connection, query, onOpen, onClose }: { connection: string; query: SlowQuery; onOpen: (sql: string) => void; onClose: () => void }): ReactElement {
   const engine = useApp((s) => s.profiles.find((p) => p.id === connection)!.engine)
   const database = catalogDatabase(connection, query.database)
   const { names } = useKnown(connection, query.database, engine)

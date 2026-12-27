@@ -1,3 +1,4 @@
+import type { SlowReport } from './whySlow'
 import type { Brought } from './bring'
 import type { Discovered } from './found'
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
@@ -18,7 +19,7 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  Affected, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
+  Affected, AiStep, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, SlowQueries, Settings, TableDetail,
   ResultSet,
 } from './types'
@@ -139,6 +140,8 @@ export interface Requests {
   activity(id: string, tab: string): ServerProcess[]
   /** The statements that a server spent the most time on. */
   slowest(id: string, tab: string, database: string): SlowQueries
+  /** What makes the server slow at this moment. Takes a few seconds. */
+  whySlow(id: string, tab: string, database: string): SlowReport
   /** Stays open until `stopListening`, and what comes in arrives through onLive. */
   listen(id: string, listener: string, database: string, channels: string[]): void
   stopListening(listener: string): void
@@ -237,6 +240,10 @@ export interface Requests {
   /** The statements that would put back the rows that an AI tool changed. */
   aiUndoSql(id: string): UndoLook
   undoAi(id: string): number
+  /** What an AI tool did in one go, oldest first. */
+  aiSteps(session: string): AiStep[]
+  /** Undoes this change of an AI tool and every later one that it made in the same go, newest first. */
+  undoAiFrom(id: string): { rows: number; changes: number }
 
   assistant(): AssistantStatus
   /** With an empty key, the saved one stays. */

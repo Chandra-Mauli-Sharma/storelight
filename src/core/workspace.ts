@@ -20,6 +20,8 @@ import { backupMssql } from './backupMssql'
 import { backupOracle } from './backupOracle'
 import { clip, emptyResult, type DbSession, type OpenOptions, type StreamSink } from './driver'
 import { listProcesses, stopProcess } from './activity'
+import type { SlowReport } from '../shared/whySlow'
+import { whySlow } from './whySlow'
 import { slowestQueries } from './slowest'
 import { rehearse, REHEARSAL_MS, type Rehearsed } from './rehearse'
 import { columnsFor, dynamoServer, DynamoSession } from './dynamo'
@@ -1059,6 +1061,11 @@ export class Workspace {
 
   slowest(key: string, database: string): Promise<SlowQueries> {
     return this.use(key, database, (session) => slowestQueries(session, this.profile.engine))
+  }
+
+  /** Looks at the server twice within a few seconds, for what could make it slow. */
+  whySlow(key: string, database: string): Promise<SlowReport> {
+    return this.use(key, database, (session) => whySlow(session, this.profile.engine))
   }
 
   stopProcess(key: string, seen: ServerProcess, what: 'query' | 'connection'): Promise<void> {

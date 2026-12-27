@@ -693,6 +693,7 @@ export class App {
     checkUp: (id, database, schema) => { const w = this.workspace(id); return w.catalog(database, (s) => checkUp(s, w.profile.engine, schema)) },
     activity: (id, tab) => this.workspace(id).processes(tab),
     slowest: (id, tab, database) => this.workspace(id).slowest(tab, database),
+    whySlow: (id, tab, database) => this.workspace(id).whySlow(tab, database),
     listen: async (id, listener, database, channels) => {
       const names = [...new Set(channels.map((c) => c.trim()).filter(Boolean))].slice(0, 100)
       if (!names.length) throw new DbError('Say what to listen to first.')
@@ -1272,6 +1273,24 @@ export class App {
     answerApproval: (id, allow, trust) => this.ai.answer(id, allow === true, trust === true),
     endTrust: (id) => this.ai.endTrust(id),
     aiUndoSql: (id) => this.ai.undoSql(id),
+    aiSteps: (session) => this.aiEntries().filter((h) => h.session === session).toReversed().map((h) => ({ ...h, ...this.ai.stepOf(h.id) })),
+    undoAiFrom: async (id) => {
+      const all = this.aiEntries()
+      const first = all.find((h) => h.id === id)
+      if (!first?.session) throw new DbError('This change can no longer be undone.')
+      const later = all.slice(0, all.indexOf(first) + 1).filter((h) => h.session === first.session && h.undo === 'possible')
+      const undone = new Set<string>()
+      let rows = 0
+      try {
+        for (const h of later) { rows += await this.ai.undo(h.id); undone.add(h.id) }
+      } catch (error) {
+        const { message, ...info } = toErrorInfo(error)
+        throw new DbError(undone.size ? `${undone.size} of ${later.length} changes were undone. The next one could not be: ${message}` : message, info)
+      } finally {
+        await this.historyFile.set(this.historyFile.get().map((h) => (undone.has(h.id) ? { ...h, undone: true } : h)))
+      }
+      return { rows, changes: undone.size }
+    },
     undoAi: async (id) => {
       const count = await this.ai.undo(id)
       await this.historyFile.set(this.historyFile.get().map((h) => (h.id === id ? { ...h, undone: true } : h)))

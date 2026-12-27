@@ -6,10 +6,12 @@ import { ask } from './dialogs'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
 import { Slowest } from './Slowest'
+import { WhySlow } from './WhySlow'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
-import { attempt, newQuery, toast, useApp, type ActivityTab as Tab } from './state'
+import { attempt, newQuery, profileOf, setState, toast, useApp, type ActivityTab as Tab } from './state'
 
+type Look = NonNullable<Tab['look']>
 const EVERY_MS = 3000
 const STATES = { running: 'Running', transaction: 'Idle in a transaction', idle: 'Idle' }
 
@@ -23,14 +25,35 @@ function since(seconds: number): string {
 /** What a server is running now, and what it spent the most time on. */
 export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
   const engine = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId)?.engine)
-  const [slow, setSlow] = useState(false)
-  const choice = countsQueries(engine) ? (
+  const show = (look: Look): void => setState((s) => ({ tabs: s.tabs.map((t) => (t.id === tab.id ? { ...tab, look } : t)) }))
+  const look = tab.look ?? 'now'
+  const choice = (
     <div className="segments" role="group" aria-label="Show">
-      <button aria-pressed={!slow} onClick={() => setSlow(false)}>Now</button>
-      <button aria-pressed={slow} onClick={() => setSlow(true)}>Slowest queries</button>
+      <button aria-pressed={look === 'now'} onClick={() => show('now')}>Now</button>
+      {countsQueries(engine) && <button aria-pressed={look === 'slowest'} onClick={() => show('slowest')}>Slowest queries</button>}
+      {!isStateless(engine) && <button aria-pressed={look === 'why'} onClick={() => show('why')}>Why is it slow?</button>}
     </div>
-  ) : null
-  return slow ? <Slowest tab={tab} active={active} choice={choice} /> : <Now tab={tab} active={active} choice={choice} />
+  )
+  return look === 'why' ? <WhySlow tab={tab} active={active} choice={choice} /> : look === 'slowest' ? <Slowest tab={tab} active={active} choice={choice} /> : <Now tab={tab} active={active} choice={choice} />
+}
+
+/** Asks first, then stops a query or closes a connection. */
+export async function stopProcess(tab: Tab, p: ServerProcess, what: 'query' | 'connection'): Promise<boolean> {
+  const profile = profileOf(tab.connectionId)
+  const engine = profile?.engine
+  const query = what === 'query'
+  const yes = await ask({
+    title: query ? 'Stop this query?' : engine === 'mongodb' ? 'End this transaction?' : `Close connection ${p.id}?`, confirm: query ? 'Stop query' : engine === 'mongodb' ? 'End transaction' : 'Close connection', danger: true, width: 560,
+    body: (
+      <>
+        <p>It belongs to {p.user && <><strong>{p.user}</strong> from </>}{p.from}{p.app && `, ${p.app}`}, on <strong>{profile?.name}</strong>{profile?.environment === 'production' && ', which is marked as production'}. {query ? 'The program that sent it gets an error.' : engine === 'mongodb' ? 'Everything it changed is rolled back.' : engine === 'redis' ? 'The program loses its connection.' : 'A transaction it has open is rolled back, and the program loses its connection.'}</p>
+        {p.sql && <code className="block">{p.sql.slice(0, 600)}</code>}
+      </>
+    ),
+  })
+  if (!yes) return false
+  if (await attempt(async () => { await api.stopProcess(tab.connectionId, tab.id, p, what); return true })) toast(query ? 'Told the server to stop the query' : engine === 'mongodb' ? 'Ended the transaction' : `Closed connection ${p.id}`, 'good')
+  return true
 }
 
 /** What the server is doing now, who waits for whom, and a way to stop it. */
@@ -78,21 +101,7 @@ function Now({ tab, active, choice }: { tab: Tab; active: boolean; choice: React
   const hidden = (list ?? []).filter((p) => p.state === 'idle' && !blocks.has(p.id)).length
   const current = shown.find((p) => p.id === picked)
 
-  const stop = async (p: ServerProcess, what: 'query' | 'connection'): Promise<void> => {
-    const query = what === 'query'
-    const yes = await ask({
-      title: query ? 'Stop this query?' : engine === 'mongodb' ? 'End this transaction?' : `Close connection ${p.id}?`, confirm: query ? 'Stop query' : engine === 'mongodb' ? 'End transaction' : 'Close connection', danger: true, width: 560,
-      body: (
-        <>
-          <p>It belongs to {p.user && <><strong>{p.user}</strong> from </>}{p.from}{p.app && `, ${p.app}`}, on <strong>{profile?.name}</strong>{profile?.environment === 'production' && ', which is marked as production'}. {query ? 'The program that sent it gets an error.' : engine === 'mongodb' ? 'Everything it changed is rolled back.' : engine === 'redis' ? 'The program loses its connection.' : 'A transaction it has open is rolled back, and the program loses its connection.'}</p>
-          {p.sql && <code className="block">{p.sql.slice(0, 600)}</code>}
-        </>
-      ),
-    })
-    if (!yes) return
-    if (await attempt(async () => { await api.stopProcess(tab.connectionId, tab.id, p, what); return true })) toast(query ? 'Told the server to stop the query' : engine === 'mongodb' ? 'Ended the transaction' : `Closed connection ${p.id}`, 'good')
-    void load()
-  }
+  const stop = async (p: ServerProcess, what: 'query' | 'connection'): Promise<void> => { if (await stopProcess(tab, p, what)) void load() }
 
   return (
     <div className="tab-body">

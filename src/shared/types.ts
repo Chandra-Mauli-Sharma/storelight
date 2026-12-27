@@ -358,6 +358,8 @@ export interface HistoryEntry {
   error?: string
   /** The AI tool that ran this, when a person did not. */
   source?: string
+  /** One connection of that tool to the app, from when it starts until it is closed. */
+  session?: string
   /** The rows that it changed can be put back. Known only until the app closes. */
   undo?: 'possible' | 'done'
   /** The rows were put back later. */
@@ -543,6 +545,13 @@ export interface ServerProcess {
   /** The running query, or the last one if the server remembers it. */
   sql: string
   blockedBy: string[]
+}
+
+/** One thing that an AI tool did, with what it got to see and what it changed. */
+export interface AiStep extends HistoryEntry {
+  /** The first rows of its answer. Known only until the app closes. */
+  seen?: { columns: string[]; rows: Cell[][] }
+  changed?: RehearsedTable[]
 }
 
 /** One row that a rehearsed change reaches. Values are in the order of the columns of its table. */

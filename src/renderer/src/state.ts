@@ -54,6 +54,7 @@ export interface ActivityTab {
   title: string
   connectionId: string
   database: ''
+  look?: 'now' | 'slowest' | 'why'
 }
 export interface CompareTab {
   type: 'compare'
@@ -277,10 +278,10 @@ export function openMcp(): void {
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
-export function openActivity(connectionId: string): void {
+export function openActivity(connectionId: string, look?: ActivityTab['look']): void {
   const existing = state.tabs.find((t) => t.type === 'activity' && t.connectionId === connectionId)
-  if (existing) return setState({ activeTab: existing.id })
-  const tab: ActivityTab = { type: 'activity', id: crypto.randomUUID(), title: `${profileOf(connectionId)?.name ?? ''} activity`, connectionId, database: '' }
+  if (existing) return setState((s) => ({ activeTab: existing.id, ...(look ? { tabs: s.tabs.map((t) => (t.id === existing.id && t.type === 'activity' ? { ...t, look } : t)) } : {}) }))
+  const tab: ActivityTab = { type: 'activity', id: crypto.randomUUID(), title: `${profileOf(connectionId)?.name ?? ''} activity`, connectionId, database: '', ...(look ? { look } : {}) }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

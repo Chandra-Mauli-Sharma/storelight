@@ -6,6 +6,7 @@ import type { AiAccess, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequ
 import { hidesAnything, NOTHING_HIDDEN, readNames } from '../../shared/privacy'
 import { Affects } from './Affects'
 import { RehearseApproval } from './Rehearse'
+import { AiReplay } from './AiReplay'
 import { AiReport } from './AiReport'
 import { AiRulesDialog } from './AiRules'
 import { ask, Modal } from './dialogs'
@@ -119,6 +120,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
     void api.aiHistory().then(setRecent, () => {})
   }
   const [reporting, setReporting] = useState(false)
+  const [replaying, setReplaying] = useState(false)
   const [hiding, setHiding] = useState<ProfileSummary | null>(null)
   const hiddenOn = (id: string): Hidden => status!.hidden?.[id] ?? NOTHING_HIDDEN
   const change = async (client: AiClient, add: boolean): Promise<void> => {
@@ -206,7 +208,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
               <p className="muted small">In Claude, Storelight also adds ready-made commands: explore, check-up, faster-query and dashboard.</p>
             </section>
             <section aria-label="Recent activity">
-              <header><h3>What AI tools ran</h3>{recent.length > 0 && <button className="quiet" onClick={() => setReporting(true)}><Icon name="download" />Report</button>}</header>
+              <header><h3>What AI tools ran</h3>{recent.some((h) => h.session) && <button className="quiet" title="Step by step, with what a tool saw and changed" onClick={() => setReplaying(true)}><Icon name="play" />Replay</button>}{recent.length > 0 && <button className="quiet" onClick={() => setReporting(true)}><Icon name="download" />Report</button>}</header>
               {!recent.length ? <p className="muted">Nothing yet. Every statement shows up here and stays in History.</p> : (
                 <ul className="mcp-recent">
                   {recent.map((h) => (
@@ -225,6 +227,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
       </div>
       {limiting && <LimitsDialog limits={status.limits ?? NO_LIMITS} onClose={() => setLimiting(false)} onSave={(limits) => { void save({ limits }); setLimiting(false) }} />}
       {ruling && <AiRulesDialog rules={status.rules ?? []} tools={[...new Set([...status.clients, ...recent.map((h) => h.source!)])]} connections={shared} onClose={() => setRuling(false)} onSave={(rules) => { void save({ rules }); setRuling(false) }} />}
+      {replaying && <AiReplay onClose={() => { setReplaying(false); void api.aiHistory().then(setRecent, () => {}) }} />}
       {reporting && <AiReport onClose={() => setReporting(false)} />}
       {hiding && <PrivateDialog profile={hiding} hidden={hiddenOn(hiding.id)} onClose={() => setHiding(null)} onSave={(h) => { void save({ hidden: { ...status.hidden, [hiding.id]: h } }); setHiding(null) }} />}
     </div>

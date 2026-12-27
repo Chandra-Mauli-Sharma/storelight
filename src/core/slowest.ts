@@ -22,7 +22,7 @@ const CLICKHOUSE = `SELECT any(query), any(current_database), arrayStringConcat(
   FROM system.query_log WHERE type = 'QueryFinish' AND is_initial_query AND event_time > now() - INTERVAL 7 DAY GROUP BY normalized_query_hash ORDER BY 5 DESC LIMIT 400`
 
 /** The statements that a server spent the most time on, as it counted them itself. */
-export async function slowestQueries(session: DbSession, engine: Engine): Promise<SlowQueries> {
+export async function slowestQueries(session: DbSession, engine: Engine, most = MOST): Promise<SlowQueries> {
   const ask = async (sql: string): Promise<Cell[][]> => (await session.execute(sql, { maxRows: 400 }))[0]?.rows ?? []
   const missing = (message: string, sql?: string): SlowQueries => ({ queries: [], missing: { message, ...(sql ? { sql } : {}) } })
   let rows: Cell[][]
@@ -53,7 +53,7 @@ export async function slowestQueries(session: DbSession, engine: Engine): Promis
 
   const pages = engine !== 'mysql' && engine !== 'clickhouse'
   const all = rows.filter((r) => text(r[0]).trim() && !OWN.test(text(r[0])) && !['mysql', 'sys', 'performance_schema', 'information_schema'].includes(text(r[1])))
-  const queries = all.slice(0, MOST).map((r): SlowQuery => {
+  const queries = all.slice(0, most).map((r): SlowQuery => {
     const [calls, ms, read, given] = [Math.max(1, number(r[3])), number(r[4]), number(r[6]), number(r[7])]
     return { sql: text(r[0]).trim(), database: text(r[1]), user: text(r[2]), calls, ms, longest: r[5] === null ? null : number(r[5]), read, readsPages: pages, given, ...(number(r[9]) > 0 ? { noIndex: true as const } : {}) }
   })

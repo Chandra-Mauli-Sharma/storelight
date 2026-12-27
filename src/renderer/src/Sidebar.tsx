@@ -7,7 +7,7 @@ import { callScript, editScript, isRelation, newScript } from '../../shared/rout
 import { ALL_KEYS, groupOf } from '../../shared/redis'
 import { qualified } from '../../shared/sql'
 import type { CombinedTable } from '../../shared/combine'
-import { hasLinks, hasSchemas, canListen, isFile, isRelational, isSql, mainSchema, rowNoun, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
+import { hasLinks, hasSchemas, canListen, isFile, isRelational, isSql, isStateless, mainSchema, rowNoun, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { useCommands } from './commands'
@@ -308,6 +308,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         { label: 'New query', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) },
         ...(combined.some((c) => c.connection === p.id) ? [{ label: 'Read its tables again', run: () => void combineAgain(p, combined.filter((c) => c.connection === p.id)) }] : []),
         ...(isFile(p.engine) ? [] : [{ label: 'Server activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) }]),
+        ...(isFile(p.engine) || isStateless(p.engine) ? [] : [{ label: 'Why is it slow right now?', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id, 'why') }) }]),
         ...(canListen(p.engine) ? [{ label: p.engine === 'mongodb' ? 'Live changes' : 'Live messages', run: () => void connect(p.id).then((ok) => { if (ok) openLive(p.id) }) }] : []),
         ...(isFile(p.engine) || !isRelational(p.engine) ? [] : [{ label: 'Users and rights', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) }]),
         ...(p.engine === 'sqlite' ? [{ label: 'Compare with…', run: () => void connect(p.id).then((ok) => { if (ok) openCompare(p.id, 'main', 'main') }) }] : []),

@@ -620,6 +620,22 @@ it('shows what the server runs and stops it', async () => {
   await panel().getByLabel('Filter queries').fill('')
   await panel().getByLabel('Order by').selectOption('ms')
   await shot('25-slowest')
+
+  // And the likely cause while it is slow, here a program that forgot to save its change.
+  await db.run('forgot', 'UPDATE e2e.customers SET city = city WHERE id = 1; UPDATE e2e.customers SET name = CONCAT(name, 1) WHERE id = 1', { database: 'e2e', maxRows: 1, manualCommit: true })
+  const stuck = db.run('stuck', "UPDATE e2e.customers SET city = 'late' WHERE id = 1", { database: 'e2e', maxRows: 1, manualCommit: true })
+  await panel().getByRole('button', { name: 'Why is it slow?' }).click()
+  const cause = panel().getByRole('listitem').filter({ hasText: 'Most likely the cause' })
+  await cause.getByRole('heading', { name: /holds a lock that one other connection waits for$/ }).waitFor()
+  await cause.getByText('It is doing nothing now.').waitFor()
+  await shot('25-why')
+  await cause.getByRole('button', { name: 'Close connection' }).click()
+  await page.getByRole('dialog', { name: /^Close connection/ }).getByRole('button', { name: 'Close connection' }).click()
+  await stuck
+  await db.endTransaction('stuck', 'rollback')
+  await panel().getByRole('status').waitFor()
+  await panel().getByRole('status').waitFor({ state: 'detached' })
+  expect(await panel().getByText(/holds a lock/).count()).toBe(0)
   await page.getByRole('button', { name: 'Close Shop activity' }).click()
 })
 
