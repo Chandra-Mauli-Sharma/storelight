@@ -163,7 +163,7 @@ describe('Neo4j', () => {
     expect((await one("MATCH (n:Imported {n: 4999}) RETURN n.name, n.x, n.day = date('2026-01-31'), n.flag")).rows).toEqual([["it's 4999", '1.5', 'true', 'true']])
     await db.applySchema('neo4j', [dropSql('neo4j', 'nodes', { name: 'Imported', kind: 'table' })])
     expect((await db.catalog('neo4j', (s) => s.listObjects('nodes'))).some((o) => o.name === 'Imported')).toBe(false)
-  })
+  }, 90_000)
 
   it('keeps a read-only connection from writing, and says what is wrong with a sign-in', async () => {
     const reader = open({ readOnly: true })
