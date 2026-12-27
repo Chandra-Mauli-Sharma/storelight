@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react'
-import { isClipped, isRelational, type ApprovalRequest, type Cell, type Rehearsal, type RehearsedTable, type ResultColumn } from '../../shared/types'
+import { isClipped, isFile, isRelational, type ApprovalRequest, type Cell, type Rehearsal, type RehearsedTable, type ResultColumn } from '../../shared/types'
 import { formatCount } from './actions'
 import { Modal } from './dialogs'
 import { Icon } from './icons'
 import { api, errorInfo } from './request'
 import { Sql } from './Sql'
-import { profileOf, tableChanged, toast } from './state'
+import { catalogDatabase, profileOf, tableChanged, toast } from './state'
 import { useVeil } from './veil'
 
 const KINDS = { changed: 'Changed', added: 'Added', removed: 'Removed' } as const
@@ -63,12 +63,13 @@ export function Rehearsed({ report }: { report: Rehearsal }): ReactElement {
 export function RehearseDialog({ connection, database, sql, onClose }: { connection: string; database: string; sql: string; onClose: () => void }): ReactElement {
   const profile = profileOf(connection)!
   const production = profile.environment === 'production'
+  const place = <><strong>{profile.name}</strong>{database && !isFile(profile.engine) && <>, database <strong>{database}</strong></>}</>
   const [report, setReport] = useState<Rehearsal | null>(null)
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   const [typed, setTyped] = useState('')
   // Open tabs of these tables read their rows again.
-  const refresh = (r: Rehearsal): void => { for (const t of r.tables) if (t.rows.length || t.gap) void tableChanged(connection, database, t.schema, t.name, t.name) }
+  const refresh = (r: Rehearsal): void => { for (const t of r.tables) if (t.rows.length || t.gap) void tableChanged(connection, catalogDatabase(connection, database), t.schema, t.name, t.name) }
   const work = async (what: () => Promise<Rehearsal | null>): Promise<void> => {
     setBusy(true)
     setProblem('')
@@ -96,7 +97,7 @@ export function RehearseDialog({ connection, database, sql, onClose }: { connect
       <Sql className="block faster-sql" engine={profile.engine} text={sql} />
       {busy && <p className="muted" role="status"><span className="spinner" /> {report && !applied ? 'Working' : 'Running the change, then taking it back'}</p>}
       {report?.differs && <p className="risk">The data has changed since you looked, so this would do something else now. Nothing was saved. This is what it does now:</p>}
-      {report && !busy && !report.differs && <p>{applied ? <>This is saved in <strong>{profile.name}</strong>.</> : <>This is what happens in <strong>{profile.name}</strong>. It ran there and was taken back, so nothing is saved yet.</>}</p>}
+      {report && !busy && !report.differs && <p>{applied ? <>This is saved in {place}.</> : <>This is what happens in {place}. It ran there and was taken back, so nothing is saved yet.</>}</p>}
       {report && <Rehearsed report={report} />}
       {problem && <p className="bad" role="alert">{problem}</p>}
       {production && report && !applied && <label className="field"><span>{profile.name} is marked as production. Type <strong>{profile.name}</strong> to save</span><input value={typed} onChange={(e) => setTyped(e.target.value)} /></label>}

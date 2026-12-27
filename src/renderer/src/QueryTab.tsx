@@ -356,7 +356,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!text) return toast('Write a change first.')
     if (!canRehearse(text, profile)) return toast(profile.readOnly ? 'This connection is read-only.' : 'Only INSERT, UPDATE, DELETE and MERGE can be rehearsed.')
     const script = await withParams(text, engine)
-    if (script !== null && (await leaveEdits()) && (await connect(profile.id))) setState({ rehearsing: { connection: profile.id, database: catalogDatabase(profile.id, database), sql: script } })
+    if (script !== null && (await leaveEdits()) && (await connect(profile.id))) setState({ rehearsing: { connection: profile.id, database, sql: script } })
   }
   const [faster, setFaster] = useState<{ sql: string; nodes: PlanNode[]; measured: boolean } | null>(null)
   const explainPlan = async (plan: { nodes: PlanNode[]; measured: boolean }, sql: string): Promise<void> => {

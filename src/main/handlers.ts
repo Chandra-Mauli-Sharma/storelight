@@ -521,10 +521,8 @@ export class App {
       )
       return report
     },
-    rehearse: async (id, database, sql) => {
-      const place = hasSchemas(this.workspace(id).profile.engine) ? database : ''
-      return this.rehearsals.start(this.workspace(id), place, sql, (names) => this.tableNamed(id, database, names))
-    },
+    // The database is the one that the query is in, which can be another one than the connection opens with.
+    rehearse: (id, database, sql) => this.rehearsals.start(this.workspace(id), database, sql, (names) => this.tableNamed(id, database, names)),
     applyRehearsed: async (token) => {
       const { workspace: { profile }, database, sql } = this.rehearsals.about(token)
       const at = Date.now()

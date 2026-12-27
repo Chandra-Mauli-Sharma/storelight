@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { createConnection } from 'mysql2/promise'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { mainWindow } from './window'
 
@@ -125,4 +126,42 @@ it('finds personal data, and takes out everything about one person', async () =>
   await page.getByRole('dialog', { name: /from AI tools/ }).getByRole('button', { name: 'Keep private' }).click()
   await page.getByText('AI tools cannot see them now').waitFor()
   expect(problems).toEqual([])
+})
+
+it('rehearses in the database that the query is in, not in the one the connection opens', async () => {
+  const mysql = await createConnection({ host: '127.0.0.1', port: 33061, user: 'root', password: 'testpw', multipleStatements: true })
+  const priceIn = async (name: string): Promise<unknown> => ((await mysql.query(`SELECT price FROM ${name}.goods`))[0] as { price: number }[])[0]!.price
+  try {
+    await mysql.query('DROP DATABASE IF EXISTS rehearse_a; DROP DATABASE IF EXISTS rehearse_b; CREATE DATABASE rehearse_a; CREATE DATABASE rehearse_b')
+    for (const [name, price] of [['rehearse_a', 5], ['rehearse_b', 7]]) await mysql.query(`CREATE TABLE ${name}.goods (id INT PRIMARY KEY, price INT); INSERT INTO ${name}.goods VALUES (1, ${price})`)
+    await page.getByRole('button', { name: 'New connection' }).first().click()
+    const d = page.getByRole('dialog', { name: 'New connection' })
+    await d.getByLabel('Paste a connection URL').fill('mysql://root:testpw@127.0.0.1:33061/rehearse_a')
+    await d.getByLabel('Paste a connection URL').press('Enter')
+    await d.getByLabel('Name', { exact: true }).fill('Two')
+    await d.getByLabel('Save password in the keychain').uncheck()
+    await d.getByRole('button', { name: 'Save and connect' }).click()
+    const p = page.getByRole('dialog', { name: /^Connect to/ })
+    await p.getByLabel(/^Password for/).fill('testpw')
+    await p.getByLabel('Save in the keychain').uncheck()
+    await p.getByRole('button', { name: 'Connect' }).click()
+    await p.waitFor({ state: 'detached' })
+    await page.getByRole('treeitem', { name: 'Two' }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'New query' }).click()
+    await page.locator('.tab-panel:not([hidden])').getByLabel('Database', { exact: true }).selectOption('rehearse_b')
+    await page.locator('.tab-panel:not([hidden]) .cm-content').click()
+    await page.keyboard.insertText('UPDATE goods SET price = price + 100')
+    await page.locator('.tab-panel:not([hidden])').getByRole('button', { name: 'Rehearse', exact: true }).click()
+    await dialog().getByText('107').waitFor()
+    await dialog().getByText('rehearse_b', { exact: true }).waitFor()
+    await dialog().getByRole('button', { name: 'Save exactly this' }).click()
+    await page.getByRole('dialog', { name: 'Saved' }).waitFor()
+    expect([await priceIn('rehearse_a'), await priceIn('rehearse_b')]).toEqual([5, 107])
+    await page.getByRole('button', { name: 'Undo this change' }).click()
+    await page.getByRole('dialog', { name: 'Saved' }).waitFor({ state: 'detached' })
+    expect([await priceIn('rehearse_a'), await priceIn('rehearse_b')]).toEqual([5, 7])
+  } finally {
+    await mysql.query('DROP DATABASE IF EXISTS rehearse_a; DROP DATABASE IF EXISTS rehearse_b')
+    await mysql.end()
+  }
 })

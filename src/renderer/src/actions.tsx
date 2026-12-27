@@ -13,7 +13,7 @@ import { AffectsOf } from './Affects'
 import { Sql } from './Sql'
 import { mssqlSignIn } from '../../shared/mssql'
 import { api, errorInfo, SAVED_IN } from './request'
-import { attempt, catalogDatabase, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
+import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
 
 /** Connects, asking for a password or for trust in an SSH host when needed. */
 export async function connect(id: string): Promise<boolean> {
@@ -205,7 +205,7 @@ export async function confirmRun(script: string, profile: ProfileSummary, databa
     ),
   })
   if (answer?.other) {
-    setState({ rehearsing: { connection: profile.id, database: catalogDatabase(profile.id, database!), sql: script } })
+    setState({ rehearsing: { connection: profile.id, database: database!, sql: script } })
     return false
   }
   return answer !== null
