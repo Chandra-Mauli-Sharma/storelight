@@ -14,4 +14,6 @@ export const access = async (): Promise<void> => {}
 export const createServer = (): never => { throw new Error('Not in a browser.') }
 export const createHash = createServer
 export const spawn = createServer
+/** Only for a branch of a database on a server. */
+export class PassThrough { constructor() { createServer() } }
 export default { createServer, connect: createServer }

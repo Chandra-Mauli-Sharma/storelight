@@ -19,7 +19,7 @@ import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
-  Affected, AiStep, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, BackupTested, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
+  Affected, AiStep, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, BackupTested, Branch, Branched, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, SlowQueries, Costs, Settings, TableDetail,
   ResultSet,
 } from './types'
@@ -103,6 +103,11 @@ export interface Requests {
   restore(id: string, database: string, path: string, jobId: string, schema?: string): number | null
   /** Restores a backup into a database made for this, compares it with `database`, and deletes it again. */
   testBackup(id: string, database: string, path: string, jobId: string): BackupTested
+  branches(): Branch[]
+  /** Copies a database into a new one with this name, on the same server. */
+  branch(id: string, database: string, name: string, jobId: string): Branched
+  /** Deletes a branch. Databases that are not a branch are refused. */
+  dropBranch(id: string, database: string): void
   cancelExport(jobId: string): void
   openImport(): FilePreview | null
   /** Makes a small database to try the app with, and a first query for it. */

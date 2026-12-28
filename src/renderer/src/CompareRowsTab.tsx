@@ -15,7 +15,7 @@ const TONE = { missing: 'good', different: 'warn', extra: 'bad' }
 
 /** Compares the rows of two tables, and writes the SQL that makes one like the other. */
 export function CompareRowsTab({ tab, table, active }: { tab: Tab; table: string; active: boolean }): ReactElement {
-  const [target, setTarget] = useState<Side>({ connectionId: tab.connectionId, database: '', schema: '' })
+  const [target, setTarget] = useState<Side>({ connectionId: tab.connectionId, database: '', schema: '', ...tab.against })
   const [tables, setTables] = useState<string[]>([])
   const [other, setOther] = useState('')
   const [found, setFound] = useState<RowsReport | null>(null)

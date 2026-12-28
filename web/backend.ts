@@ -191,7 +191,7 @@ const handlers: { [K in RequestName]?: (...args: Parameters<Requests[K]>) => Asy
   notebooks: () => books.all(), saveNotebook: (n) => books.put(n), removeNotebook: (id) => books.drop(id),
   savedQueries: () => queries.all(), saveQuery: (q) => queries.put(q), removeQuery: (id) => queries.drop(id),
   dataChecks: (_id, database, schema, table) => checks.get(JSON.stringify([database, schema, table])) ?? [], saveDataChecks: (_id, database, schema, table, next) => { checks.set(JSON.stringify([database, schema, table]), next) },
-  schedules: () => [], sharedFolder: () => null, keptShapes: () => [], combinedTables: () => [], newerVersion: () => null, toolServers: () => [], aiClients: () => [],
+  schedules: () => [], sharedFolder: () => null, keptShapes: () => [], branches: () => [], combinedTables: () => [], newerVersion: () => null, toolServers: () => [], aiClients: () => [],
   history: (search) => { const word = search.trim().toLowerCase(); return history.filter((h) => h.sql.toLowerCase().includes(word)).slice(0, 300) },
   clearHistory: () => { history = [] },
   aiHistory: () => history.filter((h) => h.source), aiLog: () => history.filter((h) => h.source),

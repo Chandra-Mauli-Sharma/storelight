@@ -7,9 +7,10 @@ import { callScript, editScript, isRelation, newScript } from '../../shared/rout
 import { ALL_KEYS, groupOf } from '../../shared/redis'
 import { qualified } from '../../shared/sql'
 import type { CombinedTable } from '../../shared/combine'
-import { chargesByQuery, hasLinks, hasSchemas, canListen, isFile, isRelational, isSql, isStateless, mainSchema, rowNoun, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
+import { canBranch, chargesByQuery, hasLinks, hasSchemas, canListen, isFile, isRelational, isSql, isStateless, mainSchema, rowNoun, type Branch, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
+import { BranchDialog, type BranchTarget } from './BranchDialog'
 import { useCommands } from './commands'
 import { CombineDialog, combineAgain, type CombineSource } from './CombineDialog'
 import { CopyDialog, type CopySource } from './CopyDialog'
@@ -85,6 +86,11 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
   const [importing, setImporting] = useState<{ profile: ProfileSummary; database: string; schema: string; first: FilePreview } | null>(null)
   const [creating, setCreating] = useState<DesignTarget | null>(null)
   const [backup, setBackup] = useState<BackupTarget | null>(null)
+  const [branching, setBranching] = useState<BranchTarget | null>(null)
+  const [branches, setBranches] = useState<Branch[]>([])
+  const loadBranches = (): void => void api.branches().then(setBranches, () => {})
+  useEffect(loadBranches, [profiles])
+  const branchOf = (id: string, database: string): Branch | undefined => branches.find((b) => b.connectionId === id && b.database === database)
   const [tracing, setTracing] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [checking, setChecking] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [filling, setFilling] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
@@ -336,7 +342,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         { label: 'Copy name', run: () => void api.copy(object.name) },
         ...(owner.engine === 'redis' ? [] : [{ label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) }]),
         ...(relation ? [{ label: 'Combine with other data…', run: () => setCombining({ connectionId: id, database: catalogDatabase(id, database), name: object.name === ALL_KEYS ? 'keys' : object.name, source: { browse: { schema, table: object.name, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 } } }) }] : []),
-        ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Copy some rows with what belongs to them…', run: () => setCopying({ profile: owner, database, schema, table: object.name, piece: true }) }, { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
+        ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Copy some rows with what belongs to them…', run: () => setCopying({ profile: owner, database, schema, table: object.name, piece: true }) }, ...(branchOf(id, database) ? [{ label: `Compare rows with ${branchOf(id, database)!.origin}`, run: () => { const { origin } = branchOf(id, database)!; openCompare(id, database, schema, object.name, { database: origin, schema: hasSchemas(owner.engine) ? schema : origin }) } }] : []), { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
         ...(relation && canTrace(owner.engine) ? [{ label: 'Where it is used…', run: () => setTracing({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(relation && canCheck(owner.engine) ? [{ label: 'Check the data…', run: () => setChecking({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(owner.readOnly || owner.engine === 'redis' ? [] : [
@@ -350,7 +356,16 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
     }
     const backups = (id: string, database: string, schema?: string): MenuItem[] => {
       const owner = profiles.find((x) => x.id === id)!
+      const branch = branchOf(id, database)
       return [
+        ...(canBranch(owner.engine) ? [
+          'line' as const,
+          ...(branch ? [
+            { label: `Compare with ${branch.origin}`, run: () => { const main = hasSchemas(owner.engine) ? mainSchema(owner.engine, schemas[`${id}/${database}`] ?? []) : ''; openCompare(id, database, main || database, undefined, { database: branch.origin, schema: main || branch.origin }) } },
+            { label: 'Delete this branch…', danger: true, disabled: owner.readOnly, run: () => setBranching({ profile: owner, database, origin: branch.origin }) },
+          ] : []),
+          { label: 'Make a branch…', disabled: owner.readOnly, run: () => setBranching({ profile: owner, database }) },
+        ] : []),
         'line',
         { label: 'Back up…', run: () => setBackup({ kind: 'backup', profile: owner, database, ...(schema ? { schema } : {}) }) },
         { label: 'Restore from a file…', disabled: owner.readOnly, run: () => setBackup({ kind: 'restore', profile: owner, database, ...(schema ? { schema } : {}) }) },
@@ -383,7 +398,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(isRelational(owner.engine) ? [{ label: 'Check up…', run: () => openCheckup(id, database, schema) }, ...(system ? [] : [{ label: 'Personal data…', run: () => openPeople(id, database, schema) }])] : []),
         ...(owner.engine === 'redis' || system ? [] : [{ label: owner.engine === 'mongodb' ? 'Describe collections…' : owner.engine === 'elastic' ? 'Describe indices…' : 'Describe tables…', run: () => openDescribe(id, database, schema) }]),
         ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Move to another database…', run: () => setCopying({ profile: owner, database, schema, whole: true }) }, { label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }, { label: 'Copy a small piece to…', run: () => setCopying({ profile: owner, database, schema, piece: true }) }]),
-        ...(!isRelational(owner.engine) || system ? [] : [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }, { label: 'Keep this structure…', run: () => void keepStructure({ connectionId: id, database, schema }) }, { label: 'See what changed…', run: () => openSince(id, database, schema) }]),
+        ...(!isRelational(owner.engine) || system ? [] : [...(hasSchemas(owner.engine) && branchOf(id, database) ? [{ label: `Compare with ${branchOf(id, database)!.origin}`, run: () => openCompare(id, database, schema, undefined, { database: branchOf(id, database)!.origin, schema }) }] : []), { label: 'Compare with…', run: () => openCompare(id, database, schema) }, { label: 'Keep this structure…', run: () => void keepStructure({ connectionId: id, database, schema }) }, { label: 'See what changed…', run: () => openSince(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
         ...(owner.engine === 'oracle' ? (system ? [] : backups(id, database, schema)) : hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),
@@ -432,6 +447,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         </div>
       </div>
       {backup && <BackupDialog target={backup} onClose={() => setBackup(null)} />}
+      {branching && <BranchDialog target={branching} onDone={loadBranches} onClose={() => setBranching(null)} />}
       {combining && <CombineDialog from={combining} onClose={() => setCombining(null)} />}
       {copying && <CopyDialog source={copying} onClose={() => setCopying(null)} />}
       {tracing && <LineageDialog profile={tracing.profile} database={tracing.database} about={{ schema: tracing.schema, table: tracing.table }} onClose={() => setTracing(null)} />}

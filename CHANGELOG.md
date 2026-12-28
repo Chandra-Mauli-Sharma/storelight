@@ -6,6 +6,7 @@ Newest first. Small fixes are left out.
 
 - An API from a saved query, on the server for teams: a form that reads answers a web address with its rows as JSON or CSV. A program uses the key of a person, sees no more than that person, and each call is in the record
 - Fix a failing query of an app: paste the line from the log of Rails, Django, SQLAlchemy, Hibernate, Prisma, Sequelize or PostgreSQL, and the editor makes it a query that runs, with its values filled in
+- Branches of a database: right-click a MySQL, MariaDB, PostgreSQL or SQL Server database and choose *Make a branch…* for a full copy beside it on the same server. Try anything there, compare it with where it came from, take over what you want as SQL, and delete it again
 - What it cost, for BigQuery and Snowflake: the last 30 days by day, person, warehouse and query, in money at a price you can change
 
 ## 1.70 (28 December 2026)

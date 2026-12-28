@@ -679,6 +679,22 @@ export interface CopyRequest {
   /** Changes nothing, and only says what would be made and what cannot be carried over. */
   plan?: true
 }
+/** Servers where a whole database can be copied into a new one. */
+export const canBranch = (engine: Engine): boolean => engine === 'mysql' || engine === 'postgres' || engine === 'mssql'
+export const BRANCH_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
+export interface Branched {
+  database: string
+  origin: string
+  ms: number
+}
+/** A copy of a database to try changes on, which Storelight made and may delete again. */
+export interface Branch {
+  connectionId: string
+  database: string
+  /** The database it was copied from. */
+  origin: string
+  at: number
+}
 /** What a trial restore of a backup found. */
 export interface BackupTested {
   /** The database that was made for the trial, and deleted again. */

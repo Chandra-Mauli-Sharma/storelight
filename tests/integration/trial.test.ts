@@ -94,4 +94,47 @@ describe.each(servers)('a trial restore on %s', (_name, engine, port, user, pass
     await expect(reader.testBackup('trial_a', from(''), signal(), () => {})).rejects.toThrow(/read-only/)
     await reader.close()
   }, 60_000)
+
+  it('makes a branch, which goes its own way, and deletes it', async () => {
+    await run('DROP DATABASE IF EXISTS trial_a_try')
+    try {
+      const rows: number[] = []
+      const made = await ws.branch('trial_a', 'trial_a_try', signal(), (n) => rows.push(n))
+      expect(made).toMatchObject({ database: 'trial_a_try', origin: 'trial_a' })
+      expect(await run('SELECT COUNT(*) FROM notes', 'trial_a_try')).toEqual([['1']])
+      // The view reads the table beside it, not the one it was copied from.
+      await run("UPDATE people SET name = 'Grace' WHERE id = 1", 'trial_a_try')
+      await run('ALTER TABLE people ADD nick varchar(20)', 'trial_a_try')
+      expect((await run("SELECT name FROM named WHERE name IN ('Ada', 'Grace')", 'trial_a_try'))).toEqual([['Grace']])
+      expect((await run("SELECT name FROM named WHERE name IN ('Ada', 'Grace')", 'trial_a'))).toEqual([['Ada']])
+      const schema = engine === 'mysql' ? 'trial_a' : engine === 'mssql' ? 'dbo' : 'public'
+      expect((await ws.describe('trial_a', schema, 'people')).columns.map((c) => c.name)).toEqual(['id', 'name'])
+
+      // A name that is taken is refused, and what has it stays.
+      await expect(ws.branch('trial_a', 'trial_a_try', signal(), () => {})).rejects.toThrow(/exist/i)
+      expect(await run('SELECT COUNT(*) FROM notes', 'trial_a_try')).toEqual([['1']])
+      await expect(ws.branch('trial_a', 'a-b', signal(), () => {})).rejects.toThrow(/letters/)
+
+      // Also while a tab still uses it.
+      expect(await ws.dropDatabase('trial_a_try', 'trial_a')).toBeUndefined()
+      expect((await run(list)).map((r) => r[0])).not.toContain('trial_a_try')
+    } finally {
+      await ws.dropDatabase('trial_a_try', 'trial_a')
+    }
+  }, 120_000)
+
+  it('leaves nothing behind when a branch is stopped or cannot be finished', async () => {
+    const names = async (): Promise<unknown[]> => (await run(list)).map((r) => r[0])
+    await run('DROP DATABASE IF EXISTS trial_a_stopped')
+    const job = new AbortController()
+    const work = ws.branch('trial_a', 'trial_a_stopped', job.signal, () => {})
+    const refused = expect(work).rejects.toThrow()
+    while (!(await names()).includes('trial_a_stopped')) await new Promise((r) => setTimeout(r, 5))
+    job.abort()
+    await refused
+    expect(await names()).not.toContain('trial_a_stopped')
+    const reader = new Workspace({ ...base(engine, port, user), readOnly: true }, { password })
+    await expect(reader.branch('trial_a', 'trial_a_read', signal(), () => {})).rejects.toThrow(/read-only/)
+    await reader.close()
+  }, 60_000)
 })

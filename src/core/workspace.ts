@@ -1,6 +1,6 @@
 import { cellText, dynamoColumn, dynamoKind, joinTypes } from '../shared/dynamo'
 import { createServer, type AddressInfo, type Server } from 'node:net'
-import type { Duplex, Readable, Writable } from 'node:stream'
+import { PassThrough, type Duplex, type Readable, type Writable } from 'node:stream'
 import { columnSummarySql, readColumnSummary, type ColumnSummary } from '../shared/columnSummary'
 import { browseSql, changeSql, chunkRows, countSql, findSql, insertSql, rowValues, type SqlEngine } from '../shared/rows'
 import { undoableSql, type AffectedSql, type InsertedSql } from '../shared/affected'
@@ -9,11 +9,11 @@ import { singleTable } from '../shared/routines'
 import { restoreObjection, ScriptReader } from '../shared/script'
 import { isHashTable, redisColumns, redisWord } from '../shared/redis'
 import { judge, literal, quoteIdent, readOnlyObjection, aiReadObjection, splitStatements } from '../shared/sql'
-import type { BackupTested,
+import type { BackupTested, Branched,
   BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, SlowQueries, Costs, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
 import { elasticColumn, jsonText } from '../shared/elastic'
-import { FIND_LIMIT, hasSchemas, isClipped, isRelational, isSql, isStateless, rowNoun } from '../shared/types'
+import { BRANCH_NAME, canBranch, FIND_LIMIT, hasSchemas, isClipped, isRelational, isSql, isStateless, rowNoun } from '../shared/types'
 import { MAX_UNDO, Undo } from './undo'
 import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
@@ -1179,8 +1179,24 @@ export class Workspace {
     } catch (error) {
       failure = error
     }
-    // The trial database goes away also when the test was stopped, so this does not listen to `signal`.
-    const left = await this.apart(home, new AbortController().signal, async (session) => {
+    const left = await this.dropDatabase(trial, database)
+    if (failure !== undefined) {
+      if (!left) throw failure
+      const { message, ...info } = toErrorInfo(failure)
+      throw new DbError(message, { ...info, detail: `${info.detail ? `${info.detail}\n` : ''}The database ${trial} that was made for the test could not be deleted: ${left}` })
+    }
+    return left ? { ...result!, left } : result!
+  }
+
+  /**
+   * Deletes a database that Storelight made itself, and gives the reason when that was not possible.
+   * It is also used to clean up after something was stopped, so it does not listen to a signal. `from` is another database, to do it from.
+   */
+  async dropDatabase(database: string, from: string): Promise<string | undefined> {
+    const { engine } = this.profile
+    const name = quoteIdent(database, engine)
+    await Promise.all([...this.slots].filter(([, slot]) => slot.database === database).map(([key]) => this.closeSlot(key)))
+    return this.apart(engine === 'mssql' ? 'master' : engine === 'postgres' ? from : '', new AbortController().signal, async (session) => {
       if (engine === 'mssql') await session.execute(`ALTER DATABASE ${name} SET SINGLE_USER WITH ROLLBACK IMMEDIATE`, { maxRows: 0 }).catch(() => {})
       await session.execute(`DROP DATABASE ${name}${engine === 'postgres' ? ' WITH (FORCE)' : ''}`, { maxRows: 0 }).catch((error: unknown) => {
         if (engine !== 'postgres') throw error
@@ -1189,12 +1205,64 @@ export class Workspace {
       })
       return undefined
     }).catch((error: unknown) => toErrorInfo(error).message)
-    if (failure !== undefined) {
-      if (!left) throw failure
-      const { message, ...info } = toErrorInfo(failure)
-      throw new DbError(message, { ...info, detail: `${info.detail ? `${info.detail}\n` : ''}The database ${trial} that was made for the test could not be deleted: ${left}` })
+  }
+
+  /** Copies a whole database into a new one on the same server, with everything a backup of it holds. */
+  async branch(database: string, name: string, signal: AbortSignal, progress: (rows: number, table: string) => void): Promise<Branched> {
+    const { engine, readOnly } = this.profile
+    if (!canBranch(engine)) throw new DbError('Branches can be made on MySQL, MariaDB, PostgreSQL and SQL Server.')
+    if (readOnly) throw new DbError('This connection is read-only, and a branch is a new database.', { code: 'READ_ONLY' })
+    if (!BRANCH_NAME.test(name)) throw new DbError('The name of a branch has letters, digits and _ only, does not start with a digit, and has at most 63 of them.')
+    const at = Date.now()
+    // Outside of what follows, so that a database that was there before is never deleted. A server that is stopped while it
+    // makes one can still finish it, so this short step does not listen to `signal`.
+    signal.throwIfAborted()
+    await this.apart(engine === 'mssql' ? 'master' : engine === 'postgres' ? database : '', new AbortController().signal, async (session) => {
+      const ask = async (sql: string): Promise<string[]> => ((await session.execute(sql, { maxRows: 1 }))[0]!.rows[0] ?? []).map((v) => String(v ?? ''))
+      let like = ''
+      if (engine === 'mysql') {
+        const [set, order] = await ask(`SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ${literal(database, 'text', engine)}`)
+        if (set && order) like = ` CHARACTER SET ${set} COLLATE ${order}`
+      } else if (engine === 'mssql') {
+        const [order] = await ask(`SELECT collation_name FROM sys.databases WHERE name = ${literal(database, 'text', engine)}`)
+        if (order) like = ` COLLATE ${order}`
+      } else like = ' TEMPLATE template0'
+      await session.execute(`CREATE DATABASE ${quoteIdent(name, engine)}${like}`, { maxRows: 0 })
+    })
+    // What the backup writes goes straight into the new database. When one side fails, the other has to stop too.
+    const pipe = new PassThrough()
+    const stop = new AbortController()
+    const either = AbortSignal.any([signal, stop.signal])
+    let failure: unknown
+    const side = async (work: () => Promise<unknown>): Promise<void> => {
+      try {
+        await work()
+      } catch (error) {
+        failure ??= error
+        stop.abort()
+        pipe.destroy()
+      }
     }
-    return left ? { ...result!, left } : result!
+    pipe.on('error', () => {})
+    if (engine === 'postgres') {
+      await Promise.all([
+        side(() => this.withPgJob(database, either, (job) => pgBackup(job, pipe))),
+        side(() => this.withPgJob(name, either, (job) => pgRestore(job, pipe))),
+      ])
+    } else {
+      const write = (text: string): Promise<void> => new Promise((resolve, reject) => { pipe.write(text, (error) => { if (error) reject(error); else resolve() }) })
+      pipe.setEncoding('utf8')
+      await Promise.all([
+        side(async () => { await this.backupScript(database, { write, progress }, either); pipe.end() }),
+        side(() => this.restoreScript(name, pipe, either, () => {})),
+      ])
+    }
+    if (failure === undefined && signal.aborted) failure = signal.reason
+    if (failure === undefined) return { database: name, origin: database, ms: Date.now() - at }
+    const left = await this.dropDatabase(name, database)
+    if (!left) throw failure
+    const { message, ...info } = toErrorInfo(failure)
+    throw new DbError(message, { ...info, detail: `${info.detail ? `${info.detail}\n` : ''}The unfinished database ${name} could not be deleted: ${left}` })
   }
 
   /** Gives PostgreSQL's own programs a way in, through the SSH tunnel when the connection has one. */

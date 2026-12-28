@@ -52,7 +52,7 @@ import { cypherFields } from '../shared/cypher'
 import { influxFields } from '../shared/influx'
 import { canBeOpen, hasSchemas, isFile, mainSchema } from '../shared/types'
 import type { Timing } from '../shared/speedup'
-import type { ExportFormat, ExportProgress, ExportRequest, HistoryEntry, LiveBatch, LiveMessage, OpenedFiles, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
+import type { Branch, ExportFormat, ExportProgress, ExportRequest, HistoryEntry, LiveBatch, LiveMessage, OpenedFiles, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -97,6 +97,7 @@ export class App {
   private readonly notebooksFile: JsonFile<Notebook[]>
   /** What was kept of the structure of databases. Each one is a file of its own in the folder `structures`. */
   private readonly keptFile: JsonFile<KeptShape[]>
+  private readonly branchesFile: JsonFile<Branch[]>
   private readonly checksFile: JsonFile<TableChecks[]>
   /** Where the tables come from that were copied to be joined. */
   private readonly combinedFile: JsonFile<CombinedTable[]>
@@ -165,6 +166,7 @@ export class App {
     this.dashboardsFile = new JsonFile<Dashboard[]>(inFolder(folder, 'dashboards.json'), [], list<Dashboard>)
     this.notebooksFile = new JsonFile<Notebook[]>(inFolder(folder, 'notebooks.json'), [], list<Notebook>)
     this.checksFile = new JsonFile<TableChecks[]>(inFolder(folder, 'checks.json'), [], list<TableChecks>)
+    this.branchesFile = new JsonFile<Branch[]>(inFolder(folder, 'branches.json'), [], list<Branch>)
     this.keptFile = new JsonFile<KeptShape[]>(inFolder(folder, 'structures.json'), [], list<KeptShape>)
     this.combinedFile = new JsonFile<CombinedTable[]>(inFolder(folder, 'combined.json'), [], list<CombinedTable>)
     this.shared = new SharedFolder(folder, () => this.profiles.list())
@@ -419,6 +421,7 @@ export class App {
       const own = ownDatabase(this.folder, this.profiles.get(id))
       await this.profiles.remove(id)
       for (const k of this.keptFile.get().filter((k) => k.connectionId === id)) await this.handlers.removeKeptShape(k.id)
+      if (this.branchesFile.get().some((b) => b.connectionId === id)) await this.branchesFile.set(this.branchesFile.get().filter((b) => b.connectionId !== id))
       if (this.checksFile.get().some((c) => c.connectionId === id)) await this.checksFile.set(this.checksFile.get().filter((c) => c.connectionId !== id))
       if (own) await removeOwn(own)
       if (this.combinedFile.get().some((c) => c.connection === id)) await this.combinedFile.set(this.combinedFile.get().filter((c) => c.connection !== id))
@@ -677,6 +680,41 @@ export class App {
       } finally {
         this.exports.delete(jobId)
       }
+    },
+    branches: () => this.branchesFile.get(),
+    branch: async (id, database, name, jobId) => {
+      const workspace = this.workspace(id)
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      let reported = 0
+      try {
+        const made = await workspace.branch(database, name, job.signal, (rows, table) => {
+          if (Date.now() - reported < 200) return
+          reported = Date.now()
+          this.progress({ jobId, rows, note: table })
+        })
+        const others = this.branchesFile.get().filter((b) => b.connectionId !== id || b.database !== made.database)
+        await this.branchesFile.set([...others, { connectionId: id, database: made.database, origin: made.origin, at: Date.now() }])
+        return made
+      } catch (error) {
+        if (job.signal.aborted) throw new DbError('Stopped. The unfinished branch is deleted.', { code: 'STOPPED', ...(error instanceof DbError && error.info.detail ? { detail: error.info.detail } : {}) })
+        throw error
+      } finally {
+        this.exports.delete(jobId)
+      }
+    },
+    dropBranch: async (id, database) => {
+      const branch = this.branchesFile.get().find((b) => b.connectionId === id && b.database === database)
+      if (!branch) throw new DbError('This database is not a branch that Storelight made, so it is not deleted here.')
+      const workspace = this.workspace(id)
+      if (workspace.profile.readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
+      // Someone may have deleted it elsewhere already.
+      const { databases } = await workspace.info('')
+      if (databases.includes(database)) {
+        const left = await workspace.dropDatabase(database, branch.origin)
+        if (left) throw new DbError(left)
+      }
+      await this.branchesFile.set(this.branchesFile.get().filter((b) => b !== branch))
     },
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
     diagram: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.diagram(schema)),

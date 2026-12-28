@@ -22,7 +22,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 }) : target, mod));
 let vscode = require("vscode");
 vscode = __toESM(vscode);
-// ../src/shared/blocks.ts
+// src/shared/blocks.ts
 /** Scripts of BigQuery, Snowflake and Trino, whose servers keep nothing between two requests and have blocks of statements. */
 const word$1 = (t) => t?.kind === "word" ? t.text.toUpperCase() : "";
 const LOOPS = /* @__PURE__ */ new Set([
@@ -97,7 +97,7 @@ function splitBlocks(script, engine, holds) {
 	add(from, end);
 	return out;
 }
-// ../src/shared/bigquery.ts
+// src/shared/bigquery.ts
 const splitBigquery = (script) => splitBlocks(script, "bigquery", holdsOn);
 /** Whether what follows this start needs what it makes. */
 function holdsOn(words) {
@@ -121,7 +121,7 @@ function snowflakeHolds(words) {
 	return /^(?:TEMP|TEMPORARY|VOLATILE)$/.test(rest[0] ?? "") || /^(?:LOCAL|GLOBAL)$/.test(rest[0] ?? "") && /^TEMP/.test(rest[1] ?? "");
 }
 const splitSnowflake = (script) => splitBlocks(script, "snowflake", snowflakeHolds);
-// ../src/shared/elastic.ts
+// src/shared/elastic.ts
 const METHOD = /^(GET|POST|PUT|DELETE|HEAD|PATCH)\s+(\S+)/i;
 const SQL_START = /^(?:SELECT|SHOW|DESCRIBE|DESC|SYS)\b/i;
 const ESQL_START = /^(?:FROM|ROW|TS)\b/i;
@@ -248,7 +248,7 @@ elasticColumn("_id", "_id", {
 	primaryKey: true,
 	autoIncrement: true
 });
-// ../src/shared/cypher.ts
+// src/shared/cypher.ts
 /** Columns that are not properties. Their names cannot be those of one that somebody made without quotes. */
 const ID = "<id>";
 const LABELS = "<labels>";
@@ -312,7 +312,7 @@ function splitCypher(script) {
 	add();
 	return out;
 }
-// ../src/shared/couch.ts
+// src/shared/couch.ts
 /**
 * CouchDB is asked with requests, written like those of Elasticsearch:
 *   POST /orders/_find
@@ -342,7 +342,7 @@ couchColumn("_id", "string", {
 	generated: true,
 	comment: "Changes each time the document does"
 });
-// ../src/shared/cassandra.ts
+// src/shared/cassandra.ts
 /** A batch holds several statements, and ends with APPLY BATCH. */
 function splitCql(script) {
 	const out = [];
@@ -385,7 +385,7 @@ function splitCql(script) {
 	add();
 	return out;
 }
-// ../src/shared/dynamo.ts
+// src/shared/dynamo.ts
 const OPERATION = /^([A-Z][a-z]+(?:[A-Z][a-z]+)+|Query|Scan)(?=\s*(?:\{|;|$))/;
 /** Where a JSON object ends, or the end of the text when it is not closed. */
 function objectEnd(text, from) {
@@ -431,7 +431,7 @@ function splitDynamo(script) {
 	}
 	return out;
 }
-// ../src/shared/oracle.ts
+// src/shared/oracle.ts
 /** What is special about Oracle's SQL and PL/SQL. */
 const word = (t) => t?.kind === "word" ? t.text.toUpperCase() : "";
 /** The kind of code that `CREATE` makes when it is something with PL/SQL inside, and where its name is. */
@@ -521,7 +521,7 @@ function splitOracle(script, add) {
 	add(start, script.length);
 }
 new Set("access audit cluster comment compress connect current date decimal exclusive file float identified immediate increment initial integer level lock long maxextents minus mlslabel mode modify noaudit nocompress nowait number of offline online option pctfree prior public raw rename resource revoke rowid rownum session set share size smallint start successful synonym sysdate table then to trigger uid union unique update user validate values varchar varchar2 view whenever where with".split(" "));
-// ../src/shared/influx.ts
+// src/shared/influx.ts
 /** InfluxDB: points in time, with tags that they are found by and fields that hold what was measured. One measurement is shown as a table. */
 /** Where the line of a point ends, or -1. Only the text of a field can go on over a line break. */
 function pointEnd(text, from) {
@@ -594,7 +594,7 @@ function splitInflux(script) {
 		start += tokens[end].end;
 	}
 }
-// ../src/shared/mongo.ts
+// src/shared/mongo.ts
 /** Splits at semicolons, and at a new line that starts with db, use or show. Works while a command is still being written. */
 function splitMongo(script) {
 	const out = [];
@@ -649,7 +649,7 @@ function splitMongo(script) {
 	add(script.length);
 	return out;
 }
-// ../src/shared/redis.ts
+// src/shared/redis.ts
 /** One command on each line. Lines that start with # are comments. */
 function splitRedis(script) {
 	const out = [];
@@ -726,7 +726,7 @@ column("ttl", "seconds", {
 	"DISCARD",
 	"EVAL"
 ].sort();
-// ../src/shared/sql.ts
+// src/shared/sql.ts
 /**
 * A small SQL tokenizer and the tools built on it: splitting scripts, finding the
 * statement at the cursor, and judging what a statement does before it runs.
@@ -1041,7 +1041,7 @@ function firstToken(script, engine, pos) {
 		};
 	}
 }
-// ../src/shared/changeCheck.ts
+// src/shared/changeCheck.ts
 /**
 * Looks over a change to a database, such as a migration file, before anyone runs it: what loses data,
 * what stops an app that is running, and what holds a table up for long. It reads the statements only,
@@ -1226,7 +1226,7 @@ function allowed(found, script) {
 		return near.some((n) => said[n]?.includes(f.rule)) ? [] : [f];
 	});
 }
-// src/findings.ts
+// vscode/src/findings.ts
 const engineOf = (setting, text) => CHANGE_ENGINES.includes(setting) ? setting : guessEngine(text);
 /** Reads a SQL file as `storelight check` does, and says where to underline. */
 function marks(text, setting = "auto") {
@@ -1250,7 +1250,7 @@ function allowLine(text, line, rule) {
 	const at = text.split(/\r?\n/)[line] ?? "";
 	return `${at.slice(0, at.length - at.trimStart().length)}-- storelight: allow ${rule}\n`;
 }
-// src/extension.ts
+// vscode/src/extension.ts
 const SOURCE = "Storelight";
 function activate(context) {
 	const found = vscode.languages.createDiagnosticCollection("storelight");

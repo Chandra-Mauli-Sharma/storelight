@@ -68,6 +68,8 @@ export interface CompareTab {
   table?: string
   /** Shows what changed since the newest kept structure. */
   since?: true
+  /** The other side, when it is known: a branch is compared with where it came from. */
+  against?: { database: string; schema: string }
 }
 export interface UsersTab {
   type: 'users'
@@ -336,8 +338,8 @@ export function openDescribe(connectionId: string, database: string, schema: str
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 
-export function openCompare(connectionId: string, database: string, schema: string, table?: string): void {
-  const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Compare ${table ?? placeName(connectionId, schema)}`, connectionId, database, schema, ...(table === undefined ? {} : { table }) }
+export function openCompare(connectionId: string, database: string, schema: string, table?: string, against?: CompareTab['against']): void {
+  const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Compare ${table ?? placeName(connectionId, schema)}`, connectionId, database, schema, ...(table === undefined ? {} : { table }), ...(against ? { against } : {}) }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

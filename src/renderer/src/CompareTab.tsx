@@ -30,7 +30,7 @@ export async function keepStructure(side: Side): Promise<KeptShape | null> {
 /** Compares the tables of two databases, and writes the SQL that makes one like the other. */
 export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): ReactElement {
   const [source, setSource] = useState<Side>({ connectionId: tab.connectionId, database: tab.database, schema: tab.schema })
-  const [target, setTarget] = useState<Side>({ connectionId: tab.connectionId, database: '', schema: '' })
+  const [target, setTarget] = useState<Side>({ connectionId: tab.connectionId, database: '', schema: '', ...tab.against })
   const [found, setFound] = useState<{ diffs: TableDiff[]; same: number; code: number; flavor: ServerInfo['flavor']; target: Side } | null>(null)
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)

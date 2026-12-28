@@ -950,6 +950,31 @@ it('backs up a database and restores it into another', async () => {
   await page.getByRole('button', { name: 'Refresh', exact: true }).first().click()
 })
 
+it('makes a branch of a database, compares it and deletes it', async () => {
+  const menu = async (name: string, item: string): Promise<void> => {
+    await page.getByRole('treeitem', { name, exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: item, exact: true }).click()
+  }
+  await menu('e2e', 'Make a branch…')
+  const make = dialog('Make a branch of e2e')
+  expect(await make.getByLabel('Name of the branch').inputValue()).toBe('e2e_try')
+  await shot('24-branch')
+  await make.getByRole('button', { name: 'Make branch' }).click()
+  await page.getByText('e2e_try is a branch of e2e').waitFor()
+  expect(await value('SELECT COUNT(*) FROM e2e_try.orders')).toBe(await value('SELECT COUNT(*) FROM orders'))
+  await db.run('seed', 'ALTER TABLE customers ADD nick varchar(20)', { database: 'e2e_try', maxRows: 1, manualCommit: false })
+
+  await menu('e2e_try', 'Compare with e2e')
+  await panel().getByRole('button', { name: 'Compare', exact: true }).click()
+  await panel().getByText('nick').first().waitFor()
+  await shot('24-branch-compared')
+  await menu('e2e_try', 'Delete this branch…')
+  await dialog('Delete the branch e2e_try').getByRole('button', { name: 'Delete branch' }).click()
+  await page.getByText('Deleted the branch e2e_try').waitFor()
+  await page.getByRole('treeitem', { name: 'e2e_try', exact: true }).waitFor({ state: 'detached' })
+  expect(await value("SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = 'e2e_try'")).toBe('0')
+})
+
 it('exports a whole table to a file', async () => {
   const path = join(folder, 'orders.csv')
   await app.evaluate(({ dialog: d }, filePath) => { d.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath })) as never }, path)
