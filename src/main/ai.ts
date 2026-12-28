@@ -10,6 +10,7 @@ import { changedBy, backOf, countOf, reportOf, sameOutcome, type Rehearsed } fro
 import { UNDO_ROWS, Workspace, type RowsBack } from '../core/workspace'
 import { socketPath } from '../mcp/bridge'
 import { createServer, ENGINE_WORDS, placeOf, type Caller, type Gateway, type NewCard, type ValueSearch } from '../mcp/server'
+import type { Meaning } from '../shared/meanings'
 import type { CheckReport } from '../shared/checkup'
 import type { ColumnSummary } from '../shared/columnSummary'
 import { CARD_ROWS, suggestShow, widthFor, type Dashboard, type DashboardCard } from '../shared/dashboard'
@@ -42,6 +43,7 @@ export interface AiHost {
   secrets(id: string): Promise<Secrets | null>
   remember(entries: HistoryEntry[]): Promise<void>
   savedQueries(): SavedQuery[]
+  meanings(connection: string): Meaning[]
   addDashboard(dashboard: Dashboard): Promise<void>
   addNotebook(notebook: Notebook): Promise<void>
   notify(channel: 'approval' | 'approval-ended' | 'phone-changed' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard' | 'open-notebook' | 'open-schedules' | 'tool-question' | 'tool-question-ended' | 'schedules-changed' | 'live', value: unknown): void
@@ -412,6 +414,7 @@ export class AiAccessServer implements Gateway {
     return this.shared().map(({ profile: p, access }) => ({
       id: p.id, name: p.name, engine: ENGINE_WORDS[p.engine], environment: p.environment, default_database: p.database,
       access: access === 'approve' && !p.readOnly ? 'Reads run at once. Changes need the user to approve them.' : 'Reads only',
+      ...(this.host.meanings(p.id).length ? { words_of_the_user: Object.fromEntries(this.host.meanings(p.id).map((w) => [w.word, w.means])) } : {}),
       ...(hidesAnything(this.hiddenOn(p.id)) ? { note: 'The user keeps some tables or columns private. Name the columns you need in every query. SELECT * works on one table, and leaves them out.' } : {}),
     }))
   }

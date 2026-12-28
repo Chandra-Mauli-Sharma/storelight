@@ -1437,3 +1437,6 @@ code.plain { font: inherit; }
 .health-lines line { stroke: var(--ink-soft); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .health-lines .health-down { fill: var(--production); opacity: 0.25; }
 .health-lines footer { display: flex; justify-content: space-between; font-size: 11px; }
+.meanings { display: grid; gap: 8px; max-height: 46vh; margin: 0; padding: 2px; overflow: auto; list-style: none; }
+.meanings li { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 2.4fr) auto; gap: 8px; align-items: start; }
+.meanings textarea { resize: vertical; }

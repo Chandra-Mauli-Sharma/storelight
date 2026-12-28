@@ -89,6 +89,12 @@ it('reads, and only reads, once a connection is shared', async () => {
   const listed = await call('list_connections')
   expect(listed.text).toContain('Reads only')
   expect(listed.text).not.toContain('testpw')
+  expect(listed.text).not.toContain('words_of_the_user')
+  // A word that the person explained is known to every AI tool that may use the connection.
+  const [shop] = JSON.parse(listed.text) as { id: string }[]
+  const saved = await page.evaluate((id) => (window as unknown as { bridge: { request(name: string, args: unknown[]): Promise<{ ok: boolean }> } }).bridge.request('saveMeanings', [id, [{ word: 'Fresh note', means: 'a note with an id over 1' }]]), shop!.id)
+  expect(saved.ok).toBe(true)
+  expect(JSON.parse((await call('list_connections')).text)).toMatchObject([{ words_of_the_user: { 'Fresh note': 'a note with an id over 1' } }])
   expect((await call('list_tables', { connection: 'shop', database: 'mcp_e2e' })).text).toContain('notes')
   expect((await call('describe_table', { connection: 'Shop', database: 'mcp_e2e', table: 'notes' })).text).toContain('"primary_key":true')
   const result = JSON.parse((await call('run_query', { connection: 'Shop', database: 'mcp_e2e', sql: 'SELECT * FROM notes ORDER BY id' })).text)

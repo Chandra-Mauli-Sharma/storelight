@@ -380,7 +380,7 @@ export class Server {
       setUnsavedEdits: () => {},
 
       // What the page asks for when it opens, and has no use for here
-      migrationFolder: () => null, findConnections: () => [], discover: () => ({ servers: [], containers: false }), dataChecks: () => [], schedules: () => [], sharedFolder: () => null, keptShapes: () => [], branches: () => [], combinedTables: () => [], newerVersion: () => null, toolServers: () => [], aiClients: () => [], aiHistory: () => [], aiLog: () => [],
+      migrationFolder: () => null, findConnections: () => [], discover: () => ({ servers: [], containers: false }), meanings: () => [], dataChecks: () => [], schedules: () => [], sharedFolder: () => null, keptShapes: () => [], branches: () => [], combinedTables: () => [], newerVersion: () => null, toolServers: () => [], aiClients: () => [], aiHistory: () => [], aiLog: () => [],
       affected: () => null,
       aiStatus: () => ({ enabled: false, access: {}, trusts: [], command: '', args: [], clients: [], temporaryLocation: false }),
       assistant: () => ({ service: 'claude', url: '', model: '', hasKey: false, ready: false, explores: [] }),

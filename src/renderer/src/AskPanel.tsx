@@ -7,6 +7,7 @@ import type { Engine, DbErrorInfo, ResultSet } from '../../shared/types'
 import { ask } from './dialogs'
 import { Icon } from './icons'
 import { ToolsDialog } from './AskTools'
+import { MeaningsDialog } from './MeaningsDialog'
 import { AskTogetherDialog, saveAlso, savedAlso, type Also } from './AskTogether'
 import { connect as open, formatCount } from './actions'
 import { Sql } from './Sql'
@@ -120,6 +121,9 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   }, [status, setup])
 
   const ideas = useMemo(() => (engine && engine !== 'redis' ? firstQuestions(catalog.tables.filter((t) => !t.view), keys) : []), [catalog, keys, engine])
+  const [teaching, setTeaching] = useState(false)
+  const [words, setWords] = useState(0)
+  useEffect(() => { if (connection) void api.meanings(connection).then((w) => setWords(w.length), () => setWords(0)) }, [connection])
   const side = useRef<HTMLElement>(null)
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ask-width')) || 0)
   const resize = (): void => {
@@ -174,6 +178,8 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
           {connection && status && <div className="small ask-rows"><button className="link" disabled={Boolean(writing)} onClick={() => setChoosing(true)}>{also.length ? `Also asks ${together}` : 'Ask several databases at once…'}</button></div>}
           {choosing && connection && <AskTogetherDialog connection={connection} chosen={also} status={status} service={service} onClose={() => setChoosing(false)} onDone={(next, now) => { setWanted(next); saveAlso(connection, next); setStatus(now); setChoosing(false) }} />}
           <div className="small ask-rows"><button className="link" onClick={() => setTooling(true)}>{servers ? `Also uses ${servers} other MCP ${servers === 1 ? 'server' : 'servers'}` : 'Connect other tools…'}</button></div>
+          {connection && <div className="small ask-rows"><button className="link" onClick={() => setTeaching(true)}>{words ? `Knows ${words} of your own words` : 'Teach it your own words…'}</button></div>}
+          {teaching && connection && <MeaningsDialog connection={connection} service={service} onClose={() => setTeaching(false)} onSaved={(w) => { setWords(w.length); setTeaching(false); toast(w.length ? 'Ask AI knows your words from the next question on' : 'Saved') }} />}
           {tooling && <ToolsDialog service={service} onClose={() => setTooling(false)} />}
           {result && result.set.rows.length > 0 && (
             <label className="check small ask-rows"><input type="checkbox" checked={rows !== null} onChange={(e) => setChosen(e.target.checked ? result.set : null)} />

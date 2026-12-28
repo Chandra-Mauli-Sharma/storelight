@@ -375,6 +375,37 @@ it('asks why a card looks the way it does', async () => {
   await panel().getByRole('button', { name: 'Close the assistant' }).click()
 })
 
+it('teaches Ask AI your own words', async () => {
+  await panel().getByRole('button', { name: 'Ask AI' }).click()
+  const side = page.getByRole('complementary', { name: 'Ask AI' })
+  await side.getByRole('button', { name: 'Teach it your own words…' }).click()
+  const form = dialog('Your own words')
+  await form.getByLabel('Word 1', { exact: true }).fill('Big sale')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await form.getByRole('alert').getByText('Write what “Big sale” means.').waitFor()
+  await form.getByLabel('Meaning 1').fill('A sale with a total over 90')
+  await form.getByRole('button', { name: 'Add a word' }).click()
+  await form.getByLabel('Word 2', { exact: true }).fill('Buyer')
+  await form.getByLabel('Meaning 2').fill('sales.buyer, without 0')
+  await shot('words')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await side.getByRole('button', { name: 'Knows 2 of your own words' }).waitFor()
+  answer = 'There are many.'
+  await side.getByLabel('Your question').fill('How many big sales are there?')
+  await side.getByRole('button', { name: 'Ask', exact: true }).click()
+  await side.getByText('There are many.').waitFor()
+  expect(asked.at(-1)).toContain('Big sale')
+  expect(asked.at(-1)).toContain('A sale with a total over 90')
+  await shot('words-known')
+  // One is taken out again, and the other stays.
+  await side.getByRole('button', { name: 'Knows 2 of your own words' }).click()
+  await form.getByRole('button', { name: 'Remove Buyer' }).click()
+  await form.getByRole('button', { name: 'Save' }).click()
+  await side.getByRole('button', { name: 'Knows 1 of your own words' }).waitFor()
+  await side.getByRole('button', { name: 'Close the assistant' }).click()
+  expect(problems).toEqual([])
+})
+
 it('lets Ask AI use a tool of another MCP server, after a question', async () => {
   const server = join(import.meta.dirname, '../fixtures/tickets.mjs')
   await panel().getByRole('button', { name: 'Ask AI' }).click()

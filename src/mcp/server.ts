@@ -34,6 +34,8 @@ export interface AiConnection {
   environment: string
   default_database: string
   access: string
+  /** What words mean to the user in this database. */
+  words_of_the_user?: Record<string, string>
 }
 export interface Caller {
   client: string
@@ -176,7 +178,7 @@ export function createServer(gateway: Gateway, version: string, session: string,
 
   registerTool('list_connections', {
     title: 'List connections', annotations: reads, inputSchema: z.object({}),
-    description: 'List the database connections the user has shared, with the engine, environment and what you may do with each.',
+    description: 'List the database connections the user has shared, with the engine, environment and what you may do with each. words_of_the_user says what their own words mean there: follow it when a question uses one.',
   }, (_args, ctx) => reply(ctx, () => gateway.connections()))
 
   registerTool('list_schemas', {

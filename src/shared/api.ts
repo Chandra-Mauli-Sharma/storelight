@@ -2,6 +2,7 @@ import type { Health } from './health'
 import type { SlowReport } from './whySlow'
 import type { Brought } from './bring'
 import type { Discovered } from './found'
+import type { Meaning } from './meanings'
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
 import type { Combined, CombinedAgain, CombinedTable, CombineRequest } from './combine'
@@ -296,6 +297,9 @@ export interface Requests {
   /** Lets the assistant run queries that only read on a connection, or not. */
   setExploring(connection: string, allow: boolean): AssistantStatus
   assistantModels(settings: AssistantSettings, key: string): string[]
+  /** What words mean to the person on a connection. AI is told with every question. */
+  meanings(connection: string): Meaning[]
+  saveMeanings(connection: string, words: Meaning[]): Meaning[]
   /** Gives the whole answer. Its pieces come through onAssistantText before that. */
   askAssistant(connection: string, request: AssistantRequest): string
   stopAssistant(id: string): void

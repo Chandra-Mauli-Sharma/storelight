@@ -51,6 +51,7 @@ import { canEncrypt } from './vault'
 import { shortProblem } from '../shared/snippets'
 import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
+import { tidyMeanings, wordsIn, type Meaning, type Meanings } from '../shared/meanings'
 import { describeSchema, instructions, instructionsTogether, JOIN_ROWS, joinReads, likelyTables, MOST_TOGETHER, namesApart, question, RUN_QUERY, runQueryOn, SCHEMA_CHARS, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { dynamoColumn } from '../shared/dynamo'
 import { couchColumn } from '../shared/couch'
@@ -111,6 +112,7 @@ export class App {
   private readonly branchesFile: JsonFile<Branch[]>
   private readonly migrationFolders: MigrationFolders
   private readonly checksFile: JsonFile<TableChecks[]>
+  private readonly meaningsFile: JsonFile<Meanings[]>
   /** Where the tables come from that were copied to be joined. */
   private readonly combinedFile: JsonFile<CombinedTable[]>
   private readonly shared: SharedFolder
@@ -179,6 +181,7 @@ export class App {
       profiles: () => this.profiles.list(),
       secrets,
       remember: (entries) => this.remember(entries),
+      meanings: (id) => this.meaningsOf(id),
       savedQueries: () => [...this.queriesFile.get(), ...this.shared.last.queries],
       addNotebook: async (notebook) => { await this.handlers.saveNotebook(notebook); this.ui.notify('open-notebook', notebook.id) },
       addDashboard: async (dashboard) => { await this.handlers.saveDashboard(dashboard); this.ui.notify('open-dashboard', dashboard.id) },
@@ -198,6 +201,7 @@ export class App {
     this.notebooksFile = new JsonFile<Notebook[]>(inFolder(folder, 'notebooks.json'), [], list<Notebook>)
     this.pluginsFile = new JsonFile<Plugin[]>(inFolder(folder, 'plugins.json'), [], readPlugins)
     this.checksFile = new JsonFile<TableChecks[]>(inFolder(folder, 'checks.json'), [], list<TableChecks>)
+    this.meaningsFile = new JsonFile<Meanings[]>(inFolder(folder, 'words.json'), [], list<Meanings>)
     this.migrationFolders = new MigrationFolders(folder)
     this.branchesFile = new JsonFile<Branch[]>(inFolder(folder, 'branches.json'), [], list<Branch>)
     this.keptFile = new JsonFile<KeptShape[]>(inFolder(folder, 'structures.json'), [], list<KeptShape>)
@@ -236,7 +240,7 @@ export class App {
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
     await closeDuckdb()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.pluginsFile.settled(), this.keptFile.settled(), this.checksFile.settled(), this.combinedFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
+    await Promise.all([this.meaningsFile.settled(), this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.pluginsFile.settled(), this.keptFile.settled(), this.checksFile.settled(), this.combinedFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -390,7 +394,20 @@ export class App {
     return { version: `${info.flavor} ${info.version}`, database: name, schema: describeSchema(all, details, engine, Math.floor(SCHEMA_CHARS / among)) }
   }
 
+  private meaningsOf(id: string): Meaning[] {
+    const kept = this.meaningsFile.get().find((m) => m?.connectionId === id)?.words
+    return Array.isArray(kept) ? kept : []
+  }
+
   readonly handlers: Handlers = {
+    meanings: (id) => this.meaningsOf(id),
+    saveMeanings: async (id, raw) => {
+      this.profiles.get(id)
+      const { words, problem } = tidyMeanings(raw)
+      if (problem) throw new DbError(problem)
+      await this.meaningsFile.set([...this.meaningsFile.get().filter((m) => m.connectionId !== id), ...(words.length ? [{ connectionId: id, words }] : [])])
+      return words
+    },
     assistant: () => this.assistant.status(),
     saveAssistant: (settings, key) => this.assistant.save(settings, String(key).trim()),
     forgetAssistant: () => this.assistant.forget(),
@@ -408,7 +425,7 @@ export class App {
       const asked = [{ connection: id, database: request.database }, ...also]
       const about = request.turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n')
       const names = namesApart(asked.map((a) => this.profiles.get(a.connection).name))
-      const places = await Promise.all(asked.map(async (a, i) => ({ ...a, name: names[i]!, engine: this.workspace(a.connection).profile.engine, ...(await this.schemaFor(a.connection, a.database, about, a.connection === id ? request.sql : '', asked.length)) })))
+      const places = await Promise.all(asked.map(async (a, i) => ({ ...a, name: names[i]!, engine: this.workspace(a.connection).profile.engine, words: this.meaningsOf(a.connection), ...(await this.schemaFor(a.connection, a.database, [about, ...wordsIn(about, this.meaningsOf(a.connection)).map((w) => w.means)].join('\n'), a.connection === id ? request.sql : '', asked.length)) })))
       const place = places[0]!
       const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, request.extra, engine) }]
       const tell = (piece: Omit<AssistantPiece, 'id'>): void => this.ui.notify('assistant-text', { id: request.id, ...piece } satisfies AssistantPiece)
@@ -467,7 +484,7 @@ export class App {
           }
         },
       }))
-      const system = also.length ? instructionsTogether(places, others.length > 0) : instructions(engine, place.version, place.database, place.schema, explores, others.length > 0)
+      const system = also.length ? instructionsTogether(places, others.length > 0) : instructions(engine, place.version, place.database, place.schema, explores, others.length > 0, place.words)
       const own = also.length ? [{ ...runQueryOn(places), run: read }, { ...joinReads(places), run: joined }] : explores ? [{ ...RUN_QUERY, run: read }] : []
       return this.assistant.ask(request.id, system, turns, (text) => tell({ text }), [...own, ...others])
     },
@@ -496,6 +513,7 @@ export class App {
       await this.migrationFolders.forget(id)
       if (this.branchesFile.get().some((b) => b.connectionId === id)) await this.branchesFile.set(this.branchesFile.get().filter((b) => b.connectionId !== id))
       if (this.checksFile.get().some((c) => c.connectionId === id)) await this.checksFile.set(this.checksFile.get().filter((c) => c.connectionId !== id))
+      if (this.meaningsFile.get().some((m) => m.connectionId === id)) await this.meaningsFile.set(this.meaningsFile.get().filter((m) => m.connectionId !== id))
       if (own) await removeOwn(own)
       if (this.combinedFile.get().some((c) => c.connection === id)) await this.combinedFile.set(this.combinedFile.get().filter((c) => c.connection !== id))
     },
