@@ -29,7 +29,7 @@ export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassa
 
 /** A value as the text that people see. In Oracle, large text is cut, because it cannot be compared otherwise. */
 export const asText = (name: string, engine: SqlEngine, type = ''): string =>
-  ({ trino: trinoAsText(name, type), oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)`, snowflake: /^(?:VARIANT|OBJECT|ARRAY|MAP|VECTOR)/.test(type) ? `TO_JSON(${name})` : /^(?:GEOGRAPHY|GEOMETRY)/.test(type) ? `ST_ASTEXT(${name})` : `TO_VARCHAR(${name})`, bigquery: /^(?:ARRAY|STRUCT|JSON|RANGE)/.test(type) ? `TO_JSON_STRING(${name})` : /^BYTES/.test(type) ? `TO_HEX(${name})` : /^GEOGRAPHY/.test(type) ? `ST_ASTEXT(${name})` : `CAST(${name} AS STRING)` })[engine]
+  ({ trino: trinoAsText(name, type), oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)`, snowflake: /^(?:VARIANT|OBJECT|ARRAY|MAP|VECTOR)/.test(type) ? `TO_JSON(${name})` : /^(?:GEOGRAPHY|GEOMETRY)/.test(type) ? `ST_ASTEXT(${name})` : `TO_VARCHAR(${name})`, spanner: /^ARRAY/.test(type) ? `IF(${name} IS NULL, NULL, TO_JSON_STRING(TO_JSON(${name})))` : /^JSON/.test(type) ? `IF(${name} IS NULL, NULL, TO_JSON_STRING(${name}))` : /^BYTES/.test(type) ? `TO_HEX(${name})` : `CAST(${name} AS STRING)`, bigquery: /^(?:ARRAY|STRUCT|JSON|RANGE)/.test(type) ? `TO_JSON_STRING(${name})` : /^BYTES/.test(type) ? `TO_HEX(${name})` : /^GEOGRAPHY/.test(type) ? `ST_ASTEXT(${name})` : `CAST(${name} AS STRING)` })[engine]
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
@@ -38,7 +38,7 @@ function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine)
 
 /** A condition on something that is written as `name`, such as a quoted column. */
 export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind'> & { type?: string }, filter: Omit<ColumnFilter, 'column'>, engine: SqlEngine): string {
-  const words = asText(name, engine, isStateless(engine) ? col.type : '')
+  const words = asText(name, engine, isStateless(engine) || engine === 'spanner' ? col.type : '')
   const like = engine === 'postgres' || engine === 'duckdb' || engine === 'snowflake' ? 'ILIKE' : 'LIKE'
   if (engine === 'clickhouse') {
     const value = literal(filter.value, 'text', engine)
@@ -46,7 +46,7 @@ export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind
     if (filter.op === 'starts with') return `startsWith(lowerUTF8(${words}), lowerUTF8(${value}))`
     if (col.kind === 'json' && filter.op !== 'in' && !filter.op.startsWith('is')) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${value}`
   }
-  if (engine === 'bigquery') {
+  if (engine === 'bigquery' || engine === 'spanner') {
     const text = col.kind === 'text' ? name : words
     const value = literal(filter.value, 'text', engine)
     if (filter.op === 'contains') return `STRPOS(LOWER(${text}), LOWER(${value})) > 0`
@@ -171,7 +171,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
     const value = literal(text, 'text', engine)
     if (engine === 'oracle') return c.kind === 'text' ? filterSql({ column: c.name, op: '=', value: text }, detail, engine) : `${asText(name, engine, c.type)} = ${value}`
     if (engine === 'duckdb') return c.type === 'varchar' ? `${name} = ${value}` : `CAST(${name} AS VARCHAR) = ${value}`
-    if (engine === 'bigquery' || engine === 'snowflake' || engine === 'trino') return c.kind === 'text' ? `${name} = ${value}` : `${asText(name, engine, c.type)} = ${value}`
+    if (engine === 'bigquery' || engine === 'spanner' || engine === 'snowflake' || engine === 'trino') return c.kind === 'text' ? `${name} = ${value}` : `${asText(name, engine, c.type)} = ${value}`
     if (c.kind === 'text' && engine !== 'postgres' && !/^n?text$/.test(engine === 'mssql' ? c.type : '')) return `${name} = ${value}`
     return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : engine === 'clickhouse' ? `toString(${name})` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
   })
@@ -184,6 +184,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
 function comparable(col: TableColumn, value: Cell, engine: Engine): value is string | null {
   if (isClipped(value)) return false
   if (value === null) return true
+  if (engine === 'spanner' && col.kind === 'json') return false
   // These cannot be compared at all.
   if (engine === 'mssql' && (/^(?:n?text|image|geography|geometry)$/.test(col.type) || (col.kind === 'other' && col.type !== 'uniqueidentifier'))) return false
   if (engine === 'mssql' && col.type === 'uniqueidentifier') return true
@@ -224,6 +225,8 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   if (engine === 'firestore') return changeFirestore(change, detail)
   if (engine === 'influx') return changeInflux(change, detail)
   if (engine === 'redis') return changeRedis(change, detail)
+  // A list of Spanner is shown as JSON, and is not written like that.
+  const newValue = (value: string | null, name: string): string => (engine === 'spanner' ? typedLiteral(value, column(detail, name), engine) : literal(value, column(detail, name).kind, engine, readable))
   const table = qualified(detail.schema, detail.name, engine)
   if (change.type === 'delete') {
     return `DELETE FROM ${table} WHERE ${[...keySql(change.key, detail, engine, readable), ...sameSql(change.before ?? {}, Object.keys(change.before ?? {}), detail, engine, readable)].join(' AND ')}`
@@ -232,7 +235,7 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
     const names = Object.keys(change.values)
     if (!names.length && engine === 'oracle') return `INSERT INTO ${table} (${quoteIdent(detail.columns.find((c) => !c.generated)!.name, engine)}) VALUES (DEFAULT)`
     if (!names.length) return engine === 'mysql' ? `INSERT INTO ${table} () VALUES ()` : `INSERT INTO ${table} DEFAULT VALUES`
-    const values = names.map((n) => literal(change.values[n]!, column(detail, n).kind, engine, readable))
+    const values = names.map((n) => newValue(change.values[n]!, n))
     // An identity column of PostgreSQL may refuse a number that it did not give out itself.
     const given = engine === 'postgres' && names.some((n) => column(detail, n).autoIncrement) ? ' OVERRIDING SYSTEM VALUE' : ''
     return numbered(names, detail, engine, `INSERT INTO ${table} (${names.map((n) => quoteIdent(n, engine)).join(', ')})${given} VALUES (${values.join(', ')})`)
@@ -241,7 +244,7 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   if (!names.length) throw new Error('There is nothing to update.')
   const where = keySql(change.key, detail, engine, readable)
   where.push(...sameSql(change.before, names, detail, engine, readable))
-  const set = names.map((n) => `${quoteIdent(n, engine)} = ${literal(change.set[n]!, column(detail, n).kind, engine, readable)}`)
+  const set = names.map((n) => `${quoteIdent(n, engine)} = ${newValue(change.set[n]!, n)}`)
   return `UPDATE ${table} SET ${set.join(', ')} WHERE ${where.join(' AND ')}`
 }
 

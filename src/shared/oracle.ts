@@ -3,9 +3,11 @@ import { qualified, tokenize, type Judgement, type StatementEffect, type Token }
 import type { ColumnKind } from './types'
 
 const word = (t: Token | undefined): string => (t?.kind === 'word' ? t.text.toUpperCase() : '')
-const code = (sql: string): Token[] => tokenize(sql, 'oracle').filter((t) => t.kind !== 'comment')
+const code = (sql: string, engine: 'oracle' | 'spanner' = 'oracle'): Token[] => tokenize(sql, engine).filter((t) => t.kind !== 'comment')
 /** The name that a word means: in capitals, unless it is in quotes. */
 const nameOf = (t: Token): string => (t.kind === 'ident' ? t.text.slice(1, -1) : t.text.toUpperCase())
+/** The name as it was written, for databases that find it in any case. */
+const written = (t: Token): string => (t.kind === 'ident' ? t.text.slice(1, -1) : t.text)
 /** A name that can be written without quotes. Others need them each time they are used. */
 export const oracleWord = (name: string): string => (/^[a-z][a-z0-9_$#]*$/.test(name) ? name.toUpperCase() : name)
 
@@ -203,8 +205,8 @@ export function oracleLiteral(value: string | null, kind: ColumnKind, readable =
  * Which column of the table each column of a result is, for a query that only names columns. Null where it is something else.
  * The server itself does not say.
  */
-export function plainColumns(sql: string, all: string[]): (string | null)[] | null {
-  const tokens = code(sql)
+export function plainColumns(sql: string, all: string[], engine: 'oracle' | 'spanner' = 'oracle'): (string | null)[] | null {
+  const tokens = code(sql, engine)
   if (word(tokens[0]) !== 'SELECT' || /^(?:DISTINCT|UNIQUE)$/.test(word(tokens[1]))) return null
   const from = tokens.findIndex((t) => t.depth === 0 && word(t) === 'FROM')
   if (from < 0) return null
@@ -222,16 +224,18 @@ export function plainColumns(sql: string, all: string[]): (string | null)[] | nu
     // What follows can only be another name for it.
     const alias = rest.slice(word(rest[1]) === 'AS' ? 2 : 1)
     if (alias.length > 1 || (alias[0] && alias[0].kind !== 'word' && alias[0].kind !== 'ident')) return [null]
+    // Spanner finds a name in any case, also in quotes.
+    if (engine === 'spanner') return [all.find((c) => c.toLowerCase() === written(first).toLowerCase()) ?? null]
     const name = nameOf(first)
     return [all.includes(name) ? name : null]
   })
 }
 
 /** The schema that a query on one table names, or null when it names only the table. */
-export function schemaRead(sql: string): string | null {
-  const tokens = code(sql)
+export function schemaRead(sql: string, engine: 'oracle' | 'spanner' = 'oracle'): string | null {
+  const tokens = code(sql, engine)
   const from = tokens.findIndex((t) => t.depth === 0 && word(t) === 'FROM')
-  return tokens[from + 2]?.text === '.' ? nameOf(tokens[from + 1]!) : null
+  return tokens[from + 2]?.text === '.' ? (engine === 'spanner' ? written : nameOf)(tokens[from + 1]!) : null
 }
 
 /** A value as text, so that it can be compared or searched. With `whole`, it can be longer than text that is grouped or sorted. */

@@ -3,7 +3,7 @@ import { tokenize } from './sql'
 import type { Engine, TableCheck } from './types'
 
 /** The kinds of databases whose rules can be read, and be written with a new table. */
-export const hasChecks = (engine: Engine | undefined): boolean => !!engine && ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb'].includes(engine)
+export const hasChecks = (engine: Engine | undefined): boolean => !!engine && ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'spanner'].includes(engine)
 
 /** Leaves out brackets around the whole condition, which most servers add. */
 export function withoutBrackets(sql: string, engine: Engine): string {

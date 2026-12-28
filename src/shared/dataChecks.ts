@@ -28,7 +28,7 @@ export interface DataCheck {
 }
 export interface TableChecks { connectionId: string; database: string; schema: string; table: string; checks: DataCheck[] }
 export const sameTable = (a: Omit<TableChecks, 'checks'>, b: Omit<TableChecks, 'checks'>): boolean => a.connectionId === b.connectionId && a.database === b.database && a.schema === b.schema && a.table === b.table
-export const canCheck = (engine: Engine | undefined): engine is SqlEngine => engine !== undefined && (isRelational(engine) || engine === 'clickhouse' || engine === 'bigquery' || engine === 'snowflake' || engine === 'trino')
+export const canCheck = (engine: Engine | undefined): engine is SqlEngine => engine !== undefined && (isRelational(engine) || engine === 'clickhouse' || engine === 'bigquery' || engine === 'snowflake' || engine === 'trino' || engine === 'spanner')
 export const wholeTable = (kind: CheckKind): boolean => kind === 'rows' || kind === 'rule'
 export const MAX_CHECKS = 100
 
@@ -76,7 +76,8 @@ function ago(hours: number, engine: SqlEngine, type: string): string {
     case 'mssql': return `DATEADD(hour, -${hours}, ${/offset/i.test(type) ? 'SYSDATETIMEOFFSET()' : 'SYSDATETIME()'})`
     case 'oracle': return `SYSTIMESTAMP - NUMTODSINTERVAL(${hours}, 'HOUR')`
     case 'sqlite': return `datetime('now', '-${hours} hours')`
-    case 'bigquery': return /^timestamp/i.test(type) ? `TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL ${hours} HOUR)` : `DATETIME_SUB(CURRENT_DATETIME(), INTERVAL ${hours} HOUR)`
+    case 'spanner':
+    case 'bigquery': return engine === 'spanner' || /^timestamp/i.test(type) ? `TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL ${hours} HOUR)` : `DATETIME_SUB(CURRENT_DATETIME(), INTERVAL ${hours} HOUR)`
     case 'snowflake': return `DATEADD(hour, -${hours}, CURRENT_TIMESTAMP())`
     case 'trino': return `current_timestamp - INTERVAL '${hours}' HOUR`
     case 'clickhouse': return `now() - INTERVAL ${hours} HOUR`

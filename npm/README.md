@@ -4,7 +4,7 @@
 
 # Storelight, a universal database client
 
-**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Snowflake, Trino, InfluxDB, MongoDB, CouchDB, Qdrant, Neo4j, Cassandra, DynamoDB, Elasticsearch and Redis.**<br>
+**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Spanner, Snowflake, Trino, InfluxDB, MongoDB, CouchDB, Qdrant, Neo4j, Cassandra, DynamoDB, Elasticsearch and Redis.**<br>
 SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, Windows and Linux.
 
 [Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions) · [Compare](https://chandra-mauli-sharma.github.io/storelight/compare/) · [What is new](https://chandra-mauli-sharma.github.io/storelight/news/)
@@ -36,6 +36,7 @@ No database at hand? [Try it in your browser](https://chandra-mauli-sharma.githu
 | **DuckDB** | Query, edit, design tables, macros, query plans, back up |
 | **ClickHouse** | Query, browse, chart, explain, import and export |
 | **BigQuery** | The same, with a limit on what a query may read and cost (new) |
+| **Google Spanner** | Query, edit, transactions, design tables, interleaved tables in the diagram (new) |
 | **Snowflake** | The same, with an access token or a private key (new) |
 | **Amazon Athena** | Browse without cost, query, and see how much each query read (new) |
 | **MotherDuck** | Everything that works with a DuckDB file (new) |

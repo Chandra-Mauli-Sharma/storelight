@@ -5,6 +5,7 @@
  * It does not validate SQL. It only has to be right about where strings, comments
  * and statements begin and end.
  */
+import { spannerName, spannerTyped } from './spanner'
 import { bigqueryLiteral, bigqueryOutside, bigqueryTyped, datasetParts, judgeBigquery, splitBigquery } from './bigquery'
 import { splitBlocks } from './blocks'
 import { trinoLiteral, trinoOutside, trinoTyped } from './trino'
@@ -49,7 +50,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const duck = engine === 'duckdb'
   const cql = engine === 'cassandra'
   const oracle = engine === 'oracle'
-  const big = engine === 'bigquery'
+  const big = engine === 'bigquery' || engine === 'spanner'
   const snow = engine === 'snowflake'
   const trino = engine === 'trino'
   const influx = engine === 'influx'
@@ -463,6 +464,8 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'mongodb') return judgeMongo(sql)
   if (engine === 'redis') return judgeRedis(sql)
   if (engine === 'elastic') return judgeElastic(sql)
+  // Hints for a whole statement of Spanner stand before it.
+  if (engine === 'spanner' && /^\s*@\{/.test(sql)) return judge(sql.replace(/^\s*@\{[^}]*\}/, ''), engine)
   if (engine === 'cassandra') return judgeCql(sql)
   if (engine === 'dynamo') return judgeDynamo(sql)
   if (engine === 'neo4j') return judgeCypher(sql)
@@ -632,6 +635,7 @@ export function outsideObjection(sql: string, engine: Engine): string | null {
 
 export function quoteIdent(name: string, engine: Engine): string {
   if (engine === 'clickhouse' || engine === 'bigquery') return `\`${name.replaceAll('\\', '\\\\').replaceAll('`', '\\`')}\``
+  if (engine === 'spanner') return spannerName(name)
   if (engine === 'influx') return influxName(name)
   if (engine === 'neo4j') return cypherName(name)
   const q = engine === 'mysql' ? '`' : '"'
@@ -643,8 +647,8 @@ export function quoteIdent(name: string, engine: Engine): string {
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
 
 export function qualified(schema: string, name: string, engine: Engine): string {
-  // DynamoDB has nothing around its tables, and what stands before a measurement of InfluxDB or a label of Neo4j is something else.
-  if (engine === 'dynamo' || engine === 'influx' || engine === 'neo4j') return quoteIdent(name, engine)
+  // A query of Spanner cannot reach another database, DynamoDB has nothing around its tables, and what stands before a measurement of InfluxDB or a label of Neo4j is something else.
+  if (engine === 'spanner' || engine === 'dynamo' || engine === 'influx' || engine === 'neo4j') return quoteIdent(name, engine)
   if (engine === 'firestore') return fireCollection(name)
   if (engine === 'bigquery') {
     const { project, dataset } = datasetParts(schema)
@@ -671,7 +675,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'firestore') return fireLiteral(value, { number: 'number', text: 'string', temporal: 'timestamp', boolean: 'boolean', binary: 'bytes', json: 'map', other: '' }[kind])
   if (engine === 'influx') return influxLiteral(value, kind)
   if (engine === 'oracle') return oracleLiteral(value, kind, readable)
-  if (engine === 'bigquery') return bigqueryLiteral(value, kind)
+  if (engine === 'bigquery' || engine === 'spanner') return bigqueryLiteral(value, kind)
   if (engine === 'snowflake') return snowflakeLiteral(value, kind)
   if (engine === 'trino') return trinoLiteral(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
@@ -747,6 +751,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
 /** A value of ClickHouse or BigQuery with parts, such as an array. It is shown as JSON, but is not written like that. */
 export function typedLiteral(value: string | null, column: { kind: ColumnKind; type: string }, engine: Engine): string {
   if (engine === 'bigquery') return bigqueryTyped(value, column.type)
+  if (engine === 'spanner') return spannerTyped(value, column.type)
   if (engine === 'trino') return trinoTyped(value, column.type)
   const plain = literal(value, column.kind, engine)
   if (engine !== 'clickhouse' || column.kind !== 'json' || value === null || /^JSON|^Object/.test(column.type)) return plain

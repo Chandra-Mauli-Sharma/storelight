@@ -1,5 +1,6 @@
 import { DbError } from '../core/errors'
 import { mongoOptions } from '../core/mongo'
+import { spannerOptions, writeSpannerOptions } from '../shared/spanner'
 import { bigqueryOptions, isGoogle, writeBigqueryOptions } from '../shared/bigquery'
 import { firestoreOptions, writeFirestoreOptions } from '../shared/firestore'
 import { isSnowflake, snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from '../shared/snowflake'
@@ -33,7 +34,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -149,6 +150,13 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     if (!profile.options) delete profile.options
     profile.user = ''
     if (!profile.name) profile.name = firestoreOptions(profile.options ?? '').project ?? 'Firestore'
+  }
+  if (profile.engine === 'spanner') {
+    try { profile.options = writeSpannerOptions(spannerOptions(text(p.options ?? ''))) } catch (error) { throw new DbError((error as Error).message) }
+    profile.user = ''
+    const { instance } = spannerOptions(profile.options)
+    if (!instance) throw new DbError('Enter the ID of the instance.')
+    if (!profile.name) profile.name = instance
   }
   if (profile.engine === 'couch') {
     const only = new URLSearchParams(text(p.options ?? '')).get('only')?.trim()

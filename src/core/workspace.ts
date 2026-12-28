@@ -42,6 +42,7 @@ import { DbError, PartlySaved, toErrorInfo, whyNotConnected } from './errors'
 import { BigquerySession } from './bigquery'
 import { SnowflakeSession } from './snowflake'
 import { AthenaSession } from './athena'
+import { SpannerSession } from './spanner'
 import { TrinoSession } from './trino'
 import { ClickhouseSession } from './clickhouse'
 import { MongoSession, mongoColumn } from './mongo'
@@ -214,7 +215,7 @@ export class Workspace {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
     if (this.profile.engine === 'mysql') options.makeRoom = (since) => this.makeRoom(since)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
@@ -706,7 +707,7 @@ export class Workspace {
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
     if (engine === 'duckdb') return this.duckdbSource(database, sql, columns)
-    if (engine === 'oracle') return this.oracleSource(database, sql, table, columns)
+    if (engine === 'oracle' || engine === 'spanner') return this.readSource(database, sql, table, columns, engine)
     const origins = columns.map((c) => c.origin ?? null)
     const found = origins.filter((o) => o !== null)
     const [first] = found
@@ -768,14 +769,20 @@ export class Workspace {
     })
   }
 
-  /** Oracle does not say where columns come from either, so this reads the query itself. */
-  private oracleSource(database: string, sql: string, table: string, columns: ResultColumn[]): Promise<ResultSource> {
+  /** Oracle and Spanner do not say where columns come from either, so this reads the query itself. */
+  private readSource(database: string, sql: string, table: string, columns: ResultColumn[], engine: 'oracle' | 'spanner'): Promise<ResultSource> {
     return this.catalog(database, async (session) => {
-      const schema = schemaRead(sql) ?? (await session.serverInfo()).schemas[0]!
-      const detail = await session.describeTable(schema, table).catch(() => null)
+      const named = schemaRead(sql, engine)
+      const schema = engine === 'spanner' ? database : named ?? (await session.serverInfo()).schemas[0]!
+      let name = table
+      if (engine === 'spanner') {
+        const asked = (named ? `${named}.${table}` : table).toLowerCase()
+        name = (await session.listObjects(schema)).find((o) => o.name.toLowerCase() === asked)?.name ?? table
+      }
+      const detail = await session.describeTable(schema, name).catch(() => null)
       if (!detail) return { why: `There is no table ${table} in the schema ${schema}` }
       if (detail.kind !== 'table') return { why: 'Views cannot be edited here' }
-      const names = plainColumns(sql, detail.columns.map((c) => c.name))
+      const names = plainColumns(sql, detail.columns.map((c) => c.name), engine)
       if (!names || names.length !== columns.length) return { why: 'These columns do not come straight from a table' }
       if (!detail.rowKey.length) return { why: `${detail.name} has no primary key, so its rows cannot be edited safely` }
       const missing = detail.rowKey.filter((k) => !names.includes(k))
@@ -1016,7 +1023,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'oracle', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(this.profile.engine)
+    const together = !['mysql', 'oracle', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (session instanceof SqliteSession && !session.atomic) {

@@ -122,6 +122,19 @@ class Column {
         default: return 'String'
       }
     }
+    if (engine === 'spanner') {
+      switch (this.kind) {
+        case 'whole': return 'INT64'
+        case 'decimal': return this.digits <= 29 && this.scale <= 9 ? 'NUMERIC' : 'STRING(MAX)'
+        case 'float': return 'FLOAT64'
+        case 'bool': return 'BOOL'
+        case 'day': return 'DATE'
+        case 'zoned': return 'TIMESTAMP'
+        case 'json': return 'JSON'
+        // It has no moment without a time zone.
+        default: return 'STRING(MAX)'
+      }
+    }
     if (engine === 'bigquery') {
       switch (this.kind) {
         case 'whole': return 'INT64'
@@ -243,7 +256,7 @@ export class TableGuess {
   }
   /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(this.engine))
+    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.engine))
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {
@@ -257,7 +270,7 @@ export class TableGuess {
       const taken = new Set(this.names.map((n) => n.toLowerCase()))
       let key = 'id'
       while (taken.has(key)) key = `row_${key}`
-      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : this.engine === 'cassandra' ? 'uuid' : this.engine === 'dynamo' ? 'string' : this.engine === 'oracle' ? 'number(19)' : this.engine === 'snowflake' ? 'NUMBER(38,0)' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
+      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : this.engine === 'cassandra' ? 'uuid' : this.engine === 'dynamo' ? 'string' : this.engine === 'oracle' ? 'number(19)' : this.engine === 'snowflake' ? 'NUMBER(38,0)' : this.engine === 'spanner' ? 'INT64' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
     }
     return { name, columns, indexes: [], keys: [] }
   }

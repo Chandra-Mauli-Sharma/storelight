@@ -66,7 +66,7 @@ export interface TableDraft {
 }
 
 /** DuckDB only refuses to break a link, and does nothing with the rows on the other side. */
-export const referenceActions = (engine: Engine): string[] => engine === 'duckdb' ? ['NO ACTION'] : ['NO ACTION', ...(engine === 'mssql' || engine === 'oracle' ? [] : ['RESTRICT']), 'CASCADE', 'SET NULL']
+export const referenceActions = (engine: Engine): string[] => engine === 'duckdb' ? ['NO ACTION'] : engine === 'spanner' ? ['NO ACTION', 'CASCADE'] : ['NO ACTION', ...(engine === 'mssql' || engine === 'oracle' ? [] : ['RESTRICT']), 'CASCADE', 'SET NULL']
 export const COMMON_TYPES: Record<Engine, string[]> = {
   mysql: ['int', 'bigint', 'bigint unsigned', 'tinyint(1)', 'decimal(10,2)', 'double', 'varchar(255)', 'char(36)', 'text', 'longtext', 'date', 'datetime', 'timestamp', 'json', 'blob', "enum('a','b')"],
   postgres: ['integer', 'bigint', 'smallint', 'boolean', 'numeric(10,2)', 'double precision', 'text', 'varchar(255)', 'uuid', 'date', 'timestamp', 'timestamptz', 'jsonb', 'bytea', 'text[]'],
@@ -81,6 +81,7 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
   influx: ['float', 'integer', 'boolean', 'string', 'tag', 'time'],
   trino: ['bigint', 'integer', 'varchar', 'varchar(255)', 'boolean', 'decimal(12,2)', 'double', 'real', 'date', 'timestamp(3)', 'timestamp(3) with time zone', 'time(3)', 'uuid', 'varbinary', 'json', 'array(varchar)', 'map(varchar, varchar)', 'row(name varchar, amount decimal(12,2))'],
   bigquery: ['INT64', 'STRING', 'NUMERIC', 'BIGNUMERIC', 'FLOAT64', 'BOOL', 'DATE', 'DATETIME', 'TIME', 'TIMESTAMP', 'BYTES', 'JSON', 'ARRAY<STRING>', 'STRUCT<name STRING, amount NUMERIC>', 'GEOGRAPHY', 'INTERVAL', 'RANGE<DATE>'],
+  spanner: ['INT64', 'STRING(MAX)', 'STRING(255)', 'NUMERIC', 'FLOAT64', 'BOOL', 'DATE', 'TIMESTAMP', 'BYTES(MAX)', 'JSON', 'UUID', 'ARRAY<STRING(MAX)>', 'ARRAY<INT64>', 'FLOAT32', 'ARRAY<FLOAT32>(vector_length=>768)'],
   snowflake: ['NUMBER(38,0)', 'NUMBER(12,2)', 'VARCHAR', 'VARCHAR(255)', 'BOOLEAN', 'FLOAT', 'DATE', 'TIME', 'TIMESTAMP_NTZ', 'TIMESTAMP_TZ', 'TIMESTAMP_LTZ', 'VARIANT', 'OBJECT', 'ARRAY', 'BINARY', 'GEOGRAPHY', 'GEOMETRY', 'VECTOR(FLOAT, 256)'],
   mongodb: [],
   redis: [],
@@ -93,13 +94,13 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
 let next = 0
 export const draftId = (): string => `draft-${++next}`
 export const newColumn = (engine: Engine): ColumnDraft => ({
-  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'influx' || engine === 'couch' || engine === 'qdrant' || engine === 'neo4j' || engine === 'firestore' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
+  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'spanner' ? 'STRING(MAX)' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'influx' || engine === 'couch' || engine === 'qdrant' || engine === 'neo4j' || engine === 'firestore' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
   keep: { charset: '', onUpdate: '', invisible: false },
 })
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', oracle: 'number(19)', bigquery: 'INT64', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', qdrant: 'integer', neo4j: 'string', firestore: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', oracle: 'number(19)', bigquery: 'INT64', spanner: 'INT64', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', qdrant: 'integer', neo4j: 'string', firestore: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
     newColumn(engine),
   ],
 })
@@ -252,6 +253,12 @@ function bigqueryColumn(c: ColumnDraft): string {
   return `${c.type.trim()}${c.default.trim() ? ` DEFAULT ${c.default.trim()}` : ''}${c.nullable ? '' : ' NOT NULL'}${c.comment ? ` OPTIONS (description = ${literal(c.comment, 'text', 'bigquery')})` : ''}`
 }
 
+/** Numbers in a row would all go to the same server, so Spanner gives them out in an order without a pattern. */
+function spannerColumn(c: ColumnDraft): string {
+  const value = c.default.trim()
+  return `${c.type.trim()}${c.nullable ? '' : ' NOT NULL'}${c.autoIncrement ? ' GENERATED BY DEFAULT AS IDENTITY (BIT_REVERSED_POSITIVE)' : value ? ` DEFAULT (${withoutBrackets(value, 'spanner')})` : ''}`
+}
+
 function snowflakeColumn(c: ColumnDraft): string {
   const value = c.autoIncrement ? ' AUTOINCREMENT START 1 INCREMENT 1' : c.default.trim() ? ` DEFAULT ${c.default.trim()}` : ''
   return `${c.type.trim()}${value}${c.nullable ? '' : ' NOT NULL'}${c.comment ? ` COMMENT ${literal(c.comment, 'text', 'snowflake')}` : ''}`
@@ -365,7 +372,7 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
   const columns = draft.columns.filter((c) => c.name.trim())
   const primary = columns.filter((c) => c.primaryKey).map((c) => c.name.trim())
   const numbered = engine === 'sqlite' && primary.length === 1 && columns.some((c) => c.primaryKey && c.autoIncrement)
-  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, mssql: mssqlColumn, oracle: oracleColumn, clickhouse: clickhouseColumn, bigquery: bigqueryColumn, snowflake: snowflakeColumn, trino: trinoColumn, duckdb: () => duckdbColumn(schema, draft.name.trim(), c), sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
+  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, mssql: mssqlColumn, oracle: oracleColumn, clickhouse: clickhouseColumn, bigquery: bigqueryColumn, spanner: spannerColumn, snowflake: snowflakeColumn, trino: trinoColumn, duckdb: () => duckdbColumn(schema, draft.name.trim(), c), sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
   // Rows are stored in this order, which is what makes a search by it fast.
   if (engine === 'clickhouse') return [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)\nENGINE = MergeTree\nORDER BY ${primary.length > 1 ? `(${list(primary, engine)})` : primary.length ? list(primary, engine) : 'tuple()'}`]
   if (engine === 'trino') return [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
@@ -373,11 +380,12 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
     if (primary.length) lines.push(`  PRIMARY KEY (${list(primary, engine)}) NOT ENFORCED`)
     return [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
   }
-  if (primary.length && !numbered) lines.push(`  PRIMARY KEY (${list(primary, engine)})`)
+  if (primary.length && !numbered && engine !== 'spanner') lines.push(`  PRIMARY KEY (${list(primary, engine)})`)
   if (engine === 'mysql') for (const i of draft.indexes) lines.push(`  ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${quoteIdent(i.name.trim(), engine)} ` : ''}(${list(i.columns, engine)})`)
   for (const k of draft.keys) lines.push(`  ${keySql(k, engine)}`)
   if (engine !== 'snowflake') for (const c of written(draft.checks)) lines.push(`  ${checkSql(c, engine)}`)
-  const out = [...(engine === 'duckdb' ? columns.filter((c) => c.autoIncrement).map((c) => sequenceSql(schema, draft.name.trim(), c)) : []), `CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
+  const out = [...(engine === 'duckdb' ? columns.filter((c) => c.autoIncrement).map((c) => sequenceSql(schema, draft.name.trim(), c)) : []), `CREATE TABLE ${table} (\n${lines.join(',\n')}\n)${engine === 'spanner' ? ` PRIMARY KEY (${list(primary, engine)})` : ''}`]
+  if (engine === 'spanner') for (const i of draft.indexes) out.push(spannerIndex(draft.name.trim(), i))
   if (engine === 'sqlite') for (const i of draft.indexes) out.push(sqliteIndex(schema, draft.name.trim(), i))
   if (engine === 'mssql') {
     for (const i of draft.indexes) out.push(mssqlIndex(table, draft.name.trim(), i))
@@ -388,6 +396,12 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
     for (const c of columns) if (c.comment) out.push(`COMMENT ON COLUMN ${table}.${quoteIdent(c.name.trim(), engine)} IS ${literal(c.comment, 'text', engine)}`)
   }
   return out
+}
+
+/** An index lies in the schema of its table. */
+const spannerIndex = (table: string, i: IndexDraft): string => {
+  const dot = table.lastIndexOf('.') + 1
+  return `CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${quoteIdent(i.name.trim() || `${table}_${i.columns.join('_')}`.slice(0, 128), 'spanner').replace(/^/, i.name.trim() && dot ? `${quoteIdent(table.slice(0, dot - 1), 'spanner')}.` : '')} ON ${quoteIdent(table, 'spanner')} (${list(i.columns, 'spanner')})`
 }
 
 const postgresIndex = (table: string, i: IndexDraft): string =>
@@ -605,6 +619,28 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
     // A column that is added later starts empty, and only then takes a default.
     for (const c of added) if (c.default.trim()) out.push(`ALTER TABLE ${table} ALTER COLUMN ${q(c.name)} SET DEFAULT ${c.default.trim()}`)
     if (addPrimary) out.push(`ALTER TABLE ${table} ${addPrimary}`)
+    if (after.name.trim() !== before.name) out.push(`ALTER TABLE ${table} RENAME TO ${q(after.name)}`)
+    return out
+  }
+
+  if (engine === 'spanner') {
+    const dot = before.name.lastIndexOf('.') + 1
+    for (const n of goneKeys) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(n)}`)
+    for (const n of goneChecks) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(n)}`)
+    for (const n of goneIndexes) out.push(`DROP INDEX ${dot ? `${q(before.name.slice(0, dot - 1))}.` : ''}${q(n)}`)
+    for (const c of dropped) out.push(`ALTER TABLE ${table} DROP COLUMN ${q(c.from!)}`)
+    for (const c of kept) if (c.name.trim() !== c.from) out.push(`ALTER TABLE ${table} RENAME COLUMN ${q(c.from!)} TO ${q(c.name)}`)
+    for (const c of kept) {
+      const was = old.get(c.from!)!
+      const column = `ALTER TABLE ${table} ALTER COLUMN ${q(c.name)}`
+      // The whole column is said again, so a default that is left out would be lost.
+      if (c.type.trim() !== was.type.trim() || c.nullable !== was.nullable) out.push(`${column} ${spannerColumn(c)}`)
+      else if (c.default.trim() !== was.default.trim()) out.push(c.default.trim() ? `${column} SET DEFAULT (${withoutBrackets(c.default.trim(), engine)})` : `${column} DROP DEFAULT`)
+    }
+    for (const c of added) out.push(`ALTER TABLE ${table} ADD COLUMN ${q(c.name)} ${spannerColumn(c)}`)
+    for (const i of newIndexes) out.push(spannerIndex(before.name, i))
+    for (const k of newKeys) out.push(`ALTER TABLE ${table} ADD ${keySql(k, engine)}`)
+    for (const c of newChecks) out.push(`ALTER TABLE ${table} ADD ${checkSql(c, engine)}`)
     if (after.name.trim() !== before.name) out.push(`ALTER TABLE ${table} RENAME TO ${q(after.name)}`)
     return out
   }

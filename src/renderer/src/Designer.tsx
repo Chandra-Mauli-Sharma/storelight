@@ -32,6 +32,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
   const big = engine === 'bigquery'
   const snow = engine === 'snowflake'
   const trino = engine === 'trino'
+  const spanner = engine === 'spanner'
   const [before, setBefore] = useState<TableDraft | null>(null)
   const [draft, setDraft] = useState<TableDraft | null>(() => (detail ? null : drawing?.draft ?? blankTable(engine)))
   const [tables, setTables] = useState<Record<string, string[]>>(drawing?.tables ?? {})
@@ -126,9 +127,9 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                 <input aria-label={`Type of column ${i + 1}`} className="mono" list="column-types" value={c.type} disabled={!!c.locked} onChange={(e) => setColumn(c, { type: e.target.value })} />
                 <input aria-label={`Column ${i + 1} is in the primary key`} type="checkbox" checked={c.primaryKey} disabled={(!!before && !canChangePrimary(engine, before)) || (!!detail && (!!c.locked || click)) || trino} title={trino ? 'Trino has no keys' : duck && before?.primary ? 'DuckDB can only give a primary key to a table that has none' : undefined} onChange={(e) => setColumn(c, { primaryKey: e.target.checked, ...(e.target.checked ? { nullable: false } : {}) })} />
                 <input aria-label={`Column ${i + 1} can be empty`} type="checkbox" checked={c.nullable} disabled={!!c.locked || c.primaryKey || ((big || trino) && before?.columns.find((b) => b.from === c.from)?.nullable === true && !!c.from)} title={(big || trino) && c.from ? `${big ? 'BigQuery' : 'Trino'} cannot make a column required once the table exists` : undefined} onChange={(e) => setColumn(c, { nullable: e.target.checked })} />
-                <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || click || big || trino || (hasSchemas(engine) && !!c.from) || (sqlite && (!!detail || !c.primaryKey))} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
+                <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || click || big || trino || ((hasSchemas(engine) || spanner) && !!c.from) || (sqlite && (!!detail || !c.primaryKey))} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
                 <input aria-label={`Default of column ${i + 1}`} className="mono" value={c.default} placeholder="None" disabled={!!c.locked || (c.autoIncrement && !c.default)} onChange={(e) => setColumn(c, { default: e.target.value })} />
-                <input aria-label={`Comment on column ${i + 1}`} value={c.comment} disabled={!!c.locked || sqlite} title={sqlite ? 'SQLite has no comments on columns' : undefined} onChange={(e) => setColumn(c, { comment: e.target.value })} />
+                <input aria-label={`Comment on column ${i + 1}`} value={c.comment} disabled={!!c.locked || sqlite || spanner} title={spanner ? 'Spanner has no comments on columns' : sqlite ? 'SQLite has no comments on columns' : undefined} onChange={(e) => setColumn(c, { comment: e.target.value })} />
                 <button className="icon-button" aria-label={`Remove column ${c.name || i + 1}`} onClick={() => removeColumn(c)}><Icon name="trash" /></button>
               </div>
             ))}

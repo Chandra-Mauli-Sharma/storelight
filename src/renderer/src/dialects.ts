@@ -25,6 +25,11 @@ const BigQuery = SQLDialect.define({
   backslashEscapes: true, doubleQuotedStrings: true, identifierQuotes: '`', hashComments: true, slashComments: false, caseInsensitiveIdentifiers: true,
 })
 
+/** The words for tables come on top of those of BigQuery, which speaks the same language otherwise. */
+const Spanner = SQLDialect.define({
+  ...BigQuery.spec, keywords: `${BigQuery.spec.keywords} check constraint foreign identity index interleave null_filtered parent references sequence storing stored unique view graph match`, types: `${BigQuery.spec.types} float32 max tokenlist uuid`, builtin: `${BigQuery.spec.builtin} pending_commit_timestamp get_next_sequence_value bit_reverse new_uuid search tokenize_fulltext`,
+})
+
 const Snowflake = SQLDialect.define({
   keywords: 'all alter and any as asc asof at before begin between by call case cast clone cluster column comment commit connect copy create cross cube current_date current_role current_schema current_timestamp current_user current_warehouse database declare default delete desc describe distinct do drop dynamic else elseif end except exception execute exists explain false fetch file first flatten following for foreign format from full function grant group having ilike immediate in increment inner insert integration intersect into is join key language last lateral left let like limit list local masking match_recognize matched materialized merge minus natural not null nulls offset on or order outer over overwrite partition pattern pipe pivot preceding primary procedure qualify range recluster references regexp rename replace resultset return returns revoke right rlike role rollback rollup row rows sample schema secure select sequence set sets show stage start stream swap table tablesample tag task temporary then to transaction transient trigger true truncate unbounded undrop union unique unpivot unset update use using values view warehouse when where while window with within',
   types: 'array bigint binary boolean char date datetime decfloat decimal double float geography geometry int integer map number numeric object real smallint string text time timestamp timestamp_ltz timestamp_ntz timestamp_tz tinyint varbinary varchar variant vector',
@@ -63,7 +68,7 @@ const Oracle = SQLDialect.define({
   types: PLSQL.spec.types ?? '', builtin: PLSQL.spec.builtin ?? '', doubleDollarQuotedStrings: false, doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~:', caseInsensitiveIdentifiers: true, plsqlQuotingMechanism: true, unquotedBitLiterals: false,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'couch' | 'qdrant' | 'neo4j' | 'firestore'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery, snowflake: Snowflake, trino: Trino, influx: InfluxQL }
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'couch' | 'qdrant' | 'neo4j' | 'firestore'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery, spanner: Spanner, snowflake: Snowflake, trino: Trino, influx: InfluxQL }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -87,7 +92,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'spanner' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

@@ -34,7 +34,7 @@ export function notesFrom(answer: string, details: TableDetail[]): Map<string, T
   return found
 }
 
-export const canComment = (engine: Engine): boolean => engine !== 'sqlite' && engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' && engine !== 'couch' && engine !== 'qdrant' && engine !== 'firestore' && engine !== 'neo4j'
+export const canComment = (engine: Engine): boolean => engine !== 'sqlite' && engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' && engine !== 'couch' && engine !== 'qdrant' && engine !== 'firestore' && engine !== 'neo4j' && engine !== 'spanner'
 
 /** Statements that save new descriptions as comments. MySQL needs its own CREATE TABLE, to repeat each column as it is. */
 export function commentSql(detail: TableDetail, notes: TableNotes, engine: Engine, createSql: string): string[] {

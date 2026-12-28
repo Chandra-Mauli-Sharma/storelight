@@ -1,4 +1,5 @@
 import { FIRESTORE_HOST, firestoreOptions, writeFirestoreOptions } from './firestore'
+import { SPANNER_HOST, spannerOptions, writeSpannerOptions } from './spanner'
 import { BIGQUERY_HOST, bigqueryOptions, writeBigqueryOptions } from './bigquery'
 import { mssqlOptions, signInOf, writeMssqlOptions } from './mssql'
 import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowflake'
@@ -8,7 +9,7 @@ import { cleanMotherDuck, motherDuckToken } from './motherduck'
 import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -281,6 +282,22 @@ function firestoreUrl(url: string): ParsedUrl | null {
   return { engine: 'firestore', host: host?.replace(/^\[|\]$/g, '') ?? FIRESTORE_HOST, port: port ? Number(port) : PORTS.firestore, database: chosen, user: '', options, tls: { mode: host ? 'disable' : 'verify' } }
 }
 
+/**
+ * spanner://project/instance/database, and the names that Google's libraries use, which all have projects/…/instances/…/databases/… in them.
+ * A host in them is that of the emulator, whose port for programs is 9010, and 9020 for the web.
+ */
+function spannerUrl(url: string): ParsedUrl | null {
+  const [, host, project, instance, database, query] = /(?:\/\/([^/]*)\/)?projects\/([^/?;]+)\/instances\/([^/?;]+)(?:\/databases\/([^/?;]+))?\/?(?:[?;](.*))?$/i.exec(url) ?? [undefined, '', .../^spanner:\/\/([^/?]+)\/([^/?]+)(?:\/([^/?]+))?\/?(?:\?(.*))?$/i.exec(url)?.slice(1) ?? []]
+  if (!project || !instance) return null
+  const settings = new URLSearchParams((query ?? '').replaceAll(';', '&'))
+  const options = writeSpannerOptions({ project: decode(project), instance: decode(instance), key: settings.get('credentials') ?? '' })
+  try { spannerOptions(options) } catch { return null }
+  const [, name, port] = /^(\[[^\]]+\]|[^:]*)(?::(\d+))?$/.exec(host ?? '') ?? []
+  const test = Boolean(name) && !/googleapis\.com$/i.test(name!)
+  const local = test || /^true$/i.test(settings.get('autoConfigEmulator') ?? '')
+  return { engine: 'spanner', host: test ? name!.replace(/^\[|\]$/g, '') : local ? '127.0.0.1' : SPANNER_HOST, port: local ? (port && port !== '9010' ? Number(port) : 9020) : PORTS.spanner, database: decode(database ?? ''), user: '', options, tls: { mode: local ? 'disable' : 'verify' } }
+}
+
 /** The two usual ways to write a BigQuery connection: bigquery://project/dataset, and the one for JDBC. */
 function bigqueryUrl(url: string): ParsedUrl | null {
   const jdbc = /^jdbc:bigquery:\/\/[^;]*;(.*)$/i.exec(url)
@@ -398,6 +415,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (settings) return settings
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
   if (/^(?:jdbc:oracle:(?:thin|oci):|oracle(?:\+\w+)?:\/\/)|^(?:[^\s@]+@)?\(\s*DESCRIPTION\s*=|^[^\s/@:]+\/[^\s]*@(?:\/\/)?[^\s/@:]+:\d+\/[\w.$#]+$/i.test(bare)) return oracleUrl(bare)
+  if (/^(?:jdbc:)?(?:cloud)?spanner(?:\+\w+)?:|^projects\/[^/]+\/instances\//i.test(bare)) return spannerUrl(bare)
   if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
   if (/^(?:jdbc:)?snowflake:\/\//i.test(bare)) return snowflakeUrl(bare)
   if (/^firestore:\/\/|^https:\/\/console\.(?:firebase|cloud)\.google\.com\/(?:[^?#]*\/)?firestore(?:[/?]|$)/i.test(bare)) return firestoreUrl(bare)

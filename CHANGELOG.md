@@ -2,6 +2,10 @@
 
 Newest first. Small fixes are left out.
 
+## 1.80 (30 December 2026)
+
+- Connect to Google Spanner: browse and edit rows, transactions, imports, the table designer, the diagram with interleaved tables, and query plans
+
 ## 1.79 (29 December 2026)
 
 - Change the primary key of a table that exists, in *Change structure*: add or remove a column, or give a key to a table that has none. For MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, BigQuery and Snowflake, and in DuckDB for a table without a key

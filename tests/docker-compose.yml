@@ -190,6 +190,11 @@ services:
       interval: 2s
       retries: 60
 
+  # Google's own emulator, with the web on this port. Its instance and databases are made by the tests.
+  spanner:
+    image: gcr.io/cloud-spanner-emulator/emulator
+    ports: ['127.0.0.1:19020:9020']
+
   neo4j:
     image: neo4j:community
     environment: { NEO4J_AUTH: neo4j/testpassword, NEO4J_server_memory_heap_max__size: 512m, NEO4J_server_memory_pagecache_size: 128m }
