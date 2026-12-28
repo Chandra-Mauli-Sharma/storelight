@@ -502,7 +502,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
             </>
           )}
         </details>
-        <details open={(p.tls.mode === 'verify' && !region && !big && !snow) || Boolean(existing?.startSql)}>
+        <details open={(p.tls.mode === 'verify' && !region && !big && !snow && !athena) || Boolean(existing?.startSql)}>
           <summary>{hosted ? 'Timeouts' : isSql(p.engine) && !isStateless(p.engine) ? 'Encryption, timeouts and start-up SQL' : 'Encryption and timeouts'}</summary>
           {!hosted && <label className="field"><span>Encryption (TLS)</span>
             <select value={p.tls.mode} onChange={(e) => setTls({ mode: e.target.value as ConnectionProfile['tls']['mode'] })}>

@@ -2,6 +2,11 @@
 
 Newest first. Small fixes are left out.
 
+## 1.78 (29 December 2026)
+
+- Connect to Amazon Athena with an access key or an AWS profile. It is under Trino. Listing tables and columns costs nothing, and each result says how much Athena read. *Stop* stops the query in AWS too
+- Connect to MotherDuck with an access token. It is under DuckDB, and works as a DuckDB file does
+
 ## 1.77 (28 December 2026)
 
 - Connect to Turso, any other libSQL server, and Cloudflare D1. They are under SQLite, and browsing, editing, the table designer, the diagram, import, copying and backup work as with a file

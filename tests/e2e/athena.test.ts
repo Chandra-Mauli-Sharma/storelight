@@ -33,7 +33,6 @@ it('asks for a token of MotherDuck', async () => {
   await dialog().getByLabel('Database', { exact: true }).fill('my_db')
   await dialog().getByRole('button', { name: 'Test' }).click()
   await dialog().getByText('Enter an access token of MotherDuck.').waitFor()
-  await page.screenshot({ path: '/tmp/s178/motherduck.png' }).catch(() => {})
 })
 
 it('connects to Amazon Athena and opens a table', async () => {
@@ -43,7 +42,6 @@ it('connects to Amazon Athena and opens a table', async () => {
   await dialog().getByLabel('Access key ID').fill(ATHENA_KEYS.id)
   await dialog().getByText('Another server, for testing').click()
   expect(await dialog().getByLabel('Host', { exact: true }).inputValue()).toBe('athena.ap-south-1.amazonaws.com')
-  await page.screenshot({ path: '/tmp/s178/athena.png' }).catch(() => {})
   await dialog().getByLabel('Host', { exact: true }).fill('127.0.0.1')
   await dialog().getByLabel('Port', { exact: true }).fill(String(server.port))
   await dialog().locator('summary').filter({ hasText: 'Encryption' }).click()
@@ -57,10 +55,12 @@ it('connects to Amazon Athena and opens a table', async () => {
   await dialog().getByRole('button', { name: 'Save and connect' }).click()
   await dialog().waitFor({ state: 'detached' })
   expect(await readFile(join(folder, 'connections.json'), 'utf8')).not.toContain(ATHENA_KEYS.secret)
+  await page.getByRole('treeitem', { name: 'dynamo' }).waitFor()
   await page.getByRole('treeitem', { name: 'shop' }).click()
+  await page.getByRole('treeitem', { name: 'log_00' }).waitFor()
+  await page.getByLabel('Filter tables').fill('orders')
   await page.getByRole('treeitem', { name: 'orders' }).click()
   await panel().getByText('c1', { exact: true }).waitFor()
-  await page.screenshot({ path: '/tmp/s178/orders.png' }).catch(() => {})
 })
 
 it('offers only what Athena can do', async () => {

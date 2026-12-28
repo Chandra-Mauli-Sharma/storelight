@@ -37,6 +37,8 @@ No database at hand? [Try it in your browser](https://chandra-mauli-sharma.githu
 | **ClickHouse** | Query, browse, chart, explain, import and export |
 | **BigQuery** | The same, with a limit on what a query may read and cost (new) |
 | **Snowflake** | The same, with an access token or a private key (new) |
+| **Amazon Athena** | Browse without cost, query, and see how much each query read (new) |
+| **MotherDuck** | Everything that works with a DuckDB file (new) |
 | **Trino** | Every catalog, schema, table, view and function, and queries that join several databases (new) |
 | **InfluxDB** | Versions 1, 2 and 3: measurements as tables with the newest points first, InfluxQL, Flux and SQL, charts, imports and writing points (new) |
 | **MongoDB** | Browse and edit documents, and run commands such as `db.orders.find({ status: "paid" })` |
