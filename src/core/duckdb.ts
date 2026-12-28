@@ -38,11 +38,11 @@ export function duckdbKind(type: string): ColumnKind {
 export const typeName = (type: string): string => type.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|[^'"]+/g, (part) => (/^['"]/.test(part) ? part : part.toLowerCase()))
 const resultColumn = ({ name, type }: DuckColumn): ResultSet['columns'][number] => ({ name, type: typeName(type), kind: duckdbKind(type) })
 
-function friendly({ message: given, interrupted }: { message: string; interrupted?: boolean }, sql = ''): DbError {
+export function friendly({ message: given, interrupted }: { message: string; interrupted?: boolean }, sql = ''): DbError {
   const message = given.replace(/^Failed to \w+ statements?: /i, '')
   if (interrupted) return new DbError('Cancelled.', { code: 'CANCELLED' })
   if (/could not set lock|conflicting lock|being used by another process/i.test(message)) return new DbError('Another program has this file open. DuckDB lets only one program write to a file, so close it there and try again.', { code: 'DUCKDB_LOCKED' })
-  if (/motherduck/i.test(message) && /extension|install|download|HTTP/i.test(message) && !/token/i.test(message)) return new DbError('DuckDB could not get its part for MotherDuck, which it downloads from extensions.duckdb.org the first time.', { code: 'MOTHERDUCK_EXTENSION', detail: message })
+  if (/motherduck/i.test(message) && /could not establish connection|failed to download|could not connect|HTTP Error|unavailable/i.test(message)) return new DbError('MotherDuck cannot be reached. DuckDB needs extensions.duckdb.org the first time and api.motherduck.com each time, and a firewall or a proxy may be in the way.', { code: 'UNREACHABLE', detail: message })
   if (/motherduck|\bjwt\b/i.test(message) && /token|authenticat|unauthori[sz]ed|sign.?in/i.test(message)) return new DbError('MotherDuck did not accept this token.', { code: 'AUTHENTICATION_FAILED', detail: message })
   if (/not a valid DuckDB database file/i.test(message)) return new DbError('This file is not a DuckDB database, or it is encrypted.', { code: 'DUCKDB_INVALID' })
   if (/version number|storage version|newer version of DuckDB/i.test(message)) return new DbError('This file was made by another version of DuckDB, which this one cannot read.', { code: 'DUCKDB_VERSION', detail: message })
