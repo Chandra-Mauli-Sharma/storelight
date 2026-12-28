@@ -4,7 +4,8 @@ import { SendTo } from './Places'
 import { alertText, CARD_ROWS, chartOf, crossed, filled, filtersOf, mainValue, moveCard, numberOf, type Alert, type Dashboard, type DashboardCard, type Filter } from '../../shared/dashboard'
 import { missingName } from '../../shared/sharing'
 import { judge, splitStatements } from '../../shared/sql'
-import type { DbErrorInfo, Engine, ResultSet } from '../../shared/types'
+import { isSql, type DbErrorInfo, type Engine, type ResultSet } from '../../shared/types'
+import { measures } from '../../shared/whyChange'
 import { connect, formatCount } from './actions'
 import { BoardWriter } from './BoardWriter'
 import { ChartView } from './ChartView'
@@ -16,6 +17,7 @@ import { Icon } from './icons'
 import { ContextMenu, type MenuItem } from './menu'
 import { RepeatButton, useRepeat } from './Repeat'
 import { useShown } from './shown'
+import { WhyChange, type Changed } from './WhyChange'
 import { api, errorInfo } from './request'
 import { attempt, dropTabs, getState, newQuery, profileOf, renameDashboardTabs, setStatus, toast, useApp, type DashboardTab as Tab } from './state'
 
@@ -311,6 +313,7 @@ function Card({ card, shown, filters, onAlert, onEdit, busy, dragged, place, onD
   const connecting = useApp((s) => Boolean(s.connecting[card.connectionId]))
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [drawing, setDrawing] = useState(false)
+  const [explaining, setExplaining] = useState<Changed | null>(null)
   const [selection, setSelection] = useState<{ anchor: CellRef; focus: CellRef } | null>(null)
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const set = shown?.set
@@ -338,6 +341,7 @@ function Card({ card, shown, filters, onAlert, onEdit, busy, dragged, place, onD
     { label: 'Open the query', disabled: !profile, run: () => newQuery({ title: card.title, sql: card.sql, connectionId: card.connectionId, database: card.database }) },
     { label: 'Edit the query', disabled: !profile, run: onEdit },
     { label: 'Ask AI about this', disabled: !set || !ready || !('sql' in ready), run: () => void askWhy() },
+    ...(isSql(profile?.engine) && set && measures(set.columns).length ? [{ label: 'Explain a change', disabled: !ready || !('sql' in ready), run: () => { if (ready && 'sql' in ready) setExplaining({ connection: card.connectionId, database: card.database, sql: ready.sql, set }) } }] : []),
     { label: 'Rename', run: () => void rename() },
     ...(card.show === 'number' ? [{ label: card.alert ? 'Change the alert' : 'Set an alert', run: onAlert }] : []), 'line',
     ...(['number', 'chart', 'table'] as const).map((show) => ({ label: `Show as ${show === 'number' ? 'a number' : show === 'chart' ? 'a chart' : 'a table'}`, checked: card.show === show, run: () => onChange({ show }) })),
@@ -369,6 +373,7 @@ function Card({ card, shown, filters, onAlert, onEdit, busy, dragged, place, onD
         : <div className="with-inspector"><Grid engine={profile.engine} columns={veil.columns} rows={veil.rows} personal={veil.kinds} selection={selection} onSelect={setSelection} hidden={hidden} onHide={setHidden} /></div>}
       {set?.truncated && card.show !== 'number' && <p className="card-note muted">Only the first {formatCount(CARD_ROWS)} rows</p>}
       {menu && <ContextMenu {...menu} items={items} close={() => setMenu(null)} />}
+      {explaining && <WhyChange about={explaining} onClose={() => setExplaining(null)} />}
     </section>
   )
 }

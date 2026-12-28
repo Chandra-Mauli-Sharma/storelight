@@ -46,6 +46,8 @@ import { ResultCompare, type OtherResult } from './ResultCompare'
 import { ContextMenu } from './menu'
 import { TranslateDialog } from './TranslateDialog'
 import { RaceDialog, type Side } from './RaceDialog'
+import { WhyChange } from './WhyChange'
+import { pointsOf } from '../../shared/whyChange'
 import { DIALECT_NAMES, translates, type Dialect } from '../../shared/translate'
 import { suggestMap, type MapConfig } from '../../shared/geo'
 import { suggestPivot, type PivotConfig } from '../../shared/pivot'
@@ -627,6 +629,7 @@ const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c)
 
 function ResultView({ set, sql, written, undo, tab, engine, profile, locked, chart, setChart, others, drafts, setDrafts, reload }: ResultProps): ReactElement {
   const kept = chart?.columns === columnsOf(set) && set.rows.length > 0 ? chart : null
+  const [explaining, setExplaining] = useState(false)
   const [against, setAgainst] = useState<OtherResult | null>(null)
   const [choosing, setChoosing] = useState<{ x: number; y: number } | null>(null)
   const pivoted = against ? null : kept?.pivot ?? null
@@ -852,6 +855,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
       {tracing !== null && profile && <LineageDialog profile={profile} database={tab.database || getState().connected[profile.id]?.database || ''} about={{ sql, column: tracing, name: set.columns[tracing]!.name }} onClose={() => setTracing(null)} />}
       {scheduling && profile && <ScheduleDialog schedule={newSchedule({ name: /^Query \d+$/.test(tab.title) ? '' : tab.title, connectionId: profile.id, database: tab.database, sql })} onClose={() => setScheduling(false)} />}
       {combining && profile && <CombineDialog from={{ connectionId: profile.id, database: catalogDatabase(profile.id, tab.database) || tab.database, source: { sql }, name: from?.detail.name ?? (/^Query \d+$/.test(tab.title) ? 'result' : tab.title) }} onClose={() => setCombining(false)} />}
+      {explaining && profile && <WhyChange about={{ connection: profile.id, database: tab.database, sql, set }} onClose={() => setExplaining(false)} />}
       {pinning && profile && <PinDialog set={set} sql={sql} written={written} engine={engine} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}
       {pending > 0 && (
         <div className="savebar" role="status">
@@ -879,6 +883,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         <ExportMenu engine={engine} onPick={(f, personal) => void exportAs(f, personal)} onCombine={repeats && !locked && profile ? () => setCombining(true) : undefined} disabled={exporter.running !== null} />
         {repeats && !locked && profile && <button className="quiet" title="Put this on a dashboard" onClick={() => setPinning(true)}><Icon name="dashboards" />Pin</button>}
         {repeats && !locked && profile && <button className="icon-button" aria-label="Run on a schedule" title="Run this on a schedule" onClick={() => setScheduling(true)}><Icon name="schedule" /></button>}
+        {repeats && !locked && profile && isSql(engine) && !pending && pointsOf(set.columns, set.rows) && <button className="quiet" title="See which parts of the data made a number go up or down" onClick={() => setExplaining(true)}><Icon name="spark" />Why?</button>}
         {others.length > 0 && <button className="quiet" aria-pressed={against !== null} aria-haspopup="menu" disabled={pending > 0} title={pending ? 'Save or discard your changes first' : 'See what is different from an earlier run, or from another result'} onClick={(e) => { const box = e.currentTarget.getBoundingClientRect(); setChoosing({ x: box.left, y: box.top - 40 - others.length * 30 }) }}><Icon name="compare" />Compare</button>}
         <button className="quiet" aria-pressed={pivoted !== null} disabled={!set.rows.length || pending > 0} title="Group the rows, with the values of a column across the top" onClick={() => { setAgainst(null); setChart(pivoted ? null : { columns: columnsOf(set), config: null, pivot: suggestPivot(set.columns, set.rows) }) }}><Icon name="table" />Pivot</button>
         <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => { setAgainst(null); setChart(drawn ? null : { columns: columnsOf(set), config: suggestChart(set.columns, set.rows) }) }}><Icon name="chart" />Chart</button>

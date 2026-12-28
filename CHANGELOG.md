@@ -4,6 +4,7 @@ Newest first. Small fixes are left out.
 
 ## 1.73 (28 December 2026)
 
+- AI explains why a number changed: press *Why?* under a result such as sales by month, or choose *Explain a change* on a dashboard card, and pick two points. AI writes queries that split the number by region, product and more. Storelight runs them, checks that the parts add up, and names the part that made the change. The rows stay on your computer
 - Draw a database: in the diagram, press *Draw a table*, pull a line from a column to another table for a foreign key, and create it all in the database at once, in an order that works. What you drew stays until then, and you see the SQL first. For MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, Snowflake, SQLite and DuckDB
 - A speed test of two queries: choose *Speed Test of Two Queries…* in the Query menu. Both run in turns, on one database or on two, and you see which is faster, by how much, whether that may be chance, and whether both give the same rows
 - Translate a query to another kind of database: MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite and DuckDB, each to each. Choose another connection for a query, or search for *Translate the query*. It works without AI, and says what to look at, such as a comparison that tells capitals from small letters on one side only

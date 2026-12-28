@@ -552,3 +552,38 @@ it('draws tables and keys in the diagram, and makes them in the database', async
   expect(await onServer(`SELECT string_agg(conrelid::regclass || ' ' || confrelid::regclass, ',') FROM pg_constraint WHERE contype = 'f'`, 'faster')).toBe('visits places')
   expect(problems).toEqual([])
 })
+
+it('finds what made a number fall, with sums that it checks', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await panel().getByLabel('Connection', { exact: true }).selectOption({ label: 'Postgres' })
+  const half = `CASE WHEN id <= 150000 THEN '2026-01' ELSE '2026-02' END`
+  const some = 'WHERE id <= 150000 OR buyer >= 25000 OR id % 10 = 0'
+  await write(`SELECT ${half} AS month, count(*) AS sales FROM sales ${some} GROUP BY 1 ORDER BY 1`)
+  await panel().getByRole('button', { name: 'Run', exact: true }).click()
+  await panel().getByRole('gridcell', { name: '82500' }).waitFor()
+  await panel().getByRole('button', { name: 'Why?' }).click()
+  const why = dialog('Explain a change')
+  await why.getByText('−67,500 (−45%)').waitFor()
+  const split = (by: string, where = some): string => `SELECT ${by} AS part, count(*) FILTER (WHERE id <= 150000) AS before, count(*) FILTER (WHERE id > 150000) AS after FROM sales ${where} GROUP BY 1`
+  answer = say([{ by: 'last digit', sql: split('(id / 10 % 2)::text') }, { by: 'kind of buyer', sql: split(`CASE WHEN buyer < 25000 THEN 'small' ELSE 'large' END`) }, { by: 'everything', sql: split(`'all'`, '') }, { by: 'nothing', sql: 'DELETE FROM sales' }, { by: 'mistake', sql: 'SELECT nothing FROM sales' }])
+  await why.getByRole('button', { name: 'Explain', exact: true }).click()
+  await why.getByText('Most of it comes from “small”: −67,500 of −67,500, or 100%.').waitFor()
+  expect(asked.at(-1)).toContain('was 150000 for month "2026-01" and 82500 for month "2026-02"')
+  expect(await why.getByRole('heading', { level: 3 }).allInnerTexts()).toEqual(['By kind of buyer', 'By last digit', 'By everything', 'By mistake'])
+  await why.getByRole('region', { name: 'By everything' }).getByText('do not add up').waitFor()
+  await shot('why-change')
+  answer = 'Small buyers bought far less.'
+  await why.getByRole('button', { name: 'Put it in words' }).click()
+  await why.getByText('Small buyers bought far less.').waitFor()
+  expect(asked.at(-1)).toContain('["small",75000,7500]')
+  expect(asked.at(-1)).not.toContain('SELECT')
+  await why.getByRole('button', { name: 'Close', exact: true }).click()
+  // A card with one number has no two points, so the times are named in words.
+  await page.getByRole('tab', { name: /^Totals/ }).click()
+  await panel().getByRole('button', { name: 'Options for Sales by total' }).click()
+  await page.getByRole('menuitem', { name: 'Explain a change' }).click()
+  await dialog('Explain a change').getByLabel('Before').waitFor()
+  await dialog('Explain a change').getByRole('button', { name: 'Close', exact: true }).click()
+  expect(await onServer('SELECT count(*) FROM sales', 'faster')).toBe('300000')
+  expect(problems).toEqual([])
+})
