@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const { version, name, optionalDependencies = {} } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'))
 const { platform, arch } = process
 
-const HELP = `Storelight ${version}, a client for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Snowflake, Trino, InfluxDB, MongoDB, CouchDB, Neo4j, Cassandra, DynamoDB, Elasticsearch and Redis.
+const HELP = `Storelight ${version}, a client for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Snowflake, Trino, InfluxDB, MongoDB, CouchDB, Neo4j, Cassandra, DynamoDB, Firestore, Elasticsearch and Redis.
 
   npx ${name}@latest             install or update Storelight, and open it
   npx ${name}@latest --no-open   install or update only
