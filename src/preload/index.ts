@@ -1,6 +1,6 @@
 import type { AssistantPiece } from '../shared/assistant'
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { Bridge, MenuCommand } from '../shared/api'
+import type { Bridge, Elsewhere, MenuCommand } from '../shared/api'
 import type { AiStatus, ApprovalRequest, ExportProgress, LiveBatch } from '../shared/types'
 
 function listen<T>(channel: string, listener: (value: T) => void): () => void {
@@ -27,6 +27,8 @@ const bridge: Bridge = {
   onAssistantText: (listener) => listen<AssistantPiece>('assistant-text', listener),
   onLive: (listener) => listen<LiveBatch>('live', listener),
   onMenu: (listener) => listen<MenuCommand>('menu', listener),
+  onElsewhere: (listener) => listen<Elsewhere>('elsewhere', listener),
+  onTabsBack: (listener) => listen<unknown[]>('tabs-back', listener),
   platform: process.platform,
 }
 contextBridge.exposeInMainWorld('bridge', bridge)

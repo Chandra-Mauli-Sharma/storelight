@@ -1,5 +1,6 @@
 import { access, constants, realpath } from 'node:fs/promises'
 import type { Diagram } from '../shared/diagram'
+import { withoutBrackets } from '../shared/checks'
 import { judge, literal } from '../shared/sql'
 import type { ColumnKind, DbObject, ForeignKey, ObjectKind, ResultSet, ServerInfo, TableDetail, TableIndex } from '../shared/types'
 import { clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
@@ -313,6 +314,7 @@ export class DuckdbSession implements DbSession {
       `SELECT constraint_name, constraint_type, unnest(constraint_column_names), referenced_table, unnest(CASE WHEN constraint_type = 'FOREIGN KEY' THEN referenced_column_names ELSE constraint_column_names END)
        FROM duckdb_constraints() WHERE ${at} AND table_name = ${t} AND constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') ORDER BY constraint_index`,
     )
+    const checkRows = view ? [] : await this.read(`SELECT constraint_name, expression FROM duckdb_constraints() WHERE ${at} AND table_name = ${t} AND constraint_type = 'CHECK' ORDER BY constraint_index`)
     const indexRows = view ? [] : await this.read(`SELECT index_name, is_unique, unnest(expressions::VARCHAR[]) FROM duckdb_indexes() WHERE ${at} AND table_name = ${t} ORDER BY index_name`)
     const incoming = view ? [] : await this.read(
       `SELECT constraint_name, schema_name, table_name, unnest(constraint_column_names), unnest(referenced_column_names) FROM duckdb_constraints() WHERE ${at} AND constraint_type = 'FOREIGN KEY' AND referenced_table = ${t} ORDER BY table_name, constraint_index`,
@@ -353,7 +355,8 @@ export class DuckdbSession implements DbSession {
     const required = new Set(columns.filter((c) => !c.nullable).map((c) => c.name))
     const key = primary.length ? primary : all.find((i) => i.unique && plain.get(i.name) && i.columns.every((c) => required.has(c)))?.columns
     return {
-      schema, name: table, kind: view ? 'view' : 'table', columns, indexes: all, foreignKeys: [...foreignKeys.values()], referencedBy: incomingKeys(incoming), rowKey: view ? [] : (key ?? []),
+      schema, name: table, kind: view ? 'view' : 'table', columns, indexes: all, foreignKeys: [...foreignKeys.values()],
+      ...(view ? {} : { checks: checkRows.map(([name, sql]) => ({ name: name!, sql: withoutBrackets(sql ?? '', 'duckdb'), fixed: 'DuckDB cannot remove a rule from a table that exists.' })) }), referencedBy: incomingKeys(incoming), rowKey: view ? [] : (key ?? []),
     }
   }
 

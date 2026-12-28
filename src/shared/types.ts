@@ -204,6 +204,15 @@ export interface ForeignKey {
   onUpdate: string
   onDelete: string
 }
+/** A rule that every row has to keep. */
+export interface TableCheck {
+  /** Empty when the rule has no name, as in SQLite. */
+  name: string
+  /** The condition, without CHECK and the brackets around it. */
+  sql: string
+  /** Why it cannot be removed by itself. */
+  fixed?: string
+}
 /** Another table whose rows point at this one. */
 export interface IncomingKey {
   schema: string
@@ -219,6 +228,8 @@ export interface TableDetail {
   columns: TableColumn[]
   indexes: TableIndex[]
   foreignKeys: ForeignKey[]
+  /** Only for the databases that have them. */
+  checks?: TableCheck[]
   referencedBy: IncomingKey[]
   /** Columns that identify one row, or empty when the table has no usable key. */
   rowKey: string[]

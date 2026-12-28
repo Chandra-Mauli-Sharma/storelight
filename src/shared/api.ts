@@ -270,6 +270,14 @@ export interface Requests {
   getTabs(): SavedTab[]
   saveTabs(tabs: SavedTab[]): void
   setUnsavedEdits(count: number): void
+  /** Opens a window of its own for these tabs, which are the ones of the page as they are. */
+  openWindow(tabs: unknown[], connected: Record<string, ServerInfo>): void
+  /** What a window that was opened that way starts with. Null in the main window. */
+  windowStart(): WindowStart | null
+  /** Notes the tabs of this window, and the connections it has unfinished work on. */
+  keepWindow(tabs: unknown[], busy: string[]): void
+  /** Whether another window has unfinished work on this connection. */
+  busyElsewhere(connection: string): boolean
 
   aiStatus(): AiStatus
   saveAi(settings: AiSettings): AiStatus
@@ -319,9 +327,13 @@ export interface Requests {
 }
 export type RequestName = keyof Requests
 
+export interface WindowStart { tabs: unknown[]; connected: Record<string, ServerInfo> }
+/** Something that another window did. */
+export interface Elsewhere { settings?: Settings; profiles?: true; connected?: [id: string, info: ServerInfo]; gone?: string }
+
 export type MenuCommand =
   | 'bring-connections' | 'find-servers' | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
-  | 'sidebar' | 'beside' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
+  | 'sidebar' | 'beside' | 'own-window' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
   | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins' | 'phone'
   | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format' | 'rename' | 'translate' | 'race'
 
@@ -346,6 +358,10 @@ export interface Bridge {
   onAssistantText(listener: (piece: AssistantPiece) => void): () => void
   onLive(listener: (batch: LiveBatch) => void): () => void
   onMenu(listener: (command: MenuCommand) => void): () => void
+  /** Only in the app, which can have several windows. */
+  onElsewhere?(listener: (what: Elsewhere) => void): () => void
+  /** The tabs of a window that was closed. */
+  onTabsBack?(listener: (tabs: unknown[]) => void): () => void
   readonly platform: string
   /** Only on the page of a team server: people, connections or requests have changed. */
   onTeam?(listener: () => void): () => void

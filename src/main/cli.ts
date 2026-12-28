@@ -18,6 +18,7 @@ import { App } from './handlers'
 import { newDatabase } from './openFiles'
 import { Profiles } from './profiles'
 import { inFolder } from './store'
+import { Windows } from './windows'
 
 type Query = Extract<CliCommand, { command: 'query' }>
 const DATABASE_FILES: Record<string, 'sqlite' | 'duckdb'> = { '.sqlite': 'sqlite', '.sqlite3': 'sqlite', '.db': 'sqlite', '.db3': 'sqlite', '.duckdb': 'duckdb', '.ddb': 'duckdb' }
@@ -62,7 +63,7 @@ async function open(name: string, folder: string, scratch: string): Promise<Work
   if (!DATA_FILES.includes(ending)) throw new DbError(`${name} is not a file that Storelight can open.`)
   // Read into a database in a folder that is gone when the command ends.
   const own = join(scratch, 'files')
-  const reader = new App(own, new Profiles(own), () => { throw new Error('There is no window.') }, () => {}, { notify: () => {}, attention: () => {} })
+  const reader = new App(own, new Profiles(own), new Windows(() => ({}), '', async () => {}, () => {}), () => {}, { notify: () => {}, attention: () => {} })
   const { profile, tables, problems } = await reader.openFiles([path], crypto.randomUUID())
   await reader.shutdown()
   for (const p of problems) say(`${p.file}: ${p.message}`)

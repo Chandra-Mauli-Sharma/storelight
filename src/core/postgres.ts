@@ -2,9 +2,10 @@ import type { Duplex } from 'node:stream'
 import pg from 'pg'
 import Cursor from 'pg-cursor'
 import type { Diagram } from '../shared/diagram'
+import { withoutBrackets } from '../shared/checks'
 import { judge, literal, qualified, quoteIdent } from '../shared/sql'
 import type {
-  Cell, ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableColumn, TableDetail, TableIndex,
+  Cell, ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableCheck, TableColumn, TableDetail, TableIndex,
 } from '../shared/types'
 import {
   cellSize, clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
@@ -414,6 +415,10 @@ export class PostgresSession implements DbSession {
        WHERE c.conrelid = ${oid} AND c.contype = 'f' ORDER BY c.conname, k.n`,
     )
 
+    const checkRows = await this.read(
+      `SELECT conname, pg_catalog.pg_get_constraintdef(oid), coninhcount > 0 FROM pg_catalog.pg_constraint WHERE conrelid = ${oid} AND contype = 'c' ORDER BY conname`,
+    )
+
     const incoming = await this.read(
       `SELECT c.conname, n.nspname, t.relname, a.attname, fa.attname
        FROM pg_catalog.pg_constraint c
@@ -468,6 +473,10 @@ export class PostgresSession implements DbSession {
       columns: cols,
       indexes: all.map(({ usableKey: _usableKey, ...index }) => index),
       foreignKeys: [...foreignKeys.values()], referencedBy: incomingKeys(incoming),
+      ...(kind === 'table' ? { checks: checkRows.map(([name, sql, inherited]): TableCheck => ({
+        name: name!, sql: withoutBrackets(sql!.replace(/^CHECK\s*/i, '').replace(/(?:\s+(?:NOT VALID|NO INHERIT|NOT ENFORCED))+$/, ''), 'postgres'),
+        ...(inherited === 'true' ? { fixed: 'It comes from the table that this one is a part of.' } : {}),
+      })) } : {}),
       rowKey: key?.columns ?? [],
     }
   }

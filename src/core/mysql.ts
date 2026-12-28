@@ -1,9 +1,10 @@
 import type { Duplex } from 'node:stream'
 import mysql, { type Connection, type ConnectionOptions } from 'mysql2'
 import type { Diagram } from '../shared/diagram'
+import { checksIn } from '../shared/checks'
 import { judge, literal, quoteIdent, qualified } from '../shared/sql'
 import type {
-  Cell, ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableDetail, TableIndex,
+  Cell, ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableCheck, TableDetail, TableIndex,
 } from '../shared/types'
 import {
   cellSize, clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink,
@@ -488,6 +489,13 @@ export class MysqlSession implements DbSession {
        ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`,
     )
 
+    // The catalog of the two servers differs here, and older ones have none. The statement says it on every version.
+    const [made] = type[0]!.includes('VIEW') ? [] : await this.read(`SHOW CREATE TABLE ${qualified(schema, table, 'mysql')}`)
+    const checks = made?.[1] ? checksIn(made[1], 'mysql').map((c): TableCheck => ({
+      name: c.name ?? c.column ?? '', sql: c.sql.replace(/\b_utf8mb[34](?=')/g, ''),
+      ...(c.column !== null ? { fixed: `It is a part of the column ${c.column}.` } : {}),
+    })) : []
+
     const indexes = new Map<string, TableIndex & { partial: boolean }>()
     for (const [name, column, nonUnique, method, subPart] of stats) {
       const index = indexes.get(name!) ?? {
@@ -530,6 +538,7 @@ export class MysqlSession implements DbSession {
       columns: cols,
       indexes: all.map(({ partial: _partial, ...index }) => index),
       foreignKeys: [...foreignKeys.values()],
+      ...(type[0]!.includes('VIEW') ? {} : { checks }),
       referencedBy: incomingKeys(incoming),
       rowKey: key?.columns ?? [],
     }

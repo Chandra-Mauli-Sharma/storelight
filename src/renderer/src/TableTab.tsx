@@ -640,6 +640,13 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
           </tbody>
         </table>
       ) : <p className="muted">No foreign keys.</p>}
+      {detail.checks && <h3>Check constraints</h3>}
+      {!detail.checks ? null : detail.checks.length ? (
+        <table>
+          <thead><tr><th>Name</th><th>Every row keeps</th></tr></thead>
+          <tbody>{detail.checks.map((c, i) => <tr key={i}><td>{c.name || <span className="muted">No name</span>}</td><td className="mono wrap"><Sql className="plain" engine={profile?.engine} text={c.sql} /></td></tr>)}</tbody>
+        </table>
+      ) : <p className="muted">No check constraints.</p>}
       {detail.referencedBy.length > 0 && (
         <>
           <h3>Referenced by</h3>

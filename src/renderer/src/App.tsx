@@ -7,7 +7,7 @@ import { askApproval, McpTab } from './AiAccess'
 import { BringDialog } from './BringDialog'
 import { FoundDialog } from './FoundDialog'
 import { RehearseDialog } from './Rehearse'
-import { closeTabs, connect, openFile, openSample, queryFiles, reopenTab } from './actions'
+import { closeTabs, connect, forgetConnection, openFile, openSample, ownWindow, queryFiles, reopenTab, toOwnWindow } from './actions'
 import { sendCommand, useCommands } from './commands'
 import { PhoneDialog } from './PhoneDialog'
 import { loadPlugins, PluginsDialog } from './plugins'
@@ -60,14 +60,14 @@ export function App(): ReactElement {
   const toasts = useApp((s) => s.toasts)
   const [dialog, setDialog] = useState<Dialog>(null)
   const [sidebar, setSidebar] = useState(() => Number(localStorage.getItem('sidebar')) || 268)
-  const [hidden, setHidden] = useState(() => onPhone() || localStorage.getItem('sidebar-hidden') === 'yes')
-  useEffect(() => { localStorage.setItem('sidebar', String(sidebar)); if (!onPhone()) localStorage.setItem('sidebar-hidden', hidden ? 'yes' : 'no') }, [sidebar, hidden])
+  const [hidden, setHidden] = useState(() => onPhone() || ownWindow || localStorage.getItem('sidebar-hidden') === 'yes')
+  useEffect(() => { localStorage.setItem('sidebar', String(sidebar)); if (!onPhone() && !ownWindow) localStorage.setItem('sidebar-hidden', hidden ? 'yes' : 'no') }, [sidebar, hidden])
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [dragged, setDragged] = useState<string | null>(null)
 
   useEffect(() => {
     void attempt(async () => {
-      const [list, saved, stored] = await Promise.all([api.listProfiles(), api.getSettings(), api.getTabs()])
+      const [list, saved, stored, start] = await Promise.all([api.listProfiles(), api.getSettings(), api.getTabs(), ownWindow ? api.windowStart() : null])
       const restored = stored.filter((t) => !t.table || list.some((p) => p.id === t.connectionId)).map((t): Tab => {
         if (t.table) return { type: 'table', id: t.id, title: t.title, connectionId: t.connectionId!, database: t.database ?? '', schema: t.table.schema, table: t.table.name, filters: t.table.filters }
         if (t.dashboard) return { type: 'dashboard', id: t.id, title: t.title, connectionId: null, database: '', dashboardId: t.dashboard }
@@ -77,6 +77,7 @@ export function App(): ReactElement {
       })
       // The words are chosen before the settings are here, so a page that does not know the language yet starts once more.
       if (keepLanguage(saved.language)) return location.reload()
+      if (start) return setState({ profiles: list, settings: saved, connected: start.connected, tabs: start.tabs as Tab[], activeTab: (start.tabs[0] as Tab | undefined)?.id ?? null })
       setState({ profiles: list, settings: saved, tabs: restored, activeTab: (restored.find((t) => stored.some((s) => s.id === t.id && s.active)) ?? restored[0])?.id ?? null, beside: restored.length > 1 ? (restored.find((t) => stored.some((s) => s.id === t.id && s.beside))?.id ?? null) : null })
     }).finally(() => setReady(true))
   }, [])
@@ -100,10 +101,38 @@ export function App(): ReactElement {
     return () => stop.forEach((s) => s())
   }, [])
 
+  useEffect(() => {
+    if (!window.bridge.onElsewhere) return
+    const stop = [
+      window.bridge.onElsewhere(({ settings: chosen, profiles: changed, connected: opened, gone }) => {
+        if (chosen) { if (keepLanguage(chosen.language)) return location.reload(); setState({ settings: chosen }) }
+        if (changed) void api.listProfiles().then((all) => setState({ profiles: all }), () => {})
+        if (opened) setState((s) => ({ connected: { ...s.connected, [opened[0]]: opened[1] } }))
+        if (gone) forgetConnection(gone)
+      }),
+      window.bridge.onTabsBack!((back) => setState((s) => {
+        const more = (back as Tab[]).filter((t) => !s.tabs.some((x) => x.id === t.id))
+        return { tabs: [...s.tabs, ...more], activeTab: more[0]?.id ?? s.activeTab }
+      })),
+    ]
+    return () => stop.forEach((s) => s())
+  }, [])
+  // The app knows what each window holds, so that nothing is lost when one closes.
+  const heldBefore = useRef('')
+  useEffect(() => {
+    if (!ready || !window.bridge.onTabsBack) return
+    const busy = [...new Set(tabs.filter((t) => { const s = status[t.id]; return s && (s.edits > 0 || s.transaction || s.running) }).flatMap((t) => t.connectionId ?? []))]
+    const held = tabs.map((t) => (t.type === 'query' ? { ...t, question: undefined, runs: undefined } : t))
+    const text = JSON.stringify([ownWindow ? held : [], busy])
+    if (text === heldBefore.current) return
+    heldBefore.current = text
+    void api.keepWindow(ownWindow ? held : [], busy).catch(() => {})
+  }, [tabs, status, ready])
+
   const [newer, setNewer] = useState<string | null>(null)
   useEffect(() => {
     if (!ready) return
-    if (!settings.checkUpdates) return setNewer(null)
+    if (!settings.checkUpdates || ownWindow) return setNewer(null)
     const look = (): void => void api.newerVersion().then((v) => v && setNewer(v), () => {})
     look()
     const timer = setInterval(look, 24 * 3600_000)
@@ -187,7 +216,8 @@ export function App(): ReactElement {
     const after = tabs.slice(tabs.indexOf(t) + 1).map((x) => x.id)
     return [
       ...(t.type === 'query' ? [{ label: 'Duplicate', run: () => newQuery({ title: `${t.title} copy`, sql: t.sql, connectionId: t.connectionId, database: t.database }) }, 'line' as const] : []),
-      right?.id === t.id ? { label: 'Back to one side', run: () => setState({ beside: null }) } : { label: 'Show at the side', disabled: tabs.length < 2, run: () => openBeside(t.id) }, 'line' as const,
+      right?.id === t.id ? { label: 'Back to one side', run: () => setState({ beside: null }) } : { label: 'Show at the side', disabled: tabs.length < 2, run: () => openBeside(t.id) },
+      ...(window.bridge.onTabsBack ? [{ label: 'Move to a new window', disabled: ownWindow && tabs.length === 1, run: () => void toOwnWindow(t.id) }] : []), 'line' as const,
       { label: 'Close', run: () => void closeTabs([t.id]) },
       { label: 'Close others', disabled: !others.length, run: () => void closeTabs(others) },
       { label: 'Close tabs to the right', disabled: !after.length, run: () => void closeTabs(after) },
@@ -204,6 +234,7 @@ export function App(): ReactElement {
       const id = getState().activeTab
       if (id && getState().tabs.length > 1) openBeside(id)
     },
+    'own-window': () => { if (activeTab && !dialog) void toOwnWindow(activeTab) },
     'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': newConnection, 'find-servers': () => setDialog({ type: 'found' }), 'bring-connections': () => setDialog({ type: 'bring' }),
     settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), notebooks: () => setDialog({ type: 'notebooks' }), schedules: () => setDialog({ type: 'schedules' }), plugins: () => setDialog({ type: 'plugins' }), phone: () => setDialog({ type: 'phone' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
@@ -270,7 +301,7 @@ export function App(): ReactElement {
               const p = profiles.find((x) => x.id === t.connectionId)
               return (
                 <div key={t.id} className="tab" data-env={p?.environment} role="tab" tabIndex={0} aria-selected={t.id === activeTab} data-shown={right && (t === left || t === right) ? '' : undefined} data-beside={t === right ? '' : undefined} title={p ? `${t.title} on ${p.name}` : t.title}
-                  draggable data-dragged={dragged === t.id ? '' : undefined} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.title); setDragged(t.id) }} onDragEnd={() => setDragged(null)}
+                  draggable data-dragged={dragged === t.id ? '' : undefined} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.title); setDragged(t.id) }} onDragEnd={(e) => { setDragged(null); if (e.dataTransfer.dropEffect === 'none' && window.bridge.onTabsBack && outside(e)) void toOwnWindow(t.id) }}
                   onDragOver={(e) => { if (dragged) { e.preventDefault(); moveTab(t.id) } }} onDrop={(e) => e.preventDefault()}
                   onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, items: menuOf(t) }) }}
                   onClick={() => setState({ activeTab: t.id })} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) setState({ activeTab: t.id }) }}
@@ -339,6 +370,9 @@ export function App(): ReactElement {
     </div>
   )
 }
+
+/** Let go beside the window, and not only at its edge. */
+const outside = (e: { clientX: number; clientY: number }): boolean => e.clientX < -20 || e.clientY < -20 || e.clientX > innerWidth + 20 || e.clientY > innerHeight + 20
 
 async function explainUpdate(version: string): Promise<void> {
   const command = 'npx storelight@latest'

@@ -191,6 +191,7 @@ export const detailWithoutHidden = (d: TableDetail, hidden: Hidden): TableDetail
   ...d,
   columns: d.columns.filter((c) => !isHiddenColumn(hidden, c.name)),
   indexes: d.indexes.filter((i) => !i.columns.some((c) => isHiddenColumn(hidden, c))),
+  ...(d.checks ? { checks: d.checks.filter((c) => !hidden.columns.some((n) => c.sql.toLowerCase().includes(n.toLowerCase()))) } : {}),
   foreignKeys: d.foreignKeys.filter((f) => !isHiddenTable(hidden, f.refTable) && !f.columns.some((c) => isHiddenColumn(hidden, c))),
 })
 

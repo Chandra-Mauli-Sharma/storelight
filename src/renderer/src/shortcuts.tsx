@@ -11,7 +11,7 @@ const mac = window.bridge.platform === 'darwin'
 /** Something to do with the keys that are always the same, or with a command that can get other ones. */
 const LIST: [string, [string, { keys: Shortcut } | MenuCommand][]][] = [
   ['Find your way', [
-    ['Search tables, connections and actions', 'go-to'], ['Show or hide the sidebar', 'sidebar'], ['Open the table under the pointer in a query', { keys: 'Mod click' }], ['Two tabs side by side, or one', 'beside'], ['Next tab', 'next-tab'], ['Previous tab', 'previous-tab'], ['A tab by its place', { keys: 'Mod 1 to 9' }],
+    ['Search tables, connections and actions', 'go-to'], ['Show or hide the sidebar', 'sidebar'], ['Open the table under the pointer in a query', { keys: 'Mod click' }], ['Two tabs side by side, or one', 'beside'], ['Move the tab to a new window', 'own-window'], ['Next tab', 'next-tab'], ['Previous tab', 'previous-tab'], ['A tab by its place', { keys: 'Mod 1 to 9' }],
     ['Go through the sidebar', { keys: 'Arrows' }], ['Close tab', 'close-tab'], ['Reopen closed tab', 'reopen-tab'], ['Refresh', 'refresh'], ['Keyboard shortcuts', 'shortcuts'], ['Settings', 'settings'],
   ]],
   ['Queries', [

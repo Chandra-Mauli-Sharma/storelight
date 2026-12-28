@@ -2,8 +2,9 @@ import { access, constants } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Diagram } from '../shared/diagram'
+import { checksIn } from '../shared/checks'
 import { judge, literal, quoteIdent } from '../shared/sql'
-import type { ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableDetail, TableIndex } from '../shared/types'
+import type { ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableCheck, TableDetail, TableIndex } from '../shared/types'
 import { clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
 import { DbError } from './errors'
 import type { HostColumn, HostReply, HostRequest, HostResult } from './sqliteHost'
@@ -270,6 +271,9 @@ export class SqliteSession implements DbSession {
        FROM sqlite_schema m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f."table" = ${t} COLLATE NOCASE ORDER BY m.name, f.id, f.seq`,
     )
 
+    const [made] = found[0] === 'table' ? await this.read(`SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ${t}`) : []
+    const checks = checksIn(made?.[0] ?? '', 'sqlite').map((c): TableCheck => ({ name: c.name ?? '', sql: c.sql, ...(c.name ? {} : { fixed: 'It has no name, so SQLite cannot remove it by itself.' }) }))
+
     const primary = columnRows.filter((c) => c[4] !== '0').sort((a, b) => Number(a[4]) - Number(b[4])).map((c) => c[0]!)
     const rowid = primary.length === 1 && found[1] === '0' && columnRows.find((c) => c[0] === primary[0])?.[1]?.toUpperCase() === 'INTEGER'
     const indexes = new Map<string, TableIndex & { usable: boolean }>()
@@ -303,7 +307,7 @@ export class SqliteSession implements DbSession {
     const key = primary.length ? primary : all.find((i) => i.usable && i.columns.every((c) => required.has(c)))?.columns
     return {
       schema, name: table, kind: view ? 'view' : 'table', columns, indexes: all.map(({ usable: _usable, ...index }) => index),
-      foreignKeys: [...foreignKeys.values()], referencedBy: incomingKeys(incoming), rowKey: view ? [] : (key ?? []),
+      foreignKeys: [...foreignKeys.values()], ...(made ? { checks } : {}), referencedBy: incomingKeys(incoming), rowKey: view ? [] : (key ?? []),
     }
   }
 

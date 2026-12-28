@@ -449,6 +449,13 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .draft-grid [data-new] input:not([type='checkbox']) { background: var(--new); }
 .draft-line { display: flex; width: 100%; align-items: center; gap: 10px; }
 .draft-line > input { width: 200px; }
+.draft-line > input.grow { flex: 1; width: auto; min-width: 0; }
+.check-name { width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.check-rule { min-width: 0; overflow-wrap: anywhere; }
+.check-tried { max-width: 260px; font-size: 12px; color: var(--ink-soft); }
+.check-tried[data-tone='bad'] { color: var(--production); }
+.check-tried[data-tone='good'] { color: var(--accent); }
+.structure td.wrap { white-space: normal; overflow-wrap: anywhere; }
 .draft-line .inline { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-soft); }
 .draft-line .inline select { color: var(--ink); }
 .chips { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 6px; }

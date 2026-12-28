@@ -377,7 +377,7 @@ export class Server {
       saveSettings: (s) => { const file = this.mine(person); return file.set({ ...file.get(), settings: { ...parseSettings(s), checkUpdates: false } }) },
       getTabs: () => this.mine(person).get().tabs,
       saveTabs: (tabs) => { const file = this.mine(person); const kept = list<SavedTab>(tabs).slice(0, MOST_TABS); if (JSON.stringify(kept).length > 3_000_000) throw new DbError('The open tabs are too large to keep.'); return file.set({ ...file.get(), tabs: kept }) },
-      setUnsavedEdits: () => {},
+      setUnsavedEdits: () => {}, keepWindow: () => {}, windowStart: () => null, busyElsewhere: () => false,
 
       // What the page asks for when it opens, and has no use for here
       migrationFolder: () => null, findConnections: () => [], discover: () => ({ servers: [], containers: false }), meanings: () => [], dataChecks: () => [], schedules: () => [], sharedFolder: () => null, keptShapes: () => [], branches: () => [], combinedTables: () => [], newerVersion: () => null, toolServers: () => [], aiClients: () => [], aiHistory: () => [], aiLog: () => [],

@@ -1,3 +1,4 @@
+import { brokenCheck } from '../../shared/checks'
 import { changeSql } from '../../shared/rows'
 import { isSql, type ProfileSummary, type RowChange, type StatementUndo, type TableDetail } from '../../shared/types'
 import { ask } from './dialogs'
@@ -83,7 +84,9 @@ async function run(profile: ProfileSummary, tab: string, database: string, detai
   try {
     return await api.applyChanges(profile.id, tab, database, detail.schema, detail.name, list)
   } catch (e) {
-    const info = errorInfo(e)
+    const said = errorInfo(e)
+    const broken = brokenCheck(said.message, detail.checks)
+    const info = broken && !said.hint ? { ...said, hint: `Every row has to keep this: ${broken.sql}` } : said
     await ask({ title: back ? 'The rows were not put back' : 'Your changes were not saved', width: 560, confirm: 'OK', body: <ErrorPanel error={info} /> })
     return null
   } finally {

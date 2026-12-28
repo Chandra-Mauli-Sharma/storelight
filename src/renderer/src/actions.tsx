@@ -15,7 +15,7 @@ import { Sql } from './Sql'
 import { mssqlSignIn } from '../../shared/mssql'
 import { api, errorInfo, SAVED_IN } from './request'
 import { inTeam, mustAsk } from './team'
-import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
+import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type QueryTab, type Tab } from './state'
 
 /** Connects, asking for a password or for trust in an SSH host when needed. What was typed already, and is not to be saved, is not asked for again. */
 export async function connect(id: string, typed: Secrets = {}): Promise<boolean> {
@@ -158,7 +158,23 @@ export async function closeTabs(ids: string[]): Promise<boolean> {
   return true
 }
 
+/** Whether this page is a window that was opened for some tabs. */
+export const ownWindow = new URLSearchParams(location.search).has('window')
+/** Moves a tab to a window of its own. What it holds open on the server moves with it, but not what is only on this page. */
+export async function toOwnWindow(id: string): Promise<void> {
+  const { tabs, status, connected } = getState()
+  const tab = tabs.find((t) => t.id === id)
+  if (!tab || (ownWindow && tabs.length === 1)) return
+  const s = status[id]
+  if (s?.edits) return toast('Save or discard your changes first. Then the tab can move.')
+  if (s?.transaction) return toast('Commit or roll back first. Then the tab can move.')
+  if (s?.running) return toast('Wait for the query to finish, or stop it. Then the tab can move.')
+  const { question: _question, runs: _runs, ...kept } = tab as QueryTab
+  if (await attempt(async () => { await api.openWindow([kept], connected); return true })) dropTabs([id])
+}
+
 export async function disconnect(id: string): Promise<boolean> {
+  if (await api.busyElsewhere(id).catch(() => false)) { toast('Another window has unsaved work on this connection. Finish it there first.'); return false }
   const tables = getState().tabs.filter((t) => t.connectionId === id)
   const risky = tables.filter((t) => t.type !== 'query' || getState().status[t.id]?.transaction)
   if (risky.length && !(await closeTabs(risky.map((t) => t.id)))) return false

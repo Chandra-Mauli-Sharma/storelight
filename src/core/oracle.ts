@@ -3,6 +3,7 @@ import { connect as tlsConnect } from 'node:tls'
 import type { Duplex } from 'node:stream'
 import oracledb, { type Connection, type ExecuteOptions as Settings, type Result, type ResultSet as Cursor } from 'oracledb'
 import type { Diagram } from '../shared/diagram'
+import { withoutBrackets } from '../shared/checks'
 import { isBlock, lineCommand, namedUnit, unitOf } from '../shared/oracle'
 import { judge, literal, qualified, quoteIdent } from '../shared/sql'
 import type { Cell, DbErrorInfo, DbObject, ForeignKey, ObjectKind, ResultSet, ServerInfo, ServerProcess, TableColumn, TableDetail, TableIndex } from '../shared/types'
@@ -13,6 +14,8 @@ import { tlsOptions, type TlsOptions } from './tls'
 
 const PAGE = 500
 const q = (name: string): string => quoteIdent(name, 'oracle')
+/** The server keeps NOT NULL as a check with a name of its own. */
+const isNotNull = ([, body, generated]: (string | null)[]): boolean => generated === 'GENERATED NAME' && /^"(?:[^"]|"")+" IS NOT NULL$/.test(body ?? '')
 /** Everything is read as text, and large values are read whole. The rest comes as it is and is written out in oracleValues. */
 const FETCH: Settings = {
   fetchTypeHandler: ({ dbType }) => {
@@ -416,6 +419,7 @@ export class OracleSession implements DbSession {
        JOIN all_cons_columns a ON a.owner = k.owner AND a.constraint_name = k.constraint_name JOIN all_cons_columns b ON b.owner = r.owner AND b.constraint_name = r.constraint_name AND b.position = a.position
        WHERE k.owner = :1 AND k.table_name = :2 AND k.constraint_type = 'R' ORDER BY k.constraint_name, a.position`, at,
     )
+    const checkRows = kind === 'table' ? await this.read(`SELECT constraint_name, search_condition, generated FROM all_constraints WHERE owner = :1 AND table_name = :2 AND constraint_type = 'C' ORDER BY constraint_name`, at) : []
     const incoming = await this.read(
       `SELECT k.constraint_name, k.owner, k.table_name, a.column_name, b.column_name
        FROM all_constraints r JOIN all_constraints k ON k.r_owner = r.owner AND k.r_constraint_name = r.constraint_name AND k.constraint_type = 'R'
@@ -444,7 +448,8 @@ export class OracleSession implements DbSession {
     }))
     const required = new Set(cols.filter((c) => !c.nullable).map((c) => c.name))
     const key = primary ?? all.find((i) => i.unique && i.usable && /^normal/.test(i.method) && i.columns.every((c) => required.has(c)))
-    return { schema, name: table, kind, columns: cols, indexes: all.map(({ usable: _usable, ...index }) => index), foreignKeys: [...keys.values()], referencedBy: incomingKeys(incoming), rowKey: kind === 'table' ? (key?.columns ?? []) : [] }
+    return { schema, name: table, kind, columns: cols, indexes: all.map(({ usable: _usable, ...index }) => index), foreignKeys: [...keys.values()],
+      ...(kind === 'table' ? { checks: checkRows.filter((r) => !isNotNull(r)).map(([name, sql]) => ({ name: name!, sql: withoutBrackets(sql ?? '', 'oracle') })) } : {}), referencedBy: incomingKeys(incoming), rowKey: kind === 'table' ? (key?.columns ?? []) : [] }
   }
 
   async diagram(schema: string): Promise<Diagram> {
@@ -525,8 +530,7 @@ export class OracleSession implements DbSession {
     const named = (constraint: string, words: string): string => (/^SYS_C\d+$/.test(constraint) ? `  ${words}` : `  CONSTRAINT ${q(constraint)} ${words}`)
     for (const i of detail.indexes.filter((x) => x.constraint)) lines.push(named(i.name, `${i.primary ? 'PRIMARY KEY' : 'UNIQUE'} (${names(i.columns)})`))
     for (const k of detail.foreignKeys) lines.push(named(k.name, `FOREIGN KEY (${names(k.columns)}) REFERENCES ${qualified(k.refSchema, k.refTable, 'oracle')} (${names(k.refColumns)})${k.onDelete === 'NO ACTION' ? '' : ` ON DELETE ${k.onDelete}`}`))
-    // The server keeps NOT NULL as a check with a name of its own.
-    for (const [check, body, generated] of checks) if (!(generated === 'GENERATED NAME' && /^"(?:[^"]|"")+" IS NOT NULL$/.test(body ?? ''))) lines.push(named(check!, `CHECK (${body})`))
+    for (const row of checks) if (!isNotNull(row)) lines.push(named(row[0]!, `CHECK (${row[1]})`))
     const text = (value: string): string => `'${value.replaceAll("'", "''")}'`
     return [
       '-- Rebuilt from the catalog. Storage, partitions, triggers and rights are not included.',

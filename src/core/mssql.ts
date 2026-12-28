@@ -3,6 +3,7 @@ import type { Socket } from 'node:net'
 import { Connection, Request, type ConnectionConfiguration } from 'tedious'
 import './tdsValues'
 import type { Diagram } from '../shared/diagram'
+import { withoutBrackets } from '../shared/checks'
 import { mssqlOptions, windowsAccount } from '../shared/mssql'
 import { judge, literal, qualified, quoteIdent } from '../shared/sql'
 import type { Cell, ColumnKind, DbErrorInfo, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableColumn, TableDetail, TableIndex } from '../shared/types'
@@ -401,6 +402,7 @@ export class MssqlSession implements DbSession {
        JOIN sys.columns pc ON pc.object_id = k.parent_object_id AND pc.column_id = k.parent_column_id JOIN sys.columns rc ON rc.object_id = k.referenced_object_id AND rc.column_id = k.referenced_column_id
        WHERE f.parent_object_id = ${id} ORDER BY f.name, k.constraint_column_id`,
     )
+    const checkRows = await this.read(`SELECT name, definition FROM sys.check_constraints WHERE parent_object_id = ${id} ORDER BY name`)
     const incoming = await this.read(
       `SELECT f.name, SCHEMA_NAME(o.schema_id), o.name, pc.name, rc.name
        FROM sys.foreign_keys f JOIN sys.foreign_key_columns k ON k.constraint_object_id = f.object_id JOIN sys.objects o ON o.object_id = f.parent_object_id
@@ -429,7 +431,8 @@ export class MssqlSession implements DbSession {
     const required = new Set(cols.filter((c) => !c.nullable).map((c) => c.name))
     const key = all.find((i) => i.primary && i.usable) ?? all.find((i) => i.usable && i.columns.every((c) => required.has(c)))
     return {
-      schema, name: table, kind, columns: cols, indexes: all.map(({ usable: _usable, ...index }) => index), foreignKeys: [...keys.values()], referencedBy: incomingKeys(incoming), rowKey: key?.columns ?? [],
+      schema, name: table, kind, columns: cols, indexes: all.map(({ usable: _usable, ...index }) => index), foreignKeys: [...keys.values()],
+      ...(kind === 'table' ? { checks: checkRows.map(([name, sql]) => ({ name: name!, sql: withoutBrackets(sql ?? '', 'mssql') })) } : {}), referencedBy: incomingKeys(incoming), rowKey: key?.columns ?? [],
     }
   }
 

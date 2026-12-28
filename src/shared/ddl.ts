@@ -1,4 +1,5 @@
 /** Turns what a person edits in the table designer into the statements that make it so. */
+import { withoutBrackets } from './checks'
 import { createCql } from './cassandra'
 import { createDynamo } from './dynamo'
 import { couchPath } from './couch'
@@ -44,11 +45,19 @@ export interface KeyDraft {
   refColumns: string[]
   onDelete: string
 }
+export interface CheckDraft {
+  id: string
+  from: string | null
+  name: string
+  sql: string
+  fixed?: string
+}
 export interface TableDraft {
   name: string
   columns: ColumnDraft[]
   indexes: IndexDraft[]
   keys: KeyDraft[]
+  checks?: CheckDraft[]
 }
 
 /** DuckDB only refuses to break a link, and does nothing with the rows on the other side. */
@@ -194,6 +203,7 @@ export function draftFrom(detail: TableDetail, engine: Engine, createSql: string
     keys: detail.foreignKeys.map((k) => ({
       id: draftId(), from: k.name, name: k.name, columns: k.columns, refSchema: k.refSchema, refTable: k.refTable, refColumns: k.refColumns, onDelete: k.onDelete,
     })),
+    ...(detail.checks ? { checks: detail.checks.map((c) => ({ id: draftId(), from: c.name, name: c.name, sql: c.sql, ...(c.fixed ? { fixed: c.fixed } : {}) })) } : {}),
   }
 }
 
@@ -259,6 +269,7 @@ function oracleNames(draft: TableDraft, before?: TableDraft): TableDraft {
   const own = <T extends IndexDraft | KeyDraft>(x: T): T => (x.from ? x : { ...x, name: oracleWord(x.name.trim()), columns: all(x.columns) })
   return {
     name, columns: draft.columns.map((c) => ({ ...c, name: names.get(c.name.trim())! })), indexes: draft.indexes.map(own),
+    ...(draft.checks ? { checks: draft.checks.map((c) => (c.from === null ? { ...c, name: oracleWord(c.name.trim()) } : c)) } : {}),
     keys: draft.keys.map((k) => { const key = own(k); return !k.from && k.refTable === draft.name.trim() ? { ...key, refTable: name, refColumns: all(k.refColumns) } : key }),
   }
 }
@@ -306,6 +317,10 @@ function keySql(k: KeyDraft, engine: Engine): string {
   return `${name}FOREIGN KEY (${list(k.columns, engine)}) REFERENCES ${engine === 'sqlite' ? quoteIdent(k.refTable, engine) : qualified(k.refSchema, k.refTable, engine)} (${list(k.refColumns, engine)})${k.onDelete && k.onDelete !== 'NO ACTION' ? ` ON DELETE ${k.onDelete}` : ''}`
 }
 
+const checkSql = (c: CheckDraft, engine: Engine): string => `${c.name.trim() ? `CONSTRAINT ${quoteIdent(c.name.trim(), engine)} ` : ''}CHECK (${withoutBrackets(c.sql, engine)})`
+/** What is empty was only started. */
+const written = (checks: CheckDraft[] | undefined): CheckDraft[] => (checks ?? []).filter((c) => c.sql.trim())
+
 /** Adds one foreign key to a table that exists. Not for SQLite and DuckDB, which take keys only with a new table. */
 export const addKeySql = (schema: string, table: string, key: KeyDraft, engine: Engine): string => `ALTER TABLE ${qualified(schema, table, engine)} ADD ${keySql(key, engine)}`
 
@@ -320,6 +335,7 @@ export function draftProblem(draft: TableDraft): string | null {
   if (twice) return `Two columns are named ${twice}.`
   if (columns.some((c) => !c.type.trim())) return 'Every column needs a type.'
   if (draft.indexes.some((i) => !i.columns.length)) return 'Choose at least one column for each index.'
+  if (draft.checks?.some((c) => !c.sql.trim() && (c.name.trim() || c.from !== null))) return 'Write the condition of each rule, or remove it.'
   if (draft.keys.some((k) => !k.columns.length || !k.refTable || k.columns.length !== k.refColumns.length || k.refColumns.some((c) => !c))) return 'Choose both sides of each foreign key.'
   return null
 }
@@ -351,6 +367,7 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
   if (primary.length && !numbered) lines.push(`  PRIMARY KEY (${list(primary, engine)})`)
   if (engine === 'mysql') for (const i of draft.indexes) lines.push(`  ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${quoteIdent(i.name.trim(), engine)} ` : ''}(${list(i.columns, engine)})`)
   for (const k of draft.keys) lines.push(`  ${keySql(k, engine)}`)
+  if (engine !== 'snowflake') for (const c of written(draft.checks)) lines.push(`  ${checkSql(c, engine)}`)
   const out = [...(engine === 'duckdb' ? columns.filter((c) => c.autoIncrement).map((c) => sequenceSql(schema, draft.name.trim(), c)) : []), `CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
   if (engine === 'sqlite') for (const i of draft.indexes) out.push(sqliteIndex(schema, draft.name.trim(), i))
   if (engine === 'mssql') {
@@ -394,10 +411,13 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
   const goneIndexes = gone(before.indexes, after.indexes)
   const newIndexes = after.indexes.filter((i) => i.from === null)
   const newKeys = after.keys.filter((k) => k.from === null)
+  const goneChecks = (before.checks ?? []).filter((c) => !c.fixed && !after.checks?.some((x) => x.id === c.id)).map((c) => c.from!)
+  const newChecks = written(after.checks).filter((c) => c.from === null)
   const out: string[] = []
 
   if (engine === 'mysql') {
     const drops = [
+      ...goneChecks.map((n) => `DROP CONSTRAINT ${q(n)}`),
       ...goneKeys.map((n) => `DROP FOREIGN KEY ${q(n)}`),
       ...goneIndexes.map((n) => `DROP INDEX ${q(n)}`),
       ...dropped.map((c) => `DROP COLUMN ${q(c.from!)}`),
@@ -415,6 +435,7 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
       ...added.map((c) => `ADD COLUMN ${q(c.name)} ${mysqlColumn(c)}`),
       ...newIndexes.map((i) => `ADD ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${q(i.name)} ` : ''}(${list(i.columns, engine)})`),
       ...newKeys.map((k) => `ADD ${keySql(k, engine)}`),
+      ...newChecks.map((c) => `ADD ${checkSql(c, engine)}`),
       ...(after.name.trim() !== before.name ? [`RENAME TO ${qualified(schema, after.name.trim(), engine)}`] : []),
     ]
     // As few statements as possible, because MySQL cannot undo the first of two. It refuses to
@@ -426,7 +447,7 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
   }
 
   if (engine === 'mssql') {
-    for (const name of goneKeys) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}`)
+    for (const name of [...goneChecks, ...goneKeys]) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}`)
     for (const name of goneIndexes) out.push(before.indexes.find((i) => i.from === name)?.constraint ? `ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}` : `DROP INDEX ${q(name)} ON ${table}`)
     for (const c of dropped) {
       if (c.default) out.push(dropDefault(table, c.from!))
@@ -449,12 +470,13 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
     }
     for (const i of newIndexes) out.push(mssqlIndex(table, before.name, i))
     for (const k of newKeys) out.push(`ALTER TABLE ${table} ADD ${keySql(k, engine)}`)
+    for (const c of newChecks) out.push(`ALTER TABLE ${table} ADD ${checkSql(c, engine)}`)
     if (after.name.trim() !== before.name) out.push(renameSql(table, after.name.trim()))
     return out
   }
 
   if (engine === 'oracle') {
-    for (const name of goneKeys) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}`)
+    for (const name of [...goneChecks, ...goneKeys]) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}`)
     for (const name of goneIndexes) out.push(before.indexes.find((i) => i.from === name)?.constraint ? `ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}` : `DROP INDEX ${qualified(schema, name, engine)}`)
     for (const c of dropped) out.push(`ALTER TABLE ${table} DROP COLUMN ${q(c.from!)}`)
     for (const c of kept) if (c.name.trim() !== c.from) out.push(`ALTER TABLE ${table} RENAME COLUMN ${q(c.from!)} TO ${q(c.name)}`)
@@ -475,6 +497,7 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
     }
     for (const i of newIndexes) out.push(oracleIndex(schema, before.name, i))
     for (const k of newKeys) out.push(`ALTER TABLE ${table} ADD ${keySql(k, engine)}`)
+    for (const c of newChecks) out.push(`ALTER TABLE ${table} ADD ${checkSql(c, engine)}`)
     if (after.name !== before.name) out.push(`ALTER TABLE ${table} RENAME TO ${q(after.name)}`)
     return out
   }
@@ -581,7 +604,7 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
     return out
   }
 
-  for (const name of goneKeys) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}`)
+  for (const name of [...goneChecks, ...goneKeys]) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}`)
   for (const name of goneIndexes) {
     const constraint = before.indexes.find((i) => i.from === name)?.constraint
     out.push(constraint ? `ALTER TABLE ${table} DROP CONSTRAINT ${q(name)}` : `DROP INDEX ${qualified(schema, name, engine)}`)
@@ -602,6 +625,7 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
   }
   for (const i of newIndexes) out.push(engine === 'sqlite' ? sqliteIndex(schema, before.name, i) : postgresIndex(table, i))
   for (const k of newKeys) out.push(`ALTER TABLE ${table} ADD ${keySql(k, engine)}`)
+  for (const c of newChecks) out.push(`ALTER TABLE ${table} ADD ${checkSql(c, engine)}`)
   if (after.name.trim() !== before.name) out.push(`ALTER TABLE ${table} RENAME TO ${q(after.name)}`)
   return out
 }

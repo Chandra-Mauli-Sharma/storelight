@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { alterTableSql, blankTable, COMMON_TYPES, createTableSql, draftFrom, draftId, draftProblem, newColumn, referenceActions, type ColumnDraft, type TableDraft } from '../../shared/ddl'
+import { alterTableSql, blankTable, COMMON_TYPES, createTableSql, draftFrom, draftId, draftProblem, newColumn, referenceActions, type CheckDraft, type ColumnDraft, type TableDraft } from '../../shared/ddl'
+import { hasChecks } from '../../shared/checks'
 import { oracleWord } from '../../shared/oracle'
-import { hasSchemas, type DbErrorInfo, type ProfileSummary, type TableDetail } from '../../shared/types'
-import { confirmRun } from './actions'
+import { hasSchemas, type DbErrorInfo, type Engine, type ProfileSummary, type TableDetail } from '../../shared/types'
+import { confirmRun, formatCount } from './actions'
 import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
@@ -190,6 +191,15 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
           })}
           <button className="quiet add" disabled={(sqlite || duck) && !!detail} title={(sqlite || duck) && detail ? 'This kind of database only takes foreign keys when a table is created' : undefined} onClick={() => change({ keys: [...draft.keys, { id: draftId(), from: null, name: '', columns: [], refSchema: schema, refTable: '', refColumns: [], onDelete: 'NO ACTION' }] })}><Icon name="plus" size={13} />Add foreign key</button></>}
 
+          {hasChecks(engine) && <><h3>Check constraints</h3>
+          {(draft.checks ?? []).map((c, i) => <CheckLine key={c.id} check={c} nr={i + 1} engine={engine}
+            count={detail ? (rule) => api.count(profile.id, `design-${detail.name}`, catalogDatabase(profile.id, database), { schema, table: detail.name, filters: [], rawWhere: `NOT (${rule}\n)`, sort: null, limit: 1, offset: 0 }) : undefined}
+            onChange={(part) => change({ checks: draft.checks!.map((y) => (y.id === c.id ? { ...y, ...part } : y)) })}
+            onRemove={() => change({ checks: draft.checks!.filter((y) => y.id !== c.id) })} />)}
+          <button className="quiet add" disabled={duck && !!detail} title={duck && detail ? 'DuckDB only takes these when a table is created' : undefined} onClick={() => change({ checks: [...(draft.checks ?? []), { id: draftId(), from: null, name: '', sql: '' }] })}><Icon name="plus" size={13} />Add check</button>
+          {draft.checks?.some((c) => c.from === null) && <p className="muted small">A condition that every row has to keep, such as price &gt;= 0. The server refuses a row that breaks it, whichever program writes it.</p>}
+          </>}
+
           {error && <ErrorPanel error={error} />}
           {statements.length > 0 && (
             <div className="preview">
@@ -201,5 +211,40 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
         </fieldset>
       )}
     </Modal>
+  )
+}
+
+/** One rule. Before it is added, the rows that are there already can be tried on it. */
+function CheckLine({ check, nr, engine, count, onChange, onRemove }: {
+  check: CheckDraft; nr: number; engine: Engine; count: ((rule: string) => Promise<string>) | undefined; onChange: (part: Partial<CheckDraft>) => void; onRemove: () => void
+}): ReactElement {
+  const [tried, setTried] = useState<{ rule: string; text: string; tone: 'good' | 'bad' } | 'busy' | null>(null)
+  const rule = check.sql.trim()
+  const attempt = async (): Promise<void> => {
+    setTried('busy')
+    try {
+      const n = await count!(rule)
+      setTried(n === '0' ? { rule, text: 'Every row keeps it', tone: 'good' } : { rule, text: `${formatCount(Number(n))} ${n === '1' ? 'row breaks' : 'rows break'} it`, tone: 'bad' })
+    } catch (e) {
+      setTried({ rule, text: errorInfo(e).message, tone: 'bad' })
+    }
+  }
+  if (check.from !== null) {
+    return (
+      <div className="draft-line">
+        <span className="check-name">{check.name || <span className="muted">No name</span>}</span>
+        <span className="grow check-rule"><Sql className="plain" engine={engine} text={check.sql} /></span>
+        <button className="icon-button" aria-label={`Remove check ${check.name || nr}`} disabled={!!check.fixed} title={check.fixed} onClick={onRemove}><Icon name="trash" /></button>
+      </div>
+    )
+  }
+  return (
+    <div className="draft-line">
+      <input aria-label={`Name of check ${nr}`} value={check.name} placeholder="Name (optional)" onChange={(e) => onChange({ name: e.target.value })} />
+      <input aria-label={`Condition of check ${nr}`} className="mono grow" spellCheck={false} value={check.sql} placeholder="price >= 0" onChange={(e) => onChange({ sql: e.target.value })} />
+      {tried && tried !== 'busy' && tried.rule === rule && <span className="check-tried" data-tone={tried.tone} role="status">{tried.text}</span>}
+      {count && <button disabled={!rule || tried === 'busy'} title="Counts the rows that break it now. The server does not add a check that rows break." onClick={() => void attempt()}>{tried === 'busy' ? <span className="spinner" /> : null}Try it</button>}
+      <button className="icon-button" aria-label={`Remove check ${check.name || nr}`} onClick={onRemove}><Icon name="trash" /></button>
+    </div>
   )
 }

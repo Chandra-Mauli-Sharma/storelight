@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { basename, extname, join } from 'node:path'
-import { app, clipboard, ClipboardItem, dialog, nativeTheme, Notification, shell, type BrowserWindow, type FileFilter } from 'electron'
+import { app, clipboard, ClipboardItem, dialog, nativeTheme, Notification, shell, type FileFilter } from 'electron'
 import { closeDuckdb, createDuckdb } from '../core/duckdb'
 import { DbError, toErrorInfo } from '../core/errors'
 import { compareRows } from '../core/compareRows'
@@ -20,7 +20,7 @@ import { mongoColumn } from '../core/mongo'
 import { readRights, readUsers } from '../core/users'
 import { testDataContext, testRows } from '../core/testData'
 import { Workspace } from '../core/workspace'
-import type { Requests } from '../shared/api'
+import type { Elsewhere, Requests } from '../shared/api'
 import { createTableSql, draftProblem, type ColumnDraft } from '../shared/ddl'
 import { TableGuess } from '../shared/guess'
 import { standInRows, type PersonalNames } from '../shared/personal'
@@ -48,6 +48,7 @@ import { bringFrom, findConnections } from './bring'
 import { discover } from './discover'
 import { profileOf } from '../shared/found'
 import { canEncrypt } from './vault'
+import type { Windows } from './windows'
 import { shortProblem } from '../shared/snippets'
 import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
@@ -145,7 +146,7 @@ export class App {
   constructor(
     private readonly folder: string,
     private readonly profiles: Profiles,
-    private readonly window: () => BrowserWindow,
+    private readonly windows: Windows,
     private readonly progress: (p: ExportProgress) => void,
     private readonly ui: Pick<AiHost, 'notify' | 'attention'>,
   ) {
@@ -222,6 +223,11 @@ export class App {
   }
   get keepRunning(): boolean {
     return this.settingsFile.get().keepRunning
+  }
+
+  forgetTabs(ids: string[]): void {
+    const kept = this.tabsFile.get()
+    void this.tabsFile.set({ ...kept, tabs: kept.tabs.filter((t) => !ids.includes(t.id)) }).catch(() => {})
   }
 
   /** What would be lost by closing now, in words, or null. */
@@ -364,7 +370,7 @@ export class App {
 
   private async askWhereToSave(name: string, filters: FileFilter[]): Promise<string | null> {
     const defaultPath = name.replace(/[/\\:*?"<>|\0]/g, '_').slice(0, 120)
-    const { canceled, filePath } = await dialog.showSaveDialog(this.window(), { defaultPath, filters })
+    const { canceled, filePath } = await dialog.showSaveDialog(this.windows.current(), { defaultPath, filters })
     return canceled || !filePath ? null : filePath
   }
 
@@ -503,6 +509,7 @@ export class App {
       await this.handlers.disconnect(profile.id)
       await this.ai.forget(profile.id, false)
       await this.health.renew(profile.id)
+      this.windows.tellOthers({ profiles: true } satisfies Elsewhere)
       return saved
     },
     removeProfile: async (id) => {
@@ -512,6 +519,7 @@ export class App {
       await this.assistant.setExploring(id, false)
       const own = ownDatabase(this.folder, this.profiles.get(id))
       await this.profiles.remove(id)
+      this.windows.tellOthers({ profiles: true } satisfies Elsewhere)
       for (const k of this.keptFile.get().filter((k) => k.connectionId === id)) await this.handlers.removeKeptShape(k.id)
       await this.migrationFolders.forget(id)
       if (this.branchesFile.get().some((b) => b.connectionId === id)) await this.branchesFile.set(this.branchesFile.get().filter((b) => b.connectionId !== id))
@@ -538,11 +546,12 @@ export class App {
     },
     findConnections: () => findConnections(),
     openConnections: async () => {
-      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openFile', 'showHiddenFiles'], filters: [{ name: 'Connections', extensions: ['json', 'plist', 'xml', 'conf'] }, { name: 'All files', extensions: ['*'] }] })
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), { properties: ['openFile', 'showHiddenFiles'], filters: [{ name: 'Connections', extensions: ['json', 'plist', 'xml', 'conf'] }, { name: 'All files', extensions: ['*'] }] })
       return canceled || !filePaths[0] ? null : bringFrom(filePaths[0])
     },
     setFolder: async (ids, folder) => {
       for (const id of ids) await this.profiles.save(parseProfile({ ...this.profiles.get(id), folder }), {}, [])
+      this.windows.tellOthers({ profiles: true } satisfies Elsewhere)
     },
     trustHost: async (id, fingerprint) => {
       const profile = this.profiles.get(id)
@@ -573,6 +582,7 @@ export class App {
         }
         this.workspaces.set(id, workspace)
         this.openSecrets.set(id, all)
+        this.windows.tellOthers({ connected: [id, info], profiles: true } satisfies Elsewhere)
         return info
       } catch (error) {
         await workspace.close()
@@ -584,6 +594,7 @@ export class App {
       for (const l of this.listeners.values()) if (l.connection === id) l.job.abort()
       this.workspaces.delete(id)
       this.openSecrets.delete(id)
+      if (workspace) this.windows.tellOthers({ gone: id } satisfies Elsewhere)
       await workspace?.close()
     },
 
@@ -821,7 +832,7 @@ export class App {
     },
     migrationFolder: (id, database, schema) => this.migrationFolders.of(id, database, schema),
     pickMigrationFolder: async (id, database, schema) => {
-      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openDirectory', 'createDirectory'] })
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), { properties: ['openDirectory', 'createDirectory'] })
       if (canceled || !filePaths[0]) return false
       await this.migrationFolders.use(id, database, schema, filePaths[0])
       return true
@@ -960,7 +971,7 @@ export class App {
       await this.remember([entry(true)])
     },
     openImport: async () => {
-      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), {
         properties: ['openFile'], filters: DATA_FILES,
       })
       const path = filePaths[0]
@@ -985,7 +996,7 @@ export class App {
       }
     },
     queryFiles: async (jobId) => {
-      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openFile', 'multiSelections'], filters: DATA_FILES })
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), { properties: ['openFile', 'multiSelections'], filters: DATA_FILES })
       return canceled || !filePaths.length ? null : this.openFiles(filePaths, jobId)
     },
     combinedTables: () => this.combinedFile.get(),
@@ -1216,7 +1227,7 @@ export class App {
       return path
     },
     openSql: async () => {
-      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), {
         properties: ['openFile'], filters: [{ name: 'SQL', extensions: ['sql', 'txt'] }],
       })
       const path = filePaths[0]
@@ -1236,7 +1247,7 @@ export class App {
     },
     pickFile: async (kind) => {
       if (kind === 'new-database') {
-        const { canceled, filePath } = await dialog.showSaveDialog(this.window(), { message: 'Create a SQLite database', defaultPath: 'database.sqlite' })
+        const { canceled, filePath } = await dialog.showSaveDialog(this.windows.current(), { message: 'Create a SQLite database', defaultPath: 'database.sqlite' })
         if (canceled || !filePath) return null
         // An empty file is a valid empty database. The dialog may have offered to replace a real one, which is refused.
         await writeFile(filePath, '', { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
@@ -1245,12 +1256,12 @@ export class App {
         return filePath
       }
       if (kind === 'new-duckdb') {
-        const { canceled, filePath } = await dialog.showSaveDialog(this.window(), { message: 'Create a DuckDB database', defaultPath: 'database.duckdb' })
+        const { canceled, filePath } = await dialog.showSaveDialog(this.windows.current(), { message: 'Create a DuckDB database', defaultPath: 'database.duckdb' })
         if (canceled || !filePath) return null
         await createDuckdb(filePath)
         return filePath
       }
-      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), {
         properties: ['openFile', 'showHiddenFiles'], message: { key: 'Choose a private key', certificate: 'Choose a certificate', database: 'Choose a SQLite database', duckdb: 'Choose a DuckDB database', backup: 'Choose a backup to restore' }[kind],
         ...(kind === 'backup' ? { filters: [{ name: 'SQL', extensions: ['sql', 'gz', 'txt'] }] } : {}),
       })
@@ -1261,7 +1272,7 @@ export class App {
       if (!html) return clipboard.writeText(text)
       await clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })])
     },
-    copySelection: () => this.window().webContents.copy(),
+    copySelection: () => this.windows.current().webContents.copy(),
     copyImage: async (url) => {
       const [, data] = /^data:image\/png;base64,([\w+/=]+)$/.exec(url) ?? []
       if (!data) throw new DbError('The picture could not be made.')
@@ -1348,7 +1359,7 @@ export class App {
     },
     removeNotebook: (id) => this.shared.has('notebooks', id) ? this.shared.remove('notebooks', id) : this.notebooksFile.set(this.notebooksFile.get().filter((n) => n.id !== id)),
     openMarkdown: async () => {
-      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }] })
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), { properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }] })
       const path = filePaths[0]
       if (canceled || !path) return null
       if ((await stat(path)).size > 5_000_000) throw new DbError('This file is over 5 MB, which is too large for a notebook.')
@@ -1358,7 +1369,7 @@ export class App {
       const inches = (pixels: number): number => Math.min(190, Math.max(2, Number(pixels) / 96))
       const path = await this.askWhereToSave(`${name}.pdf`, [{ name: 'PDF', extensions: ['pdf'] }])
       if (!path) return null
-      await writeFile(path, await this.window().webContents.printToPDF({ printBackground: true, pageSize: { width: inches(width), height: inches(height) }, margins: { top: 0, bottom: 0, left: 0, right: 0 } }), { mode: 0o600 })
+      await writeFile(path, await this.windows.current().webContents.printToPDF({ printBackground: true, pageSize: { width: inches(width), height: inches(height) }, margins: { top: 0, bottom: 0, left: 0, right: 0 } }), { mode: 0o600 })
       return path
     },
     notify: (title, body, dashboard, seen, send) => {
@@ -1379,7 +1390,7 @@ export class App {
     removeSchedule: (id) => this.schedules.remove(id),
     runSchedule: (id) => this.schedules.run(id),
     pickFolder: async () => {
-      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openDirectory', 'createDirectory'] })
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), { properties: ['openDirectory', 'createDirectory'] })
       const path = canceled ? undefined : filePaths[0]
       if (path) this.pickedFolders.add(path)
       return path ?? null
@@ -1427,7 +1438,7 @@ export class App {
     removeDashboard: (id) => this.shared.has('dashboards', id) ? this.shared.remove('dashboards', id) : this.dashboardsFile.set(this.dashboardsFile.get().filter((d) => d.id !== id)),
     sharedFolder: () => this.shared.folder,
     pickSharedFolder: async () => {
-      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openDirectory', 'createDirectory'] })
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), { properties: ['openDirectory', 'createDirectory'] })
       if (!canceled && filePaths[0]) await this.shared.use(filePaths[0])
       return this.shared.folder
     },
@@ -1480,9 +1491,10 @@ export class App {
       await this.settingsFile.set(settings)
       this.settingsChanged()
       this.keysChanged()
+      this.windows.tellOthers({ settings } satisfies Elsewhere)
     },
     getTabs: () => this.tabsFile.get().tabs,
-    saveTabs: (tabs) => this.tabsFile.set({ ...this.tabsFile.get(), tabs: tabs.map((t) => ({ ...t, title: t.title || basename(t.filePath ?? 'Query') })) }),
+    saveTabs: (tabs) => this.tabsFile.set({ ...this.tabsFile.get(), tabs: this.windows.saved(tabs, this.tabsFile.get().tabs).map((t) => ({ ...t, title: t.title || basename(t.filePath ?? 'Query') })) }),
     aiStatus: () => this.ai.status(),
     saveAi: (settings) => this.ai.save(settings),
     aiClients: () => clientStates(this.clientFiles(), this.ai.status()),
@@ -1527,8 +1539,12 @@ export class App {
       return count
     },
     setUnsavedEdits: (count) => {
-      this.unsavedEdits = Number(count) || 0
+      this.unsavedEdits = this.windows.edits(Number(count) || 0)
     },
+    openWindow: (tabs, connected) => this.windows.open(tabs, connected),
+    windowStart: () => this.windows.start(),
+    keepWindow: (tabs, busy) => this.windows.keep(tabs, busy),
+    busyElsewhere: (connection) => this.windows.busyElsewhere(connection),
   }
 
   /** Alerts to a channel or a mailbox. That one did not arrive must not go unnoticed. */

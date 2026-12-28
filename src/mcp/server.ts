@@ -203,7 +203,7 @@ export function createServer(gateway: Gateway, version: string, session: string,
 
   registerTool('describe_table', {
     title: 'Describe a table', annotations: reads, inputSchema: z.object({ connection, database, schema, table: z.string() }),
-    description: 'Show the columns, indexes and foreign keys of a table or view.',
+    description: 'Show the columns, indexes, foreign keys and check constraints of a table or view.',
   }, (a, ctx) => reply(ctx, async () => {
     const d = await gateway.describe(a.connection, a.database ?? '', a.schema ?? '', a.table)
     return {
@@ -214,6 +214,7 @@ export function createServer(gateway: Gateway, version: string, session: string,
       })),
       indexes: d.indexes.map((i) => ({ name: i.name, columns: i.columns, unique: i.unique })),
       foreign_keys: d.foreignKeys.map((f) => ({ columns: f.columns, references: `${f.refSchema}.${f.refTable}`, referenced_columns: f.refColumns })),
+      ...(d.checks?.length ? { checks: d.checks.map((c) => ({ ...(c.name ? { name: c.name } : {}), condition: c.sql })) } : {}),
     }
   }))
 

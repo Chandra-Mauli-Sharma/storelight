@@ -204,6 +204,7 @@ export function describeSchema(all: Record<string, string[]>, details: TableDeta
       lines.push(`  ${c.name} ${c.type}${c.primaryKey ? ', key' : ''}${c.nullable || engine === 'mongodb' || engine === 'redis' || engine === 'elastic' || engine === 'couch' || engine === 'qdrant' || engine === 'firestore' || engine === 'dynamo' || engine === 'neo4j' ? '' : ', never empty'}${c.generated ? ', generated' : ''}${c.comment ? ` (${c.comment.replace(/\s+/g, ' ').slice(0, 200)})` : ''}`)
     }
     for (const k of d.foreignKeys) lines.push(`  ${k.columns.join(', ')} points at ${k.refSchema}.${k.refTable} (${k.refColumns.join(', ')})`)
+    for (const c of (d.checks ?? []).slice(0, 50)) lines.push(`  every row keeps: ${c.sql.replace(/\s+/g, ' ').slice(0, 300)}`)
     for (const i of d.indexes) if (isStateless(engine)) lines.push(`  ${i.name} on ${i.columns.join(', ')}, ${i.method}`)
     else if (!i.primary || engine === 'clickhouse') lines.push(`  ${i.primary ? i.name.toLowerCase() : `${i.unique ? 'unique ' : ''}index`} on ${i.columns.join(', ')}`)
   }

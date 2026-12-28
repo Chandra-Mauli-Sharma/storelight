@@ -1,6 +1,6 @@
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, utilityProcess, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, Tray, utilityProcess, type BrowserWindowConstructorOptions, type MenuItemConstructorOptions } from 'electron'
 import type { MenuCommand } from '../shared/api'
 import { accelerator, keysOf } from '../shared/keys'
 import { setDuckdbProcess } from '../core/duckdb'
@@ -14,6 +14,7 @@ import { Profiles } from './profiles'
 import { showSplash } from './splash'
 import hindi from '../renderer/src/words/hi.json'
 import { runVault } from './vault'
+import { Windows } from './windows'
 
 const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 // `app.name` is still "DB Client", the name before 1.2 (it was Rowlight until 1.22). The data folder and the keychain entry depend
@@ -54,28 +55,34 @@ setDuckdbProcess(() => {
 })
 
 let window: BrowserWindow | null = null
+const windows = new Windows(() => windowOptions(), `${DEV_URL ?? `${ORIGIN}/index.html`}?window=1`, (connection, tab) => state!.handle('closeTab', [connection, tab]), (tabs) => state!.forgetTabs(tabs))
 let state: App | null = null
 let quitting = false
+/** What every window may be waiting for. The rest is only for the main one. */
+const TO_ALL = new Set(['approval-ended', 'phone-changed', 'ai-changed', 'assistant-text', 'tool-question-ended', 'schedules-changed', 'live'])
 let tray: Tray | null = null
 let inTray = false
 let interfaceReady = (): void => window?.show()
 
 const isOurs = (url: string): boolean => url.startsWith(`${ORIGIN}/`) || (DEV_URL !== undefined && url.startsWith(DEV_URL))
 
+const windowOptions = (): BrowserWindowConstructorOptions => ({
+  width: 1360, height: 860, minWidth: 900, minHeight: 560, show: false, title: APP_NAME,
+  titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+  trafficLightPosition: { x: 18, y: 18 },
+  // Linux takes the icon from the window. The other systems take it from the app.
+  ...(process.platform === 'linux' && app.isPackaged ? { icon: join(process.resourcesPath, 'icon.png') } : {}),
+  backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1214' : '#eceff0',
+  webPreferences: {
+    preload: join(import.meta.dirname, '../preload/index.cjs'),
+    contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false,
+  },
+})
+
 function createWindow(): void {
   interfaceReady = () => window?.show()
-  window = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 900, minHeight: 560, show: false, title: APP_NAME,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 18, y: 18 },
-    // Linux takes the icon from the window. The other systems take it from the app.
-    ...(process.platform === 'linux' && app.isPackaged ? { icon: join(process.resourcesPath, 'icon.png') } : {}),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1214' : '#eceff0',
-    webPreferences: {
-      preload: join(import.meta.dirname, '../preload/index.cjs'),
-      contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false,
-    },
-  })
+  window = new BrowserWindow(windowOptions())
+  windows.main = window
   window.on('close', (event) => {
     if (quitting) return
     if (tray) {
@@ -87,7 +94,8 @@ function createWindow(): void {
     if (!confirmLeaving()) event.preventDefault()
   })
   window.on('closed', () => {
-    window = null
+    window = windows.main = null
+    windows.closeAll()
   })
   window.webContents.on('render-process-gone', (_event, details) => {
     log('error', `The interface stopped: ${details.reason}`)
@@ -150,7 +158,7 @@ const inWords = (items: MenuItemConstructorOptions[], words: Record<string, stri
 
 function buildMenu(): void {
   const custom = state?.keys ?? {}
-  const send = (command: MenuCommand) => (): void => window?.webContents.send('menu', command)
+  const send = (command: MenuCommand) => (): void => windows.front()?.webContents.send('menu', command)
   const mac = process.platform === 'darwin'
   /** What a menu item sends, and the keys that do the same. */
   const does = (command: MenuCommand): Pick<MenuItemConstructorOptions, 'click' | 'accelerator'> => {
@@ -183,7 +191,7 @@ function buildMenu(): void {
         { label: 'Close Tab', ...does('close-tab') },
         ...(mac ? [] : ([{ label: 'Settings…', ...does('settings') }, { role: 'quit' }] satisfies MenuItemConstructorOptions[])),
       ],
-    },
+  },
     { role: 'editMenu' },
     {
       label: 'Query',
@@ -203,7 +211,7 @@ function buildMenu(): void {
         { label: 'Save Query…', ...does('save-query') },
         { label: 'Saved Queries…', ...does('saved-queries') },
       ],
-    },
+  },
     {
       label: 'View',
       submenu: [
@@ -217,6 +225,7 @@ function buildMenu(): void {
         { label: 'MCP for AI Tools', ...does('ai-access') },
         { label: 'Show or Hide Sidebar', ...does('sidebar') },
         { label: 'Two Tabs Side by Side', ...does('beside') },
+        { label: 'Move Tab to a New Window', ...does('own-window') },
         { type: 'separator' },
         { label: 'Next Tab', ...does('next-tab') },
         { label: 'Previous Tab', ...does('previous-tab') },
@@ -226,7 +235,7 @@ function buildMenu(): void {
         { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { type: 'separator' }, { role: 'togglefullscreen' },
         ...(app.isPackaged ? [] : ([{ role: 'toggleDevTools' }] satisfies MenuItemConstructorOptions[])),
       ],
-    },
+  },
     { role: 'windowMenu' },
     { role: 'help', submenu: [{ label: 'Keyboard Shortcuts', ...does('shortcuts') }, { type: 'separator' },
       ...([['Guide', 'guide'], ['What’s New', 'news'], ['Report a Problem…', 'problem']] as const).map(([label, page]) => ({ label, click: () => void shell.openExternal(pageUrl(page)) })),
@@ -274,10 +283,13 @@ else {
     state = new App(
       folder,
       new Profiles(folder),
-      () => window!,
-      (progress) => window?.webContents.send('export-progress', progress),
+      windows,
+      (progress) => windows.tell('export-progress', progress),
       {
-        notify: (channel, value) => window?.webContents.send(channel, value),
+        notify: (channel, value) => {
+          if (TO_ALL.has(channel)) windows.tell(channel, value)
+          else (channel === 'tool-question' ? windows.current() : window)?.webContents.send(channel, value)
+        },
         attention: () => {
           if (window?.isMinimized()) window.restore()
           window?.show()
@@ -293,11 +305,12 @@ else {
     state.keysChanged = buildMenu
     ipcMain.handle('request', (event, name: string, args: unknown[]) => {
       if (event.senderFrame !== event.sender.mainFrame || !isOurs(event.senderFrame?.url ?? '')) throw new Error('Refused')
-      return state!.handle(name, args)
+      return windows.from(event.sender, () => state!.handle(name, args))
     })
     app.setAboutPanelOptions({ applicationName: APP_NAME, applicationVersion: app.getVersion() })
     ipcMain.on('ready', (event) => {
       if (event.sender === window?.webContents) interfaceReady()
+      else windows.ready(event.sender)
     })
     buildMenu()
     const endSplash = showSplash(`${DEV_URL ?? ORIGIN}/splash.html`, () => window?.show())
