@@ -2,6 +2,10 @@
 
 Newest first. Small fixes are left out.
 
+## Next
+
+- Storelight no longer uses up the connections that a MySQL or MariaDB server allows a user (`max_user_connections`). A connection that was idle for two minutes is closed, and sooner when the server allows no more, also between tabs, MCP and the watch over a server. One with an open transaction, a variable or a temporary table stays open
+
 ## 1.74 (28 December 2026)
 
 - Qdrant: see collections as tables with the payload and vectors of each point, filter, edit, import and export, write its requests, search by meaning, and use it with Ask AI and MCP

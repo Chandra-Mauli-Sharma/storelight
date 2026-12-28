@@ -83,6 +83,8 @@ export interface OpenOptions {
   database: string
   /** Opens a stream through the SSH tunnel or the proxy, when there is one. It leads to the server, or to another one that is needed to sign in. */
   dial?: (to?: { host: string; port: number }) => Promise<Duplex>
+  /** MySQL only: closes an idle connection when the server allows no more. False means that there is none. `since` is when the first try was, or null to not wait. */
+  makeRoom?: (since: number | null) => Promise<boolean>
 }
 
 const MAX_CELL_CHARS = 256 * 1024
