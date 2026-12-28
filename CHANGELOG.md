@@ -2,6 +2,11 @@
 
 Newest first. Small fixes are left out.
 
+## 1.74 (not released yet)
+
+- Qdrant: see collections as tables with the payload and vectors of each point, filter, edit, import and export, write its requests, search by meaning, and use it with Ask AI and MCP
+- The form of a connection has no large gap in it anymore
+
 ## 1.73 (28 December 2026)
 
 - Search by meaning: when a table has a column of vectors, press *By meaning* and write what you look for, or right-click a row for *Rows that mean the same…*. For PostgreSQL with pgvector and DuckDB, with a model of Ollama, OpenAI or another service like it

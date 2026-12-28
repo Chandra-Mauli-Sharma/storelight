@@ -20,7 +20,7 @@ export interface ColumnSummary {
 }
 export const TOP_VALUES = 10
 
-export const canSummarise = (kind: ColumnKind, engine: Engine): boolean => engine !== 'redis' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' && engine !== 'couch' && engine !== 'firestore' && kind !== 'binary' && !((engine === 'elastic' || engine === 'neo4j') && kind === 'json') && !((engine === 'mysql' || engine === 'oracle') && kind === 'other')
+export const canSummarise = (kind: ColumnKind, engine: Engine): boolean => engine !== 'redis' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' && engine !== 'couch' && engine !== 'qdrant' && engine !== 'firestore' && kind !== 'binary' && !((engine === 'elastic' || engine === 'neo4j') && kind === 'json') && !((engine === 'mysql' || engine === 'oracle') && kind === 'other')
 /** Some types cannot be compared or sorted, so their text is. */
 const plainKind = (kind: ColumnKind, type: string, engine: Engine): boolean => (kind === 'number' || kind === 'temporal' || kind === 'boolean' || kind === 'text') && !(engine === 'mssql' ? /^(?:n?text|xml)$/ : engine === 'oracle' ? /^(?:n?clob|long|xmltype)$/ : /^xml$/).test(type)
 const ranged = (kind: ColumnKind, type: string): boolean => (kind === 'number' && type !== 'bit') || kind === 'temporal'

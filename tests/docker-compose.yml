@@ -170,6 +170,11 @@ services:
     environment: { COUCHDB_USER: root, COUCHDB_PASSWORD: testpw }
     ports: ['127.0.0.1:15984:5984']
 
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    environment: { QDRANT__SERVICE__API_KEY: testkey }
+    ports: ['127.0.0.1:16333:6333']
+
   # Google's own emulator. It asks for no account, and it keeps nothing.
   firestore:
     image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators

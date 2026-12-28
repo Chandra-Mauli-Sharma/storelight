@@ -46,7 +46,7 @@ export const fileName = (name: string): string => name.replace(/[\u0000-\u001f<>
 
 const COMMENT: Record<string, string> = { '.sql': '--', '.js': '//', '.redis': '#' }
 export const QUERY_FILES = Object.keys(COMMENT)
-export const extensionFor = (kind: SharedKind, engine: Engine | undefined): string => (kind === 'notebooks' ? '.md' : kind === 'dashboards' ? '.json' : engine === 'mongodb' || engine === 'firestore' ? '.js' : engine === 'redis' ? '.redis' : engine === 'elastic' ? '.es' : engine === 'cassandra' ? '.cql' : engine === 'neo4j' ? '.cypher' : engine === 'couch' ? '.http' : engine === 'influx' ? '.influxql' : engine === 'dynamo' ? '.partiql' : '.sql')
+export const extensionFor = (kind: SharedKind, engine: Engine | undefined): string => (kind === 'notebooks' ? '.md' : kind === 'dashboards' ? '.json' : engine === 'mongodb' || engine === 'firestore' ? '.js' : engine === 'redis' ? '.redis' : engine === 'elastic' ? '.es' : engine === 'cassandra' ? '.cql' : engine === 'neo4j' ? '.cypher' : engine === 'couch' || engine === 'qdrant' ? '.http' : engine === 'influx' ? '.influxql' : engine === 'dynamo' ? '.partiql' : '.sql')
 
 export function writeQuery(query: SavedQuery, extension: string, places: Place[]): string {
   const head = { id: query.id, name: query.name, ...toPlace(query.connectionId, places), ...(query.database ? { database: query.database } : {}), ...(query.short ? { short: query.short } : {}) }
@@ -76,7 +76,7 @@ export function readNotebook(content: string, file: { path: string; name: string
   const first = /^<!-- storelight: (\{.*\}) -->\n?/.exec(lines)
   const head = first ? parseObject(first[1]!) : {}
   const connectionId = fromPlace(head, places)
-  const engine = places.find((p) => p.id === connectionId)?.engine ?? (['mongodb', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore'] as const).find((e) => e === head['engine'])
+  const engine = places.find((p) => p.id === connectionId)?.engine ?? (['mongodb', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'] as const).find((e) => e === head['engine'])
   const { name, cells } = fromMarkdown(lines.slice(first?.[0].length ?? 0), engine)
   const charts = isObject(head['charts']) ? head['charts'] : {}
   let n = 0

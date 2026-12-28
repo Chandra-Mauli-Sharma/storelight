@@ -12,6 +12,7 @@ import { judgeSnowflake, snowflakeLiteral, snowflakeOutside, splitSnowflake } fr
 import { cypherAiObjection, cypherLiteral, cypherName, judgeCypher, splitCypher } from './cypher'
 import { fireCollection, fireLiteral, judgeFirestore } from './firestore'
 import { couchAiObjection, couchLiteral, judgeCouch, splitCouch } from './couch'
+import { judgeQdrant, qdrantAiObjection, qdrantLiteral, splitQdrant } from './qdrant'
 import { influxAiObjection, influxLiteral, influxName, judgeInflux, splitInflux } from './influx'
 import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
 import { dynamoLiteral, judgeDynamo, splitDynamo } from './dynamo'
@@ -214,6 +215,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'dynamo') return splitDynamo(script)
   if (engine === 'neo4j') return splitCypher(script)
   if (engine === 'couch') return splitCouch(script)
+  if (engine === 'qdrant') return splitQdrant(script)
   if (engine === 'influx') return splitInflux(script)
   if (engine === 'bigquery') return splitBigquery(script)
   if (engine === 'snowflake') return splitSnowflake(script)
@@ -465,6 +467,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'dynamo') return judgeDynamo(sql)
   if (engine === 'neo4j') return judgeCypher(sql)
   if (engine === 'couch') return judgeCouch(sql)
+  if (engine === 'qdrant') return judgeQdrant(sql)
   if (engine === 'firestore') return judgeFirestore(sql)
   if (engine === 'influx') return judgeInflux(sql)
   const special = engine === 'oracle' ? judgeOracle(sql) : engine === 'bigquery' ? judgeBigquery(sql) : engine === 'snowflake' ? judgeSnowflake(sql) : null
@@ -603,6 +606,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (engine === 'dynamo' || engine === 'firestore') return null
   if (engine === 'neo4j') return cypherAiObjection(sql)
   if (engine === 'couch') return couchAiObjection(sql)
+  if (engine === 'qdrant') return qdrantAiObjection(sql)
   if (engine === 'influx') return influxAiObjection(sql)
   return outsideObjection(sql, engine)
 }
@@ -663,6 +667,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'dynamo') return dynamoLiteral(value, kind)
   if (engine === 'neo4j') return cypherLiteral(value, kind)
   if (engine === 'couch') return couchLiteral(value, kind)
+  if (engine === 'qdrant') return qdrantLiteral(value, kind)
   if (engine === 'firestore') return fireLiteral(value, { number: 'number', text: 'string', temporal: 'timestamp', boolean: 'boolean', binary: 'bytes', json: 'map', other: '' }[kind])
   if (engine === 'influx') return influxLiteral(value, kind)
   if (engine === 'oracle') return oracleLiteral(value, kind, readable)
@@ -752,7 +757,7 @@ export function typedLiteral(value: string | null, column: { kind: ColumnKind; t
 /** Removes passwords before a statement is written to the history file. */
 export function redact(sql: string, engine?: Engine): string {
   if (engine === 'redis') return redactRedis(sql)
-  if (engine === 'elastic' || engine === 'couch') return redactElastic(sql)
+  if (engine === 'elastic' || engine === 'couch' || engine === 'qdrant') return redactElastic(sql)
   return sql
     // MongoDB's createUser and updateUser.
     .replace(/(["']?\bpwd["']?\s*:\s*)(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/g, "$1'***'")

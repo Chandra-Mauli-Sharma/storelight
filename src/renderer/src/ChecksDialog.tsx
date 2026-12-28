@@ -119,7 +119,7 @@ export function ChecksDialog({ profile, database, schema, table, onClose }: { pr
       </>}
     </>}>
       {!detail ? !error && <p className="muted">Reading the table</p> : (
-        <div className="checks">
+        <div className="data-checks">
           {!checks.length && !editing && !ideas && <p className="empty">Say what should always be true of this table, such as that every order has a customer.<br />Storelight counts the rows that break it, now or on a schedule.</p>}
           {checks.length > 0 && <ul aria-label="Checks">
             {checks.map((c) => {

@@ -55,6 +55,13 @@ const COUCH: Snippet[] = [
   { short: 'ask', name: 'Read a view', text: 'GET /${database}/_design/${design}/_view/${view}?group=true' },
   { short: 'patch', name: 'Change some fields', text: 'PATCH /${database}/${id}\n{ "${field}": ${value} }' },
 ]
+const QDRANT: Snippet[] = [
+  { short: 'find', name: 'Find points', text: 'POST /collections/${collection}/points/scroll\n{\n  "filter": { "must": [{ "key": "${field}", "match": { "value": ${value} } }] },\n  "limit": 100,\n  "with_payload": true\n}' },
+  { short: 'near', name: 'Points near to another one', text: 'POST /collections/${collection}/points/query\n{ "query": ${id}, "limit": 10, "with_payload": true }' },
+  { short: 'idx', name: 'Index to sort and find by', text: 'PUT /collections/${collection}/index?wait=true\n{ "field_name": "${field}", "field_schema": "integer" }' },
+  { short: 'cnt', name: 'Count each value of an indexed field', text: 'POST /collections/${collection}/facet\n{ "key": "${field}", "limit": 100, "exact": true }' },
+  { short: 'set', name: 'Change some fields', text: 'POST /collections/${collection}/points/payload?wait=true\n{ "payload": { "${field}": ${value} }, "points": [${id}] }' },
+]
 const INFLUX: Snippet[] = [
   { short: 'sel', name: 'Newest points', text: 'SELECT *\nFROM ${table}\nWHERE time > now() - 1h\nORDER BY time DESC\nLIMIT 100;' },
   { short: 'avg', name: 'Average for each span of time', text: 'SELECT mean(${field})\nFROM ${table}\nWHERE time > now() - 24h\nGROUP BY time(15m), ${tag} fill(none);' },
@@ -71,7 +78,7 @@ const FIRESTORE: Snippet[] = [
   { short: 'upd', name: 'Change some fields', text: 'db.doc("${collection}/${id}").update({ ${field}: ${value} })' },
 ]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'firestore' ? FIRESTORE : engine === 'neo4j' ? CYPHER : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'qdrant' ? QDRANT : engine === 'firestore' ? FIRESTORE : engine === 'neo4j' ? CYPHER : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

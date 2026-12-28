@@ -2,6 +2,7 @@
 import { dropDynamo } from './dynamo'
 import { dropCypher } from './cypher'
 import { couchPath } from './couch'
+import { qdrantPath } from './qdrant'
 import { dropElastic } from './elastic'
 import { mongoCollection } from './mongo'
 import { freeDelimiter, literal, qualified, quoteIdent, tokenize } from './sql'
@@ -36,6 +37,7 @@ export function dropSql(engine: Engine, schema: string, object: Named): string {
   if (engine === 'dynamo') return dropDynamo(object.name)
   if (engine === 'neo4j') return dropCypher(schema, object.name)
   if (engine === 'couch') return `DELETE ${couchPath(object.name)}`
+  if (engine === 'qdrant') return `DELETE ${qdrantPath(object.name)}`
   if (engine === 'influx') return `DROP MEASUREMENT ${quoteIdent(object.name, engine)}`
   const name = object.kind === 'trigger' && engine === 'postgres' ? quoteIdent(object.name, engine) : routineName(engine, schema, object)
   const routine = object.kind === 'function' || object.kind === 'procedure'

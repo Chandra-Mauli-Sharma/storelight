@@ -23,10 +23,10 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a database file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '', snowflake: '', trino: 'admin', influx: '', couch: 'admin', neo4j: 'neo4j', firestore: '' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', neo4j: 'Neo4j', firestore: 'Firestore' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '', snowflake: '', trino: 'admin', influx: '', couch: 'admin', qdrant: '', neo4j: 'neo4j', firestore: '' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', neo4j: 'Neo4j', firestore: 'Firestore' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'qdrant', 'neo4j', 'firestore']
 
 /** For a connection of a whole team, which lives on its server. */
 interface Shared { grants: TeamGrant[] | null; ai: boolean; done: (connection: TeamConnection) => void }
@@ -67,6 +67,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const cassandra = p.engine === 'cassandra'
   const influx = p.engine === 'influx'
   const couch = p.engine === 'couch'
+  const qdrant = p.engine === 'qdrant'
   const neo = p.engine === 'neo4j'
   const dynamo = p.engine === 'dynamo'
   const oracle = p.engine === 'oracle'
@@ -123,7 +124,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -312,9 +313,9 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
           {(signin === 'app' || signsInElsewhere(signin)) && <label className="field"><span>Directory (tenant)</span><input value={msOptions.tenant ?? ''} placeholder={signin === 'app' ? 'Its ID, or a domain such as shop.example' : 'Optional'} onChange={(e) => setMs({ tenant: e.target.value })} /></label>}
         </div>}
         <div className="row">
-          {signin !== 'cli' && <label className="field"><span>{dynamo ? 'Access key ID' : signin === 'windows' ? 'Windows account' : signin === 'browser' ? 'Email' : signin === 'app' ? 'Application (client) ID' : 'User'}</span><input value={p.user} placeholder={dynamo ? (region ? 'Empty to use an AWS profile' : 'Any, or empty') : redis ? 'Usually empty' : influx || couch || neo ? 'Empty for a token' : elastic ? 'Empty for an API key' : trino ? 'Empty for an access token' : cassandra ? 'Empty if there are no users' : signin === 'windows' ? 'SHOP\\asha' : signin === 'browser' ? 'Optional' : ''} onChange={(e) => set({ user: e.target.value })} /></label>}
-          {!p.aws && !signsInElsewhere(signin) && <label className="field"><span>{signin === 'app' ? 'Secret' : dynamo ? 'Secret access key' : (influx || couch || neo) && !p.user ? 'Token' : elastic && !p.user ? 'API key' : trino && !p.user ? 'Access token' : 'Password'}</span><span className="with-button">
-            <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={p.before?.use === 'password' ? 'From the command before connecting' : saved('password') || (dynamo ? '' : redis || click || elastic || cassandra || trino || influx || couch || neo ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+          {signin !== 'cli' && !qdrant && <label className="field"><span>{dynamo ? 'Access key ID' : signin === 'windows' ? 'Windows account' : signin === 'browser' ? 'Email' : signin === 'app' ? 'Application (client) ID' : 'User'}</span><input value={p.user} placeholder={dynamo ? (region ? 'Empty to use an AWS profile' : 'Any, or empty') : redis ? 'Usually empty' : influx || couch || neo ? 'Empty for a token' : elastic ? 'Empty for an API key' : trino ? 'Empty for an access token' : cassandra ? 'Empty if there are no users' : signin === 'windows' ? 'SHOP\\asha' : signin === 'browser' ? 'Optional' : ''} onChange={(e) => set({ user: e.target.value })} /></label>}
+          {!p.aws && !signsInElsewhere(signin) && <label className="field"><span>{signin === 'app' ? 'Secret' : dynamo ? 'Secret access key' : (influx || couch || neo) && !p.user ? 'Token' : qdrant || (elastic && !p.user) ? 'API key' : trino && !p.user ? 'Access token' : 'Password'}</span><span className="with-button">
+            <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={p.before?.use === 'password' ? 'From the command before connecting' : saved('password') || (dynamo ? '' : redis || click || elastic || cassandra || trino || influx || couch || neo || qdrant ? 'If the server has one' : '')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
             {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
           </span></label>}
           {p.aws && <label className="field"><span>AWS profile</span><input value={p.aws.profile} placeholder="default" title="The name of a profile of the AWS command line tool, also one that signs in through a browser" onChange={(e) => set({ aws: { ...p.aws!, profile: e.target.value } })} /></label>}
@@ -323,12 +324,12 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
         <div className="row">
           {dynamo && region && <label className="field"><span>AWS profile</span><input value={p.user ? '' : aws.get('profile') ?? ''} disabled={p.user !== ''} placeholder={p.user ? 'Not used with a key' : 'default'} title="The name of a profile of the AWS command line tool, also one that signs in through a browser" onChange={(e) => setAws({ profile: e.target.value })} /></label>}
           {dynamo && !region && <label className="field"><span>Region it stands for</span><input value={aws.get('region') ?? ''} placeholder="us-east-1" onChange={(e) => setAws({ region: e.target.value })} /></label>}
-          {!elastic && !dynamo && !couch && <label className="field"><span>{influx ? 'Database or bucket' : cassandra ? 'Keyspace' : oracle ? 'Service name or SID' : trino ? 'Catalog' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : oracle ? 'FREEPDB1' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
+          {!elastic && !dynamo && !couch && !qdrant && <label className="field"><span>{influx ? 'Database or bucket' : cassandra ? 'Keyspace' : oracle ? 'Service name or SID' : trino ? 'Catalog' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : oracle ? 'FREEPDB1' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
           {couch && <label className="field"><span>Database</span><input value={new URLSearchParams(p.options ?? '').get('only') ?? ''} placeholder="Only if you are not an admin" onChange={(e) => set({ options: e.target.value ? new URLSearchParams({ only: e.target.value }).toString() : '' })} /></label>}
           {trino && <label className="field"><span>Schema</span><input value={new URLSearchParams(p.options ?? '').get('schema') ?? ''} placeholder="Optional" onChange={(e) => set({ options: e.target.value ? new URLSearchParams({ schema: e.target.value }).toString() : '' })} /></label>}
           <div className="field checks">
             {rds && <label className="check" title="For MySQL, MariaDB and PostgreSQL on Amazon RDS and Aurora, with IAM database authentication"><input type="checkbox" checked={p.aws !== undefined} onChange={(e) => (e.target.checked ? set({ aws: { profile: '', region: '' } }) : without('aws'))} />Sign in with AWS (IAM) instead of a password</label>}
-            {!signsInElsewhere(signin) && <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {signin === 'app' ? 'secret' : dynamo ? 'secret key' : 'password'} {SAVED_IN}</label>}
+            {!signsInElsewhere(signin) && <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {signin === 'app' ? 'secret' : dynamo ? 'secret key' : qdrant ? 'key' : 'password'} {SAVED_IN}</label>}
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
           </div>
         </div>

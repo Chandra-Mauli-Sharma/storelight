@@ -11,7 +11,7 @@ const highlighter = tagHighlighter([
   { tag: [t.keyword, t.operatorKeyword], class: 'sql-keyword' }, { tag: [t.string, t.special(t.string)], class: 'sql-string' }, { tag: [t.number, t.bool, t.null], class: 'sql-number' },
   { tag: [t.lineComment, t.blockComment], class: 'sql-comment' }, { tag: [t.typeName, t.standard(t.name)], class: 'sql-type' },
 ])
-const parserOf = (engine: Engine) => engine === 'neo4j' ? cypherParser : engine === 'elastic' || engine === 'couch' ? elasticParser : (engine === 'mongodb' || engine === 'firestore' ? javascriptLanguage : engine === 'redis' ? redisLanguage({}).language : DIALECTS[engine].language).parser
+const parserOf = (engine: Engine) => engine === 'neo4j' ? cypherParser : engine === 'elastic' || engine === 'couch' || engine === 'qdrant' ? elasticParser : (engine === 'mongodb' || engine === 'firestore' ? javascriptLanguage : engine === 'redis' ? redisLanguage({}).language : DIALECTS[engine].language).parser
 
 /** Text in the colours of the editor, for places where it is only read. */
 export function Sql({ text, engine, className = 'block' }: { text: string; engine: Engine | undefined; className?: string }): ReactElement {

@@ -1,9 +1,10 @@
 /** Rows whose vector is near to another one, which is how texts and pictures are found by what they mean. */
+import { nearQdrant } from './qdrant'
 import { keySql, whereSql } from './rows'
 import { literal, qualified, quoteIdent } from './sql'
 import type { BrowseRequest, Engine, TableColumn, TableDetail } from './types'
 
-export type VectorEngine = 'postgres' | 'duckdb'
+export type VectorEngine = 'postgres' | 'duckdb' | 'qdrant'
 export const MOST_NEAR = 200
 
 export interface VectorColumn {
@@ -15,9 +16,10 @@ export interface VectorColumn {
 const TYPES: Record<VectorEngine, RegExp> = {
   postgres: /^(?:"?[\w$]+"?\.)?(vector|halfvec)(?:\((\d+)\))?$/i,
   duckdb: /^(FLOAT|DOUBLE)\[(\d+)\]$/i,
+  qdrant: /^(vector)\((\d+)\)$/,
 }
 export function vectorColumns(columns: TableColumn[], engine: Engine | undefined): VectorColumn[] {
-  if (engine !== 'postgres' && engine !== 'duckdb') return []
+  if (engine !== 'postgres' && engine !== 'duckdb' && engine !== 'qdrant') return []
   return columns.flatMap((c) => { const m = TYPES[engine].exec(c.type); return m ? [{ name: c.name, type: c.type, size: m[2] ? Number(m[2]) : null }] : [] })
 }
 
@@ -37,6 +39,11 @@ export function vectorProblem(vector: unknown, column: VectorColumn): string | n
 
 /** The nearest rows first, with how near they are. The vectors themselves are left out, because nobody reads them. */
 export function nearSql(detail: TableDetail, column: VectorColumn, near: Near, measure: Measure, request: BrowseRequest, limit: number, engine: VectorEngine): string {
+  if (engine === 'qdrant') {
+    const problem = 'vector' in near ? vectorProblem(near.vector, column) : null
+    if (problem) throw new Error(problem)
+    return nearQdrant(detail, column.name, 'vector' in near ? near.vector : near.row['id']!, request, Math.max(1, Math.min(MOST_NEAR, Math.trunc(limit))))
+  }
   const col = quoteIdent(column.name, engine)
   const table = qualified(detail.schema, detail.name, engine)
   const own = 'row' in near ? keySql(near.row, detail, engine, false).join(' AND ') : ''
@@ -62,6 +69,12 @@ ORDER BY ${distance}
 LIMIT ${Math.max(1, Math.min(MOST_NEAR, Math.trunc(limit)))}`
 }
 
+/** A collection of Qdrant is made for one measure. Null where each search can choose. */
+export function onlyMeasure(detail: TableDetail, column: VectorColumn, engine: Engine | undefined): Measure | null {
+  if (engine !== 'qdrant') return null
+  const said = detail.columns.find((c) => c.name === column.name)?.comment
+  return said === 'Dot' ? 'product' : said === 'Euclid' || said === 'Manhattan' ? 'euclidean' : 'cosine'
+}
 /** The measure that an index of the column is made for, so that it is used. Null without such an index. */
 export function measureOf(definitions: string[], column: string): Measure | null {
   for (const d of definitions) {

@@ -5,7 +5,7 @@ import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowfl
 import { regionOf, writeDynamoOptions } from './dynamo'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, neo4j: 7474, firestore: 443 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -226,6 +226,19 @@ function neo4jUrl(url: string): ParsedUrl | null {
   return { engine: 'neo4j', host: host!.replace(/^\[|\]$/g, ''), port, database: decode(database), user: user ? decode(user) : '', ...(secret ? { password: decode(secret) } : {}), tls: { mode: secure ? (/ssc/i.test(encrypted ?? '') ? 'require' : 'verify') : 'prefer' } }
 }
 
+/** qdrant://key@host:port, or the address in a browser when it has the usual port or is in the cloud of Qdrant. */
+function qdrantUrl(url: string): ParsedUrl | null {
+  const parts = /^(qdrants?(?:\+https?)?|https?):\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@]+)(?::(\d+))?(?:\/[^?#]*)?(?:\?([^#]*))?(?:#.*)?$/i.exec(url)
+  if (!parts) return null
+  const [, scheme, first, second, host, given, query] = parts
+  const cloud = /\.qdrant\.io$/i.test(host!)
+  // The other port is for its libraries, which speak gRPC.
+  const port = given === '6334' ? PORTS.qdrant : Number(given ?? (/https$/i.test(scheme!) && !cloud ? 443 : PORTS.qdrant))
+  if (port < 1 || port > 65535) return null
+  const key = second || first || new URLSearchParams(query ?? '').get('api_key') || new URLSearchParams(query ?? '').get('api-key')
+  return { engine: 'qdrant', host: host!.replace(/^\[|\]$/g, ''), port, database: '', user: '', ...(key ? { password: decode(key) } : {}), tls: { mode: cloud || /^qdrants|https$/i.test(scheme!) ? 'verify' : 'prefer' } }
+}
+
 /** couchdb://user:password@host:port/database, or the address in a browser when it has the usual port. */
 function couchUrl(url: string): ParsedUrl | null {
   const parts = /^(couchdbs?(?:\+https?)?|https?):\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@]+)(?::(\d+))?(?:\/([^?#]*))?(?:\?[^#]*)?(?:#.*)?$/i.exec(url)
@@ -372,6 +385,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^firestore:\/\/|^https:\/\/console\.(?:firebase|cloud)\.google\.com\/(?:[^?#]*\/)?firestore(?:[/?]|$)/i.test(bare)) return firestoreUrl(bare)
   if (/^(?:neo4j|bolt)(?:\+s(?:sc)?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::747[34](?:[/?]|$)|\.databases\.neo4j\.io(?:[:/?]|$))/i.test(bare)) return neo4jUrl(bare)
   if (/^couchdbs?(?:\+https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*:(?:5984|6984)(?:[/?]|$)/i.test(bare)) return couchUrl(bare)
+  if (/^qdrants?(?:\+https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::633[34](?:[/?]|$)|\.qdrant\.io(?:[:/?]|$))/i.test(bare)) return qdrantUrl(bare)
   if (/^influx(?:db)?(?:\+https?)?:\/\//i.test(bare)) return influxUrl(bare)
   if (/^(?:jdbc:)?trino(?:\+\w+)?:\/\//i.test(bare)) return trinoUrl(bare)
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)

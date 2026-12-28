@@ -1177,20 +1177,20 @@ code.plain { font: inherit; }
 .veil-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent); border-radius: 12px; background: color-mix(in oklab, var(--accent) 10%, var(--panel)); color: var(--accent); font-size: 12px; white-space: nowrap; }
 .grid-th .icon-hidden { color: var(--ink-soft); }
 .menu .menu-check { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
-.checks { display: grid; gap: 12px; align-content: start; min-height: 260px; }
-.checks > .row { display: flex; gap: 8px; }
-.checks > ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); }
-.checks li { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line-soft); }
-.checks li:last-child { border-bottom: 0; }
-.checks li > form { flex: 1; padding: 6px 0; }
-.checks .mark { display: inline-flex; width: 18px; color: var(--ink-soft); }
-.checks li[data-state='fine'] .mark { color: var(--accent); }
-.checks li[data-state='wrong'] .mark, .checks li[data-state='error'] .mark { color: var(--production); }
-.checks .what { display: grid; flex: 1; gap: 1px; min-width: 0; }
-.checks .what strong { overflow-wrap: anywhere; font-weight: 550; }
-.checks .ideas { display: grid; gap: 7px; }
-.checks .ideas p { margin: 0; }
-.checks .ideas .row { display: flex; gap: 8px; margin-top: 5px; }
+.data-checks { display: grid; gap: 12px; align-content: start; min-height: 260px; }
+.data-checks > .row { display: flex; gap: 8px; }
+.data-checks > ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); }
+.data-checks li { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line-soft); }
+.data-checks li:last-child { border-bottom: 0; }
+.data-checks li > form { flex: 1; padding: 6px 0; }
+.data-checks .mark { display: inline-flex; width: 18px; color: var(--ink-soft); }
+.data-checks li[data-state='fine'] .mark { color: var(--accent); }
+.data-checks li[data-state='wrong'] .mark, .data-checks li[data-state='error'] .mark { color: var(--production); }
+.data-checks .what { display: grid; flex: 1; gap: 1px; min-width: 0; }
+.data-checks .what strong { overflow-wrap: anywhere; font-weight: 550; }
+.data-checks .ideas { display: grid; gap: 7px; }
+.data-checks .ideas p { margin: 0; }
+.data-checks .ideas .row { display: flex; gap: 8px; margin-top: 5px; }
 .check-form { display: grid; gap: 8px; }
 .check-form .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .check-form .row input { width: 110px; }

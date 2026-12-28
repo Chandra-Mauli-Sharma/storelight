@@ -2,6 +2,7 @@ import { rowCql } from './cassandra'
 import { cypherColumn, cypherRow, insertCypher, NODES } from './cypher'
 import { FIRE_TYPES, fireColumn, fireLine, insertFirestore } from './firestore'
 import { couchColumn, couchKind, couchLine, insertCouch } from './couch'
+import { insertQdrant, qdrantColumn, qdrantKind, qdrantLine } from './qdrant'
 import { influxColumn, rowLine } from './influx'
 import { rowDynamo } from './dynamo'
 import { elasticColumn, elasticLines, insertElastic } from './elastic'
@@ -176,6 +177,18 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
             try { return fireLine(cells, names, typed) } catch { return fireLine(cells, names, plain) }
           }))};\n`
         }
+        return out
+      },
+      close: () => '',
+    }
+  }
+  if (engine === 'qdrant') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        const detail = { name: table?.name ?? 'exported', columns: columns.map((c) => qdrantColumn(c.name, c.type, { kind: qdrantKind(c.type) === 'text' ? c.kind : qdrantKind(c.type) })) }
+        let out = ''
+        for (let i = 0; i < rows.length; i += 100) out += `${insertQdrant(rows.slice(i, i + 100).map((r) => qdrantLine(r.map(text), columns.map((c) => c.name), detail)), detail)}\n`
         return out
       },
       close: () => '',

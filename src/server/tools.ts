@@ -107,7 +107,7 @@ class ToolGateway implements Gateway {
   }
   async overview(connection: string, database: string, schema: string): ReturnType<Gateway['overview']> {
     const r = this.find(connection)
-    if (['redis', 'couch', 'firestore', 'elastic'].includes(r.profile.engine)) throw new DbError('get_schema is only for databases whose tables are linked. Use list_tables and describe_table.')
+    if (['redis', 'couch', 'qdrant', 'firestore', 'elastic'].includes(r.profile.engine)) throw new DbError('get_schema is only for databases whose tables are linked. Use list_tables and describe_table.')
     const name = await this.place(r, database, schema)
     return { schema: name, diagram: diagramWithoutHidden(await this.workspace(r).catalog(database, (s) => s.diagram(name)), r.hidden) }
   }

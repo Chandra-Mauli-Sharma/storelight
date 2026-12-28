@@ -89,6 +89,7 @@ export const LOOK: { engine: Engine; name: string; ports: number[]; user?: strin
   { engine: 'trino', name: 'Trino', ports: [8080], user: 'storelight', is: web('/v1/info', (a) => a.body.includes('"nodeVersion"')) },
   { engine: 'influx', name: 'InfluxDB', ports: [8086, 8181], is: web('/ping', (a) => 'x-influxdb-version' in a.headers || /"product_name"\s*:\s*"InfluxDB/.test(a.body)) },
   { engine: 'couch', name: 'CouchDB', ports: [5984], is: web('/', (a) => a.body.includes('"couchdb"')) },
+  { engine: 'qdrant', name: 'Qdrant', ports: [6333], is: web('/', (a) => /"title"\s*:\s*"qdrant/.test(a.body)) },
   { engine: 'neo4j', name: 'Neo4j', ports: [7474], user: 'neo4j', is: web('/', (a) => a.body.includes('"neo4j_version"')) },
 ]
 

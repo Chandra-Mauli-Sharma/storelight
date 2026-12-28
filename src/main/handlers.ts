@@ -55,6 +55,7 @@ import { tidyMeanings, wordsIn, type Meaning, type Meanings } from '../shared/me
 import { describeSchema, instructions, instructionsTogether, JOIN_ROWS, joinReads, likelyTables, MOST_TOGETHER, namesApart, question, RUN_QUERY, runQueryOn, SCHEMA_CHARS, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { dynamoColumn } from '../shared/dynamo'
 import { couchColumn } from '../shared/couch'
+import { qdrantColumn } from '../shared/qdrant'
 import { fireColumn } from '../shared/firestore'
 import { cypherFields } from '../shared/cypher'
 import { influxFields } from '../shared/influx'
@@ -1106,7 +1107,7 @@ export class App {
       }
       const remember = (rows: number, into: string): Promise<void> => this.remember([{
         id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
-        sql: `${engine === 'firestore' ? '//' : engine === 'redis' || engine === 'elastic' || engine === 'couch' ? '#' : '--'} Imported ${basename(path)} into ${into}`, durationMs: Date.now() - at, ok: true, rows,
+        sql: `${engine === 'firestore' ? '//' : engine === 'redis' || engine === 'elastic' || engine === 'couch' || engine === 'qdrant' ? '#' : '--'} Imported ${basename(path)} into ${into}`, durationMs: Date.now() - at, ok: true, rows,
       }])
       if (engine === 'redis') {
         const keyColumn = Number(request.keyColumn)
@@ -1149,6 +1150,7 @@ export class App {
         }
         let detail: TableDetail = (engine === 'influx' || engine === 'neo4j') && fields ? { schema, name: table, kind: 'table', indexes: [], foreignKeys: [], referencedBy: [], rowKey: [], columns: engine === 'influx' ? influxFields({ columns: fields }) : cypherFields({ columns: fields }) } : await this.describe(id, database, schema, table)
         if (engine === 'firestore' && fields) detail = { ...detail, columns: fields.map((f) => fireColumn(f.name, f.type)) }
+        if (engine === 'qdrant' && fields) detail = { ...detail, columns: fields.map((f) => qdrantColumn(f.name, f.type)) }
         if (engine === 'couch' && fields) detail = { ...detail, columns: fields.map((f) => couchColumn(f.name, f.type)) }
         // An empty collection cannot say what its fields hold, so the file does.
         if (engine === 'mongodb' && fields) detail = { ...detail, columns: fields.map((f) => mongoColumn(f.name, f.type, '')) }

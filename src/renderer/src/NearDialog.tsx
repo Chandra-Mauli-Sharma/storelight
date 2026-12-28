@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import { SERVICES, type AssistantStatus } from '../../shared/assistant'
-import { indexesSql, indexSql, MEASURES, measureOf, nearSql, vectorColumns, vectorProblem, type Embedder, type Measure, type Near, type VectorEngine } from '../../shared/nearest'
+import { indexesSql, indexSql, MEASURES, measureOf, nearSql, onlyMeasure, vectorColumns, vectorProblem, type Embedder, type Measure, type Near, type VectorEngine } from '../../shared/nearest'
 import type { BrowseRequest, DbErrorInfo, ProfileSummary, ResultSet, TableDetail } from '../../shared/types'
 import { cellText, formatDuration } from './actions'
 import { Modal } from './dialogs'
@@ -18,6 +18,7 @@ export function NearDialog({ profile, database, detail, request, row, onClose }:
   const columns = vectorColumns(detail.columns, engine)
   const [name, setName] = useState(columns[0]!.name)
   const column = columns.find((c) => c.name === name)!
+  const only = onlyMeasure(detail, column, engine)
   const place = `near-${profile.id}-${detail.schema}.${detail.name}.${name}`
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [from, setFrom] = useState<Embedder['from']>('ollama')
@@ -70,7 +71,7 @@ export function NearDialog({ profile, database, detail, request, row, onClose }:
   useEffect(() => {
     void (async () => {
       const all = engine === 'postgres' ? await run(indexesSql(detail)).then(({ set }) => set.rows.map((r) => cellText(r[0])), () => null) : null
-      const by = measureOf(all ?? [], name) ?? 'cosine'
+      const by = only ?? measureOf(all ?? [], name) ?? 'cosine'
       setIndexes(all)
       setMeasure(by)
       if (row) await search(() => Promise.resolve({ row }), by)
@@ -111,7 +112,7 @@ export function NearDialog({ profile, database, detail, request, row, onClose }:
           {columns.length > 1 && <label className="field"><span>Column</span><select value={name} disabled={busy} onChange={(e) => { setFound(null); setName(e.target.value) }}>{columns.map((c) => <option key={c.name}>{c.name}</option>)}</select></label>}
           {!row && own && <label className="field"><span>Service</span><select value={from} disabled={busy} onChange={(e) => { setModel(''); setFrom(e.target.value as Embedder['from']) }}><option value="assistant">{status!.service === 'openai' ? SERVICES.openai.name : 'The service of Ask AI'}</option><option value="ollama">Ollama, on this computer</option></select></label>}
           {!row && <label className="field"><span>Model that filled the column</span><input list="near-models" value={model} spellCheck={false} placeholder={models === null ? 'Looking for models' : 'nomic-embed-text'} onChange={(e) => setModel(e.target.value)} /><datalist id="near-models">{models?.map((m) => <option key={m} value={m} />)}</datalist></label>}
-          <label className="field"><span>Compare by</span><select value={measure} disabled={busy} onChange={(e) => { const by = e.target.value as Measure; setMeasure(by); if (row) void search(() => Promise.resolve({ row }), by) }}>{(Object.keys(MEASURES) as Measure[]).map((m) => <option key={m} value={m}>{MEASURES[m]}</option>)}</select></label>
+          <label className="field"><span>Compare by</span><select value={measure} disabled={busy || only !== null} title={only ? 'The collection is made for this one' : undefined} onChange={(e) => { const by = e.target.value as Measure; setMeasure(by); if (row) void search(() => Promise.resolve({ row }), by) }}>{(Object.keys(MEASURES) as Measure[]).map((m) => <option key={m} value={m}>{MEASURES[m]}</option>)}</select></label>
           <label className="field near-count"><span>Rows</span><select value={limit} disabled={busy} onChange={(e) => setLimit(Number(e.target.value))}>{[10, 20, 50, 200].map((n) => <option key={n}>{n}</option>)}</select></label>
           <button className="primary" disabled={busy || (!row && (!text.trim() || !model.trim()))}>{busy ? 'Searching' : 'Search'}</button>
         </div>

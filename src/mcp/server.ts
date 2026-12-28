@@ -11,14 +11,14 @@ import { dynamoPlace } from '../shared/dynamo'
 import { hasSchemas, isClipped, mainSchema, type Cell, type ConnectionProfile, type DbObject, type Engine, type FindRequest, type Found, type ResultSet, type TableDetail } from '../shared/types'
 
 /** How each kind of database is told to an AI tool. */
-export const ENGINE_WORDS: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', influx: 'InfluxDB, asked in InfluxQL', neo4j: 'Neo4j, asked in Cypher', firestore: 'Firestore, asked with commands such as db.collection("orders").where("status", "==", "paid").limit(20).get(), and paid for by each document that is read', couch: 'CouchDB, asked with requests such as POST /orders/_find', oracle: 'Oracle Database', bigquery: 'BigQuery, which is paid for by what a query reads, so name only the columns you need', snowflake: 'Snowflake, whose warehouse is paid for while it runs, so name only the columns you need', trino: 'Trino, which reads several databases and files through one server, each as a catalog' }
+export const ENGINE_WORDS: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'Microsoft SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch or OpenSearch', cassandra: 'Cassandra or ScyllaDB', dynamo: 'DynamoDB', influx: 'InfluxDB, asked in InfluxQL', neo4j: 'Neo4j, asked in Cypher', firestore: 'Firestore, asked with commands such as db.collection("orders").where("status", "==", "paid").limit(20).get(), and paid for by each document that is read', qdrant: 'Qdrant, a database of vectors, asked with requests such as POST /collections/products/points/scroll', couch: 'CouchDB, asked with requests such as POST /orders/_find', oracle: 'Oracle Database', bigquery: 'BigQuery, which is paid for by what a query reads, so name only the columns you need', snowflake: 'Snowflake, whose warehouse is paid for while it runs, so name only the columns you need', trino: 'Trino, which reads several databases and files through one server, each as a catalog' }
 
 /** Which schema is meant when an AI tool names none. */
 export async function placeOf(profile: ConnectionProfile, database: string, schema: string, schemas: () => Promise<string[]>): Promise<string> {
   const { engine } = profile
   if (hasSchemas(engine)) return schema || mainSchema(engine, engine === 'oracle' ? await schemas() : [])
   if (engine === 'sqlite') return 'main'
-  if (engine === 'couch') return 'server'
+  if (engine === 'couch' || engine === 'qdrant') return 'server'
   if (engine === 'firestore') return database || schema || profile.database || '(default)'
   if (engine === 'elastic') return schema || database || 'cluster'
   if (engine === 'dynamo') return dynamoPlace(profile.host)

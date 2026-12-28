@@ -23,6 +23,17 @@ const COUCH = {
     ['views', '{}'], ['map', '""'], ['reduce', '"_count"'],
   ] as [string, string][],
 }
+/** And for Qdrant, whose collections come after /collections/. */
+const QDRANT = {
+  inside: ['points/scroll', 'points/query', 'points/count', 'points/payload?wait=true', 'points/delete?wait=true', 'points?wait=true', 'points/query/groups', 'facet', 'index?wait=true', 'aliases', 'snapshots'],
+  root: ['collections/', 'aliases', 'cluster', 'telemetry', 'metrics'],
+  keys: [
+    ['filter', '{}'], ['limit', '100'], ['with_payload', 'true'], ['with_vector', 'false'], ['must', '[]'], ['should', '[]'], ['must_not', '[]'], ['min_should', '{}'],
+    ['key', '""'], ['match', '{}'], ['value', '""'], ['any', '[]'], ['except', '[]'], ['text', '""'], ['range', '{}'], ['gte', '0'], ['gt', '0'], ['lte', '0'], ['lt', '0'], ['is_empty', '{}'], ['is_null', '{}'], ['has_id', '[]'], ['nested', '{}'], ['values_count', '{}'], ['geo_radius', '{}'],
+    ['order_by', '{}'], ['direction', '"desc"'], ['offset', '0'], ['query', '[]'], ['using', '""'], ['score_threshold', '0.5'], ['prefetch', '[]'], ['fusion', '"rrf"'], ['params', '{}'], ['group_by', '""'], ['group_size', '3'], ['exact', 'true'],
+    ['points', '[]'], ['id', '1'], ['payload', '{}'], ['vector', '[]'], ['vectors', '{}'], ['sparse_vectors', '{}'], ['size', '768'], ['distance', '"Cosine"'], ['field_name', '""'], ['field_schema', '"keyword"'],
+  ] as [string, string][],
+}
 const WORDS = 'select from where group order by having limit and or not in like as asc desc is null between count sum avg min max distinct show tables describe stats eval keep drop sort rename dissect grok enrich row ts metadata mv_expand lookup join on case cast match query'.split(' ')
 const SQL_WORDS = new Set(WORDS)
 
@@ -69,9 +80,9 @@ const parser = StreamLanguage.define<State>({
 export const elasticParser = parser.parser
 
 /** Offers indices and what can be done with them on the first line, and fields and parts of a query below it. */
-export function elasticLanguage(indices: Record<string, string[]>, engine: 'elastic' | 'couch' = 'elastic'): LanguageSupport {
-  const couch = engine === 'couch'
-  const [inside, root, keys] = couch ? [COUCH.inside, COUCH.root, COUCH.keys] : [ON_INDEX, ON_CLUSTER, KEYS]
+export function elasticLanguage(indices: Record<string, string[]>, engine: 'elastic' | 'couch' | 'qdrant' = 'elastic'): LanguageSupport {
+  const qdrant = engine === 'qdrant'
+  const [inside, root, keys] = engine === 'couch' ? [COUCH.inside, COUCH.root, COUCH.keys] : qdrant ? [QDRANT.inside, QDRANT.root, QDRANT.keys] : [ON_INDEX, ON_CLUSTER, KEYS]
   const names: Completion[] = Object.keys(indices).map((label) => ({ label, type: 'class' }))
   const all = [...new Set(Object.values(indices).flat())]
   const complete = (context: CompletionContext): CompletionResult | null => {
@@ -82,20 +93,24 @@ export function elasticLanguage(indices: Record<string, string[]>, engine: 'elas
     if (request) {
       const path = request[1]!
       const parts = path.replace(/^\//, '').split('/')
+      if (qdrant && parts[0] === 'collections' && parts.length > 1) {
+        const rest = parts.slice(2).join('/')
+        return parts.length === 2 ? { from: context.pos - parts[1]!.length, options: names, validFor: /^[^/\s]*$/ } : { from: context.pos - rest.length, options: inside.map((label) => ({ label, type: 'function' })), validFor: /^[\w/]*$/ }
+      }
       const last = parts.at(-1)!.split(',').at(-1)!
       const from = context.pos - last.length
-      if (parts.length === 1) return { from, options: [...names.map((o) => ({ ...o, apply: path.startsWith('/') ? o.label : `/${o.label}` })), ...root.map((label) => ({ label, type: 'function', boost: -10, apply: path.startsWith('/') ? label : `/${label}` }))], validFor: /^[^/,\s]*$/ }
-      return parts.length === 2 && !parts[0]!.startsWith('_') ? { from, options: inside.map((label) => ({ label, type: 'function' })), validFor: /^[\w]*$/ } : null
+      if (parts.length === 1) return { from, options: [...(qdrant ? [] : names).map((o) => ({ ...o, apply: path.startsWith('/') ? o.label : `/${o.label}` })), ...root.map((label) => ({ label, type: 'function', boost: -10, apply: path.startsWith('/') ? label : `/${label}` }))], validFor: /^[^/,\s]*$/ }
+      return !qdrant && parts.length === 2 && !parts[0]!.startsWith('_') ? { from, options: inside.map((label) => ({ label, type: 'function' })), validFor: /^[\w]*$/ } : null
     }
     const word = /[$\w.@-]*$/.exec(before)![0]
     const from = context.pos - word.length
     if (/^\s*\w*$/.test(before) && (word || context.explicit)) {
-      const start = [...METHODS.map((label) => ({ label, type: 'keyword', apply: `${label} /` })), ...(couch ? [] : ['SELECT', 'FROM']).map((label) => ({ label, type: 'keyword' }))]
+      const start = [...METHODS.map((label) => ({ label, type: 'keyword', apply: `${label} /` })), ...(engine === 'elastic' ? ['SELECT', 'FROM'] : []).map((label) => ({ label, type: 'keyword' }))]
       if (/^[A-Z]*$/i.test(word) && !inBody(context)) return { from, options: start, validFor: /^\w*$/ }
     }
     // The fields of the index that the request is about, or else of all of them.
     const text = context.state.sliceDoc(Math.max(0, context.pos - 5000), context.pos)
-    const heads = [...text.matchAll(/^\s*(?:(?:GET|POST|PUT|DELETE)\s+\/?([^/\s?]+)|(?:SELECT|FROM)\b)/gim)]
+    const heads = [...text.matchAll(/^\s*(?:(?:GET|POST|PUT|DELETE)\s+\/?(?:collections\/)?([^/\s?]+)|(?:SELECT|FROM)\b)/gim)]
     const current = heads.at(-1)
     const target = current?.[1] ?? /\bfrom\s+"?([\w.-]+)/i.exec(text.slice(current?.index ?? 0) + context.state.sliceDoc(context.pos, context.pos + 1000))?.[1]
     const fields: Completion[] = (target && indices[target] ? indices[target] : all).map((label) => ({ label, type: 'property', boost: 5 }))
@@ -117,7 +132,7 @@ export function elasticLanguage(indices: Record<string, string[]>, engine: 'elas
         },
       }))], validFor: /^[$\w.@-]*$/ }
     }
-    return /"(?:field|path)"\s*:\s*"$|\[\s*(?:"[^"]*",\s*)*"$/.test(lead) ? { from, options: fields, validFor: /^[\w.@-]*$/ } : null
+    return /"(?:field|path|key|field_name|group_by)"\s*:\s*"$|\[\s*(?:"[^"]*",\s*)*"$/.test(lead) ? { from, options: fields, validFor: /^[\w.@-]*$/ } : null
   }
   return new LanguageSupport(parser, parser.data.of({ autocomplete: complete, commentTokens: { line: '#' }, closeBrackets: { brackets: ['(', '[', '{', '"'] } }))
 }

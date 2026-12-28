@@ -6,7 +6,7 @@
 
 **A fast, careful desktop client for your databases.**
 
-MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite · DuckDB · ClickHouse · BigQuery · Snowflake · Trino · InfluxDB · MongoDB · Firestore · CouchDB · Neo4j · Cassandra · ScyllaDB · DynamoDB · Elasticsearch · OpenSearch · Redis<br>
+MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite · DuckDB · ClickHouse · BigQuery · Snowflake · Trino · InfluxDB · MongoDB · Firestore · CouchDB · Qdrant · Neo4j · Cassandra · ScyllaDB · DynamoDB · Elasticsearch · OpenSearch · Redis<br>
 macOS · Windows · Linux
 
 [![Newest version](https://img.shields.io/npm/v/storelight?label=version&color=0d6f66)](CHANGELOG.md) [![Tests](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml/badge.svg)](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml) [![MIT License](https://img.shields.io/badge/license-MIT-0d6f66)](LICENSE) [![Storelight MCP on mcprush](https://mcprush.com/badge/chandra-mauli-sharma-storelight-mcp/score.svg)](https://mcprush.com/to/chandra-mauli-sharma-storelight-mcp?ref=badge)
@@ -99,7 +99,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Import and export CSV, Excel and JSON, or query the files with SQL
 - Bring the different spellings of a value together, with help from AI
 - Keep the history of a table: who changed a row, when, and what was there before, and put it back
-- Search by meaning in PostgreSQL with pgvector and in DuckDB
+- Search by meaning in PostgreSQL with pgvector, in DuckDB and in Qdrant
 - Teach AI your own words, such as what an “active customer” is
 - Watch how a server does over days and weeks, and hear when it stops answering
 - See why a number went up or down, split by what changed it most
