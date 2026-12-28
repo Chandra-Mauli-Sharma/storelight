@@ -4,7 +4,7 @@ Newest first. Small fixes are left out.
 
 ## 1.76 (28 December 2026)
 
-What other database clients did better:
+For everyday work with queries and wide tables:
 
 - Rename a short name, a name from `WITH` or a column from `AS` everywhere in a query: put the cursor on it and press F2
 - Fold parts of a long query, such as the queries in `WITH`
