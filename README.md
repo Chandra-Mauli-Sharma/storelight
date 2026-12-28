@@ -98,6 +98,9 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
 - Import and export CSV, Excel and JSON, or query the files with SQL
 - Bring the different spellings of a value together, with help from AI
+- Keep the history of a table: who changed a row, when, and what was there before, and put it back
+- Search by meaning in PostgreSQL with pgvector and in DuckDB
+- Teach AI your own words, such as what an “active customer” is
 - Watch how a server does over days and weeks, and hear when it stops answering
 - See why a number went up or down, split by what changed it most
 - Draw new tables and foreign keys in the diagram, and create them all at once
@@ -145,7 +148,7 @@ The [guide for teams](docs/TEAMS.md) covers people, https and backups.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: Chandra-Mauli-Sharma/storelight@v1.72.0
+- uses: Chandra-Mauli-Sharma/storelight@v1.73.0
 ```
 
 The [guide to the check](docs/CHECK.md) lists what it finds and how to allow a change that is meant.
