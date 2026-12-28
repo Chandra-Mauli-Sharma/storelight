@@ -8,7 +8,7 @@ const DB = `shop_${process.pid}`
 const spaces: Workspace[] = []
 const open = (more: Partial<ConnectionProfile> = {}, password = ''): Workspace => {
   const space = new Workspace({
-    id: randomUUID(), name: 'test', engine: 'cosmos', host: '127.0.0.1', port: 18081, user: '', database: '', environment: 'development', readOnly: false,
+    id: randomUUID(), name: 'test', engine: 'cosmos', host: '127.0.0.1', port: 18181, user: '', database: '', environment: 'development', readOnly: false,
     tls: { mode: 'disable', caPath: '', certPath: '', keyPath: '' }, ssh: { enabled: false, host: '', port: 22, user: '', auth: 'agent', keyPath: '' }, connectTimeoutMs: 5000, statementTimeoutMs: 0, ...more,
   }, password ? { password } : {})
   spaces.push(space)

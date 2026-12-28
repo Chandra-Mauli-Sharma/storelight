@@ -8,7 +8,7 @@ import { EMULATOR_KEY } from '../../src/shared/cosmos'
 import { mainWindow } from './window'
 
 const DB = `app_${process.pid}`
-const server = new CosmosClient({ endpoint: 'http://127.0.0.1:18081/', key: EMULATOR_KEY, connectionPolicy: { enableEndpointDiscovery: false } })
+const server = new CosmosClient({ endpoint: 'http://127.0.0.1:18181/', key: EMULATOR_KEY, connectionPolicy: { enableEndpointDiscovery: false } })
 let app: ElectronApplication
 let page: Page
 let folder: string
@@ -37,7 +37,7 @@ it('connects with a connection string, edits an item and queries it', async () =
   const d = page.getByRole('dialog', { name: 'New connection' })
   await d.getByRole('radio', { name: 'Cosmos DB' }).click()
   await shot('empty')
-  await d.getByLabel('Paste a connection URL to fill in the form').fill(`AccountEndpoint=http://127.0.0.1:18081/;AccountKey=${EMULATOR_KEY};Database=${DB}`)
+  await d.getByLabel('Paste a connection URL to fill in the form').fill(`AccountEndpoint=http://127.0.0.1:18181/;AccountKey=${EMULATOR_KEY};Database=${DB}`)
   await page.keyboard.press('Enter')
   await expect.poll(() => d.getByRole('textbox', { name: 'Account' }).inputValue()).toBe('127.0.0.1')
   await d.getByLabel(/^Save key/).uncheck()

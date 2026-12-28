@@ -44,6 +44,11 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
       interval: 2s
       retries: 60
+  # With the extension that steps through functions.
+  pldebugger:
+    build: pldebugger
+    ports: ["127.0.0.1:54323:5432"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"], interval: 2s, retries: 30 }
   mongo:
     image: mongo:8.0
     # Its first start opens the port twice in a row, which fails now and then.
@@ -195,7 +200,7 @@ services:
     image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview
     command: ['--protocol', 'http', '--enable-explorer', 'false']
     environment: { ENABLE_TELEMETRY: 'false' }
-    ports: ['127.0.0.1:18081:8081']
+    ports: ['127.0.0.1:18181:8081']
     healthcheck: { test: ['CMD-SHELL', 'curl -fs http://127.0.0.1:8080/ready || exit 1'], interval: 3s, timeout: 5s, retries: 60 }
 
   spanner:
