@@ -44,6 +44,8 @@ import { MapView } from './MapView'
 import { PivotView } from './PivotView'
 import { ResultCompare, type OtherResult } from './ResultCompare'
 import { ContextMenu } from './menu'
+import { TranslateDialog } from './TranslateDialog'
+import { DIALECT_NAMES, translates, type Dialect } from '../../shared/translate'
 import { suggestMap, type MapConfig } from '../../shared/geo'
 import { suggestPivot, type PivotConfig } from '../../shared/pivot'
 import { withParams } from './params'
@@ -78,6 +80,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [split, setSplit] = useState(45)
   const pane = useRef<HTMLDivElement>(null)
+  const [translating, setTranslating] = useState<{ sql: string; from: Dialect; to: string | null } | null>(null)
   const [asking, setAsking] = useState(tab.question !== undefined)
   const asker = useRef<AskHandle>(null)
   /** Ask AI is set up, so the editor may offer to write a query from a comment. */
@@ -395,7 +398,14 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     at.put(lead, start, text.length)
     at.put(code, start + lead.length, start + lead.length)
   }
-  useCommands({ 'write-query': () => void write(), 'ask-ai': () => setAsking((open) => !open), 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, 'save-file': () => void save() }, active)
+  useCommands({ 'write-query': () => void write(), 'ask-ai': () => setAsking((open) => !open), 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, translate: () => startTranslating(), 'save-file': () => void save() }, active)
+
+  const startTranslating = (): void => {
+    if (!translates(engine)) return toast('Queries of MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite and DuckDB can be translated.')
+    const text = (editor.current?.selection()?.text ?? editor.current?.text() ?? '').trim()
+    if (!text) return toast('Write a query first.')
+    setTranslating({ sql: text, from: engine, to: null })
+  }
 
   /** Runs the query of one result again, to show what the server made of the changes. */
   const reload = async (index: number, sql: string, repeated = false, maxRows = getState().settings.maxRows): Promise<void> => {
@@ -424,6 +434,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     keep(results)
     setResults([])
     void connect(id)
+    const [there, text] = [profiles.find((p) => p.id === id)?.engine, editor.current?.text().trim()]
+    if (text && translates(engine) && translates(there) && there !== engine) toast(`This was written for ${DIALECT_NAMES[engine]}.`, 'info', { label: `Translate to ${DIALECT_NAMES[there]}`, run: () => setTranslating({ sql: text, from: engine, to: id }) })
   }
   const drag = (): void => {
     const move = (e: PointerEvent): void => {
@@ -511,6 +523,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
       </div>
+      {translating && <TranslateDialog {...translating} onClose={() => setTranslating(null)} />}
       {building && profile && isSql(engine) && <BuildDialog connection={profile.id} database={catalogDatabase(profile.id, database)} slot={`${tab.id}:build`} engine={engine} known={names} start={lastBuilt.current?.built ?? null} onClose={() => setBuilding(false)}
         onUse={(sql, built, now) => {
           setBuilding(false)

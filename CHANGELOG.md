@@ -4,6 +4,7 @@ Newest first. Small fixes are left out.
 
 ## 1.73 (28 December 2026)
 
+- Translate a query to another kind of database: MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite and DuckDB, each to each. Choose another connection for a query, or search for *Translate the query*. It works without AI, and says what to look at, such as a comparison that tells capitals from small letters on one side only
 - Find and replace in a table: press *Replace*, type both texts, and see what changes. Do it on the page, where you save the new values like any edit, or in the whole table, where a rehearsal shows every row before and after first
 - Alerts in Slack, Microsoft Teams and email: a schedule or an alert of a dashboard tells a channel or a mailbox too, and an email can bring the saved Excel or CSV file along
 

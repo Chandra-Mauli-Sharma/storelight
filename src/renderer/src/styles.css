@@ -1375,3 +1375,9 @@ code.plain { font: inherit; }
 .replace-found .muted { margin-right: 10px; font-family: var(--sans, inherit); }
 .replace-found del { color: var(--ink-soft); }
 .replace-found ins { font-weight: 600; text-decoration: none; }
+.translate { display: grid; gap: 14px; }
+.translate h3 { font-size: 13px; }
+.translate-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.translate-sides section { display: grid; grid-template-rows: auto 1fr; min-width: 0; }
+.translate-sides .block { max-height: 300px; margin: 6px 0 0; }
+.translate ul { display: grid; gap: 4px; margin: 6px 0 0; padding-left: 18px; }
