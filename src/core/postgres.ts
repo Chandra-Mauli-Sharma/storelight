@@ -15,10 +15,10 @@ import { DbError } from './errors'
 import { tlsOptions, type TlsOptions } from './tls'
 
 const BOOL = 16
-const KINDS: Record<number, ColumnKind> = {
+export const KINDS: Record<number, ColumnKind> = {
   [BOOL]: 'boolean', 17: 'binary', 20: 'number', 21: 'number', 23: 'number', 26: 'number', 700: 'number',
   701: 'number', 1700: 'number', 114: 'json', 3802: 'json', 1082: 'temporal', 1083: 'temporal',
-  1114: 'temporal', 1184: 'temporal', 1266: 'temporal', 18: 'text', 19: 'text', 25: 'text', 1042: 'text', 1043: 'text',
+  1114: 'temporal', 1184: 'temporal', 1266: 'temporal', 4000: 'json', 18: 'text', 19: 'text', 25: 'text', 1042: 'text', 1043: 'text',
 }
 const bool = (v: string): string => (v === 't' ? 'true' : v === 'f' ? 'false' : v)
 const keep = (v: string): string => v
@@ -42,7 +42,7 @@ async function dialServer(options: OpenOptions): Promise<{ client: pg.Client; en
       user: profile.user,
       // An empty string keeps pg from picking up PGPASSWORD or ~/.pgpass.
       password: secrets.password ?? '',
-      database: database || profile.database || 'postgres',
+      database: database || profile.database || (profile.engine === 'redshift' ? 'dev' : 'postgres'),
       ssl: tls ?? false,
       connectionTimeoutMillis: profile.connectTimeoutMs,
       keepAlive: true,
@@ -83,10 +83,10 @@ export class PostgresSession implements DbSession {
   private notices: string[] = []
   private readonly typeNames = new Map<number, string>()
 
-  private constructor(
+  protected constructor(
     private readonly client: pg.Client,
-    private readonly options: OpenOptions,
-    private readonly encrypted: boolean,
+    protected readonly options: OpenOptions,
+    protected readonly encrypted: boolean,
     private readonly pid: number,
   ) {
     const died = (): void => {
@@ -104,9 +104,10 @@ export class PostgresSession implements DbSession {
     const { client, encrypted } = await dialServer(options)
     try {
       const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
-      const session = new PostgresSession(client, options, encrypted, rows[0]!.pid)
+      const session = new this(client, options, encrypted, rows[0]!.pid)
       const { readOnly, statementTimeoutMs } = options.profile
-      if (readOnly) await client.query('SET default_transaction_read_only = on')
+      // Redshift has no such setting. There the statements themselves are looked at, as they are everywhere.
+      if (readOnly && options.profile.engine !== 'redshift') await client.query('SET default_transaction_read_only = on')
       if (statementTimeoutMs > 0) await client.query(`SET statement_timeout = ${Math.trunc(statementTimeoutMs)}`)
       return session
     } catch (error) {
@@ -132,7 +133,7 @@ export class PostgresSession implements DbSession {
   }
 
   async execute(sql: string, { maxRows }: ExecuteOptions): Promise<ResultSet[]> {
-    const { verb } = judge(sql, 'postgres')
+    const { verb } = judge(sql, this.options.profile.engine)
     this.begin()
     const started = performance.now()
     const set = emptyResult(sql)
@@ -317,7 +318,7 @@ export class PostgresSession implements DbSession {
     clearTimeout(timer)
   }
 
-  private async read(sql: string): Promise<(string | null)[][]> {
+  protected async read(sql: string): Promise<(string | null)[][]> {
     const [set] = await this.execute(sql, { maxRows: 200_000 })
     return set!.rows as (string | null)[][]
   }

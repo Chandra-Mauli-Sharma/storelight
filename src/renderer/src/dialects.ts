@@ -1,4 +1,4 @@
-import { keywordCompletionSource, MSSQL, MySQL, PLSQL, PostgreSQL, SQLDialect, SQLite } from '@codemirror/lang-sql'
+import { StandardSQL, keywordCompletionSource, MSSQL, MySQL, PLSQL, PostgreSQL, SQLDialect, SQLite } from '@codemirror/lang-sql'
 import type { CompletionContext, CompletionSource } from '@codemirror/autocomplete'
 import { LanguageSupport } from '@codemirror/language'
 import type { DiagramKey } from '../../shared/diagram'
@@ -68,7 +68,14 @@ const Oracle = SQLDialect.define({
   types: PLSQL.spec.types ?? '', builtin: PLSQL.spec.builtin ?? '', doubleDollarQuotedStrings: false, doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~:', caseInsensitiveIdentifiers: true, plsqlQuotingMechanism: true, unquotedBitLiterals: false,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'couch' | 'qdrant' | 'neo4j' | 'firestore'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery, spanner: Spanner, snowflake: Snowflake, trino: Trino, influx: InfluxQL }
+const Redshift = SQLDialect.define({
+  keywords: `${StandardSQL.spec.keywords ?? ''} analyze approximate autorefresh backup copy credentials dateadd datediff datashare delimiter distkey diststyle encode even explain external format iam_role identity ignore ilike key late binding limit listagg materialized maxerror nulls parquet partitioned pivot qualify refresh region respect rename returns show similar sortkey stored super_only top truncate unload unpivot vacuum view`,
+  types: 'bigint bool boolean char character date decimal double float float4 float8 geography geometry hllsketch int int2 int4 int8 integer interval numeric precision real smallint super text time timestamp timestamptz timetz varbyte varchar varying',
+  builtin: 'json_parse json_serialize json_extract_path_text nvl nvl2 decode getdate sysdate date_trunc date_part to_char to_date median percentile_cont ratio_to_report strtok split_part regexp_substr regexp_replace convert_timezone',
+  doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~&|/^:', backslashEscapes: true, doubleDollarQuotedStrings: true, caseInsensitiveIdentifiers: true,
+})
+
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'couch' | 'qdrant' | 'neo4j' | 'firestore'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, oracle: Oracle, bigquery: BigQuery, spanner: Spanner, redshift: Redshift, snowflake: Snowflake, trino: Trino, influx: InfluxQL }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -92,7 +99,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'spanner' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'spanner' && engine !== 'redshift' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'influx' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

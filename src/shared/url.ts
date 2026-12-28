@@ -9,7 +9,7 @@ import { cleanMotherDuck, motherDuckToken } from './motherduck'
 import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -449,10 +449,11 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   // SQLAlchemy writes an absolute path with four slashes.
   const path = file ?? duck
   if (path) return { engine: file ? 'sqlite' : 'duckdb', host: '', port: 1, database: '', file: decode(path).replace(/^\/+/, '/').replace(/^\/([a-z]:)/i, '$1'), tls: {} }
-  const found = /^(?:jdbc:)?(mysql|mysql2|mariadb|postgres|postgresql|mssql|sqlserver)(?:\+\w+)?:\/\/(.+)$/i.exec(bare)
+  const found = /^(?:jdbc:)?(mysql|mysql2|mariadb|postgres|postgresql|redshift|mssql|sqlserver)(?:\+\w+)?:\/\/(.+)$/i.exec(bare)
   if (!found) return null
   const scheme = found[1]!.toLowerCase()
-  const engine: Engine = scheme.startsWith('postgres') ? 'postgres' : scheme.startsWith('m') && scheme !== 'mssql' ? 'mysql' : 'mssql'
+  // People also write the address of Redshift as one of PostgreSQL, whose drivers can reach it.
+  const engine: Engine = scheme === 'redshift' || (scheme.startsWith('postgres') && /\.redshift(?:-serverless)?\.amazonaws\.com/i.test(bare)) ? 'redshift' : scheme.startsWith('postgres') ? 'postgres' : scheme.startsWith('m') && scheme !== 'mssql' ? 'mysql' : 'mssql'
   const parts = STANDARD.exec(found[2]!) ?? UNESCAPED.exec(found[2]!)
   if (!parts) return null
   const [, user, password, host, port, database, query] = parts

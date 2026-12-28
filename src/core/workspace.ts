@@ -13,7 +13,7 @@ import type { BackupTested, Branched,
   BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, SlowQueries, Costs, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
 import { elasticColumn, jsonText } from '../shared/elastic'
-import { BRANCH_NAME, canBranch, FIND_LIMIT, hasSchemas, isClipped, isRelational, isSql, isStateless, rowNoun } from '../shared/types'
+import { BRANCH_NAME, canBranch, FIND_LIMIT, hasSchemas, hasTransactions, isClipped, isRelational, isSql, isStateless, rowNoun } from '../shared/types'
 import { MAX_UNDO, Undo } from './undo'
 import { backupMysql, type BackupSink } from './backup'
 import { backupMssql } from './backupMssql'
@@ -42,6 +42,7 @@ import { DbError, PartlySaved, toErrorInfo, whyNotConnected } from './errors'
 import { BigquerySession } from './bigquery'
 import { SnowflakeSession } from './snowflake'
 import { AthenaSession } from './athena'
+import { RedshiftSession } from './redshift'
 import { SpannerSession } from './spanner'
 import { TrinoSession } from './trino'
 import { ClickhouseSession } from './clickhouse'
@@ -215,7 +216,7 @@ export class Workspace {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
     if (this.profile.engine === 'mysql') options.makeRoom = (since) => this.makeRoom(since)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession, redshift: RedshiftSession }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
@@ -486,7 +487,7 @@ export class Workspace {
         const wasOpen = session.inTransaction
         if (engine === 'mysql' && !leavesNothing(s.sql)) slot.keeps = true
         try {
-          if (options.manualCommit && isRelational(engine) && !wasOpen && needsTransaction(s.sql, engine)) {
+          if (options.manualCommit && hasTransactions(engine) && !wasOpen && needsTransaction(s.sql, engine)) {
             await session.execute('BEGIN', { maxRows: 0 })
           }
           if (/\b(?:autocommit|implicit_transactions)\b/i.test(s.sql)) slot.ownSaving = true
@@ -690,7 +691,7 @@ export class Workspace {
     if (engine === 'redis') return { why: 'Open the group of keys to edit them' }
     if (engine === 'elastic') return { why: 'Open the index itself to edit its documents' }
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
-    if (isStateless(engine)) return { why: 'Change rows with UPDATE' }
+    if (isStateless(engine) || engine === 'redshift') return { why: 'Change rows with UPDATE' }
     if (engine === 'neo4j') {
       const source = columns[0]?.name === '<id>' ? cypherSource(sql) : null
       if (!source) return { why: 'Return one node or relationship with its label, such as MATCH (n:Person) RETURN n, to edit it' }

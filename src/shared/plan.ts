@@ -1,3 +1,4 @@
+import { redshiftPlan } from './redshift'
 import { spannerPlan, type SpannerNode } from './spanner'
 import { trinoPlan } from './trino'
 /** Reads the query plans of each server into one shape. */
@@ -17,7 +18,7 @@ export interface PlanNode {
   children: PlanNode[]
 }
 /** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
-export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle' | 'bigquery' | 'snowflake' | 'trino' | 'neo4j' | 'spanner'
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle' | 'bigquery' | 'snowflake' | 'trino' | 'neo4j' | 'spanner' | 'redshift'
 
 export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'PostgreSQL') return 'postgres'
@@ -28,6 +29,7 @@ export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'Oracle') return 'oracle'
   if (flavor === 'BigQuery') return 'bigquery'
   if (flavor === 'Spanner') return 'spanner'
+  if (flavor === 'Redshift') return 'redshift'
   if (flavor === 'Snowflake') return 'snowflake'
   if (flavor === 'Trino') return 'trino'
   if (flavor === 'Neo4j') return 'neo4j'
@@ -248,6 +250,7 @@ export function readPlan(columns: string[], rows: (string | null)[][], style: Pl
   if (style === 'neo4j') return [cypherPlan(JSON.parse(rows[0]![0]!) as CypherPlan)]
   if (style === 'trino') return trinoPlan(rows.map((r) => r[0]).join('\n'))
   if (style === 'spanner') return spannerPlan(JSON.parse(rows[0]![0]!) as SpannerNode[])
+  if (style === 'redshift') return redshiftPlan(rows.map((r) => r[0] ?? '').join('\n'))
   if (style === 'snowflake') return fromSnowflake(columns, rows)
   if (style === 'bigquery') {
     const [first, ...steps] = rows.map(([title, detail, read, , ms]): PlanNode => ({ title: title ?? '', detail: detail ?? '', estimatedRows: null, actualRows: number(read), ms: number(ms), cost: null, fullScan: false, children: [] }))

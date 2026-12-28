@@ -5,6 +5,7 @@ Newest first. Small fixes are left out.
 ## 1.80 (30 December 2026)
 
 - Connect to Google Spanner: browse and edit rows, transactions, imports, the table designer, the diagram with interleaved tables, and query plans
+- Connect to Amazon Redshift, as a database of its own instead of as PostgreSQL: its materialized views, tables in S3 and shared tables are listed, and plans show where rows are sent between the nodes
 
 ## 1.79 (29 December 2026)
 

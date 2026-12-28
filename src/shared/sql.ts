@@ -5,6 +5,7 @@
  * It does not validate SQL. It only has to be right about where strings, comments
  * and statements begin and end.
  */
+import { redshiftLiteral, redshiftTyped } from './redshift'
 import { spannerName, spannerTyped } from './spanner'
 import { bigqueryLiteral, bigqueryOutside, bigqueryTyped, datasetParts, judgeBigquery, splitBigquery } from './bigquery'
 import { splitBlocks } from './blocks'
@@ -55,6 +56,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const trino = engine === 'trino'
   const influx = engine === 'influx'
   const neo = engine === 'neo4j'
+  const red = engine === 'redshift'
   const starts = oracle ? ORACLE_START : WORD_START
   const inside = oracle ? ORACLE_WORD : WORD
   let i = from
@@ -119,14 +121,14 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (c === "'") {
-      push('string', i, quoted(i, "'", mysql || click || snow || influx || neo))
+      push('string', i, quoted(i, "'", mysql || click || snow || influx || neo || red))
       continue
     }
     if (c === '"') {
       push(mysql || neo ? 'string' : 'ident', i, quoted(i, '"', mysql || click || influx || neo))
       continue
     }
-    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino && !influx) {
+    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino && !influx && !red) {
       push('ident', i, quoted(i, '`', click || big))
       continue
     }
@@ -143,7 +145,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push('string', i, quoted(i + 1, "'", true))
       continue
     }
-    if ((postgres || click || duck || cql || snow) && c === '$') {
+    if ((postgres || click || duck || cql || snow || red) && c === '$') {
       const tag = snow ? (next === '$' ? '$$' : undefined) : /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.exec(sql.slice(i, i + 80))?.[0]
       if (tag) {
         const close = sql.indexOf(tag, i + tag.length)
@@ -743,6 +745,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
     const text = `'${value.replaceAll("'", "''")}'`
     return value.includes('\0') ? `(${text.split('\0').join("' || chr(0) || '")})` : text
   }
+  if (engine === 'redshift') return redshiftLiteral(value, kind)
   if (value.includes('\0')) throw new Error('PostgreSQL text cannot contain a NUL character.')
   const doubled = value.replaceAll("'", "''")
   return value.includes('\\') ? `E'${doubled.replaceAll('\\', '\\\\')}'` : `'${doubled}'`
@@ -753,6 +756,7 @@ export function typedLiteral(value: string | null, column: { kind: ColumnKind; t
   if (engine === 'bigquery') return bigqueryTyped(value, column.type)
   if (engine === 'spanner') return spannerTyped(value, column.type)
   if (engine === 'trino') return trinoTyped(value, column.type)
+  if (engine === 'redshift') return redshiftTyped(value, column)
   const plain = literal(value, column.kind, engine)
   if (engine !== 'clickhouse' || column.kind !== 'json' || value === null || /^JSON|^Object/.test(column.type)) return plain
   try { JSON.parse(value) } catch { return plain }

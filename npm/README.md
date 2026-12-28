@@ -4,7 +4,7 @@
 
 # Storelight, a universal database client
 
-**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Spanner, Snowflake, Trino, InfluxDB, MongoDB, CouchDB, Qdrant, Neo4j, Cassandra, DynamoDB, Elasticsearch and Redis.**<br>
+**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Spanner, Snowflake, Redshift, Trino, InfluxDB, MongoDB, CouchDB, Qdrant, Neo4j, Cassandra, DynamoDB, Elasticsearch and Redis.**<br>
 SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, Windows and Linux.
 
 [Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions) · [Compare](https://chandra-mauli-sharma.github.io/storelight/compare/) · [What is new](https://chandra-mauli-sharma.github.io/storelight/news/)
@@ -38,6 +38,7 @@ No database at hand? [Try it in your browser](https://chandra-mauli-sharma.githu
 | **BigQuery** | The same, with a limit on what a query may read and cost (new) |
 | **Google Spanner** | Query, edit, transactions, design tables, interleaved tables in the diagram (new) |
 | **Snowflake** | The same, with an access token or a private key (new) |
+| **Amazon Redshift** | Query, transactions, imports, design tables, diagram, plans that show where rows are sent (new) |
 | **Amazon Athena** | Browse without cost, query, and see how much each query read (new) |
 | **MotherDuck** | Everything that works with a DuckDB file (new) |
 | **Trino** | Every catalog, schema, table, view and function, and queries that join several databases (new) |

@@ -147,6 +147,13 @@ describe('Spanner', () => {
     await db.applySchema(D, ['DROP INDEX by_more', 'DROP TABLE notes'])
     expect(await names()).not.toContain('notes')
   })
+  it('holds changes until they are committed', async () => {
+    const hold = async (sql: string) => (await db.run('hold', sql, { database: D, maxRows: 10, manualCommit: true })).outcomes.at(-1)!
+    expect((await hold("INSERT INTO pens (id, name) VALUES (77, 'held')")).error).toBeUndefined()
+    expect((await hold('SELECT COUNT(*) FROM pens WHERE id = 77')).results[0]!.rows).toEqual([['1']])
+    expect((await hold('ROLLBACK')).error).toBeUndefined()
+    expect((await one('SELECT COUNT(*) FROM pens WHERE id = 77')).rows).toEqual([['0']])
+  })
   it('knows which results can be edited', async () => {
     const source = async (sql: string) => db.resultSource(D, sql, (await one(sql)).columns)
     expect(await source('SELECT Name AS n, p.ID, UPPER(name) FROM Pens p WHERE id > 0')).toMatchObject({ detail: { name: 'pens' }, columns: ['name', 'id', null] })

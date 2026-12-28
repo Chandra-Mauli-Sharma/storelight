@@ -44,7 +44,7 @@ export function commentSql(detail: TableDetail, notes: TableNotes, engine: Engin
   if (about) {
     const words = literal(about, 'text', engine, true)
     if (engine === 'mysql') out.push(`ALTER TABLE ${table} COMMENT = ${words}`)
-    if (engine === 'postgres' || engine === 'duckdb' || engine === 'oracle' || engine === 'snowflake' || engine === 'trino') out.push(`COMMENT ON ${isStateless(engine) ? detail.kind.toUpperCase() : 'TABLE'} ${table} IS ${words}`)
+    if (engine === 'postgres' || engine === 'redshift' || engine === 'duckdb' || engine === 'oracle' || engine === 'snowflake' || engine === 'trino') out.push(`COMMENT ON ${isStateless(engine) ? detail.kind.toUpperCase() : 'TABLE'} ${table} IS ${words}`)
     if (engine === 'bigquery') out.push(`ALTER ${detail.kind.toUpperCase()} ${table} SET OPTIONS (description = ${words})`)
     if (engine === 'clickhouse') out.push(`ALTER TABLE ${table} MODIFY COMMENT ${words}`)
     if (engine === 'mssql') {

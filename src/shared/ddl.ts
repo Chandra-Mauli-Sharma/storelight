@@ -66,7 +66,7 @@ export interface TableDraft {
 }
 
 /** DuckDB only refuses to break a link, and does nothing with the rows on the other side. */
-export const referenceActions = (engine: Engine): string[] => engine === 'duckdb' ? ['NO ACTION'] : engine === 'spanner' ? ['NO ACTION', 'CASCADE'] : ['NO ACTION', ...(engine === 'mssql' || engine === 'oracle' ? [] : ['RESTRICT']), 'CASCADE', 'SET NULL']
+export const referenceActions = (engine: Engine): string[] => engine === 'duckdb' ? ['NO ACTION'] : engine === 'spanner' ? ['NO ACTION', 'CASCADE'] : engine === 'redshift' ? ['NO ACTION'] : ['NO ACTION', ...(engine === 'mssql' || engine === 'oracle' ? [] : ['RESTRICT']), 'CASCADE', 'SET NULL']
 export const COMMON_TYPES: Record<Engine, string[]> = {
   mysql: ['int', 'bigint', 'bigint unsigned', 'tinyint(1)', 'decimal(10,2)', 'double', 'varchar(255)', 'char(36)', 'text', 'longtext', 'date', 'datetime', 'timestamp', 'json', 'blob', "enum('a','b')"],
   postgres: ['integer', 'bigint', 'smallint', 'boolean', 'numeric(10,2)', 'double precision', 'text', 'varchar(255)', 'uuid', 'date', 'timestamp', 'timestamptz', 'jsonb', 'bytea', 'text[]'],
@@ -83,6 +83,7 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
   bigquery: ['INT64', 'STRING', 'NUMERIC', 'BIGNUMERIC', 'FLOAT64', 'BOOL', 'DATE', 'DATETIME', 'TIME', 'TIMESTAMP', 'BYTES', 'JSON', 'ARRAY<STRING>', 'STRUCT<name STRING, amount NUMERIC>', 'GEOGRAPHY', 'INTERVAL', 'RANGE<DATE>'],
   spanner: ['INT64', 'STRING(MAX)', 'STRING(255)', 'NUMERIC', 'FLOAT64', 'BOOL', 'DATE', 'TIMESTAMP', 'BYTES(MAX)', 'JSON', 'UUID', 'ARRAY<STRING(MAX)>', 'ARRAY<INT64>', 'FLOAT32', 'ARRAY<FLOAT32>(vector_length=>768)'],
   snowflake: ['NUMBER(38,0)', 'NUMBER(12,2)', 'VARCHAR', 'VARCHAR(255)', 'BOOLEAN', 'FLOAT', 'DATE', 'TIME', 'TIMESTAMP_NTZ', 'TIMESTAMP_TZ', 'TIMESTAMP_LTZ', 'VARIANT', 'OBJECT', 'ARRAY', 'BINARY', 'GEOGRAPHY', 'GEOMETRY', 'VECTOR(FLOAT, 256)'],
+  redshift: ['integer', 'bigint', 'smallint', 'numeric(12,2)', 'double precision', 'real', 'boolean', 'varchar(255)', 'varchar(max)', 'char(1)', 'date', 'timestamp', 'timestamptz', 'time', 'super', 'varbyte', 'geometry', 'geography'],
   mongodb: [],
   redis: [],
   dynamo: ['string', 'number', 'binary'],
@@ -94,13 +95,13 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
 let next = 0
 export const draftId = (): string => `draft-${++next}`
 export const newColumn = (engine: Engine): ColumnDraft => ({
-  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'spanner' ? 'STRING(MAX)' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'influx' || engine === 'couch' || engine === 'qdrant' || engine === 'neo4j' || engine === 'firestore' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
+  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'spanner' ? 'STRING(MAX)' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'influx' || engine === 'couch' || engine === 'qdrant' || engine === 'neo4j' || engine === 'firestore' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : engine === 'redshift' ? 'varchar(255)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
   keep: { charset: '', onUpdate: '', invisible: false },
 })
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', oracle: 'number(19)', bigquery: 'INT64', spanner: 'INT64', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', qdrant: 'integer', neo4j: 'string', firestore: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', oracle: 'number(19)', bigquery: 'INT64', spanner: 'INT64', redshift: 'bigint', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', qdrant: 'integer', neo4j: 'string', firestore: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
     newColumn(engine),
   ],
 })
@@ -253,6 +254,12 @@ function bigqueryColumn(c: ColumnDraft): string {
   return `${c.type.trim()}${c.default.trim() ? ` DEFAULT ${c.default.trim()}` : ''}${c.nullable ? '' : ' NOT NULL'}${c.comment ? ` OPTIONS (description = ${literal(c.comment, 'text', 'bigquery')})` : ''}`
 }
 
+/** It has no IDENTITY for a column that is added later, and no comment here. */
+function redshiftColumn(c: ColumnDraft): string {
+  const value = c.default.trim()
+  return `${c.type.trim()}${c.autoIncrement ? ' GENERATED BY DEFAULT AS IDENTITY(1,1)' : value ? ` DEFAULT ${value}` : ''}${c.nullable && !c.primaryKey ? '' : ' NOT NULL'}`
+}
+
 /** Numbers in a row would all go to the same server, so Spanner gives them out in an order without a pattern. */
 function spannerColumn(c: ColumnDraft): string {
   const value = c.default.trim()
@@ -372,7 +379,7 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
   const columns = draft.columns.filter((c) => c.name.trim())
   const primary = columns.filter((c) => c.primaryKey).map((c) => c.name.trim())
   const numbered = engine === 'sqlite' && primary.length === 1 && columns.some((c) => c.primaryKey && c.autoIncrement)
-  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, mssql: mssqlColumn, oracle: oracleColumn, clickhouse: clickhouseColumn, bigquery: bigqueryColumn, spanner: spannerColumn, snowflake: snowflakeColumn, trino: trinoColumn, duckdb: () => duckdbColumn(schema, draft.name.trim(), c), sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
+  const lines = columns.map((c) => `  ${quoteIdent(c.name.trim(), engine)} ${{ mysql: mysqlColumn, postgres: postgresColumn, mssql: mssqlColumn, oracle: oracleColumn, clickhouse: clickhouseColumn, bigquery: bigqueryColumn, spanner: spannerColumn, redshift: redshiftColumn, snowflake: snowflakeColumn, trino: trinoColumn, duckdb: () => duckdbColumn(schema, draft.name.trim(), c), sqlite: () => sqliteColumn(c, numbered && c.primaryKey) }[engine](c)}`)
   // Rows are stored in this order, which is what makes a search by it fast.
   if (engine === 'clickhouse') return [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)\nENGINE = MergeTree\nORDER BY ${primary.length > 1 ? `(${list(primary, engine)})` : primary.length ? list(primary, engine) : 'tuple()'}`]
   if (engine === 'trino') return [`CREATE TABLE ${table} (\n${lines.join(',\n')}\n)`]
@@ -383,7 +390,7 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
   if (primary.length && !numbered && engine !== 'spanner') lines.push(`  PRIMARY KEY (${list(primary, engine)})`)
   if (engine === 'mysql') for (const i of draft.indexes) lines.push(`  ${i.unique ? 'UNIQUE ' : ''}INDEX ${i.name.trim() ? `${quoteIdent(i.name.trim(), engine)} ` : ''}(${list(i.columns, engine)})`)
   for (const k of draft.keys) lines.push(`  ${keySql(k, engine)}`)
-  if (engine !== 'snowflake') for (const c of written(draft.checks)) lines.push(`  ${checkSql(c, engine)}`)
+  if (engine !== 'snowflake' && engine !== 'redshift') for (const c of written(draft.checks)) lines.push(`  ${checkSql(c, engine)}`)
   const out = [...(engine === 'duckdb' ? columns.filter((c) => c.autoIncrement).map((c) => sequenceSql(schema, draft.name.trim(), c)) : []), `CREATE TABLE ${table} (\n${lines.join(',\n')}\n)${engine === 'spanner' ? ` PRIMARY KEY (${list(primary, engine)})` : ''}`]
   if (engine === 'spanner') for (const i of draft.indexes) out.push(spannerIndex(draft.name.trim(), i))
   if (engine === 'sqlite') for (const i of draft.indexes) out.push(sqliteIndex(schema, draft.name.trim(), i))
@@ -391,6 +398,7 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
     for (const i of draft.indexes) out.push(mssqlIndex(table, draft.name.trim(), i))
     for (const c of columns) if (c.comment) out.push(mssqlComment(schema, draft.name.trim(), c.name.trim(), c.comment, false))
   }
+  if (engine === 'redshift') for (const c of columns) if (c.comment) out.push(`COMMENT ON COLUMN ${table}.${quoteIdent(c.name.trim(), engine)} IS ${literal(c.comment, 'text', engine)}`)
   if (engine === 'postgres' || engine === 'duckdb' || engine === 'oracle') {
     for (const i of draft.indexes) out.push(engine === 'oracle' ? oracleIndex(schema, draft.name.trim(), i) : engine === 'duckdb' ? duckdbIndex(schema, draft.name.trim(), i) : postgresIndex(table, i))
     for (const c of columns) if (c.comment) out.push(`COMMENT ON COLUMN ${table}.${quoteIdent(c.name.trim(), engine)} IS ${literal(c.comment, 'text', engine)}`)
@@ -422,7 +430,7 @@ const same = (a: ColumnDraft, b: ColumnDraft): boolean =>
 
 /** Whether the primary key of a table that exists can be changed. DuckDB can only give one to a table that has none. */
 export const canChangePrimary = (engine: Engine, before: TableDraft): boolean =>
-  ['mysql', 'postgres', 'mssql', 'oracle', 'snowflake', 'bigquery'].includes(engine) || (engine === 'duckdb' && !before.primary) || (engine === 'sqlite' && before.source !== undefined)
+  ['mysql', 'postgres', 'mssql', 'oracle', 'snowflake', 'bigquery', 'redshift'].includes(engine) || (engine === 'duckdb' && !before.primary) || (engine === 'sqlite' && before.source !== undefined)
 
 /** The columns of the primary key that `after` asks for, by their new names, or null when it stays. Columns that were in it keep their order, and new ones come last. */
 export function newPrimary(before: TableDraft, after: TableDraft): string[] | null {
@@ -454,7 +462,7 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
   const oldPrimary = primary && before.primary ? before.primary.name : null
   /** A name that the server chose itself is left to it again. */
   const addPrimary = primary?.length ? `ADD ${oldPrimary && !/^(?:PRIMARY(?: KEY)?|SYS_\w+|PK__\w+)$/i.test(oldPrimary) && !['bigquery', 'mysql', 'sqlite'].includes(engine) ? `CONSTRAINT ${q(oldPrimary)} ` : ''}PRIMARY KEY (${list(primary, engine)})${engine === 'bigquery' ? ' NOT ENFORCED' : ''}` : null
-  const dropPrimary = oldPrimary === null ? null : engine === 'postgres' || engine === 'mssql' ? `DROP CONSTRAINT ${q(oldPrimary)}` : 'DROP PRIMARY KEY'
+  const dropPrimary = oldPrimary === null ? null : engine === 'postgres' || engine === 'mssql' || engine === 'redshift' ? `DROP CONSTRAINT ${q(oldPrimary)}` : 'DROP PRIMARY KEY'
 
   if (engine === 'mysql') {
     // It goes away with a column that is dropped. Otherwise it waits for the new one, which a column that is numbered needs.
@@ -641,6 +649,27 @@ export function alterTableSql(schema: string, before: TableDraft, given: TableDr
     for (const i of newIndexes) out.push(spannerIndex(before.name, i))
     for (const k of newKeys) out.push(`ALTER TABLE ${table} ADD ${keySql(k, engine)}`)
     for (const c of newChecks) out.push(`ALTER TABLE ${table} ADD ${checkSql(c, engine)}`)
+    if (after.name.trim() !== before.name) out.push(`ALTER TABLE ${table} RENAME TO ${q(after.name)}`)
+    return out
+  }
+
+  if (engine === 'redshift') {
+    for (const n of goneKeys) out.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(n)}`)
+    if (dropPrimary) out.push(`ALTER TABLE ${table} ${dropPrimary}`)
+    for (const c of dropped) out.push(`ALTER TABLE ${table} DROP COLUMN ${q(c.from!)}`)
+    for (const c of kept) if (c.name.trim() !== c.from) out.push(`ALTER TABLE ${table} RENAME COLUMN ${q(c.from!)} TO ${q(c.name)}`)
+    for (const c of kept) {
+      const was = old.get(c.from!)!
+      const column = `ALTER TABLE ${table} ALTER COLUMN ${q(c.name)}`
+      // Only the length of a varchar can be changed. The server says so itself for everything else.
+      if (c.type.trim() !== was.type.trim()) out.push(`${column} TYPE ${c.type.trim()}`)
+      if (c.default.trim() !== was.default.trim()) out.push(c.default.trim() ? `${column} SET DEFAULT ${c.default.trim()}` : `${column} DROP DEFAULT`)
+      if (c.nullable !== was.nullable) out.push(`${column} ${c.nullable ? 'DROP' : 'SET'} NOT NULL`)
+      if (c.comment !== was.comment) out.push(`COMMENT ON COLUMN ${table}.${q(c.name)} IS ${literal(c.comment, 'text', engine)}`)
+    }
+    for (const c of added) out.push(`ALTER TABLE ${table} ADD COLUMN ${q(c.name)} ${redshiftColumn({ ...c, autoIncrement: false, primaryKey: false })}`, ...(c.comment ? [`COMMENT ON COLUMN ${table}.${q(c.name)} IS ${literal(c.comment, 'text', engine)}`] : []))
+    if (addPrimary) out.push(`ALTER TABLE ${table} ${addPrimary}`)
+    for (const k of newKeys) out.push(`ALTER TABLE ${table} ADD ${keySql(k, engine)}`)
     if (after.name.trim() !== before.name) out.push(`ALTER TABLE ${table} RENAME TO ${q(after.name)}`)
     return out
   }

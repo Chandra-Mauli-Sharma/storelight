@@ -1,4 +1,5 @@
 /** Builds the SQL for browsing and editing table rows. Used for both the preview and the real run. */
+import { redshiftText } from './redshift'
 import { browseCypher, changeCypher, countCypher, cypherRow, findCypher, insertCypher } from './cypher'
 import { browseFirestore, changeFirestore, countFirestore, findFirestore, fireLine, insertFirestore } from './firestore'
 import { browseCouch, changeCouch, couchLine, countCouch, findCouch, insertCouch } from './couch'
@@ -29,7 +30,7 @@ export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassa
 
 /** A value as the text that people see. In Oracle, large text is cut, because it cannot be compared otherwise. */
 export const asText = (name: string, engine: SqlEngine, type = ''): string =>
-  ({ trino: trinoAsText(name, type), oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)`, snowflake: /^(?:VARIANT|OBJECT|ARRAY|MAP|VECTOR)/.test(type) ? `TO_JSON(${name})` : /^(?:GEOGRAPHY|GEOMETRY)/.test(type) ? `ST_ASTEXT(${name})` : `TO_VARCHAR(${name})`, spanner: /^ARRAY/.test(type) ? `IF(${name} IS NULL, NULL, TO_JSON_STRING(TO_JSON(${name})))` : /^JSON/.test(type) ? `IF(${name} IS NULL, NULL, TO_JSON_STRING(${name}))` : /^BYTES/.test(type) ? `TO_HEX(${name})` : `CAST(${name} AS STRING)`, bigquery: /^(?:ARRAY|STRUCT|JSON|RANGE)/.test(type) ? `TO_JSON_STRING(${name})` : /^BYTES/.test(type) ? `TO_HEX(${name})` : /^GEOGRAPHY/.test(type) ? `ST_ASTEXT(${name})` : `CAST(${name} AS STRING)` })[engine]
+  ({ redshift: redshiftText(name, type), trino: trinoAsText(name, type), oracle: oracleValue(name, type, false), mysql: `CAST(${name} AS CHAR)`, postgres: `${name}::text`, sqlite: `CAST(${name} AS TEXT)`, mssql: `CAST(${name} AS nvarchar(max))`, clickhouse: `toString(${name})`, duckdb: `CAST(${name} AS VARCHAR)`, snowflake: /^(?:VARIANT|OBJECT|ARRAY|MAP|VECTOR)/.test(type) ? `TO_JSON(${name})` : /^(?:GEOGRAPHY|GEOMETRY)/.test(type) ? `ST_ASTEXT(${name})` : `TO_VARCHAR(${name})`, spanner: /^ARRAY/.test(type) ? `IF(${name} IS NULL, NULL, TO_JSON_STRING(TO_JSON(${name})))` : /^JSON/.test(type) ? `IF(${name} IS NULL, NULL, TO_JSON_STRING(${name}))` : /^BYTES/.test(type) ? `TO_HEX(${name})` : `CAST(${name} AS STRING)`, bigquery: /^(?:ARRAY|STRUCT|JSON|RANGE)/.test(type) ? `TO_JSON_STRING(${name})` : /^BYTES/.test(type) ? `TO_HEX(${name})` : /^GEOGRAPHY/.test(type) ? `ST_ASTEXT(${name})` : `CAST(${name} AS STRING)` })[engine]
 
 function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine): string {
   const col = column(detail, filter.column)
@@ -38,8 +39,8 @@ function filterSql(filter: ColumnFilter, detail: TableDetail, engine: SqlEngine)
 
 /** A condition on something that is written as `name`, such as a quoted column. */
 export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind'> & { type?: string }, filter: Omit<ColumnFilter, 'column'>, engine: SqlEngine): string {
-  const words = asText(name, engine, isStateless(engine) || engine === 'spanner' ? col.type : '')
-  const like = engine === 'postgres' || engine === 'duckdb' || engine === 'snowflake' ? 'ILIKE' : 'LIKE'
+  const words = asText(name, engine, isStateless(engine) || engine === 'spanner' || engine === 'redshift' ? col.type : '')
+  const like = engine === 'postgres' || engine === 'redshift' || engine === 'duckdb' || engine === 'snowflake' ? 'ILIKE' : 'LIKE'
   if (engine === 'clickhouse') {
     const value = literal(filter.value, 'text', engine)
     if (filter.op === 'contains') return `positionCaseInsensitiveUTF8(${words}, ${value}) > 0`
@@ -55,7 +56,7 @@ export function conditionSql(name: string, col: Pick<TableColumn, 'name' | 'kind
     if ((col.kind === 'json' || col.kind === 'other') && filter.op !== 'in' && !filter.op.startsWith('is')) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${value}`
   }
   // Lists, objects and shapes cannot be compared themselves.
-  if (engine === 'snowflake' && (col.kind === 'json' || col.kind === 'other') && /^[<>=!]/.test(filter.op)) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${literal(filter.value, 'text', engine)}`
+  if ((engine === 'snowflake' || engine === 'redshift') && (col.kind === 'json' || col.kind === 'other') && /^[<>=!]/.test(filter.op)) return `${words} ${filter.op === '!=' ? '<>' : filter.op} ${literal(filter.value, 'text', engine)}`
   if (engine === 'trino') {
     const text = col.kind === 'text' ? name : words
     const like = (pattern: string): string => `lower(${text}) LIKE lower(${literal(pattern, 'text', engine)}) ESCAPE '!'`
@@ -171,7 +172,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
     const value = literal(text, 'text', engine)
     if (engine === 'oracle') return c.kind === 'text' ? filterSql({ column: c.name, op: '=', value: text }, detail, engine) : `${asText(name, engine, c.type)} = ${value}`
     if (engine === 'duckdb') return c.type === 'varchar' ? `${name} = ${value}` : `CAST(${name} AS VARCHAR) = ${value}`
-    if (engine === 'bigquery' || engine === 'spanner' || engine === 'snowflake' || engine === 'trino') return c.kind === 'text' ? `${name} = ${value}` : `${asText(name, engine, c.type)} = ${value}`
+    if (engine === 'bigquery' || engine === 'spanner' || engine === 'snowflake' || engine === 'trino' || engine === 'redshift') return c.kind === 'text' ? `${name} = ${value}` : `${asText(name, engine, c.type)} = ${value}`
     if (c.kind === 'text' && engine !== 'postgres' && !/^n?text$/.test(engine === 'mssql' ? c.type : '')) return `${name} = ${value}`
     return c.kind === 'text' && /^(?:character|varchar|text)/.test(c.type) ? `${name} = ${value}` : `${engine === 'postgres' ? `${name}::text` : engine === 'clickhouse' ? `toString(${name})` : `CAST(${name} AS ${{ mysql: 'CHAR', mssql: 'nvarchar(max)', sqlite: 'TEXT', postgres: 'TEXT' }[engine]})`} = ${value}`
   })

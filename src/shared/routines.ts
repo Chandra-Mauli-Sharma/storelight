@@ -46,7 +46,7 @@ export function dropSql(engine: Engine, schema: string, object: Named): string {
   // A macro that stands for a table is of a kind of its own.
   if (engine === 'duckdb' && routine) return `DROP MACRO ${object.rows ? 'TABLE ' : ''}${name}`
   if (engine === 'duckdb' && object.kind === 'trigger') return `DROP TRIGGER ${quoteIdent(object.name, engine)} ON ${qualified(schema, object.table ?? '', engine)}`
-  const rest = engine === 'cassandra' && routine ? `(${object.signature ?? ''})` : (engine === 'snowflake' || engine === 'trino') && routine ? `(${object.signature ?? ''})` : engine !== 'postgres' ? '' : object.kind === 'trigger' ? ` ON ${qualified(schema, object.table ?? '', engine)}` : routine ? `(${object.signature ?? ''})` : ''
+  const rest = engine === 'cassandra' && routine ? `(${object.signature ?? ''})` : (engine === 'snowflake' || engine === 'trino' || engine === 'redshift') && routine ? `(${object.signature ?? ''})` : engine !== 'postgres' ? '' : object.kind === 'trigger' ? ` ON ${qualified(schema, object.table ?? '', engine)}` : routine ? `(${object.signature ?? ''})` : ''
   return `DROP ${object.kind.toUpperCase()} ${name}${rest}`
 }
 
@@ -73,7 +73,8 @@ export function editScript(engine: Engine, schema: string, object: Named, defini
   if (engine === 'mssql') return `${tsqlEdit(schema, object, sql)};\n`
   if (isStateless(engine)) return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   if (engine === 'duckdb' && object.kind === 'view') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
-  if ((engine === 'postgres' || engine === 'duckdb' || engine === 'oracle') && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
+  if (engine === 'redshift' && object.kind === 'view') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
+  if ((engine === 'postgres' || engine === 'redshift' || engine === 'duckdb' || engine === 'oracle') && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
   // Both of these undo the whole script when a part of it fails.
   const note = object.kind === 'materialized view' ? '-- Its indexes and rights go with it, so add them again below.\n' : ''
   if (engine === 'oracle') return `-- Oracle cannot undo the first of these when the second fails.\n${note}${dropSql(engine, schema, object)};\n\n${sql};\n`
@@ -169,7 +170,7 @@ export function callScript(engine: Engine, schema: string, object: Named): strin
   const args = parts.map((p) => p.trim()).filter(Boolean).map((part, i): string => {
     const mode = /^(INOUT|IN|OUT|VARIADIC)\s+/i.exec(part)
     const rest = part.slice(mode?.[0].length ?? 0)
-    const nameless = (engine === 'postgres' || engine === 'snowflake' || engine === 'trino') && (TYPE.test(rest) || !/\s/.test(rest))
+    const nameless = (engine === 'postgres' || engine === 'redshift' || engine === 'snowflake' || engine === 'trino') && (TYPE.test(rest) || !/\s/.test(rest))
     const named = nameless ? null : /^("(?:[^"]|"")+"|\S+)\s+(.*)$/s.exec(rest)
     const name = (named?.[1] ?? `arg${i + 1}`).replace(/[^\p{L}\p{N}_]/gu, '_').replace(/^(?=\d)/, '_')
     const way = mode?.[1]?.toUpperCase()

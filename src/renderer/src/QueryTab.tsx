@@ -4,7 +4,7 @@ import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { extensionOf, formatter } from '../../shared/export'
 import { compactPlan, explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
 import { judge, splitStatements, statementAt, asScript, tokenize } from '../../shared/sql'
-import { isClipped, isRelational, isSql, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport, type StatementUndo } from '../../shared/types'
+import { hasTransactions, isClipped, isRelational, isSql, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport, type StatementUndo } from '../../shared/types'
 import { canRehearse, confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
 import { AskPanel, type AskHandle } from './AskPanel'
 import type { Built } from '../../shared/build'
@@ -169,7 +169,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       setStartedAt(Date.now())
       setStatus(tab.id, { running: true })
       const report: RunReport = await api.run(profile.id, {
-        tab: tab.id, database: tab.database, script, maxRows: getState().settings.maxRows, manualCommit: manual && isRelational(engine),
+        tab: tab.id, database: tab.database, script, maxRows: getState().settings.maxRows, manualCommit: manual && hasTransactions(engine),
       })
       // The statements as they were written, with their names, when values were filled in.
       const written = script === target.text ? [] : splitStatements(target.text, engine).map((s) => s.sql)
@@ -273,7 +273,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!isSql(engine)) return
     const text = editor.current?.text() ?? ''
     try {
-      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse', duckdb: 'duckdb', oracle: 'plsql', bigquery: 'bigquery', snowflake: 'snowflake', trino: 'trino', spanner: 'bigquery' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
+      editor.current?.replace(format(text, { language: ({ mysql: 'mysql', postgres: 'postgresql', sqlite: 'sqlite', mssql: 'transactsql', clickhouse: 'clickhouse', duckdb: 'duckdb', oracle: 'plsql', bigquery: 'bigquery', snowflake: 'snowflake', trino: 'trino', spanner: 'bigquery', redshift: 'redshift' } as const)[engine], keywordCase: 'upper', tabWidth: 2 }))
     } catch {
       toast('This SQL could not be formatted. Check it for a syntax error.', 'bad')
     }
@@ -534,7 +534,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             <button className="primary" disabled={running} onClick={() => void end('commit')}>Commit</button>
           </span>
         )}
-        {isRelational(engine) && <label data-app-only className="check" title="Hold changes in a transaction until you commit them">
+        {hasTransactions(engine) && <label data-app-only className="check" title="Hold changes in a transaction until you commit them">
           <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />Commit manually
         </label>}
         <select aria-label="Connection" value={tab.connectionId ?? ''} disabled={running || status?.transaction} onChange={(e) => void switchConnection(e.target.value)}>
@@ -579,7 +579,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><KeysFor command="run">{tab.whole ? 'runs everything' : 'runs the statement at the cursor'}</KeysFor></p><p data-app-only><KeysFor command="ask-ai">asks AI to write it</KeysFor></p></div>
             : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} columns={columnsFor(result.error, result.sql)} meant={meant(result.sql)} onMeant={(m) => void mean(result.sql, m)} onFix={() => void fix(result.error, result.sql)} {...(rest !== null && !manual ? { left: skipped, onGoOn: () => void goOn(rest) } : {})} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={engine !== 'neo4j' && judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
-                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle', 'snowflake', 'trino'].includes(planStyle(info.flavor, info.version)))} />
+                canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle', 'snowflake', 'trino', 'redshift'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} undo={result.undo} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
                 profile={profile} locked={manual || Boolean(status?.transaction)} drafts={drafts.get(result.set) ?? NO_DRAFTS} reload={(repeated, maxRows) => reload(shown, result.sql, repeated, maxRows)}
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
