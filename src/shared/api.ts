@@ -3,6 +3,7 @@ import type { SlowReport } from './whySlow'
 import type { Brought } from './bring'
 import type { Discovered } from './found'
 import type { Meaning } from './meanings'
+import type { Embedder } from './nearest'
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
 import type { Combined, CombinedAgain, CombinedTable, CombineRequest } from './combine'
@@ -297,6 +298,10 @@ export interface Requests {
   /** Lets the assistant run queries that only read on a connection, or not. */
   setExploring(connection: string, allow: boolean): AssistantStatus
   assistantModels(settings: AssistantSettings, key: string): string[]
+  /** Models that turn a text into numbers, to search by meaning. */
+  embedders(from: Embedder['from']): string[]
+  /** The numbers of one text. `size` is how many the column holds, for models that can give fewer. */
+  embed(by: Embedder, text: string, size: number | null): number[]
   /** What words mean to the person on a connection. AI is told with every question. */
   meanings(connection: string): Meaning[]
   saveMeanings(connection: string, words: Meaning[]): Meaning[]

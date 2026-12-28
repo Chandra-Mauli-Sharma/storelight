@@ -400,6 +400,8 @@ export class App {
   }
 
   readonly handlers: Handlers = {
+    embedders: (from) => this.assistant.embedders(from === 'ollama' ? 'ollama' : 'assistant'),
+    embed: (by, text, size) => this.assistant.embed({ from: by.from === 'ollama' ? 'ollama' : 'assistant', model: String(by.model) }, String(text).slice(0, 20_000), typeof size === 'number' ? size : null),
     meanings: (id) => this.meaningsOf(id),
     saveMeanings: async (id, raw) => {
       this.profiles.get(id)

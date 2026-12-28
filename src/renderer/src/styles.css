@@ -1452,3 +1452,7 @@ code.plain { font: inherit; }
 .past-list dt { flex: none; color: var(--ink-soft); }
 .past-list dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .past-list del { color: var(--ink-soft); }
+.near-choices { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.near-choices .field { flex: 1 1 150px; }
+.near-choices .near-count { flex: 0 0 72px; }
+.near-rows { height: 320px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

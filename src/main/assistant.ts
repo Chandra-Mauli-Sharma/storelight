@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { app, net } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
 import { addressOf, MAX_STEPS, sameService, SERVICES, urlProblem, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../shared/assistant'
+import { isEmbedder, type Embedder } from '../shared/nearest'
 import { canEncrypt, decrypt, encrypt } from './vault'
 import { inFolder, JsonFile } from './store'
 
@@ -138,6 +139,32 @@ export class Assistant {
     const names = (data ?? []).flatMap((m) => (typeof m.id === 'string' ? [m.id] : []))
     // OpenAI lists everything it has, also models for pictures, speech and search.
     return names.filter((n) => wanted.service !== 'openai' || (/^(?:gpt|o\d|chat)/.test(n) && !/audio|realtime|image|tts|transcribe|instruct|search|embedding/.test(n))).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+  }
+
+  /** The service that turns texts into numbers. Claude has none, so Ollama on this computer can always be chosen. */
+  private embeds(from: Embedder['from']): AssistantSettings {
+    const settings = this.file.get()
+    if (from === 'ollama') return settings.service === 'ollama' ? settings : { service: 'ollama', url: '', model: '' }
+    if (settings.service === 'claude') throw new DbError('Claude has no models that turn a text into numbers. Choose Ollama on this computer, or another service for Ask AI.')
+    return settings
+  }
+
+  async embedders(from: Embedder['from']): Promise<string[]> {
+    const settings = this.embeds(from)
+    const { data } = (await (await this.post(settings, await this.key(settings), '/models', AbortSignal.timeout(20_000))).json()) as { data?: { id?: unknown }[] }
+    return (data ?? []).flatMap((m) => (typeof m.id === 'string' && isEmbedder(m.id) ? [m.id] : [])).sort()
+  }
+
+  async embed({ from, model }: Embedder, text: string, size: number | null): Promise<number[]> {
+    if (!model.trim()) throw new DbError('Choose a model first.')
+    if (!text.trim()) throw new DbError('Write what you look for first.')
+    const settings = this.embeds(from)
+    // These can give as many numbers as the column has.
+    const fewer = size !== null && /^text-embedding-3-/.test(model) ? { dimensions: size } : {}
+    const { data } = (await (await this.post(settings, await this.key(settings), '/embeddings', AbortSignal.timeout(60_000), { model, input: text, encoding_format: 'float', ...fewer })).json()) as { data?: { embedding?: unknown }[] }
+    const vector = data?.[0]?.embedding
+    if (!Array.isArray(vector) || !vector.every((n): n is number => typeof n === 'number')) throw new DbError(`${model} did not answer with numbers. Is it a model for embeddings?`)
+    return vector
   }
 
   /** Answers the last of the turns. `onText` gets each new piece. */
