@@ -187,6 +187,8 @@ export class MssqlSession implements DbSession {
       const request = new Request(sql, (error) => {
         this.running = null
         if (error) reject(error)
+        // The answer can end in the moment that it is stopped, and then nothing says that the rest of it is missing.
+        else if (request.canceled) reject(Object.assign(new Error('Stopped.'), { code: 'ETIMEOUT' }))
         else resolve()
       })
       if (this.timeoutMs > 0) request.setTimeout(this.timeoutMs)
