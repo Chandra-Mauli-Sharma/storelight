@@ -36,6 +36,7 @@ import { MAX_CELLS, type Notebook } from '../shared/notebook'
 import { missingName } from '../shared/sharing'
 import { SharedFolder } from './sharedFolder'
 import { MigrationFolders } from './migrationFolders'
+import { readPlugins, withPlugin, type Plugin } from '../shared/plugins'
 import { Migrator, readRuns } from '../core/migrations'
 import { withHistory } from '../shared/migrations'
 import { MAX_TEST_ROWS } from '../shared/testData'
@@ -99,6 +100,7 @@ export class App {
   private readonly queriesFile: JsonFile<SavedQuery[]>
   private readonly dashboardsFile: JsonFile<Dashboard[]>
   private readonly notebooksFile: JsonFile<Notebook[]>
+  private readonly pluginsFile: JsonFile<Plugin[]>
   /** What was kept of the structure of databases. Each one is a file of its own in the folder `structures`. */
   private readonly keptFile: JsonFile<KeptShape[]>
   private readonly branchesFile: JsonFile<Branch[]>
@@ -170,6 +172,7 @@ export class App {
     this.queriesFile = new JsonFile<SavedQuery[]>(inFolder(folder, 'queries.json'), [], list<SavedQuery>)
     this.dashboardsFile = new JsonFile<Dashboard[]>(inFolder(folder, 'dashboards.json'), [], list<Dashboard>)
     this.notebooksFile = new JsonFile<Notebook[]>(inFolder(folder, 'notebooks.json'), [], list<Notebook>)
+    this.pluginsFile = new JsonFile<Plugin[]>(inFolder(folder, 'plugins.json'), [], readPlugins)
     this.checksFile = new JsonFile<TableChecks[]>(inFolder(folder, 'checks.json'), [], list<TableChecks>)
     this.migrationFolders = new MigrationFolders(folder)
     this.branchesFile = new JsonFile<Branch[]>(inFolder(folder, 'branches.json'), [], list<Branch>)
@@ -208,7 +211,7 @@ export class App {
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
     await closeDuckdb()
-    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.keptFile.settled(), this.checksFile.settled(), this.combinedFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
+    await Promise.all([this.historyFile.settled(), this.settingsFile.settled(), this.tabsFile.settled(), this.queriesFile.settled(), this.dashboardsFile.settled(), this.notebooksFile.settled(), this.pluginsFile.settled(), this.keptFile.settled(), this.checksFile.settled(), this.combinedFile.settled(), this.shared.settled(), this.ai.settled(), this.assistant.settled()])
   }
 
   private workspace(id: string): Workspace {
@@ -1276,6 +1279,9 @@ export class App {
       await this.dashboardsFile.set(byName([...this.dashboardsFile.get().filter((d) => d.id !== id), saved]))
     },
     notebooks: async () => byName([...this.notebooksFile.get(), ...(await this.shared.read()).notebooks]),
+    plugins: () => this.pluginsFile.get(),
+    savePlugin: (plugin) => this.pluginsFile.set(withPlugin(this.pluginsFile.get(), plugin)),
+    removePlugin: (id) => this.pluginsFile.set(this.pluginsFile.get().filter((p) => p.id !== id)),
     saveNotebook: async (notebook) => {
       const { id, name, connectionId, database, cells } = notebook
       if (!name.trim()) throw new DbError('Enter a name.')

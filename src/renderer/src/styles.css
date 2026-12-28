@@ -343,7 +343,8 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .icon.down, svg.down { rotate: 90deg; }
 .menu button { justify-content: flex-start; background: none; border: 0; }
 .menu button[data-danger] { color: var(--production); }
-.menu.context { position: fixed; right: auto; bottom: auto; min-width: 180px; }
+.menu.context { position: fixed; z-index: 600; right: auto; bottom: auto; min-width: 180px; }
+/* Above the list of the editor, which can still come after someone has opened a menu. */
 .history-list { display: grid; align-content: start; height: 420px; overflow: auto; margin: 0 -8px; }
 .history-list button { display: grid; justify-content: stretch; justify-items: start; height: auto; gap: 2px; padding: 8px; background: none; border: 0; text-align: left; }
 .history-list code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font: 12px/1.5 var(--mono); }
@@ -1351,3 +1352,11 @@ code.plain { font: inherit; }
 .activity .cost-row .share .bar { flex: 1; width: auto; }
 .price { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--ink-soft); }
 .price input { width: 56px; }
+
+.plugin-note { max-width: 66ch; margin: 0 0 12px; }
+.plugin-code { width: 100%; height: 380px; padding: 10px 12px; resize: vertical; font: 12.5px/1.55 var(--mono); }
+.plugin-list { display: grid; max-height: 400px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.plugin-list li { display: flex; align-items: center; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.plugin-list li > div { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.plugin-list li[data-off] > div { opacity: 0.55; }
+.plugin-view { display: block; width: 100%; height: min(620px, 65vh); background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); }

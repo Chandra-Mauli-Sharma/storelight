@@ -1,3 +1,4 @@
+import type { Plugin } from '../../shared/plugins'
 import { useSyncExternalStore } from 'react'
 import { hasSchemas, isFile, type ColumnFilter, type DbObject, type ProfileSummary, type RowChange, type ServerInfo, type Settings } from '../../shared/types'
 import type { TeamConnection, TeamForm, TeamStatus } from '../../shared/team'
@@ -151,6 +152,7 @@ export interface AppState {
   beside: string | null
   status: Record<string, TabStatus>
   settings: Settings
+  plugins: Plugin[]
   toasts: Toast[]
   sharedFolder: string | null
   /** Changes that put rows back, newest last, by the table they belong to. */
@@ -164,7 +166,7 @@ export interface AppState {
 }
 
 let state: AppState = {
-  profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, beside: null, status: {},
+  profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, beside: null, status: {}, plugins: [],
   settings: { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }, sharedFolder: null, toasts: [], saves: {}, rehearsing: null, team: null, sharing: null,
 }
 const listeners = new Set<() => void>()

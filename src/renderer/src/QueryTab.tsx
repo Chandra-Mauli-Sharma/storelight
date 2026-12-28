@@ -11,6 +11,7 @@ import type { Built } from '../../shared/build'
 import { BuildDialog } from './BuildDialog'
 import { ChartView } from './ChartView'
 import { useCommands } from './commands'
+import { PluginMenu, runTool, type PluginTool } from './plugins'
 import { ask } from './dialogs'
 import { Editor, type EditorHandle } from './Editor'
 import { CombineDialog } from './CombineDialog'
@@ -237,6 +238,16 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       toast('This SQL could not be formatted. Check it for a syntax error.', 'bad')
     }
   }
+  const changeWith = async (tool: PluginTool): Promise<void> => {
+    const at = editor.current
+    if (!at) return
+    const [picked, before] = [at.selection(), at.text()]
+    const sql = picked?.text ?? before
+    const next = await runTool(tool, { sql, engine, database })
+    if (editor.current !== at || at.text() !== before) return toast('The text changed in the meantime, so nothing was replaced.')
+    const start = picked?.start ?? 0
+    at.put(next, start, start + sql.length)
+  }
   const save = async (): Promise<void> => {
     const text = editor.current?.text() ?? ''
     const path = await attempt(() => api.saveSql(tab.filePath, `${tab.title.replace(/\.sql$/i, '')}.sql`, text))
@@ -437,6 +448,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         {isRelational(engine) && <button className="quiet" disabled={running} title="Run a change, see every row before and after, and take it back" onClick={() => void rehearse()}>Rehearse</button>}
         {isSql(engine) && <button className="quiet" onClick={tidy}>Format</button>}
         {isSql(engine) && <button className="quiet" title="Make a query by clicking" onClick={() => void build()}>Build</button>}
+        <PluginMenu kind="editor" title="Change the selection, or the whole text, with a plugin" onPick={changeWith} />
         <button className="quiet" aria-pressed={asking} title={titled('Get help with a query', 'ask-ai')} onClick={() => setAsking(!asking)}><Icon name="spark" />Ask AI</button>
         {writing && <button className="quiet" role="status" title="Stop" onClick={() => void api.stopAssistant(writing)}><span className="spinner" />Writing. Stop</button>}
         <button className="icon-button" aria-label="Save query" title={titled('Save query', 'save-query')} onClick={() => void saveForLater()}><Icon name="saved" /></button>

@@ -8,6 +8,7 @@ import type { CellRef } from './Grid'
 import { Icon } from './icons'
 import { ContextMenu, heightOf, type MenuItem } from './menu'
 import { api, errorInfo } from './request'
+import { copyTools, inputOf, PluginMenu, PluginView, runTool, type PluginTool } from './plugins'
 import { attempt, toast } from './state'
 
 /** What a grid shows, and what is selected in it. */
@@ -79,6 +80,14 @@ export async function copyValues(from: Copyable, format: CopyFormat): Promise<vo
   })
 }
 
+async function copyWith(from: Copyable, tool: PluginTool): Promise<void> {
+  await attempt(async () => {
+    const { block } = await blockOf(from)
+    await api.copy(await runTool(tool, inputOf({ ...block, engine: from.engine, table: from.table ?? null })))
+    say(block, false, block.rows.some((r) => r.some(isClipped)))
+  })
+}
+
 async function copyList(from: Copyable, col: number): Promise<void> {
   const { top, bottom } = boundsOf(from)
   await attempt(async () => {
@@ -106,6 +115,7 @@ export function copyItems(from: Copyable, col: number | null, more: () => void, 
     as('Copy as CSV', 'csv'), as('Copy as JSON', 'json'),
     ...(engine === 'redis' ? [] : [as(insertsOf(engine), 'sql')]), ...(updates ? [as('Copy as SQL updates', 'updates')] : []),
     as('Copy as a Markdown table', 'markdown'),
+    ...copyTools().map((tool) => ({ label: `Copy as ${tool.name}`, run: () => void copyWith(from, tool) })),
     { label: 'More ways to copy…', run: more },
   ]
 }
@@ -190,6 +200,7 @@ export function CopyAsDialog({ from, onClose }: { from: Copyable; onClose: () =>
 export function CopyMenu(from: Copyable): ReactElement {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const [more, setMore] = useState(false)
+  const [view, setView] = useState<{ name: string; html: string } | null>(null)
   const { selection, rows } = from
   const block = selection && (selection.anchor.row !== selection.focus.row || selection.anchor.col !== selection.focus.col)
   const what = { ...from, selection: block ? selection : null }
@@ -200,6 +211,11 @@ export function CopyMenu(from: Copyable): ReactElement {
         onClick={(e) => { const box = e.currentTarget.getBoundingClientRect(); setAt({ x: box.left, y: box.top - heightOf(items) }) }}><Icon name="copy" />Copy</button>
       {at && <ContextMenu x={at.x} y={at.y} close={() => setAt(null)} items={items} />}
       {more && <CopyAsDialog from={what} onClose={() => setMore(false)} />}
+      <PluginMenu kind="show" above disabled={!rows.length} title={block ? 'Look at what is selected with a plugin' : 'Look at these rows with a plugin'} onPick={async (tool) => {
+        const { block: picked } = await blockOf(what)
+        setView({ name: tool.name, html: await runTool(tool, inputOf({ ...picked, engine: from.engine, table: from.table ?? null })) })
+      }} />
+      {view && <PluginView {...view} onClose={() => setView(null)} />}
     </>
   )
 }

@@ -135,6 +135,26 @@ it('shows rows without what is hidden, and offers nothing that a page cannot do'
   await asha.keyboard.press('Escape')
 })
 
+it('runs plugins in the page of the person who added them, and never as the server', async () => {
+  const page = await fetch(`${at}/plugin.html`)
+  expect(page.headers.get('content-security-policy')).toBe("sandbox allow-scripts; frame-ancestors 'self'")
+  await asha.getByRole('button', { name: 'Search', exact: true }).click()
+  await asha.getByLabel('Search tables and actions').fill('Plugins')
+  await asha.keyboard.press('Enter')
+  await asha.getByRole('dialog', { name: 'Plugins' }).getByRole('button', { name: 'Write one…' }).click()
+  const d = asha.getByRole('dialog', { name: 'Add a plugin' })
+  await d.getByLabel('Code of the plugin').fill(`storelight.about({ name: 'Look' })
+storelight.editor({ name: 'Reach the server', async change() { try { await fetch('${at}/'); return 'reached' } catch { return 'SELECT 3' } } })`)
+  await d.getByRole('button', { name: 'Add', exact: true }).click()
+  await asha.getByRole('dialog', { name: 'Plugins' }).getByRole('listitem', { name: 'Look' }).waitFor()
+  await asha.getByRole('dialog', { name: 'Plugins' }).getByRole('button', { name: 'Close' }).click()
+  await panel(asha).locator('.toolbar').getByRole('button', { name: 'Plugins' }).click()
+  await asha.getByRole('menuitem', { name: 'Reach the server' }).click()
+  await expect.poll(() => panel(asha).locator('.cm-content').textContent()).toBe('SELECT 3')
+  // Someone else does not get it.
+  expect(await admin.getByRole('button', { name: 'Plugins' }).count()).toBe(0)
+})
+
 it('asks for a change, which a second person sees row by row and saves', async () => {
   await write(asha, "UPDATE customers SET city = 'Mumbai' WHERE id = 1")
   await panel(asha).getByRole('button', { name: 'Run', exact: true }).click()

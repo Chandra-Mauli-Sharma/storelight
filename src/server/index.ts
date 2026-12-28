@@ -31,9 +31,12 @@ export interface ServerOptions {
 const BODY = 8 * 1024 * 1024
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon' }
 const HEADERS = {
-  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin',
 }
+
+/** The page where plugins run. It says itself what it may do, and here only that nobody else can show it, and that it never shares the origin of the server. */
+const PLUGIN_PAGE = { ...HEADERS, 'content-security-policy': "sandbox allow-scripts; frame-ancestors 'self'", 'x-frame-options': 'SAMEORIGIN' }
 
 /** Starts the server of a team. Ends with a way to stop it, and the port that it listens on. */
 export async function startServer(options: ServerOptions): Promise<{ port: number; stop: () => Promise<void>; http: HttpServer }> {
@@ -89,7 +92,7 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
     if (!wanted.startsWith(root + sep)) return say(response, 404, {})
     try {
       const body = await readFile(wanted)
-      response.writeHead(200, { ...HEADERS, 'content-type': TYPES[extname(wanted)] ?? 'application/octet-stream', 'cache-control': /-[\w-]{8}\.\w+$/.test(wanted) ? 'public, max-age=31536000, immutable' : 'no-cache' })
+      response.writeHead(200, { ...(wanted === join(root, 'plugin.html') ? PLUGIN_PAGE : HEADERS), 'content-type': TYPES[extname(wanted)] ?? 'application/octet-stream', 'cache-control': /-[\w-]{8}\.\w+$/.test(wanted) ? 'public, max-age=31536000, immutable' : 'no-cache' })
       response.end(body)
     } catch { say(response, 404, {}) }
   }

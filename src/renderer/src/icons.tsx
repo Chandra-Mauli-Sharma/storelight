@@ -19,7 +19,7 @@ import {
   PulseIcon,
   ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, ArrowCounterClockwiseIcon, PlugsConnectedIcon, NotebookIcon, NotePencilIcon, CaretRightIcon, ClockCounterClockwiseIcon, AlarmIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, ShareNetworkIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon, EyeSlashIcon,
   FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PauseIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
-  StopIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
+  StopIcon, PuzzlePieceIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
 import { siClickhouse, siGooglebigquery, siDuckdb, siSnowflake, siTrino, siInfluxdb, siApachecouchdb, siNeo4j, siApachecassandra, siElasticsearch, siFirebase, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
 
@@ -56,6 +56,7 @@ const icons = {
   snippet: [LightningIcon, 'regular'],
   describe: [NotePencilIcon, 'duotone', '--kind-query'],
   mcp: [PlugsConnectedIcon, 'duotone', '--accent'],
+  plugin: [PuzzlePieceIcon, 'regular'],
   migrations: [GitCommitIcon, 'duotone', '--kind-query'],
   checkup: [StethoscopeIcon, 'duotone', '--kind-query'],
   people: [FingerprintIcon, 'duotone', '--kind-query'],

@@ -203,6 +203,7 @@ function buildMenu(): void {
         { label: 'Dashboards…', ...does('dashboards') },
         { label: 'Notebooks…', ...does('notebooks') },
         { label: 'Schedules…', ...does('schedules') },
+        { label: 'Plugins…', ...does('plugins') },
         { label: 'MCP for AI Tools', ...does('ai-access') },
         { label: 'Show or Hide Sidebar', ...does('sidebar') },
         { label: 'Two Tabs Side by Side', ...does('beside') },

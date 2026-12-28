@@ -14,6 +14,7 @@ import type { Bridge, MenuCommand, RequestName, Requests } from '../src/shared/a
 import { formatter, extensionOf } from '../src/shared/export'
 import { commandFor, pressed } from '../src/shared/keys'
 import { browseSql } from '../src/shared/rows'
+import { withPlugin, type Plugin } from '../src/shared/plugins'
 import { judge } from '../src/shared/sql'
 import type { Affected, AiStatus, ApprovalRequest, ConnectionProfile, HistoryEntry, ProfileSummary, RowChange, SavedTab, Settings, TableDetail, TextFormat } from '../src/shared/types'
 
@@ -93,6 +94,7 @@ function shelf<T extends { id: string; name: string }>(): { all: () => T[]; put:
   return { all: () => items.toSorted((a, b) => a.name.localeCompare(b.name)), put: (item) => { items = [...items.filter((i) => i.id !== item.id), item] }, drop: (id) => { items = items.filter((i) => i.id !== id) } }
 }
 const [queries, boards, books] = [shelf<ReturnType<Requests['savedQueries']>[number]>(), shelf<ReturnType<Requests['dashboards']>[number]>(), shelf<ReturnType<Requests['notebooks']>[number]>()]
+let plugins: Plugin[] = []
 let tabs: SavedTab[] = [{ id: 'first', title: 'Sales by category', sql: FIRST_QUERY, connectionId: profile.id, filePath: null, database: '', active: true }]
 
 const AI_SQL = "UPDATE products SET price = round(price * 1.1, 2) WHERE category = 'Kitchen'"
@@ -188,6 +190,7 @@ const handlers: { [K in RequestName]?: (...args: Parameters<Requests[K]>) => Asy
   saveText: (name, content) => download(name, [content]),
   saveSql: (_path, name, content) => download(name, [content]),
   dashboards: () => boards.all(), saveDashboard: (d) => boards.put(d), removeDashboard: (id) => boards.drop(id),
+  plugins: () => plugins, savePlugin: (p) => { plugins = withPlugin(plugins, p) }, removePlugin: (id) => { plugins = plugins.filter((p) => p.id !== id) },
   notebooks: () => books.all(), saveNotebook: (n) => books.put(n), removeNotebook: (id) => books.drop(id),
   savedQueries: () => queries.all(), saveQuery: (q) => queries.put(q), removeQuery: (id) => queries.drop(id),
   dataChecks: (_id, database, schema, table) => checks.get(JSON.stringify([database, schema, table])) ?? [], saveDataChecks: (_id, database, schema, table, next) => { checks.set(JSON.stringify([database, schema, table]), next) },

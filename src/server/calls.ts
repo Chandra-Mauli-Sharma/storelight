@@ -1,3 +1,4 @@
+import { readPlugins, withPlugin, type Plugin } from '../shared/plugins'
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { checkUp } from '../core/checkup'
@@ -64,6 +65,7 @@ export class Server {
   private readonly boards: Shelf<ReturnType<Requests['dashboards']>[number]>
   private readonly books: Shelf<ReturnType<Requests['notebooks']>[number]>
   private readonly own = new Map<string, JsonFile<{ settings: Settings; tabs: SavedTab[] }>>()
+  private readonly plugins = new Map<string, JsonFile<Plugin[]>>()
   private readonly rehearsals = new Map<string, Rehearsals<Workspace>>()
   /** A connection of each person for looking over tables is told apart from the one for changes. */
   private readonly looked = new Map<string, number>()
@@ -77,6 +79,14 @@ export class Server {
     this.books = new Shelf(join(folder, 'notebooks.json'), (p, n) => may(p, n.connectionId))
   }
 
+  /** Each person has plugins of their own. They run in the page of that person, and never here. */
+  private pluginsOf(person: TeamPerson): JsonFile<Plugin[]> {
+    const known = this.plugins.get(person.id)
+    if (known) return known
+    const made = new JsonFile<Plugin[]>(join(this.folder, 'own', `${person.id}.plugins.json`), [], readPlugins)
+    this.plugins.set(person.id, made)
+    return made
+  }
   private mine(person: TeamPerson): JsonFile<{ settings: Settings; tabs: SavedTab[] }> {
     const known = this.own.get(person.id)
     if (known) return known
@@ -358,6 +368,7 @@ export class Server {
       dashboards: () => this.boards.all(person),
       saveDashboard: (d) => this.keepDashboard(person, d),
       removeDashboard: (id) => this.boards.drop(person, id),
+      plugins: () => this.pluginsOf(person).get(), savePlugin: (p) => { const file = this.pluginsOf(person); return file.set(withPlugin(file.get(), p)) }, removePlugin: (id) => { const file = this.pluginsOf(person); return file.set(file.get().filter((p) => p.id !== id)) },
       notebooks: () => this.books.all(person),
       saveNotebook: (n) => this.keepNotebook(person, n),
       removeNotebook: (id) => this.books.drop(person, id),

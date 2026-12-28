@@ -6,6 +6,7 @@ import type { ColumnSummary } from './columnSummary'
 import type { Combined, CombinedAgain, CombinedTable, CombineRequest } from './combine'
 import type { Dashboard } from './dashboard'
 import type { Notebook } from './notebook'
+import type { Plugin } from './plugins'
 import type { SharedKind } from './sharing'
 import type { ToolQuestion, ToolServer, ToolServerState } from './askTools'
 import type { DataCheck } from './dataChecks'
@@ -203,6 +204,10 @@ export interface Requests {
   notebooks(): Notebook[]
   saveNotebook(notebook: Notebook): void
   removeNotebook(id: string): void
+  /** The code of plugins is only kept here. It runs in a page of its own, see plugin.html. */
+  plugins(): Plugin[]
+  savePlugin(plugin: Plugin): void
+  removePlugin(id: string): void
   /** Asks for a Markdown file and reads it. */
   openMarkdown(): { name: string; content: string } | null
   /** Saves what is on the page as a PDF, with one page of this size in pixels. Returns the file, or null. */
@@ -288,7 +293,7 @@ export type RequestName = keyof Requests
 export type MenuCommand =
   | 'bring-connections' | 'find-servers' | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'sidebar' | 'beside' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
-  | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'notebooks' | 'schedules'
+  | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins'
   | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 
 export interface Bridge {

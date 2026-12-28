@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jv7goAV1lHqZv92VrFyozFMvRPWAuWJzhP7rHOlatMw=' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" />
+    <title>Plugin</title>
+    <style>
+      :root { color-scheme: light; color: #1b2224; background: #fff; font: 13px/1.5 system-ui, sans-serif; }
+      :root[data-dark] { color-scheme: dark; color: #e6ebec; background: #15191b; }
+      body { margin: 0; padding: 16px; }
+      table { border-collapse: collapse; }
+      th, td { padding: 4px 10px; text-align: left; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+    </style>
+  </head>
+  <body>
+    <script>
+      // The code of a plugin runs in a worker of this page. The page has no origin of its own, and its policy allows no network, so a plugin gets what it is handed and gives back text.
+      const TIME = 10000
+      // One line, so that the lines of the plugin keep their numbers.
+      const BEFORE = '(' + String(function () {
+        const added = [], tell = self.postMessage.bind(self);
+        const add = (kind, work) => (what) => { if (!what || typeof what[work] !== 'function') throw new Error('storelight.' + kind + ' needs a name and a function called ' + work + '.'); added.push({ kind, name: String(what.name ?? ''), run: what[work].bind(what) }) };
+        const about = {};
+        self.storelight = Object.freeze({
+          about: (what) => { Object.assign(about, { name: String(what?.name ?? ''), description: String(what?.description ?? '') }) },
+          copyAs: add('copyAs', 'write'), show: add('show', 'html'), editor: add('editor', 'change'),
+          escape: (value) => String(value ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';'),
+        });
+        self.onmessage = async ({ data }) => {
+          try {
+            if (data.at === undefined) return tell({ about, adds: added.map(({ kind, name }) => ({ kind, name })) });
+            const one = added[data.at];
+            if (!one) throw new Error('The plugin no longer has this.');
+            const text = await one.run(data.input);
+            if (typeof text !== 'string') throw new Error('It gave back ' + (text === null ? 'null' : typeof text) + ' instead of text.');
+            tell({ text });
+          } catch (error) { tell({ error: String(error?.message ?? error) }) };
+        };
+      }).replace(/\s*\n\s*/g, ' ') + ')();'
+
+      const run = ({ source, at, input }, answer) => {
+        const url = URL.createObjectURL(new Blob([BEFORE, source], { type: 'text/javascript' }))
+        const worker = new Worker(url)
+        const end = (result) => { clearTimeout(limit); worker.terminate(); URL.revokeObjectURL(url); answer(result) }
+        const limit = setTimeout(() => end({ error: `It took longer than ${TIME / 1000} seconds, so it was stopped.` }), TIME)
+        worker.onmessage = ({ data }) => end(data)
+        worker.onerror = (event) => { event.preventDefault(); end({ error: event.message || 'It could not be started.', line: event.lineno }) }
+        worker.postMessage({ at, input })
+      }
+      const show = ({ html, dark }) => {
+        document.documentElement.toggleAttribute('data-dark', dark)
+        const page = new DOMParser().parseFromString(html, 'text/html')
+        for (const e of page.querySelectorAll('script, link, meta, base, iframe, frame, object, embed')) e.remove()
+        document.body.replaceChildren(...page.head.querySelectorAll('style'), ...page.body.childNodes)
+      }
+      addEventListener('message', ({ source, data, ports: [port] }) => {
+        if (source !== parent || !port) return
+        if (data.html !== undefined) show(data)
+        else run(data, (result) => port.postMessage(result))
+      })
+      addEventListener('click', (event) => { if (event.target.closest?.('a')) event.preventDefault() })
+    </script>
+  </body>
+</html>

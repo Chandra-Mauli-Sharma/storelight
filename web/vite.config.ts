@@ -16,10 +16,13 @@ const leaveOut: Plugin = {
 }
 const shims = resolve(import.meta.dirname, 'shims.ts')
 
+/** The page where plugins run, the same one as in the app. */
+const pluginPage: Plugin = { name: 'plugin-page', generateBundle() { this.emitFile({ type: 'asset', fileName: 'plugin.html', source: readFileSync(resolve(root, 'src/renderer/public/plugin.html')) }) } }
+
 /** Storelight as a page to try it on, with SQLite in the browser. `npm run build:web` */
 export default defineConfig({
   root: import.meta.dirname, base: './',
-  plugins: [leaveOut, react()],
+  plugins: [leaveOut, pluginPage, react()],
   resolve: { alias: [{ find: /^node:.*/, replacement: shims }] },
   define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify((JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { version: string }).version) },
   worker: { format: 'es' },
