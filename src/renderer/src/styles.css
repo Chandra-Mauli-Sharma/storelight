@@ -367,7 +367,7 @@ input[role='switch'] { appearance: none; position: relative; width: 40px; height
 input[role='switch']::after { content: ''; position: absolute; inset: 3px auto auto 3px; width: 18px; height: 18px; background: #fff; border-radius: 50%; box-shadow: 0 1px 2px #0004; transition: translate 0.15s; }
 input[role='switch']:checked { background: var(--accent); }
 input[role='switch']:checked::after { translate: 16px 0; }
-.share-list { display: grid; width: 100%; max-height: 210px; overflow: auto; }
+.share-list { display: grid; width: 100%; }
 .share-row { display: flex; align-items: center; gap: 12px; padding: 7px 2px; }
 .share-row + .share-row { border-top: 1px solid var(--line-soft); }
 .share-row > span .muted { font-size: 12px; text-transform: capitalize; }
@@ -865,7 +865,6 @@ code.plain { font: inherit; }
 .checkup-page .advice > p { max-width: none; margin: 6px 0 0; white-space: pre-wrap; }
 
 /* MCP */
-.mcp .share-list { max-height: 260px; }
 .mcp-switch { display: flex; align-items: center; gap: 10px; font-weight: 550; }
 .mcp-intro { max-width: 720px; line-height: 1.5; }
 .checkup-page .mcp-abilities { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; margin: 0 0 18px; }

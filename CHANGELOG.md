@@ -7,6 +7,7 @@ Newest first. Small fixes are left out.
 - Qdrant: see collections as tables with the payload and vectors of each point, filter, edit, import and export, write its requests, search by meaning, and use it with Ask AI and MCP
 - `npx storelight --version` says which version it is
 - The form of a connection has no large gap in it anymore
+- The MCP page shows all your connections. From the sixth on, they were hidden until you scrolled inside the list
 
 ## 1.73 (28 December 2026)
 
