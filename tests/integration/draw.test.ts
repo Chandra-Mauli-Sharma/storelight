@@ -42,7 +42,11 @@ describe.each(SERVERS)('tables drawn for $name', ({ name, engine, at, schema, po
     return (report.outcomes.at(-1)?.results.at(-1)?.rows ?? []) as (string | null)[][]
   }
   const names = ['draw_lines', 'draw_orders', 'draw_buyers', 'draw_shops']
-  const clear = async (): Promise<void> => { for (const n of [...names, ...names]) await run(`DROP TABLE ${n}${engine === 'postgres' || engine === 'duckdb' ? ' CASCADE' : engine === 'oracle' ? ' CASCADE CONSTRAINTS' : ''}`).catch(() => {}) }
+  const clear = async (): Promise<void> => {
+    // Tables that point at each other cannot be dropped here before their keys are gone.
+    if (engine === 'mssql') await run(`DECLARE @sql nvarchar(max) = (SELECT STRING_AGG(N'ALTER TABLE ' + QUOTENAME(OBJECT_NAME(parent_object_id)) + N' DROP CONSTRAINT ' + QUOTENAME(name), N';') FROM sys.foreign_keys WHERE OBJECT_NAME(parent_object_id) LIKE 'draw[_]%'); EXEC (@sql)`)
+    for (const n of [...names, ...names]) await run(`DROP TABLE ${n}${engine === 'postgres' || engine === 'duckdb' ? ' CASCADE' : engine === 'oracle' ? ' CASCADE CONSTRAINTS' : ''}`).catch(() => {})
+  }
   beforeAll(async () => {
     const file = join(folder, `a.${engine}`)
     if (engine === 'sqlite') await writeFile(file, '')
