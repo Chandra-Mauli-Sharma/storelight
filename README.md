@@ -97,6 +97,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Back up, restore, and copy tables between kinds of database
 - Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
 - Import and export CSV, Excel and JSON, or query the files with SQL
+- Draw new tables and foreign keys in the diagram, and create them all at once
 - Translate a query from one kind of database to another
 - Test which of two queries is faster, on one database or on two
 - Find and replace text in a table, and see every change before it is saved

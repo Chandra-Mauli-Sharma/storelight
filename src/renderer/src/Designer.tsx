@@ -16,11 +16,13 @@ export interface DesignTarget {
   schema: string
   /** The table to change, or nothing to make a new one. */
   detail?: TableDetail
+  /** The table is only drawn in the diagram, and made later with the others. */
+  drawing?: { draft: TableDraft | null; tables: Record<string, string[]>; problem: (draft: TableDraft) => string | null; onKeep: (draft: TableDraft) => void }
 }
 
 /** Creates a table, or changes one. Every change is shown as SQL before it runs. */
 export function Designer({ target, onDone, onClose }: { target: DesignTarget; onDone: (name: string) => void; onClose: () => void }): ReactElement {
-  const { profile, database, schema, detail } = target
+  const { profile, database, schema, detail, drawing } = target
   const { engine } = profile
   const sqlite = engine === 'sqlite'
   const click = engine === 'clickhouse'
@@ -29,14 +31,14 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
   const snow = engine === 'snowflake'
   const trino = engine === 'trino'
   const [before, setBefore] = useState<TableDraft | null>(null)
-  const [draft, setDraft] = useState<TableDraft | null>(() => (detail ? null : blankTable(engine)))
-  const [tables, setTables] = useState<Record<string, string[]>>({})
+  const [draft, setDraft] = useState<TableDraft | null>(() => (detail ? null : drawing?.draft ?? blankTable(engine)))
+  const [tables, setTables] = useState<Record<string, string[]>>(drawing?.tables ?? {})
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     const catalog = catalogDatabase(profile.id, database)
-    api.columns(profile.id, catalog, schema).then(setTables, () => {}) // Only fills the lists of tables to point at.
+    api.columns(profile.id, catalog, schema).then((all) => setTables({ ...all, ...drawing?.tables }), () => {}) // Only fills the lists of tables to point at.
     if (!detail) return
     const source = engine === 'mysql' ? api.definition(profile.id, catalog, schema, { name: detail.name, kind: 'table' }) : Promise.resolve('')
     source.then((sql) => {
@@ -46,7 +48,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
     }, (e: unknown) => setError(errorInfo(e)))
   }, [])
 
-  const problem = draft && draftProblem(draft)
+  const problem = draft && (draftProblem(draft) ?? drawing?.problem(draft) ?? null)
   const statements = useMemo(() => {
     if (!draft || problem) return []
     return before ? alterTableSql(schema, before, draft, engine) : createTableSql(schema, draft, engine)
@@ -88,19 +90,19 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
   }
   const close = async (): Promise<void> => {
     if (saving) return
-    const touched = detail ? statements.length > 0 || problem : draft?.name.trim()
+    const touched = drawing?.draft ? draft !== drawing.draft : detail ? statements.length > 0 || problem : draft?.name.trim()
     if (touched && !(await ask({ title: 'Close without saving?', body: <p>Your changes to this table have not been saved.</p>, confirm: 'Close anyway', danger: true }))) return
     onClose()
   }
 
   const names = draft?.columns.map((c) => c.name.trim()).filter(Boolean) ?? []
   return (
-    <Modal title={detail ? `Change ${detail.name}` : `New table in ${schema}`} width={980} onClose={() => void close()} footer={
+    <Modal title={detail ? `Change ${detail.name}` : drawing ? 'Draw a table' : `New table in ${schema}`} width={980} onClose={() => void close()} footer={
       <>
         {problem && <span className="muted">{problem}</span>}
         <span className="grow" />
         <button disabled={saving} onClick={() => void close()}>Cancel</button>
-        <button className={profile.environment === 'production' ? 'danger' : 'primary'} disabled={saving || !statements.length} onClick={() => void save()}>{detail ? 'Save changes' : 'Create table'}</button>
+        <button className={profile.environment === 'production' && !drawing ? 'danger' : 'primary'} disabled={saving || !statements.length} onClick={() => { if (drawing) drawing.onKeep(draft!); else void save() }}>{detail ? 'Save changes' : drawing ? 'Keep in the diagram' : 'Create table'}</button>
       </>
     }>
       {!draft ? (error ? <ErrorPanel error={error} /> : <p className="empty">Loading</p>) : (
@@ -191,7 +193,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
           {error && <ErrorPanel error={error} />}
           {statements.length > 0 && (
             <div className="preview">
-              <h3>This will run</h3>
+              <h3>{drawing ? 'This runs when you create it' : 'This will run'}</h3>
               <Sql className="block tall" engine={engine} text={statements.map((s) => `${s};`).join('\n')} />
               {engine === 'mysql' && detail && <p className="muted small">MySQL cannot undo a change to a table, and may lock a large one while it works.</p>}
             </div>
