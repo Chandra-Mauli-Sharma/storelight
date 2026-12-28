@@ -182,11 +182,6 @@ it('rehearses in the database that the query is in, not in the one the connectio
     await d.getByLabel('Name', { exact: true }).fill('Two')
     await d.getByLabel('Save password in the keychain').uncheck()
     await d.getByRole('button', { name: 'Save and connect' }).click()
-    const p = page.getByRole('dialog', { name: /^Connect to/ })
-    await p.getByLabel(/^Password for/).fill('testpw')
-    await p.getByLabel('Save in the keychain').uncheck()
-    await p.getByRole('button', { name: 'Connect' }).click()
-    await p.waitFor({ state: 'detached' })
     // A query for one database, written for the other: from the message after the switch, and from the menu.
     await page.getByRole('button', { name: 'New query' }).click()
     const open = page.locator('.tab-panel:not([hidden])')

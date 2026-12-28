@@ -88,11 +88,6 @@ async function add(url: string, name: string): Promise<void> {
   await d.getByLabel('Name', { exact: true }).fill(name)
   if (await d.getByLabel(/Save password/).isEnabled()) await d.getByLabel(/Save password/).uncheck()
   await d.getByRole('button', { name: 'Save and connect' }).click()
-  const password = dialog(/^Connect to/)
-  await password.getByLabel(/^Password for/).fill('testpw')
-  await password.getByLabel('Save in the keychain').uncheck()
-  await password.getByRole('button', { name: 'Connect' }).click()
-  await password.waitFor({ state: 'detached' })
 }
 const question = async (text: string): Promise<void> => {
   await ask().getByLabel('Your question').fill(text)

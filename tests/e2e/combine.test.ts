@@ -50,10 +50,6 @@ async function connect(url: string, name: string): Promise<void> {
   await d.getByLabel('Name', { exact: true }).fill(name)
   if (await d.getByLabel(/Save password/).isEnabled()) await d.getByLabel(/Save password/).uncheck()
   await d.getByRole('button', { name: 'Save and connect' }).click()
-  const ask = dialog(/^Connect to/)
-  await ask.getByLabel(/^Password for/).fill('testpw')
-  await ask.getByLabel('Save in the keychain').uncheck()
-  await ask.getByRole('button', { name: 'Connect' }).click()
 }
 
 beforeAll(async () => {
