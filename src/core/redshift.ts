@@ -1,7 +1,7 @@
 import type { Diagram } from '../shared/diagram'
 import { redshiftKind } from '../shared/redshift'
 import { literal, qualified, quoteIdent } from '../shared/sql'
-import type { DbObject, ForeignKey, ServerInfo, TableColumn, TableDetail, TableIndex } from '../shared/types'
+import type { DbObject, ForeignKey, ServerInfo, ServerProcess, TableColumn, TableDetail, TableIndex } from '../shared/types'
 import { diagramOf, incomingKeys } from './driver'
 import { DbError } from './errors'
 import { PostgresSession } from './postgres'
@@ -140,6 +140,16 @@ export class RedshiftSession extends PostgresSession {
     const body = await this.shown(`SHOW VIEW ${name}`)
     if (/^\s*create\b/i.test(body)) return body
     return `CREATE ${object.kind === 'materialized view' ? 'MATERIALIZED' : 'OR REPLACE'} VIEW ${name} AS\n${body}`
+  }
+
+  async processes(): Promise<ServerProcess[]> {
+    const rows = await this.read(`SELECT session_id, username, database_name, status, DATEDIFF(second, start_time, SYSDATE), query_text, query_priority FROM sys_query_history WHERE status IN ('planning', 'queued', 'running', 'returning') AND session_id <> pg_backend_pid() ORDER BY start_time`)
+    return rows.map(([id, user, database, status, seconds, sql, app]) => ({
+      id: id!, user: user?.trim() ?? '', from: '', database: database?.trim() ?? '', app: app?.trim() ?? '', state: 'running', detail: status?.trim() === 'running' ? '' : (status?.trim() ?? ''), seconds: Math.max(0, Number(seconds ?? 0)), sql: sql?.trim() ?? '', blockedBy: [],
+    }))
+  }
+  async stopProcess({ id }: ServerProcess, what: 'query' | 'connection'): Promise<void> {
+    await this.read(`SELECT ${what === 'query' ? 'pg_cancel_backend' : 'pg_terminate_backend'}(${Math.trunc(Number(id))})`)
   }
 
   private async shown(sql: string): Promise<string> {

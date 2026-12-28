@@ -21,7 +21,7 @@ import {
   FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PauseIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
   StopIcon, ImageIcon, PuzzlePieceIcon, DeviceMobileIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
-import { siClickhouse, siGooglebigquery, siGooglecloudspanner, siDuckdb, siSnowflake, siTrino, siInfluxdb, siApachecouchdb, siQdrant, siNeo4j, siApachecassandra, siElasticsearch, siFirebase, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
+import { siClickhouse, siGooglebigquery, siGooglecloudspanner, siDatabricks, siDuckdb, siSnowflake, siTrino, siInfluxdb, siApachecouchdb, siQdrant, siNeo4j, siApachecassandra, siElasticsearch, siFirebase, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
 
 // Things in a database are two-tone and coloured by kind. Actions are plain lines in the text colour.
 const icons = {
@@ -123,6 +123,7 @@ const logos = {
   // Not a logo, because Oracle does not allow its own to be used: a database with a ring.
   oracle: { path: 'M3 5.300C3 3.200 7 1.500 12 1.500s9 1.700 9 3.800v13.400c0 2.100-4 3.800-9 3.800s-9-1.700-9-3.800zM12 7.500a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 10.200a2.300 2.300 0 1 1 0 4.600 2.300 2.300 0 0 1 0-4.600z', box: '0 0 24 24', outline: 0 },
   // Not a logo, because AWS does not allow its own to be used: a database with a bolt.
+  databricks: { path: siDatabricks.path, box: '0 0 24 24', outline: 0 },
   redshift: { path: 'M9.500 2h5v20h-5zM4 6.500h3.800v11H4zM16.200 6.500H20v11h-3.800z', box: '0 0 24 24', outline: 0 },
   dynamo: { path: 'M3 5.300C3 3.200 7 1.500 12 1.500s9 1.700 9 3.800v13.400c0 2.100-4 3.800-9 3.800s-9-1.700-9-3.800zM13.400 4.800l-6 8.400h3.800l-1 6 6.400-8.700h-4z', box: '0 0 24 24', outline: 0 },
   elastic: { path: siElasticsearch.path, box: '0 0 24 24', outline: 0 },

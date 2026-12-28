@@ -5,6 +5,7 @@
  * It does not validate SQL. It only has to be right about where strings, comments
  * and statements begin and end.
  */
+import { databricksLiteral, databricksOutside, databricksTyped, splitDatabricks } from './databricks'
 import { redshiftLiteral, redshiftTyped } from './redshift'
 import { spannerName, spannerTyped } from './spanner'
 import { bigqueryLiteral, bigqueryOutside, bigqueryTyped, datasetParts, judgeBigquery, splitBigquery } from './bigquery'
@@ -57,6 +58,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const influx = engine === 'influx'
   const neo = engine === 'neo4j'
   const red = engine === 'redshift'
+  const bricks = engine === 'databricks'
   const starts = oracle ? ORACLE_START : WORD_START
   const inside = oracle ? ORACLE_WORD : WORD
   let i = from
@@ -121,11 +123,11 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (c === "'") {
-      push('string', i, quoted(i, "'", mysql || click || snow || influx || neo || red))
+      push('string', i, quoted(i, "'", mysql || click || snow || influx || neo || red || bricks))
       continue
     }
     if (c === '"') {
-      push(mysql || neo ? 'string' : 'ident', i, quoted(i, '"', mysql || click || influx || neo))
+      push(mysql || neo || bricks ? 'string' : 'ident', i, quoted(i, '"', mysql || click || influx || neo || bricks))
       continue
     }
     if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino && !influx && !red) {
@@ -145,7 +147,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push('string', i, quoted(i + 1, "'", true))
       continue
     }
-    if ((postgres || click || duck || cql || snow || red) && c === '$') {
+    if ((postgres || click || duck || cql || snow || red || bricks) && c === '$') {
       const tag = snow ? (next === '$' ? '$$' : undefined) : /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.exec(sql.slice(i, i + 80))?.[0]
       if (tag) {
         const close = sql.indexOf(tag, i + tag.length)
@@ -221,6 +223,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'qdrant') return splitQdrant(script)
   if (engine === 'influx') return splitInflux(script)
   if (engine === 'bigquery') return splitBigquery(script)
+  if (engine === 'databricks') return splitDatabricks(script)
   if (engine === 'snowflake') return splitSnowflake(script)
   if (engine === 'trino') return splitBlocks(script, engine, () => false)
   const out: Statement[] = []
@@ -625,6 +628,7 @@ export function outsideObjection(sql: string, engine: Engine): string | null {
   if (engine === 'oracle') return oracleOutside(sql)
   if (engine === 'bigquery') return bigqueryOutside(sql)
   if (engine === 'snowflake') return snowflakeOutside(sql)
+  if (engine === 'databricks') return databricksOutside(sql)
   if (engine === 'trino' && trinoOutside(sql)) return trinoOutside(sql)
   if (engine === 'duckdb') {
     const file = duckdbFile(sql)
@@ -640,7 +644,7 @@ export function quoteIdent(name: string, engine: Engine): string {
   if (engine === 'spanner') return spannerName(name)
   if (engine === 'influx') return influxName(name)
   if (engine === 'neo4j') return cypherName(name)
-  const q = engine === 'mysql' ? '`' : '"'
+  const q = engine === 'mysql' || engine === 'databricks' ? '`' : '"'
   if (engine === 'mssql') return `[${name.replaceAll(']', ']]')}]`
   if (name.includes('\0')) throw new Error('A name cannot contain a NUL character.')
   return q + name.replaceAll(q, q + q) + q
@@ -680,6 +684,8 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'bigquery' || engine === 'spanner') return bigqueryLiteral(value, kind)
   if (engine === 'snowflake') return snowflakeLiteral(value, kind)
   if (engine === 'trino') return trinoLiteral(value, kind)
+  if (engine === 'redshift') return redshiftLiteral(value, kind)
+  if (engine === 'databricks') return databricksLiteral(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {
@@ -745,7 +751,6 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
     const text = `'${value.replaceAll("'", "''")}'`
     return value.includes('\0') ? `(${text.split('\0').join("' || chr(0) || '")})` : text
   }
-  if (engine === 'redshift') return redshiftLiteral(value, kind)
   if (value.includes('\0')) throw new Error('PostgreSQL text cannot contain a NUL character.')
   const doubled = value.replaceAll("'", "''")
   return value.includes('\\') ? `E'${doubled.replaceAll('\\', '\\\\')}'` : `'${doubled}'`
@@ -757,6 +762,7 @@ export function typedLiteral(value: string | null, column: { kind: ColumnKind; t
   if (engine === 'spanner') return spannerTyped(value, column.type)
   if (engine === 'trino') return trinoTyped(value, column.type)
   if (engine === 'redshift') return redshiftTyped(value, column)
+  if (engine === 'databricks') return databricksTyped(value, column.type)
   const plain = literal(value, column.kind, engine)
   if (engine !== 'clickhouse' || column.kind !== 'json' || value === null || /^JSON|^Object/.test(column.type)) return plain
   try { JSON.parse(value) } catch { return plain }

@@ -480,7 +480,7 @@
   "None": "कुछ नहीं",
   "None empty": "कोई खाली नहीं",
   "Not needed for a named instance": "नाम वाले इंस्टेंस के लिए ज़रूरी नहीं",
-  "Not needed with an access token": "एक्सेस टोकन हो तो ज़रूरी नहीं",
+  "Not needed with an access token": "एक्सेस टोकन हो तो ज़रूरत नहीं",
   "Not personal data, show it": "यह निजी डेटा नहीं है, दिखाएँ",
   "Not used with a key": "कुंजी के साथ इस्तेमाल नहीं होता",
   "Notebook": "नोटबुक",
@@ -838,7 +838,7 @@
   "This deletes the {0} and every {1} in it.": "इससे {0} और उसका हर {1} मिट जाएगा।",
   "This deletes the {0}. {1} not touched.": "इससे {0} मिट जाएगा। {1} नहीं बदलेंगे।",
   "This does not work for Redis. Use Ask AI here.": "यह Redis पर काम नहीं करता। यहाँ \"AI से पूछें\" इस्तेमाल करें।",
-  "This is not a BigQuery, Spanner, Redshift, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.": "यह BigQuery, Spanner, Redshift, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite या DuckDB का URL नहीं है। इसे जाँचें, या मिटाकर फ़ॉर्म भरें।",
+  "This is not a BigQuery, Spanner, Redshift, Databricks, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.": "यह BigQuery, Spanner, Redshift, Databricks, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite या DuckDB का URL नहीं है। इसे जाँचें, या मिटाकर फ़ॉर्म भरें।",
   "This is only its start. {0}": "यह केवल शुरुआत है। {0}",
   "This is your first connection to {0}. Check that its fingerprint is the one you expect.": "{0} से यह आपका पहला कनेक्शन है। जाँचें कि इसका फ़िंगरप्रिंट वही है जो होना चाहिए।",
   "This looks like it was copied from {0}.{1}{2}": "लगता है यह {0} से कॉपी किया गया है।{1}{2}",
@@ -991,5 +991,10 @@
   "Leave picture {0} out": "चित्र {0} हटाएँ",
   "Picture {0} for the question": "सवाल के लिए चित्र {0}",
   "Picture {0} of the question": "सवाल का चित्र {0}",
-  "Only for an encrypted file, such as one of SQLCipher": "सिर्फ़ एन्क्रिप्ट की गई फ़ाइल के लिए, जैसे SQLCipher की"
+  "Only for an encrypted file, such as one of SQLCipher": "सिर्फ़ एन्क्रिप्ट की गई फ़ाइल के लिए, जैसे SQLCipher की",
+  "Workspace": "वर्कस्पेस",
+  "The address of the workspace in the browser": "ब्राउज़र में वर्कस्पेस का पता",
+  "HTTP path of the warehouse": "वेयरहाउस का HTTP पाथ",
+  "On the page of a SQL warehouse, under Connection details. The warehouse runs the queries, and is paid for while it runs. Browsing tables and their columns does not need it.": "SQL वेयरहाउस के पेज पर, Connection details में। वेयरहाउस क्वेरी चलाता है और जब तक चलता है उसका पैसा लगता है। टेबल और उनके कॉलम देखने के लिए इसकी ज़रूरत नहीं।",
+  "Client ID of a service principal": "सर्विस प्रिंसिपल की क्लाइंट ID"
 }

@@ -14,7 +14,7 @@ const NAMES = ['A', 'B'] as const
 const ROUNDS = [3, 5, 10, 20, 50]
 /** No new round starts after this. */
 const LONGEST_MS = 60_000
-const PAID = new Set(['bigquery', 'snowflake'])
+const PAID = new Set(['bigquery', 'snowflake', 'databricks'])
 const shortTime = (ms: number): string => (ms < 10 ? `${ms.toFixed(1)} ms` : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`)
 
 /** Runs two queries in turns, so that a server that is busy for a moment slows down both. */

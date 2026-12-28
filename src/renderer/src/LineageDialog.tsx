@@ -113,4 +113,4 @@ function MadeOf({ made }: { made: Made }): ReactElement {
 }
 const Step = ({ of }: { of: Origin }): ReactElement => <li><Icon name={of.view ? 'view' : 'table'} /><div><span>{of.table}.<strong>{of.column}</strong></span>{of.type && <span className="muted small">{of.type}</span>}{of.through && <MadeOf made={of.through} />}</div></li>
 
-export const canTrace = (engine: ProfileSummary['engine']): boolean => isRelational(engine) || ['clickhouse', 'bigquery', 'snowflake', 'trino', 'redshift'].includes(engine)
+export const canTrace = (engine: ProfileSummary['engine']): boolean => isRelational(engine) || ['clickhouse', 'bigquery', 'snowflake', 'trino', 'redshift', 'databricks'].includes(engine)

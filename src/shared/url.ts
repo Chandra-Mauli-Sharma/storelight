@@ -1,4 +1,5 @@
 import { FIRESTORE_HOST, firestoreOptions, writeFirestoreOptions } from './firestore'
+import { databricksOptions, warehouseId, writeDatabricksOptions } from './databricks'
 import { SPANNER_HOST, spannerOptions, writeSpannerOptions } from './spanner'
 import { BIGQUERY_HOST, bigqueryOptions, writeBigqueryOptions } from './bigquery'
 import { mssqlOptions, signInOf, writeMssqlOptions } from './mssql'
@@ -9,7 +10,7 @@ import { cleanMotherDuck, motherDuckToken } from './motherduck'
 import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439, databricks: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -322,6 +323,22 @@ function snowflakeUrl(url: string): ParsedUrl | null {
   return { engine: 'snowflake', host, port: Number(given ?? 443), database: decode(database ?? '') || (asked.get('db') ?? asked.get('database') ?? ''), user: user ? decode(user) : asked.get('user') ?? '', ...(password ? { password } : {}), options, tls: { mode: 'verify' } }
 }
 
+/** jdbc:databricks://host:443/default;httpPath=/sql/1.0/warehouses/…;PWD=…, and databricks://token:…@host?http_path=…&catalog=…&schema=… */
+function databricksUrl(url: string): ParsedUrl | null {
+  const rest = url.replace(/^.*?:\/\//, '')
+  const [, user, secret, host = '', port, path = ''] = /^(?:([^:@/?#;=]*)(?::([^@/?#;]*))?@)?([^/?#:;=]+)(?::(\d+))?(?:\/([^/?#;]*))?/.exec(rest) ?? []
+  const asked = new Map([...new URLSearchParams(/\?([^#]*)$/.exec(rest)?.[1] ?? '')].map(([k, v]) => [k.toLowerCase(), v]))
+  for (const part of rest.split(';').slice(1)) { const at = part.indexOf('='); if (at > 0) asked.set(part.slice(0, at).trim().toLowerCase(), part.slice(at + 1).trim()) }
+  const one = (...names: string[]): string => names.map((n) => asked.get(n)).find((v) => v) ?? ''
+  const id = one('oauth2clientid') || (user && user !== 'token' ? decode(user) : '')
+  const password = (secret ? decode(secret) : '') || one('oauth2secret', 'pwd', 'password', 'auth_accesstoken', 'token')
+  const schema = one('connschema', 'schema') || (path && path !== 'default' ? decode(path) : '')
+  const options = writeDatabricksOptions({ warehouse: warehouseId(one('httppath', 'http_path')), schema })
+  if (!host.includes('.') && host !== 'localhost') return null
+  try { databricksOptions(options) } catch { return null }
+  return { engine: 'databricks', host, port: Number(port ?? 443), database: one('conncatalog', 'catalog'), user: id, ...(password ? { password } : {}), options, tls: { mode: 'verify' } }
+}
+
 /** What the two drivers for Java and PyAthena take: jdbc:athena://Region=…;OutputLocation=…; and awsathena+rest://key:secret@athena.region.amazonaws.com/schema?s3_staging_dir=… */
 function athenaUrl(url: string): ParsedUrl | null {
   const rest = url.replace(/^.*?:\/\//, '')
@@ -417,6 +434,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^(?:jdbc:oracle:(?:thin|oci):|oracle(?:\+\w+)?:\/\/)|^(?:[^\s@]+@)?\(\s*DESCRIPTION\s*=|^[^\s/@:]+\/[^\s]*@(?:\/\/)?[^\s/@:]+:\d+\/[\w.$#]+$/i.test(bare)) return oracleUrl(bare)
   if (/^(?:jdbc:)?(?:cloud)?spanner(?:\+\w+)?:|^projects\/[^/]+\/instances\//i.test(bare)) return spannerUrl(bare)
   if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
+  if (/^(?:jdbc:)?databricks(?:\+\w+)?:\/\//i.test(bare)) return databricksUrl(bare)
   if (/^(?:jdbc:)?snowflake:\/\//i.test(bare)) return snowflakeUrl(bare)
   if (/^firestore:\/\/|^https:\/\/console\.(?:firebase|cloud)\.google\.com\/(?:[^?#]*\/)?firestore(?:[/?]|$)/i.test(bare)) return firestoreUrl(bare)
   if (/^(?:neo4j|bolt)(?:\+s(?:sc)?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::747[34](?:[/?]|$)|\.databases\.neo4j\.io(?:[:/?]|$))/i.test(bare)) return neo4jUrl(bare)

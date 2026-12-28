@@ -149,6 +149,19 @@ class Column {
         default: return 'STRING'
       }
     }
+    if (engine === 'databricks') {
+      switch (this.kind) {
+        case 'whole': return 'bigint'
+        case 'decimal': return this.digits + this.scale > 38 ? 'string' : `decimal(38,${this.scale})`
+        case 'float': return 'double'
+        case 'bool': return 'boolean'
+        case 'day': return 'date'
+        case 'moment': return 'timestamp_ntz'
+        case 'zoned': return 'timestamp'
+        case 'json': return 'variant'
+        default: return 'string'
+      }
+    }
     if (engine === 'redshift') {
       switch (this.kind) {
         case 'whole': return 'bigint'
@@ -269,7 +282,7 @@ export class TableGuess {
   }
   /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner', 'redshift'].includes(this.engine))
+    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner', 'redshift', 'databricks'].includes(this.engine))
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {

@@ -42,6 +42,7 @@ import { DbError, PartlySaved, toErrorInfo, whyNotConnected } from './errors'
 import { BigquerySession } from './bigquery'
 import { SnowflakeSession } from './snowflake'
 import { AthenaSession } from './athena'
+import { DatabricksSession } from './databricks'
 import { RedshiftSession } from './redshift'
 import { SpannerSession } from './spanner'
 import { TrinoSession } from './trino'
@@ -216,7 +217,7 @@ export class Workspace {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
     if (this.profile.engine === 'mysql') options.makeRoom = (since) => this.makeRoom(since)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession, redshift: RedshiftSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession, redshift: RedshiftSession, databricks: DatabricksSession }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
@@ -1024,7 +1025,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'oracle', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
+    const together = !['mysql', 'oracle', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'databricks', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (session instanceof SqliteSession && !session.atomic) {

@@ -123,6 +123,8 @@ export function newScript(engine: Engine, schema: string, kind: WrittenKind, dat
     if (kind === 'function') return `CREATE FUNCTION ${name('NEW_FUNCTION')}(amount NUMBER(12,2))\nRETURNS NUMBER(12,2)\nAS $$\n  amount * 2\n$$;\n`
     return `CREATE PROCEDURE ${name('NEW_PROCEDURE')}(some_id NUMBER)\nRETURNS VARCHAR\nLANGUAGE SQL\nAS $$\nBEGIN\n  UPDATE some_table SET some_column = 0 WHERE id = :some_id;\n  RETURN 'Done';\nEND\n$$;\n`
   }
+  if (engine === 'databricks') return `CREATE FUNCTION ${name('new_function')}(amount DECIMAL(12,2))\nRETURNS DECIMAL(22,2)\nRETURN amount * 2;\n`
+  if (engine === 'redshift' && kind === 'function') return `CREATE FUNCTION ${name('new_function')}(numeric(12,2)) RETURNS numeric(22,2) IMMUTABLE AS $$\n  SELECT $1 * 2\n$$ LANGUAGE sql;\n`
   if (kind === 'trigger') {
     return `CREATE FUNCTION ${name('new_trigger_function')}() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  NEW.some_column := trim(NEW.some_column);\n  RETURN NEW;\nEND\n$$;\n\nCREATE TRIGGER new_trigger BEFORE INSERT ON ${name('some_table')}\nFOR EACH ROW EXECUTE FUNCTION ${name('new_trigger_function')}();\n`
   }
@@ -179,6 +181,7 @@ export function callScript(engine: Engine, schema: string, object: Named): strin
     return `${way === 'VARIADIC' ? 'VARIADIC ' : ''}:${name}${engine === 'postgres' ? `::${named?.[2] ?? rest}` : ''}`
   })
   const call = `${routineName(engine, schema, object)}(${args.join(', ')})`
+  if (engine === 'databricks' && object.rows) return `SELECT * FROM ${call};\n`
   if (engine === 'snowflake' && object.rows) return `SELECT * FROM TABLE(${call});\n`
   if (object.kind === 'function') return engine === 'postgres' ? `SELECT * FROM ${call};\n` : `SELECT ${call} AS result;\n`
   return `CALL ${call};\n${outs.length ? `SELECT ${outs.map((n) => `@${n} AS ${quoteIdent(n, engine)}`).join(', ')};\n` : ''}`
