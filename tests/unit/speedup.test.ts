@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareRows, compareTimes, fasterIdeas, fasterQuestion, type Timing } from '../../src/shared/speedup'
+import { compareRows, compareTimes, fasterIdeas, fasterQuestion, type Timing, raceOf, winnerOf } from '../../src/shared/speedup'
 
 const say = (...ideas: unknown[]): string => `Here:\n\`\`\`json\n${JSON.stringify(ideas)}\n\`\`\``
 const timing = (more: Partial<Timing> = {}): Timing => ({ ms: 10, rows: 2, truncated: false, digest: 'a', ...more })
@@ -31,4 +31,14 @@ describe('faster ways', () => {
     expect(compareRows(timing({ truncated: true }), timing()).good).toBe(false)
     expect(compareRows(null, timing()).good).toBeNull()
   })
+})
+
+it('takes the middle run after the first one, and says when a difference may be chance', () => {
+  expect(raceOf([])).toBeNull()
+  expect(raceOf([90, 10, 12, 11])).toEqual({ ms: 11, low: 10, high: 12, first: 90 })
+  expect(raceOf([4, 6])).toMatchObject({ ms: 5 })
+  const race = (ms: number, low: number, high: number) => ({ ms, low, high, first: ms })
+  expect(winnerOf(race(100, 90, 110), race(10, 9, 11))).toEqual({ winner: 'b', text: '10 times faster', sure: true })
+  expect(winnerOf(race(10, 9, 60), race(50, 20, 90))).toEqual({ winner: 'a', text: '5.0 times faster', sure: false })
+  expect(winnerOf(race(10, 9, 11), race(10.4, 9, 11)).winner).toBeNull()
 })

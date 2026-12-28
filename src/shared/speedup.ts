@@ -75,3 +75,20 @@ export function compareRows(before: Timing | null, after: Timing): { good: boole
   if (before.truncated || after.truncated) return before.truncated === after.truncated ? { good: null, text: 'Too many rows to compare' } : { good: false, text: 'Other rows than before' }
   return before.digest === after.digest && before.rows === after.rows ? { good: true, text: 'The same rows' } : { good: false, text: 'Other rows than before' }
 }
+
+export interface Race { /** The middle one of the runs after the first. */ ms: number; low: number; high: number; /** The first run, which often has to read from the disk. */ first: number }
+/** The first run is left out when there are others, because it fills the caches of the server. */
+export function raceOf(runs: number[]): Race | null {
+  if (!runs.length) return null
+  const warm = (runs.length > 2 ? runs.slice(1) : [...runs]).sort((a, b) => a - b)
+  const middle = warm.length >> 1
+  return { ms: warm.length % 2 ? warm[middle]! : (warm[middle - 1]! + warm[middle]!) / 2, low: warm[0]!, high: warm.at(-1)!, first: runs[0]! }
+}
+/** Which of two was faster, and whether that could be chance. */
+export function winnerOf(a: Race, b: Race): { winner: 'a' | 'b' | null; text: string; sure: boolean } {
+  const { speed, text } = compareTimes(a.ms, b.ms)
+  if (speed === 'same') return { winner: null, text: 'Both are about as fast', sure: true }
+  const [winner, times] = speed === 'faster' ? ['b' as const, text.replace(/ faster$/, '')] : ['a' as const, text.replace(/ slower$/, '')]
+  const [fast, slow] = winner === 'a' ? [a, b] : [b, a]
+  return { winner, text: `${times} faster`, sure: fast.high < slow.low }
+}

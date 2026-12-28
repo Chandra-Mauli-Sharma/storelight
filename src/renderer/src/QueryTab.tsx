@@ -45,6 +45,7 @@ import { PivotView } from './PivotView'
 import { ResultCompare, type OtherResult } from './ResultCompare'
 import { ContextMenu } from './menu'
 import { TranslateDialog } from './TranslateDialog'
+import { RaceDialog, type Side } from './RaceDialog'
 import { DIALECT_NAMES, translates, type Dialect } from '../../shared/translate'
 import { suggestMap, type MapConfig } from '../../shared/geo'
 import { suggestPivot, type PivotConfig } from '../../shared/pivot'
@@ -80,6 +81,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [split, setSplit] = useState(45)
   const pane = useRef<HTMLDivElement>(null)
+  const [racing, setRacing] = useState<[Side, Side] | null>(null)
   const [translating, setTranslating] = useState<{ sql: string; from: Dialect; to: string | null } | null>(null)
   const [asking, setAsking] = useState(tab.question !== undefined)
   const asker = useRef<AskHandle>(null)
@@ -398,8 +400,22 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     at.put(lead, start, text.length)
     at.put(code, start + lead.length, start + lead.length)
   }
-  useCommands({ 'write-query': () => void write(), 'ask-ai': () => setAsking((open) => !open), 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, translate: () => startTranslating(), 'save-file': () => void save() }, active)
+  useCommands({ 'write-query': () => void write(), 'ask-ai': () => setAsking((open) => !open), 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, translate: () => startTranslating(), race: () => startRacing(), 'save-file': () => void save() }, active)
 
+  /** The two statements that are selected or in the tab, or the one at the cursor beside that of another tab. */
+  const startRacing = (): void => {
+    if (!profile) return toast('Choose a connection first.', 'bad')
+    if (!isSql(engine)) return toast('A speed test works with databases that take SQL.')
+    const at = { connection: profile.id, database }
+    const here = splitStatements(editor.current?.selection()?.text ?? editor.current?.text() ?? '', engine).filter((s) => judge(s.sql, engine).effect === 'read').map((s) => ({ ...at, sql: s.sql }))
+    const elsewhere = getState().tabs.flatMap((t) => {
+      const kind = t.type === 'query' && t.id !== tab.id ? profiles.find((p) => p.id === t.connectionId)?.engine : undefined
+      const first = t.type === 'query' && isSql(kind) ? splitStatements(t.sql, kind)[0] : undefined
+      return t.type === 'query' && kind && first && judge(first.sql, kind).effect === 'read' ? [{ connection: t.connectionId!, database: t.database, sql: first.sql }] : []
+    })
+    const current = here.find((s) => s.sql === currentSql().trim()) ?? here[0]
+    setRacing(here.length === 2 ? [here[0]!, here[1]!] : [current ?? { ...at, sql: '' }, here.find((s) => s !== current) ?? elsewhere.at(-1) ?? { ...at, sql: current?.sql ?? '' }])
+  }
   const startTranslating = (): void => {
     if (!translates(engine)) return toast('Queries of MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite and DuckDB can be translated.')
     const text = (editor.current?.selection()?.text ?? editor.current?.text() ?? '').trim()
@@ -523,6 +539,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
                 setDrafts={(next) => setDrafts((all) => { const map = new Map(all); if (countDrafts(next)) map.set(result.set, next); else map.delete(result.set); return map })} />}
         </div>
       </div>
+      {racing && <RaceDialog sides={racing} onClose={() => setRacing(null)} />}
       {translating && <TranslateDialog {...translating} onClose={() => setTranslating(null)} />}
       {building && profile && isSql(engine) && <BuildDialog connection={profile.id} database={catalogDatabase(profile.id, database)} slot={`${tab.id}:build`} engine={engine} known={names} start={lastBuilt.current?.built ?? null} onClose={() => setBuilding(false)}
         onUse={(sql, built, now) => {

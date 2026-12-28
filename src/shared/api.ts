@@ -237,7 +237,7 @@ export interface Requests {
   showScheduleFile(id: string): void
   /** Runs a query that the assistant wrote for a card, only if it is a plain read. The rows stay in the app. */
   /** Runs a query that only reads up to three times. Fails with TOO_SLOW when it does not end in time. `job` is for stopAssistant. */
-  timeQuery(job: string, connection: string, database: string, sql: string): Timing
+  timeQuery(job: string, connection: string, database: string, sql: string, once?: boolean): Timing
   tryCard(connection: string, database: string, sql: string): ResultSet
   /** The folder where queries, notebooks and dashboards are kept as files for others, or null. */
   sharedFolder(): string | null
@@ -307,7 +307,7 @@ export type MenuCommand =
   | 'bring-connections' | 'find-servers' | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'sidebar' | 'beside' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
   | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins' | 'phone'
-  | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format' | 'translate'
+  | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format' | 'translate' | 'race'
 
 export interface Bridge {
   /** The interface has something to show, so the splash screen can go. */

@@ -197,6 +197,7 @@ function buildMenu(): void {
         { type: 'separator' },
         { label: 'Format SQL', ...does('format') },
         { label: 'Translate to Another Database…', ...does('translate') },
+        { label: 'Speed Test of Two Queries…', ...does('race') },
         { type: 'separator' },
         { label: 'Save Query…', ...does('save-query') },
         { label: 'Saved Queries…', ...does('saved-queries') },

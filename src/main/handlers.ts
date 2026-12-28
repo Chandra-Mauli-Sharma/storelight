@@ -1358,7 +1358,7 @@ export class App {
       const file = this.schedules.get(id)?.last?.file
       if (file) shell.showItemInFolder(file)
     },
-    timeQuery: async (job, id, database, sql) => {
+    timeQuery: async (job, id, database, sql, once) => {
       const stopped = new AbortController()
       this.timers.set(job, stopped)
       const late = AbortSignal.timeout(32_000)
@@ -1366,11 +1366,11 @@ export class App {
       let spent = 0
       try {
         // The first run also fills the caches of the server. A slow query is run only once.
-        for (let run = 0; run < 3 && spent < 2000; run++) {
+        for (let run = 0; run < (once ? 1 : 3) && spent < 2000; run++) {
           const started = performance.now()
           let set: ResultSet
           try {
-            set = await this.ai.read(this.profiles.get(id), database, sql, CARD_ROWS, { client: 'Ask AI', signal: AbortSignal.any([stopped.signal, late]) })
+            set = await this.ai.read(this.profiles.get(id), database, sql, CARD_ROWS, { client: once ? 'Speed test' : 'Ask AI', signal: AbortSignal.any([stopped.signal, late]) })
           } catch (error) {
             if (stopped.signal.aborted) throw new DbError('Stopped')
             const limit = Math.min(this.profiles.get(id).statementTimeoutMs || 30_000, 30_000)

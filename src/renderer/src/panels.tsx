@@ -6,6 +6,7 @@ import { isRelation } from '../../shared/routines'
 import { canListen, chargesByQuery, hasLinks, isFile, isStateless, isRelational, LANGUAGES, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
 import { setVeil } from './veil'
+import type { MenuCommand } from '../../shared/api'
 import { sendCommand } from './commands'
 import { keepLanguage } from './words'
 import { ask, Modal } from './dialogs'
@@ -170,6 +171,9 @@ interface PaletteItem {
   run: () => void
 }
 
+/** A tab does not listen while a dialog is open, so it gets the command once this one has closed. */
+const toTab = (command: MenuCommand): void => void setTimeout(() => sendCommand(command), 50)
+
 /** Finds tables, saved connections and actions by name. */
 export function Palette({ onClose }: { onClose: () => void }): ReactElement {
   const objects = useApp((s) => s.objects)
@@ -222,7 +226,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
     ...profiles.map((p): PaletteItem => ({ key: p.id, name: p.name, note: 'New query', icon: 'database', run: () => void connect(p.id).then((ok) => { if (ok) newQuery({ connectionId: p.id }) }) })),
     ...([['new-query', 'New query', 'plus'], ['new-connection', 'New connection', 'plus'], ['find-servers', 'Find databases on this computer', 'search'], ['bring-connections', 'Bring over connections from another program', 'download'], ['open-file', 'Open SQL file', 'code'], ['query-files', 'Query data files', 'table'], ['schedules', 'Schedules', 'schedule'], ['saved-queries', 'Saved queries', 'saved'], ['dashboards', 'Dashboards', 'dashboards'], ['notebooks', 'Notebooks', 'notebooks'], ['plugins', 'Plugins', 'plugin'], ['phone', 'Use it on your phone', 'phone'], ['history', 'History', 'history'], ['ai-access', 'MCP: connect Claude, Cursor and other AI tools', 'mcp'], ['sidebar', 'Show or hide the sidebar', 'panel'], ['beside', 'Two tabs side by side, or one', 'panel'], ['reopen-tab', 'Reopen closed tab', 'history'], ['shortcuts', 'Keyboard shortcuts', 'key'], ['settings', 'Settings', 'settings']] as const)
       .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, keys: shortcutOf(command), run: () => sendCommand(command) })),
-    ...(getState().tabs.find((t) => t.id === getState().activeTab)?.type === 'query' ? [{ key: 'translate', name: 'Translate the query to another database', note: 'Action', icon: 'code', run: () => sendCommand('translate') } as PaletteItem] : []),
+    ...(getState().tabs.find((t) => t.id === getState().activeTab)?.type === 'query' ? [{ key: 'translate', name: 'Translate the query to another database', note: 'Action', icon: 'code', run: () => toTab('translate') } as PaletteItem, { key: 'race', name: 'Speed test of two queries', note: 'Action', icon: 'activity', run: () => toTab('race') } as PaletteItem] : []),
     { key: 'veil', name: veil ? 'Show personal data' : 'Hide personal data', note: 'Action', icon: 'hidden', run: () => void setVeil(!veil) },
     ...(inTeam ? [{ key: 'team', name: 'Team', note: 'Action', icon: 'team', run: () => openTeam() } as PaletteItem] : []),
   ] as PaletteItem[]).filter((i) => !inTeam || !(APP_ONLY.has(i.key) || /\/(?:people|migrations|describe|activity|live|users|why)$/.test(i.key))), [objects, profiles, saved, boards, books, veil])

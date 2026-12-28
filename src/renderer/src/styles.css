@@ -1381,3 +1381,16 @@ code.plain { font: inherit; }
 .translate-sides section { display: grid; grid-template-rows: auto 1fr; min-width: 0; }
 .translate-sides .block { max-height: 300px; margin: 6px 0 0; }
 .translate ul { display: grid; gap: 4px; margin: 6px 0 0; padding-left: 18px; }
+.race { display: grid; gap: 12px; }
+.race-result strong { font-size: 17px; }
+.race-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.race-sides section { display: grid; grid-template-rows: auto auto; align-content: start; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.race-sides section[data-winner] { border-color: var(--accent); }
+.race-sides header { display: flex; align-items: center; gap: 8px; }
+.race-sides header h3 { margin-right: auto; font-size: 14px; }
+.race-sides header select { width: auto; min-width: 0; max-width: 45%; }
+.race-sides textarea { width: 100%; height: 150px; padding: 8px 10px; resize: vertical; font: 12.5px/1.55 var(--mono); }
+.race-time strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.race-bars { display: flex; align-items: flex-end; gap: 2px; width: 100%; height: 56px; }
+.race-bars i { flex: 1; max-width: 22px; background: var(--accent); border-radius: 2px 2px 0 0; }
+.race-bars i[data-first] { opacity: 0.35; }

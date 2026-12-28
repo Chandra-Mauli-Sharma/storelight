@@ -16,7 +16,7 @@ const LIST: [string, [string, { keys: Shortcut } | MenuCommand][]][] = [
   ]],
   ['Queries', [
     ['New query', 'new-query'], ['Run the statement at the cursor', 'run'], ['Run all', 'run-all'], ['Stop', 'cancel'], ['Explain', 'explain'], ['Ask AI', 'ask-ai'], ['Write the query that a comment asks for', 'write-query'],
-    ['Format SQL', 'format'], ['Translate to another database', 'translate'], ['Save query', 'save-query'], ['Select the same word again, to change both', { keys: 'Mod D' }], ['A cursor on the line above or below', { keys: 'Mod Alt Arrows' }], ['Select a block of text', { keys: 'Alt drag' }],
+    ['Format SQL', 'format'], ['Translate to another database', 'translate'], ['Speed test of two queries', 'race'], ['Save query', 'save-query'], ['Select the same word again, to change both', { keys: 'Mod D' }], ['A cursor on the line above or below', { keys: 'Mod Alt Arrows' }], ['Select a block of text', { keys: 'Alt drag' }],
   ]],
   ['Rows', [['Edit a cell', { keys: 'Enter' }], ['Select more cells', { keys: 'Shift Arrows' }], ['Select every cell', { keys: 'Mod A' }], ['Copy the selection', { keys: 'Mod C' }], ['Copy it with column names', { keys: 'Mod Shift C' }], ['Find in the rows shown', { keys: 'Mod F' }], ['Undo an edit', { keys: 'Mod Z' }], ['Review and save changes', 'save-file']]],
   ['Open', [['Saved queries', 'saved-queries'], ['History', 'history'], ['Dashboards', 'dashboards'], ['Notebooks', 'notebooks'], ['Schedules', 'schedules'], ['Plugins', 'plugins'], ['Your phone', 'phone'], ['MCP for AI tools', 'ai-access'], ['SQL file', 'open-file'], ['Query data files', 'query-files'], ['New connection', 'new-connection'], ['Find databases on this computer', 'find-servers'], ['Bring over connections', 'bring-connections']]],
