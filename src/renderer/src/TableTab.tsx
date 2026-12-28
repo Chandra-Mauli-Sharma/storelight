@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
+import { athenaOf } from '../../shared/athena'
 import type { BrowsePage, BrowseRequest, Cell, ColumnFilter, FilePreview, DbErrorInfo, FilterOp, RowChange, TableDetail } from '../../shared/types'
 import { filterFrom, filterQuestion } from '../../shared/assistant'
 import { isHashTable } from '../../shared/redis'
@@ -596,7 +597,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
       {profile?.engine === 'influx' && <p className="muted">A point is known by its time and its tags. Tags are texts that points are found by, and fields hold what was measured. New ones appear when a point with them is written.</p>}
       {profile?.engine === 'dynamo' && <p className="muted">Only the key of a table is fixed. The other columns were found in a sample of its items, and each item can have its own.</p>}
       {profile?.engine === 'mongodb' && <p className="muted">Documents have no fixed fields. These were found in a sample of them.</p>}
-      {detail.kind === 'table' && profile && !profile.readOnly && sql && (
+      {detail.kind === 'table' && profile && !profile.readOnly && sql && !athenaOf(profile) && (
         <button className="change" onClick={() => { if (!keepEditsFirst(tab.connectionId, tab.schema, tab.table)) setChanging(true) }}>Change structure</button>
       )}
       {changing && profile && (

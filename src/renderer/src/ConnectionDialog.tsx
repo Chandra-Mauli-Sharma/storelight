@@ -3,6 +3,7 @@ import { FIRESTORE_HOST } from '../../shared/firestore'
 import { MSSQL_SIGN_INS, mssqlSignIn, signsInElsewhere, writeMssqlOptions, type MssqlOptions, type MssqlSignIn } from '../../shared/mssql'
 import { isSnowflake, snowflakeHost, writeSnowflakeOptions, type SnowflakeOptions } from '../../shared/snowflake'
 import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/dynamo'
+import { athenaHost, athenaOf, isAthena, writeAthena, type AthenaOptions } from '../../shared/athena'
 import { remoteName, remoteOf, serviceName } from '../../shared/remoteSqlite'
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
@@ -83,6 +84,12 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const dynamo = p.engine === 'dynamo'
   const oracle = p.engine === 'oracle'
   const trino = p.engine === 'trino'
+  /** Amazon Athena is a Trino that is asked through AWS. */
+  const athena = athenaOf(p)
+  const setAthena = (change: Partial<AthenaOptions>): void => {
+    const now = { ...athena!, ...change }
+    set({ options: writeAthena(now), ...(isAthena(p.host) ? { host: now.region ? athenaHost(now.region) : '' } : {}) })
+  }
   const big = p.engine === 'bigquery'
   const fire = p.engine === 'firestore'
   /** Google's own address and certificate are known, so there is nothing to fill in for them. */
@@ -92,7 +99,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const setCloud = (name: keyof BigqueryOptions, value: string): void => set({ options: writeBigqueryOptions({ ...(Object.fromEntries(cloud) as BigqueryOptions), [name]: value }) })
   const snow = p.engine === 'snowflake'
   /** Either of these has a known address and certificate. */
-  const hosted = google || (snow && (!p.host.trim() || isSnowflake(snowflakeHost(p.host).host)))
+  const hosted = google || (athena !== null && isAthena(p.host)) || (snow && (!p.host.trim() || isSnowflake(snowflakeHost(p.host).host)))
   const flake = new URLSearchParams(snow ? p.options ?? '' : '')
   const setFlake = (name: keyof SnowflakeOptions, value: string): void => set({ options: writeSnowflakeOptions({ ...(Object.fromEntries(flake) as SnowflakeOptions), [name]: value }) })
   const rds = p.engine === 'mysql' || p.engine === 'postgres'
@@ -138,13 +145,19 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
     set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : DEFAULT_USER[engine]), tls: { ...p.tls, ...tls }, srv, options })
     if (password !== undefined) setSecrets((s) => ({ ...s, password }))
     setUrl('')
-    setUrlNote({ good: true, text: `Filled in ${NAMES[engine]} at ${host}${password === undefined ? (engine === 'dynamo' || engine === 'firestore' ? '.' : '. The URL has no password.') : ', with its password.'}` })
+    setUrlNote({ good: true, text: `Filled in ${athenaOf({ engine, options }) ? 'Amazon Athena' : NAMES[engine]} at ${host}${password === undefined ? (athenaOf({ engine, options }) || engine === 'dynamo' || engine === 'firestore' ? '.' : '. The URL has no password.') : ', with its password.'}` })
     return true
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
     if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
+  const trinoKinds = <div className="row"><label className="field"><span>Where it is</span>
+    <select value={athena ? 'athena' : 'server'} onChange={(e) => set(e.target.value === 'athena'
+      ? { options: writeAthena({ region: '' }), host: '', port: 443, database: '', user: '', tls: { ...p.tls, mode: 'verify' }, ssh: { ...p.ssh, enabled: false } }
+      : { options: '', host: '127.0.0.1', port: PORTS.trino, database: '', user: DEFAULT_USER.trino, tls: { ...p.tls, mode: 'prefer' } })}>
+      <option value="server">A Trino server</option><option value="athena">Amazon Athena</option>
+    </select></label></div>
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
   const test = async (): Promise<void> => {
@@ -253,7 +266,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={place !== 'file' ? (remoteOf(p.file) ? remoteName(remoteOf(p.file)!) : '') : onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={place !== 'file' ? (remoteOf(p.file) ? remoteName(remoteOf(p.file)!) : '') : onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : athena ? `Athena${athena.region && `, ${athena.region}`}` : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label data-app-only className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
@@ -344,7 +357,37 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
               <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {flake.get('key') ? 'passphrase' : 'access token'} {SAVED_IN}</label></div>
             {!hosted && <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>}
           </div>
+        </>) : athena ? (<>
+          {trinoKinds}
+          <div className="row">
+            <label className="field"><span>Region</span><input value={athena.region} spellCheck={false} placeholder="ap-south-1" onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => setAthena({ region: e.target.value })} /></label>
+            <label className="field"><span>Workgroup</span><input value={athena.workgroup} spellCheck={false} placeholder="primary" onChange={(e) => setAthena({ workgroup: e.target.value })} /></label>
+            <label className="field wide"><span>Place for results</span><input value={athena.output} spellCheck={false} placeholder="s3://my-bucket/results/, or that of the workgroup" title="Athena writes the result of each query there" onChange={(e) => setAthena({ output: e.target.value })} /></label>
+          </div>
+          <div className="row">
+            <label className="field"><span>Access key ID</span><input value={p.user} spellCheck={false} placeholder="Empty to use an AWS profile" onChange={(e) => set({ user: e.target.value })} /></label>
+            {p.user ? <label className="field"><span>Secret access key</span><span className="with-button">
+              <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={p.before?.use === 'password' ? 'From the command before connecting' : saved('password')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+              {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
+            </span></label>
+              : <label className="field"><span>AWS profile</span><input value={athena.profile} placeholder="default" title="The name of a profile of the AWS command line tool, also one that signs in through a browser" onChange={(e) => setAthena({ profile: e.target.value })} /></label>}
+          </div>
+          <div className="row">
+            <label className="field"><span>Catalog</span><input value={p.database} placeholder="AwsDataCatalog" onChange={(e) => set({ database: e.target.value })} /></label>
+            <label className="field"><span>Database</span><input value={athena.schema} placeholder="Optional" onChange={(e) => setAthena({ schema: e.target.value })} /></label>
+          </div>
+          <p className="muted small">Amazon charges for what a query reads from S3. Listing tables and their columns reads nothing, and opening a table runs a query.</p>
+          <div className="row"><div className="field checks"><label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
+            {p.user && <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save secret key {SAVED_IN}</label>}</div></div>
+          <details open={!isAthena(p.host)}>
+            <summary>Another server, for testing</summary>
+            <div className="row">
+              <label className="field wide"><span>Host</span><input value={p.host} onChange={(e) => set({ host: e.target.value })} /></label>
+              <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>
+            </div>
+          </details>
         </>) : (<>
+        {trino && trinoKinds}
         <div className="row">
           <label className="field wide"><span>{dynamo ? 'Region or host' : 'Host'}</span>
             <input value={msOptions.instance && !p.host.includes('\\') ? `${p.host}\\${msOptions.instance}` : p.host} placeholder={dynamo ? 'ap-south-1, or 127.0.0.1 for DynamoDB Local' : ''} title={ms ? 'For a named instance, write the name behind it, as in db\\SALES' : undefined} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (fillFrom(e.target.value)) return; setHost(e.target.value); if (msOptions.instance) setMs({ instance: '' }) }} />

@@ -41,6 +41,7 @@ import { columnsIn, ElasticSession } from './elastic'
 import { DbError, PartlySaved, toErrorInfo, whyNotConnected } from './errors'
 import { BigquerySession } from './bigquery'
 import { SnowflakeSession } from './snowflake'
+import { AthenaSession } from './athena'
 import { TrinoSession } from './trino'
 import { ClickhouseSession } from './clickhouse'
 import { MongoSession, mongoColumn } from './mongo'
@@ -55,6 +56,7 @@ import { PostgresSession } from './postgres'
 import { readShape } from './shape'
 import { SqliteSession } from './sqlite'
 import { backupRemote } from './backupRemote'
+import { athenaOf } from '../shared/athena'
 import { remoteOf } from '../shared/remoteSqlite'
 import { asSocket, SshTunnel } from './tunnel'
 import { Before } from './before'
@@ -212,7 +214,7 @@ export class Workspace {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
     if (this.profile.engine === 'mysql') options.makeRoom = (since) => this.makeRoom(since)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error

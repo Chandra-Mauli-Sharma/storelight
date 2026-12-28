@@ -3,6 +3,7 @@ import { BIGQUERY_HOST, bigqueryOptions, writeBigqueryOptions } from './bigquery
 import { mssqlOptions, signInOf, writeMssqlOptions } from './mssql'
 import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowflake'
 import { regionOf, writeDynamoOptions } from './dynamo'
+import { athenaHost, checkAthena, writeAthena } from './athena'
 import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
@@ -303,6 +304,21 @@ function snowflakeUrl(url: string): ParsedUrl | null {
   return { engine: 'snowflake', host, port: Number(given ?? 443), database: decode(database ?? '') || (asked.get('db') ?? asked.get('database') ?? ''), user: user ? decode(user) : asked.get('user') ?? '', ...(password ? { password } : {}), options, tls: { mode: 'verify' } }
 }
 
+/** What the two drivers for Java and PyAthena take: jdbc:athena://Region=…;OutputLocation=…; and awsathena+rest://key:secret@athena.region.amazonaws.com/schema?s3_staging_dir=… */
+function athenaUrl(url: string): ParsedUrl | null {
+  const rest = url.replace(/^.*?:\/\//, '')
+  const asked = new Map<string, string>()
+  const [, user, secret, host = '', schema = '', query = ''] = /^(?:([^:@/?#;=]*)(?::([^@/?#;]*))?@)?([^/?#:;=]+)?(?::\d+)?(?:\/([^/?#;=]*))?\/?(?:\?([^#]*))?(?=;|$)/.exec(rest) ?? []
+  for (const [k, v] of new URLSearchParams(query)) asked.set(k.toLowerCase(), v)
+  for (const part of rest.split(';')) { const at = part.indexOf('='); if (at > 0 && /^\w+$/.test(part.slice(0, at).trim())) asked.set(part.slice(0, at).trim().toLowerCase(), part.slice(at + 1).trim()) }
+  const one = (...names: string[]): string => names.map((n) => asked.get(n)).find((v) => v) ?? ''
+  const key = user ? decode(user) : one('user', 'uid', 'accesskeyid')
+  const password = secret ? decode(secret) : one('password', 'pwd', 'secretaccesskey')
+  const options = { region: (one('region', 'awsregion', 'region_name') || /^athena\.([a-z\d-]+)\./i.exec(host)?.[1] || '').toLowerCase(), profile: one('profilename', 'profile_name'), workgroup: one('workgroup', 'work_group'), output: one('outputlocation', 's3outputlocation', 's3_staging_dir'), schema: decode(schema) || one('schema', 'database') }
+  try { checkAthena(options) } catch { return null }
+  return { engine: 'trino', host: athenaHost(options.region), port: 443, database: one('catalog', 'catalog_name'), user: key, ...(password ? { password } : {}), options: writeAthena(options), tls: { mode: 'verify' } }
+}
+
 /** trino://user:password@host:port/catalog/schema, and the one for JDBC, which has the user after the ? */
 function trinoUrl(url: string): ParsedUrl | null {
   const parts = /^(?:jdbc:)?trino(?:\+\w+)?:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@]+)(?::(\d+))?(?:\/([^/?#]*))?(?:\/([^/?#]*))?\/?(?:\?(.*))?$/i.exec(url)
@@ -388,6 +404,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^couchdbs?(?:\+https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*:(?:5984|6984)(?:[/?]|$)/i.test(bare)) return couchUrl(bare)
   if (/^qdrants?(?:\+https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::633[34](?:[/?]|$)|\.qdrant\.io(?:[:/?]|$))/i.test(bare)) return qdrantUrl(bare)
   if (/^influx(?:db)?(?:\+https?)?:\/\//i.test(bare)) return influxUrl(bare)
+  if (/^(?:jdbc:)?(?:aws)?athena(?:\+\w+)?:\/\//i.test(bare)) return athenaUrl(bare)
   if (/^(?:jdbc:)?trino(?:\+\w+)?:\/\//i.test(bare)) return trinoUrl(bare)
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
   if (/^(?:jdbc:)?(?:clickhouses?|ch|clickhouse\+\w+)(?::https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:8123|8443)(?:[/?]|$)|\.clickhouse\.cloud(?:[:/?]|$))/i.test(bare)) return clickhouseUrl(bare)

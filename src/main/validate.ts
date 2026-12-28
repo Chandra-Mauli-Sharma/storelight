@@ -7,6 +7,7 @@ import { dynamoOptions, writeDynamoOptions } from '../shared/dynamo'
 import { redisDatabase } from '../core/redis'
 import { parseKeys } from '../shared/keys'
 import { mssqlOptions, writeMssqlOptions } from '../shared/mssql'
+import { athenaHost, athenaOf, checkAthena, isAthena, writeAthena } from '../shared/athena'
 import { cleanRemote, remoteName, remoteOf } from '../shared/remoteSqlite'
 import { isFile, isSql, isStateless, COLORS, LANGUAGES, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
 
@@ -120,7 +121,13 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     if (!profile.options) delete profile.options
     if (!profile.name && isSnowflake(profile.host)) profile.name = profile.host.replace(/\.snowflakecomputing.*$/i, '')
   }
-  if (profile.engine === 'trino') {
+  const athena = athenaOf({ engine: profile.engine, options: text(p.options ?? '') })
+  if (athena) {
+    try { profile.options = writeAthena(checkAthena(athena)) } catch (error) { throw new DbError((error as Error).message) }
+    // Another address is only for testing. That of AWS follows the region, and always has a certificate.
+    if (isAthena(profile.host)) Object.assign(profile, { host: athenaHost(athena.region), port: 443, tls: { mode: 'verify', caPath: '', certPath: '', keyPath: '' } })
+    if (!profile.name || profile.name === athenaHost(athena.region)) profile.name = `Athena, ${athena.region}`
+  } else if (profile.engine === 'trino') {
     const schema = new URLSearchParams(text(p.options ?? '')).get('schema')?.trim()
     if (schema) profile.options = new URLSearchParams({ schema }).toString()
   }
