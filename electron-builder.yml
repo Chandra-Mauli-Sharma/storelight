@@ -12,6 +12,9 @@ files:
   - '!**/node_modules/ssh2/lib/protocol/crypto/build/**'
   # Only the one for the system the app is packed for, which beforePack fetches.
   - '!**/node_modules/@duckdb/node-bindings-*/**'
+  # Reads encrypted SQLite files. It brings one part for each system, of which one is enough, and its own source.
+  - '!**/node_modules/better-sqlite3-multiple-ciphers/{deps,src}/**'
+  - '!**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/!(${platform}-${arch}).node'
 beforePack: build/duckdb.mjs
 extraResources:
   - { from: 'release/duckdb/${platform}-${arch}', to: node_modules }

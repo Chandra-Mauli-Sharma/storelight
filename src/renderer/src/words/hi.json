@@ -989,5 +989,6 @@
   "Add a picture": "चित्र जोड़ें",
   "Leave picture {0} out": "चित्र {0} हटाएँ",
   "Picture {0} for the question": "सवाल के लिए चित्र {0}",
-  "Picture {0} of the question": "सवाल का चित्र {0}"
+  "Picture {0} of the question": "सवाल का चित्र {0}",
+  "Only for an encrypted file, such as one of SQLCipher": "सिर्फ़ एन्क्रिप्ट की गई फ़ाइल के लिए, जैसे SQLCipher की"
 }

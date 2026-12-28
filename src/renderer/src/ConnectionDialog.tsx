@@ -313,6 +313,13 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
             {place === 'file' && <div className="row">
               {file('Database file', p.file ?? '', p.engine === 'duckdb' ? 'duckdb' : 'database', (path) => set({ file: path }), <button type="button" onClick={() => void attempt(() => api.pickFile(p.engine === 'duckdb' ? 'new-duckdb' : 'new-database')).then((path) => path && set({ file: path }))}>Create new</button>)}
             </div>}
+            {place === 'file' && p.engine === 'sqlite' && <div className="row">
+              <label className="field"><span>Password</span><span className="with-button">
+                <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || 'Only for an encrypted file, such as one of SQLCipher'} onChange={(e) => { const { password: _before, ...others } = secrets; setSecrets(e.target.value ? { ...others, password: e.target.value } : others) }} />
+                {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
+              </span></label>
+            </div>}
+            {place === 'file' && p.engine === 'sqlite' && (secrets.password || saved('password')) && <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save password {SAVED_IN}</label>}
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
             {place === 'file' && <details open={Boolean(existing?.startSql)}><summary>Start-up SQL</summary>{startSql}</details>}
           </>

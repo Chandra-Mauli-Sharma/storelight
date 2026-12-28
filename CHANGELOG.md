@@ -7,6 +7,7 @@ Newest first. Small fixes are left out.
 - Change the primary key of a table that exists, in *Change structure*: add or remove a column, or give a key to a table that has none. For MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, BigQuery and Snowflake, and in DuckDB for a table without a key
 - SQLite: change the type, the default and NOT NULL of a column that exists, and add or remove foreign keys. The table is made again with all its rows, indexes and triggers, or nothing is changed
 - Ask AI about a picture: paste a screenshot of an error or a chart next to your question, drop it, or choose a file. Up to four go along, and they are made smaller first
+- Open encrypted SQLite files, made with SQLCipher 1 to 4 and some other programs. Enter the password in the connection. A backup of such a file has the same password
 - When a change to an Oracle table fails part of the way, the message says how many steps were already done
 
 ## 1.78 (29 December 2026)

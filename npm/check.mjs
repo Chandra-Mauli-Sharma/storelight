@@ -60,7 +60,17 @@ try {
     await dialog.getByRole('button', { name: 'Save and connect' }).click()
     await page.getByRole('treeitem', { name: /^pets/ }).last().click()
     await page.getByRole('gridcell', { name: 'Rex' }).waitFor()
-    console.log(`${await page.title()} opened both kinds of file on ${platform}-${arch}`)
+    // Encrypted SQLite files need a part of their own for each system too.
+    copyFileSync(join(import.meta.dirname, '../tests/fixtures/sqlcipher4.db'), join(work, 'locked.db'))
+    await page.getByRole('navigation').getByRole('button', { name: 'New connection' }).click()
+    await dialog.getByRole('radio', { name: 'SQLite', exact: true }).click()
+    await dialog.getByLabel('Database file').fill(join(work, 'locked.db'))
+    await dialog.getByLabel(/^Password/).first().fill("it's blue")
+    await dialog.getByLabel(/^Save password/).uncheck()
+    await dialog.getByRole('button', { name: 'Save and connect' }).click()
+    await page.getByRole('treeitem', { name: /^pets/ }).nth(1).click()
+    await page.getByRole('gridcell', { name: 'Mia' }).waitFor()
+    console.log(`${await page.title()} opened all three kinds of file on ${platform}-${arch}`)
   } finally {
     if (screenshot) await page.screenshot({ path: screenshot })
   }

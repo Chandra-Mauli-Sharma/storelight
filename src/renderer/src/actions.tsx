@@ -1,3 +1,4 @@
+import { remoteOf } from '../../shared/remoteSqlite'
 import { RELATIONSHIPS } from '../../shared/cypher'
 import { dropSql, isRelation } from '../../shared/routines'
 import { definitionPath } from '../../shared/elastic'
@@ -46,7 +47,7 @@ export async function connect(id: string, typed: Secrets = {}): Promise<boolean>
     /** Typed in place of a password that is locked in the keychain, so there is no use in saving it. */
     let typedOnly = false
     const askPassword = async (saves = true): Promise<boolean> => {
-      const what = profile!.engine === 'mssql' && mssqlSignIn(profile!.options) === 'app' ? 'Secret' : profile!.engine === 'qdrant' ? 'API key' : profile!.engine === 'sqlite' ? 'Token' : profile!.engine !== 'snowflake' ? 'Password' : new URLSearchParams(profile!.options ?? '').get('key') ? 'Passphrase of the key' : 'Access token'
+      const what = profile!.engine === 'mssql' && mssqlSignIn(profile!.options) === 'app' ? 'Secret' : profile!.engine === 'qdrant' ? 'API key' : profile!.engine === 'sqlite' && remoteOf(profile!.file) ? 'Token' : profile!.engine !== 'snowflake' ? 'Password' : new URLSearchParams(profile!.options ?? '').get('key') ? 'Passphrase of the key' : 'Access token'
       const answer = await ask({
         title: `Connect to ${profile!.name}`, confirm: 'Connect',
         input: { label: `${what} for ${profile!.engine === 'sqlite' ? profile!.name : `${profile!.user && `${profile!.user}@`}${profile!.host}`}`, password: true, ...(saves ? { checkbox: `Save ${SAVED_IN}` } : {}) },

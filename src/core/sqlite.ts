@@ -1,4 +1,4 @@
-import { access, constants } from 'node:fs/promises'
+import { access, constants, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Diagram } from '../shared/diagram'
@@ -48,6 +48,7 @@ function resultColumn({ name, type, numeric, origin }: HostColumn, rows: number)
 function friendly(error: { message: string; code?: number }): Error {
   // What a server on the web says is in the words for the person already.
   if (error instanceof Error) return error
+  if (error.code === -26) return new DbError(error.message, { code: 'AUTHENTICATION_FAILED' })
   // The low byte is the kind of error. The rest says more about it.
   const kind = (error.code ?? 0) & 0xff
   if (kind === 5 || kind === 6) return new DbError('Another program or tab is writing to this file. Try again when it has finished.', { code: 'SQLITE_BUSY' })
@@ -58,6 +59,20 @@ function friendly(error: { message: string; code?: number }): Error {
 }
 
 export const sqlitePath = (file: string): string => (/^~[\\/]/.test(file) ? join(homedir(), file.slice(2)) : file)
+
+/** Whether a file is a plain SQLite database, looks like an encrypted one, or is anything else. An encrypted one has no sign, only bytes without order. */
+async function lookOf(path: string): Promise<'plain' | 'encrypted' | 'other'> {
+  const file = await open(path, 'r')
+  try {
+    const start = Buffer.alloc(512)
+    const { bytesRead } = await file.read(start, 0, 512, 0)
+    const { size } = await file.stat()
+    if (!bytesRead || start.toString('latin1', 0, 16) === 'SQLite format 3\0') return 'plain'
+    return size % 512 === 0 && start.some((b) => b > 127) && start.some((b) => b < 9) ? 'encrypted' : 'other'
+  } finally {
+    await file.close()
+  }
+}
 
 /** The most rows that are counted to say how large a table is, and the milliseconds for all of them. */
 const COUNT_TO = 10_000
@@ -80,7 +95,7 @@ export class SqliteSession implements DbSession {
   /** The most characters that one statement may have. */
   readonly longest?: number
 
-  private constructor(private readonly options: OpenOptions, private readonly remote: RemoteSqlite | null) {
+  private constructor(private readonly options: OpenOptions, private readonly remote: RemoteSqlite | null, private readonly key?: string) {
     this.atomic = remote?.kind !== 'd1'
     // D1 takes 100 KB, and quotes and letters beyond English take more room than they are counted for.
     if (!this.atomic) this.longest = 45_000
@@ -98,7 +113,10 @@ export class SqliteSession implements DbSession {
       throw new DbError(`There is no file at ${file}.`, { code: 'SQLITE_CANTOPEN' })
     }
     const writable = !readOnly && (await access(path, constants.W_OK).then(() => true, () => false))
-    return SqliteSession.tried(new SqliteSession({ ...options, profile: { ...options.profile, file: path, readOnly: !writable } }, null))
+    const look = await lookOf(path).catch(() => 'plain')
+    const key = options.secrets.password
+    if (look === 'encrypted' && !key) throw new DbError('This file is encrypted. Enter its password.', { code: 'AUTHENTICATION_FAILED' })
+    return SqliteSession.tried(new SqliteSession({ ...options, profile: { ...options.profile, file: path, readOnly: !writable } }, null, look === 'encrypted' ? key : undefined))
   }
   private static async tried(session: SqliteSession): Promise<SqliteSession> {
     try {
@@ -134,7 +152,7 @@ export class SqliteSession implements DbSession {
       if (this.process === child) this.lost()
     })
     const { file = '', readOnly } = this.options.profile
-    await this.ask({ op: 'open', path: file, readOnly })
+    await this.ask({ op: 'open', path: file, readOnly, ...(this.key === undefined ? {} : { key: this.key }) })
   }
 
   /** The process has gone. That only matters to a session that kept something in it. */
