@@ -30,6 +30,7 @@ import { changedCells } from '../../shared/watch'
 import { commentAt, queryFrom, writingQuestion } from '../../shared/assistant'
 import { optionsOf } from '../../shared/options'
 import { unknownNames } from '../../shared/names'
+import { fromLog } from '../../shared/fromLog'
 import { KeysFor, titled } from './shortcuts'
 import { Icon } from './icons'
 import { FasterDialog } from './FasterDialog'
@@ -67,6 +68,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const engine = profile?.engine ?? 'mysql'
 
   const editor = useRef<EditorHandle>(null)
+  // A line from the log of an app is offered as a query that can run.
+  const logged = useMemo(() => fromLog(tab.sql, engine), [tab.sql, engine])
   const [results, setResults] = useState<Result[]>([])
   const [skipped, setSkipped] = useState(0)
   const [shown, setShown] = useState(0)
@@ -458,6 +461,17 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           </select>
         )}
       </div>
+      {logged && (
+        <div className="from-log" role="status">
+          <span>
+            This looks like it was copied from {logged.from}.{logged.error ? ` The database said: ${logged.error}` : ''}
+            {logged.open > 0 ? ` ${logged.open} ${logged.open === 1 ? 'place has' : 'places have'} no value in it.` : ''}
+          </span>
+          <button className="primary" onClick={() => { editor.current?.replace(logged.sql); editor.current?.focus() }}>
+            {logged.filled > 0 ? `Make it a query with its ${logged.filled} ${logged.filled === 1 ? 'value' : 'values'}` : 'Keep only the query'}
+          </button>
+        </div>
+      )}
       <div className="with-ask">
       <div className="split" ref={pane}>
         <div style={{ height: `${split}%` }} className="split-top">

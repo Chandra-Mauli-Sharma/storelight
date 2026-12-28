@@ -5,6 +5,7 @@ Newest first. Small fixes are left out.
 ## 1.71 (28 December 2026)
 
 - An API from a saved query, on the server for teams: a form that reads answers a web address with its rows as JSON or CSV. A program uses the key of a person, sees no more than that person, and each call is in the record
+- Fix a failing query of an app: paste the line from the log of Rails, Django, SQLAlchemy, Hibernate, Prisma, Sequelize or PostgreSQL, and the editor makes it a query that runs, with its values filled in
 
 ## 1.70 (28 December 2026)
 

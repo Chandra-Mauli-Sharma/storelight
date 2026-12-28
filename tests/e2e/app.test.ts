@@ -262,6 +262,18 @@ it('marks names that the database does not have, and shows what a name stands fo
   await page.getByRole('tab', { name: /^Query 1/ }).click()
 })
 
+it('makes a query out of a line from the log of an app', async () => {
+  await type('  Customer Load (0.4ms)  SELECT `customers`.* FROM `customers` WHERE `customers`.`city` = ? LIMIT ?  [["city", "Mumbai"], ["LIMIT", 5]]')
+  await panel().getByText('This looks like it was copied from Rails log.').waitFor()
+  await shot('16b-from-log')
+  await panel().getByRole('button', { name: 'Make it a query with its 2 values' }).click()
+  await expect.poll(() => panel().locator('.cm-content').innerText()).toBe("SELECT `customers`.* FROM `customers` WHERE `customers`.`city` = 'Mumbai' LIMIT 5")
+  expect(await panel().locator('.from-log').count()).toBe(0)
+  await run()
+  await panel().getByRole('gridcell', { name: 'Mumbai' }).first().waitFor()
+  await type('SELECT * FROM customers')
+})
+
 it('holds a manual transaction until it is committed', async () => {
   await panel().getByLabel('Commit manually').check()
   await type(`UPDATE customers SET city = 'Pune' WHERE id = 1`)

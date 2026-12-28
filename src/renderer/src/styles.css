@@ -1308,3 +1308,6 @@ code.plain { font: inherit; }
 .form-api { margin-top: 14px; }
 .form-api summary { cursor: pointer; color: var(--ink-soft); }
 .form-api pre { margin: 6px 0 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 8px; overflow: auto; user-select: all; }
+
+.from-log { display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: var(--accent-wash); border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.from-log span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
