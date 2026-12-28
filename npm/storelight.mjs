@@ -19,6 +19,7 @@ const HELP = `Storelight ${version}, a client for MySQL, MariaDB, PostgreSQL, SQ
 
   npx ${name} query <connection or file> "<query>"   run a query here, without opening the app
   npx ${name} check <files or folders>               look over migration files for changes that lose data or stop an app
+  npx ${name} --version                              which version this is
   npx ${name} help                                   everything else that works in a terminal
 `
 
@@ -187,6 +188,7 @@ function serve(path, args = ['--mcp']) {
 
 function main() {
   const args = process.argv.slice(2)
+  if (args.length === 1 && /^(?:--version|-v)$/.test(args[0])) return console.log(version)
   if (args[0] === '--help' || args[0] === '-h') return console.log(HELP)
   // Looks over files only, so it needs neither the app nor a download.
   if (args[0] === 'check') return void import('./check.mjs').then((m) => { process.exitCode = m.runCheck(args.slice(1)) }, (error) => { console.error(error.message); process.exitCode = 2 })
