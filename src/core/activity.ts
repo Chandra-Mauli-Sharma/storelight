@@ -86,7 +86,10 @@ async function mysql(session: DbSession): Promise<ServerProcess[]> {
 
 /** Stops the query that a connection runs, or ends the connection. Checks first that it is still the one the person saw. */
 export async function stopProcess(session: DbSession, engine: Engine, seen: ServerProcess, what: 'query' | 'connection'): Promise<void> {
-  const now = (await listProcesses(session, engine)).find((p) => p.id === seen.id && p.user === seen.user && p.from === seen.from)
+  const look = async (): Promise<ServerProcess | undefined> => (await listProcesses(session, engine)).find((p) => p.id === seen.id && p.user === seen.user && p.from === seen.from)
+  let now = await look()
+  // MongoDB leaves work out of its list for a moment now and then, while it starts the next part of it.
+  for (let again = 0; again < 3 && engine === 'mongodb' && (!now || (what === 'query' && now.sql !== seen.sql)); again++) { await new Promise((r) => setTimeout(r, 100)); now = await look() }
   if (!now) throw new DbError('That connection has already ended.')
   if (what === 'query' && (now.state !== 'running' || now.sql !== seen.sql)) throw new DbError('That query has already finished.')
   if (session.stopProcess) return session.stopProcess(now, what)
