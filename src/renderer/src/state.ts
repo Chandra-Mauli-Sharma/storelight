@@ -21,6 +21,8 @@ export interface QueryTab {
   whole?: true
   /** A question for Ask AI that is sent when the tab opens. It is not kept. */
   question?: { text: string; sql: string; extra: string }
+  /** Runs when the tab opens. It is not kept. */
+  runs?: true
 }
 export interface TableTab {
   type: 'table'
@@ -247,6 +249,7 @@ export function newQuery(options: Partial<Omit<QueryTab, 'type' | 'id'>> = {}): 
     ...(options.savedText !== undefined ? { savedText: options.savedText } : {}),
     ...(options.whole ? { whole: true } : {}),
     ...(options.question ? { question: options.question } : {}),
+    ...(options.runs ? { runs: true as const } : {}),
   }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }

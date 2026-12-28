@@ -30,7 +30,7 @@ import { summariseRows } from '../../shared/columnSummary'
 import { changedCells } from '../../shared/watch'
 import { commentAt, queryFrom, writingQuestion } from '../../shared/assistant'
 import { optionsOf } from '../../shared/options'
-import { unknownNames } from '../../shared/names'
+import { columnsOfTables, unknownNames } from '../../shared/names'
 import { fromLog } from '../../shared/fromLog'
 import { KeysFor, titled } from './shortcuts'
 import { Icon } from './icons'
@@ -342,6 +342,11 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     for (const m of out) m.places.sort((a, b) => a - b)
     return out
   }
+  /** The columns there are, when the server does not know one and none has a name like it. */
+  const columnsFor = (error: DbErrorInfo, sql: string): string => {
+    if (!engine || !isSql(engine) || !/column|unknown identifier|invalid identifier/i.test(error.message) || meant(sql).length) return ''
+    return columnsOfTables(sql, engine, names.catalog).slice(0, 3).map(({ table, columns }) => `${table} has ${columns.slice(0, 30).join(', ')}${columns.length > 30 ? ` and ${columns.length - 30} more` : ''}.`).join(' ')
+  }
   const mean = async (sql: string, { was, instead, places }: Meant): Promise<void> => {
     const text = editor.current?.text() ?? ''
     // The statement at the cursor is the one that ran, unless the cursor moved since.
@@ -359,6 +364,12 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     const { text, sql, extra } = opening.current
     opening.current = undefined
     asker.current?.ask(text, { sql, extra })
+  }, [])
+  const starts = useRef(tab.runs)
+  useEffect(() => {
+    if (!starts.current) return
+    starts.current = undefined
+    void run(false)
   }, [])
   const [building, setBuilding] = useState(false)
   /** What was built last, so that it can be changed there again. */
@@ -534,7 +545,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             </div>
           )}
           {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><KeysFor command="run">{tab.whole ? 'runs everything' : 'runs the statement at the cursor'}</KeysFor></p><p data-app-only><KeysFor command="ask-ai">asks AI to write it</KeysFor></p></div>
-            : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} meant={meant(result.sql)} onMeant={(m) => void mean(result.sql, m)} onFix={() => void fix(result.error, result.sql)} />
+            : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} columns={columnsFor(result.error, result.sql)} meant={meant(result.sql)} onMeant={(m) => void mean(result.sql, m)} onFix={() => void fix(result.error, result.sql)} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={engine !== 'neo4j' && judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle', 'snowflake', 'trino'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} undo={result.undo} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
@@ -574,12 +585,13 @@ function Running({ since }: { since: number }): ReactElement {
 /** A name that is probably a slip of the pen, and the right one. */
 interface Meant { was: string; instead: string; places: number[] }
 
-export function ErrorPanel({ error, sql, engine, meant = [], onMeant, onFix }: { error: DbErrorInfo; sql?: string; engine?: Engine; meant?: Meant[]; onMeant?: (meant: Meant) => void; onFix?: () => void }): ReactElement {
+export function ErrorPanel({ error, sql, engine, columns, meant = [], onMeant, onFix }: { error: DbErrorInfo; sql?: string; engine?: Engine; columns?: string; meant?: Meant[]; onMeant?: (meant: Meant) => void; onFix?: () => void }): ReactElement {
   return (
     <div className="error-panel" role="alert">
       <h3>{error.message}</h3>
       {error.detail && <p>{error.detail}</p>}
       {error.hint && <p>{error.hint}</p>}
+      {columns && <p>{columns}</p>}
       {error.code && <p className="muted">Code {error.code}</p>}
       {sql && <Sql engine={engine} text={sql.slice(0, 2000)} />}
       {(onFix || meant.length > 0) && (

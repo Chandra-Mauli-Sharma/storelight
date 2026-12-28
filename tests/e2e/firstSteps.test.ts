@@ -1,0 +1,78 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { mainWindow } from './window'
+
+let app: ElectronApplication
+let page: Page
+let folder: string
+const panel = () => page.locator('.tab-panel[data-active]')
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'db-client-first-steps-'))
+  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: join(folder, 'data') } })
+  page = await mainWindow(app)
+  page.setDefaultTimeout(8000)
+})
+afterAll(async () => {
+  await app?.close().catch(() => {})
+  await rm(folder, { recursive: true, force: true })
+})
+
+it('shows the rows of the first sample query at once', async () => {
+  await page.getByRole('main').getByRole('button', { name: 'Try sample data' }).click()
+  await panel().getByRole('gridcell', { name: 'Kitchen' }).first().waitFor()
+})
+
+it('says how many rows a small SQLite table has', async () => {
+  await page.getByRole('treeitem', { name: /^orders/ }).click()
+  await panel().getByText(/1 to 200 of about [\d,.]+/).waitFor()
+})
+
+it('lists the columns when a query names one that is not there', async () => {
+  await page.getByRole('button', { name: 'New query' }).click()
+  await panel().getByRole('textbox', { name: 'SQL editor' }).click()
+  await page.keyboard.type('SELECT created_at FROM orders')
+  await page.keyboard.press('Escape')
+  await panel().getByRole('button', { name: 'Run', exact: true }).click()
+  await panel().getByRole('alert').getByText('orders has id, customer_id, status, placed_at.').waitFor()
+})
+
+it('names a button that is only a picture soon after the pointer is on it', async () => {
+  const button = page.getByRole('button', { name: 'Dashboards', exact: true })
+  await button.hover()
+  const tip = page.locator('.tip')
+  await expect.poll(() => tip.isVisible()).toBe(true)
+  expect(await tip.textContent()).toBe('Dashboards')
+  await page.getByRole('button', { name: 'History', exact: true }).hover()
+  await expect.poll(() => tip.textContent()).toBe('History')
+  expect(await button.getAttribute('title')).toBe('Dashboards')
+  await page.mouse.move(700, 400)
+  await expect.poll(() => tip.isVisible()).toBe(false)
+})
+
+it('shows the main fields of a new connection without scrolling, and scroll bars that a Mac does not hide', async () => {
+  await page.getByRole('button', { name: 'New connection' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'New connection' })
+  const body = dialog.locator('.modal-body')
+  const bottom = await body.evaluate((e) => e.getBoundingClientRect().bottom)
+  const field = (await dialog.getByLabel('Password', { exact: true }).boundingBox())!
+  expect(field.y + field.height).toBeLessThan(bottom)
+  // The system only draws its own bars, which hide, when these are set.
+  expect(await body.evaluate((e) => [getComputedStyle(e).scrollbarWidth, getComputedStyle(e).scrollbarColor])).toEqual(['auto', 'auto'])
+})
+
+it('does not ask again for a password that was typed but is not to be saved', async () => {
+  const dialog = page.getByRole('dialog', { name: 'New connection' })
+  await dialog.getByRole('radio', { name: 'PostgreSQL' }).click()
+  await dialog.getByLabel('Name', { exact: true }).fill('Shop')
+  await dialog.getByLabel('Port', { exact: true }).fill('54321')
+  await dialog.getByLabel('User', { exact: true }).fill('postgres')
+  await dialog.getByLabel('Password', { exact: true }).fill('testpw')
+  await dialog.getByRole('checkbox', { name: /Save password/ }).uncheck()
+  await dialog.getByRole('button', { name: 'Save and connect' }).click()
+  await page.getByText('Shop PostgreSQL').or(page.getByRole('treeitem', { name: /^public/ })).first().waitFor()
+  expect(await page.getByRole('dialog').count()).toBe(0)
+})

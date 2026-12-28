@@ -204,7 +204,7 @@ export function McpTab({ status, onChange, active }: { status: AiStatus | null; 
             </section>
             <section aria-label="Try it">
               <header><h3>3. Ask</h3></header>
-              <ul className="mcp-examples">{EXAMPLES.map((e) => { const text = e.replace('{name}', shared[0]?.name ?? 'Shop'); return <li key={e}><span>{text}</span><button className="icon-button" aria-label={`Copy “${text}”`} title="Copy" onClick={() => copy(text)}><Icon name="copy" /></button></li> })}</ul>
+              <ul className="mcp-examples">{EXAMPLES.map((e) => { const text = e.replace('{name}', (shared[0] ?? profiles[0])?.name ?? 'Shop'); return <li key={e}><span>{text}</span><button className="icon-button" aria-label={`Copy “${text}”`} title="Copy" onClick={() => copy(text)}><Icon name="copy" /></button></li> })}</ul>
               <p className="muted small">In Claude, Storelight also adds ready-made commands: explore, check-up, faster-query and dashboard.</p>
             </section>
             <section aria-label="Recent activity">

@@ -17,8 +17,8 @@ import { api, errorInfo, SAVED_IN } from './request'
 import { inTeam, mustAsk } from './team'
 import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type Tab } from './state'
 
-/** Connects, asking for a password or for trust in an SSH host when needed. */
-export async function connect(id: string): Promise<boolean> {
+/** Connects, asking for a password or for trust in an SSH host when needed. What was typed already, and is not to be saved, is not asked for again. */
+export async function connect(id: string, typed: Secrets = {}): Promise<boolean> {
   if (getState().connected[id]) return true
   if (getState().connecting[id]) return false
   let profile = profileOf(id)
@@ -31,10 +31,10 @@ export async function connect(id: string): Promise<boolean> {
       if (info) setState((s) => ({ connected: { ...s.connected, [id]: info } }))
       return info !== undefined
     }
-    const secrets: Secrets = {}
-    let remember = true
+    const secrets: Secrets = Object.fromEntries(Object.entries(typed).filter(([, value]) => value))
+    let remember = !Object.keys(secrets).length
     const sshSecret = profile.ssh.auth === 'password' ? 'sshPassword' : null
-    if (profile.ssh.enabled && sshSecret && !profile.savedSecrets.includes(sshSecret)) {
+    if (profile.ssh.enabled && sshSecret && secrets[sshSecret] === undefined && !profile.savedSecrets.includes(sshSecret)) {
       const answer = await ask({
         title: `SSH password for ${profile.name}`, confirm: 'Continue',
         input: { label: `Password for ${profile.ssh.user}@${profile.ssh.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
@@ -56,7 +56,7 @@ export async function connect(id: string): Promise<boolean> {
       remember = remember && answer.checked
       return true
     }
-    if (profile.proxy?.user && !profile.savedSecrets.includes('proxyPassword')) {
+    if (profile.proxy?.user && secrets.proxyPassword === undefined && !profile.savedSecrets.includes('proxyPassword')) {
       const answer = await ask({
         title: `Proxy password for ${profile.name}`, confirm: 'Continue',
         input: { label: `Password for ${profile.proxy.user}@${profile.proxy.host}`, password: true, checkbox: `Save ${SAVED_IN}` },
@@ -65,7 +65,7 @@ export async function connect(id: string): Promise<boolean> {
       secrets.proxyPassword = answer.text
       remember = remember && answer.checked
     }
-    if (!canBeOpen(profile) && !profile.savedSecrets.includes('password') && !(await askPassword())) return false
+    if (!canBeOpen(profile) && secrets.password === undefined && !profile.savedSecrets.includes('password') && !(await askPassword())) return false
     for (;;) {
       try {
         const keep = remember && Object.keys(secrets).length > 0
@@ -135,7 +135,7 @@ export async function openSample(): Promise<void> {
   const made = await attempt(() => api.openSample())
   if (!made) return
   setState({ profiles: await api.listProfiles() })
-  if (await connect(made.profile.id)) newQuery({ connectionId: made.profile.id, title: 'Sales by month', sql: made.sql })
+  if (await connect(made.profile.id)) newQuery({ connectionId: made.profile.id, title: 'Sales by month', sql: made.sql, runs: true })
 }
 
 /** Asks before closing tabs that hold unsaved work. Returns false when the person keeps them. */

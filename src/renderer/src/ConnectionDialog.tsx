@@ -178,7 +178,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
       forgetConnection(p.id)
       setState({ profiles: await api.listProfiles() })
       onClose()
-      void connect(p.id)
+      void connect(p.id, remember ? {} : secrets)
     } catch (error) {
       setOutcome({ good: false, text: errorInfo(error).message })
       setBusy(null)

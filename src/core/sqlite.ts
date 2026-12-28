@@ -52,6 +52,10 @@ function friendly(error: { message: string; code?: number }): DbError {
 
 export const sqlitePath = (file: string): string => (/^~[\\/]/.test(file) ? join(homedir(), file.slice(2)) : file)
 
+/** The most rows that are counted to say how large a table is, and the milliseconds for all of them. */
+const COUNT_TO = 10_000
+const COUNT_FOR = 150
+
 export class SqliteSession implements DbSession {
   private process: SqliteProcess | null = null
   private waiting: { resolve: (r: HostResult) => void; reject: (e: Error) => void } | null = null
@@ -238,8 +242,16 @@ export class SqliteSession implements DbSession {
     // Virtual tables keep their data in "shadow" tables that nobody should edit.
     const rows = await this.read(`SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name COLLATE NOCASE`)
     const triggers = await this.read("SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger' ORDER BY name COLLATE NOCASE")
+    const sizes = new Map<string, number>()
+    // SQLite keeps no counts. Small tables are counted here, for as long as nobody would notice.
+    const until = performance.now() + COUNT_FOR
+    for (const [name] of rows.filter((r) => r[1] === 'table')) {
+      if (performance.now() > until) break
+      const count = await this.read(`SELECT count(*) FROM (SELECT 1 FROM ${quoteIdent(name!, 'sqlite')} LIMIT ${COUNT_TO + 1})`).then((r) => Number(r[0]![0]), () => null)
+      if (count !== null && count <= COUNT_TO) sizes.set(name!, count)
+    }
     return [
-      ...rows.map(([name, type]): DbObject => ({ name: name!, kind: type === 'view' ? 'view' : 'table', rowEstimate: null, sizeBytes: null })),
+      ...rows.map(([name, type]): DbObject => ({ name: name!, kind: type === 'view' ? 'view' : 'table', rowEstimate: sizes.get(name!) ?? null, sizeBytes: null })),
       ...triggers.map(([name, table]): DbObject => ({ name: name!, kind: 'trigger', table: table!, rowEstimate: null, sizeBytes: null })),
     ]
   }

@@ -38,7 +38,7 @@ import { Neo4jSession } from './neo4j'
 import { cypherSource } from '../shared/cypher'
 import { InfluxSession } from './influx'
 import { columnsIn, ElasticSession } from './elastic'
-import { DbError, PartlySaved, toErrorInfo } from './errors'
+import { DbError, PartlySaved, toErrorInfo, whyNotConnected } from './errors'
 import { BigquerySession } from './bigquery'
 import { SnowflakeSession } from './snowflake'
 import { TrinoSession } from './trino'
@@ -190,7 +190,7 @@ export class Workspace {
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
       this.before = null
       return session.open({ ...options, ...(await this.signIn()) })
-    })
+    }).catch((error: unknown) => { throw whyNotConnected(error, this.profile.engine, this.profile.port) })
     try {
       await this.prepare(opened)
       return opened

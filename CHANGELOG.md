@@ -2,6 +2,19 @@
 
 Newest first. Small fixes are left out.
 
+## 1.75 (28 December 2026)
+
+Only fixes and polish, found by using the app like someone who opens it for the first time.
+
+- Scroll bars always show. A Mac hides them, and a long list looked as if it ended early
+- A connection that fails says what to look at: which kind of server usually uses that port, or that the user or password was not accepted
+- A password that you typed but chose not to save is not asked for a second time
+- When a query names a column that is not there and none has a name like it, the message lists the columns there are
+- The form of a new connection shows its fields without scrolling, and the result of *Test* does not cover them anymore
+- The buttons without words say what they do at once, and in a small window none of the buttons above a table is cut off
+- SQLite tables show how many rows they have, up to 10,000
+- *Try sample data* shows its first result right away
+
 ## 1.74 (28 December 2026)
 
 - Qdrant: see collections as tables with the payload and vectors of each point, filter, edit, import and export, write its requests, search by meaning, and use it with Ask AI and MCP

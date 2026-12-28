@@ -115,7 +115,7 @@ function Now({ tab, active, choice }: { tab: Tab; active: boolean; choice: React
     <div className="tab-body">
       <div className="toolbar">
         {choice}
-        <div className="search"><Icon name="search" size={14} /><input aria-label="Filter connections" placeholder="Filter by user, database or query" value={find} onChange={(e) => setFind(e.target.value)} /></div>
+        <div className="search"><Icon name="search" size={14} /><input aria-label="Filter connections" placeholder="Filter" value={find} onChange={(e) => setFind(e.target.value)} /></div>
         <label className="check"><input type="checkbox" checked={idle} onChange={(e) => setIdle(e.target.checked)} />Show idle{hidden > 0 && ` (${formatCount(hidden)})`}</label>
         <span className="grow" />
         <label className="check"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />Update every 3 seconds</label>

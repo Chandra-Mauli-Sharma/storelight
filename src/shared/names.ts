@@ -141,6 +141,13 @@ function made(sql: string, engine: Engine): (name: string) => boolean {
   return (name) => names.has(name.toLowerCase())
 }
 
+/** The columns of the tables that a statement reads, for when the server does not know one of its columns. */
+export function columnsOfTables(sql: string, engine: Engine, catalog: Catalog): { table: string; columns: string[] }[] {
+  const out = new Map<string, string[]>()
+  for (const s of splitStatements(sql, engine)) for (const { table } of read(s.sql, s.start, engine, catalog).sources) if (table?.columns.length) out.set(table.name, table.columns.map((c) => c.name))
+  return [...out].map(([table, columns]) => ({ table, columns }))
+}
+
 /** The tables and columns in a script that the database does not have. The word at the cursor is still being written. */
 export function unknownNames(sql: string, engine: Engine, catalog: Catalog, cursor = -1): UnknownName[] {
   if (!isSql(engine) || !catalog.tables.length || sql.length > 100_000) return []

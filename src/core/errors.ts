@@ -1,4 +1,5 @@
-import type { DbErrorInfo } from '../shared/types'
+import type { DbErrorInfo, Engine } from '../shared/types'
+import { PORTS } from '../shared/url'
 
 export class DbError extends Error {
   readonly info: DbErrorInfo
@@ -20,6 +21,27 @@ const FRIENDLY: Record<string, string> = {
   ETIMEDOUT: 'The server did not answer in time. It may be behind a VPN or a firewall.',
   EHOSTUNREACH: 'The host cannot be reached from this network.',
   ECONNRESET: 'The server closed the connection.',
+}
+
+const NAMES: Partial<Record<Engine, string>> = { mysql: 'MySQL', postgres: 'PostgreSQL', mssql: 'SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', neo4j: 'Neo4j' }
+/** What the drivers say about an answer that is not in the language of their server. */
+const OTHER_LANGUAGE = /^HPE_|^ERR_SSL_WRONG_VERSION_NUMBER$|error establishing an SSL connection|unable to process incoming packet|received invalid response|^Parse Error: |^Input must be at least \d+ bytes/i
+const WRONG_SIGN_IN = new Set(['28P01', 'ER_ACCESS_DENIED_ERROR', 'ELOGIN'])
+const NO_ANSWER = new Set(['ETIMEDOUT', 'ECONNRESET'])
+
+/** Puts a failure to connect in words that say what to look at. What the server or its driver said stays below it. */
+export function whyNotConnected(error: unknown, engine: Engine, port: number): unknown {
+  const name = NAMES[engine]
+  const { message, ...info } = toErrorInfo(error)
+  const code = info.code ?? (message === 'timeout expired' ? 'ETIMEDOUT' : undefined)
+  if (!name) return error
+  if (code !== undefined && WRONG_SIGN_IN.has(code)) return new DbError(`The server did not accept this user and password. It says: ${message}`, { ...info, code })
+  const usual = PORTS[engine]
+  const other = (Object.keys(NAMES) as Engine[]).find((e) => e !== engine && PORTS[e] === port && port !== usual)
+  const hint = `${other ? `Port ${port} is usually ${NAMES[other]}. ` : ''}${port === usual ? '' : `The usual port of ${name} is ${usual}.`}`.trim()
+  if (OTHER_LANGUAGE.test(info.code ?? '') || OTHER_LANGUAGE.test(message)) return new DbError([`What answers on port ${port} does not speak like ${name}, or does not take an encrypted connection.`, hint].filter(Boolean).join(' '), { ...info, detail: message })
+  if (code !== undefined && NO_ANSWER.has(code) && (other || message === 'timeout expired')) return new DbError([FRIENDLY[code], other ? hint : ''].filter(Boolean).join(' '), { ...info, code })
+  return error
 }
 
 export function toErrorInfo(error: unknown): DbErrorInfo {
