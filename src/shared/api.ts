@@ -20,7 +20,7 @@ import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
 import type {
   Affected, AiStep, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, BackupTested, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
-  ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, SlowQueries, Settings, TableDetail,
+  ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, SlowQueries, Costs, Settings, TableDetail,
   ResultSet,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
@@ -142,6 +142,7 @@ export interface Requests {
   activity(id: string, tab: string): ServerProcess[]
   /** The statements that a server spent the most time on. */
   slowest(id: string, tab: string, database: string): SlowQueries
+  costs(id: string, tab: string): Costs
   /** What makes the server slow at this moment. Takes a few seconds. */
   whySlow(id: string, tab: string, database: string): SlowReport
   /** Stays open until `stopListening`, and what comes in arrives through onLive. */

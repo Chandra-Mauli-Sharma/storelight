@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { countsQueries, isStateless, type DbErrorInfo, type ServerProcess } from '../../shared/types'
+import { chargesByQuery, countsQueries, isStateless, type DbErrorInfo, type ServerProcess } from '../../shared/types'
 import { formatCount } from './actions'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
 import { Slowest } from './Slowest'
+import { Costs } from './Costs'
 import { WhySlow } from './WhySlow'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
@@ -32,8 +33,10 @@ export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): Rea
       <button aria-pressed={look === 'now'} onClick={() => show('now')}>Now</button>
       {countsQueries(engine) && <button aria-pressed={look === 'slowest'} onClick={() => show('slowest')}>Slowest queries</button>}
       {!isStateless(engine) && <button aria-pressed={look === 'why'} onClick={() => show('why')}>Why is it slow?</button>}
+      {chargesByQuery(engine) && <button aria-pressed={look === 'cost'} onClick={() => show('cost')}>What it cost</button>}
     </div>
   )
+  if (look === 'cost') return <Costs tab={tab} active={active} choice={choice} />
   return look === 'why' ? <WhySlow tab={tab} active={active} choice={choice} /> : look === 'slowest' ? <Slowest tab={tab} active={active} choice={choice} /> : <Now tab={tab} active={active} choice={choice} />
 }
 

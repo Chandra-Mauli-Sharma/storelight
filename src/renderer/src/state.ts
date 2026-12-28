@@ -55,7 +55,7 @@ export interface ActivityTab {
   title: string
   connectionId: string
   database: ''
-  look?: 'now' | 'slowest' | 'why'
+  look?: 'now' | 'slowest' | 'why' | 'cost'
 }
 export interface CompareTab {
   type: 'compare'

@@ -710,6 +710,7 @@ export class App {
     checkUp: (id, database, schema) => { const w = this.workspace(id); return w.catalog(database, (s) => checkUp(s, w.profile.engine, schema)) },
     activity: (id, tab) => this.workspace(id).processes(tab),
     slowest: (id, tab, database) => this.workspace(id).slowest(tab, database),
+    costs: (id, tab) => this.workspace(id).costs(tab),
     whySlow: (id, tab, database) => this.workspace(id).whySlow(tab, database),
     listen: async (id, listener, database, channels) => {
       const names = [...new Set(channels.map((c) => c.trim()).filter(Boolean))].slice(0, 100)

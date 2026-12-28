@@ -607,6 +607,22 @@ export interface SlowQuery {
   /** It ran without any index. */
   noIndex?: true
 }
+/** Services that charge for each query, and tell what it was. */
+export const chargesByQuery = (engine: Engine | undefined): boolean => engine === 'bigquery' || engine === 'snowflake'
+export interface CostlyQuery { sql: string; user: string; amount: number; runs: number }
+export interface Costs {
+  /** Bytes that BigQuery charged for, or credits of Snowflake. */
+  unit: 'bytes' | 'credits'
+  days: { day: string; amount: number }[]
+  people: { name: string; amount: number; runs: number }[]
+  /** Warehouses, where there are any. */
+  places: { name: string; amount: number }[]
+  queries: CostlyQuery[]
+  total: number
+  /** Only the queries of the person who asks, because the others may not be seen. */
+  own?: true
+  missing?: { message: string; sql?: string }
+}
 /** Servers that add up how long every statement took. */
 export const countsQueries = (engine: Engine | undefined): boolean => engine !== undefined && ['mysql', 'postgres', 'mssql', 'oracle', 'clickhouse'].includes(engine)
 export interface SlowQueries {

@@ -195,4 +195,16 @@ describe('Snowflake', () => {
     expect((await one('SELECT info FROM orders WHERE id = 9')).rows).toEqual([['{"a": 1}']])
     await one('DELETE FROM orders WHERE id = 9')
   })
+
+  it('tells what the warehouses used, by day, warehouse, person and query', async () => {
+    expect(await db.costs('c')).toEqual({
+      unit: 'credits', total: 12,
+      days: [{ day: '2026-12-26', amount: 4.5 }, { day: '2026-12-27', amount: 7.5 }],
+      places: [{ name: 'BIG_WH', amount: 10 }, { name: 'SMALL_WH', amount: 2 }],
+      people: [{ name: 'ETL', amount: 8, runs: 300 }, { name: 'ASHA', amount: 1.25, runs: 40 }],
+      queries: [{ sql: 'SELECT * FROM big_log', user: 'ETL', amount: 6.5, runs: 24 }, { sql: 'SELECT id FROM orders', user: 'ASHA, ETL', amount: 0.004, runs: 12 }],
+    })
+    server.seesUsage = false
+    try { expect((await db.costs('c')).missing!.sql).toContain('GRANT DATABASE ROLE SNOWFLAKE.USAGE_VIEWER') } finally { server.seesUsage = true }
+  })
 })

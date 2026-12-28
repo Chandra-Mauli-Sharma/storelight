@@ -99,4 +99,19 @@ it('makes a table by clicking', async () => {
   expect(server.asked.some((q) => q.sql.startsWith('CREATE TABLE "PUBLIC"."NOTES"'))).toBe(true)
 })
 
+it('shows what the queries of the last days cost', async () => {
+  await page.getByRole('button', { name: /^Search/ }).click()
+  await page.getByLabel('Search tables and actions').fill(' cost')
+  await page.getByText(/^What .* cost$/).click()
+  const tab = panel()
+  await tab.getByText('$36.00', { exact: true }).waitFor()
+  await tab.getByText('12.00 credits in the last 30 days').waitFor()
+  await tab.getByText('BIG_WH').waitFor()
+  await shot('cost')
+  await tab.getByRole('row', { name: /big_log/ }).click()
+  await tab.getByRole('button', { name: 'Open as a query' }).waitFor()
+  await tab.getByLabel(/^Price of a/).fill('2')
+  await tab.getByText('$24.00', { exact: true }).waitFor()
+})
+
 it('has nothing to complain about', () => { expect(problems).toEqual([]) })

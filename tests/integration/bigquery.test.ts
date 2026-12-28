@@ -173,4 +173,21 @@ describe('BigQuery', () => {
     expect((await one("UPDATE shop.from_file SET name = 'x' WHERE id = 2")).affected).toBe(1)
     expect((await one('SELECT count(*) AS n FROM shop.from_file WHERE name IS NOT NULL')).rows).toEqual([['2']])
   })
+
+  it('tells what the queries of the last days cost, and falls back to your own when the others may not be seen', async () => {
+    const GB = 2 ** 30
+    expect(await db.costs('c')).toEqual({
+      unit: 'bytes', total: 1024 * GB, places: [],
+      days: [{ day: '2026-12-26', amount: 300 * GB }, { day: '2026-12-27', amount: 724 * GB }],
+      people: [{ name: 'etl@example.com', amount: 924 * GB, runs: 70 }, { name: 'me@example.com', amount: 100 * GB, runs: 10 }],
+      queries: [{ sql: 'SELECT * FROM shop.big_log', user: 'etl@example.com, me@example.com', amount: 900 * GB, runs: 60 }, { sql: 'SELECT id FROM shop.orders', user: 'me@example.com', amount: 10 * GB, runs: 1 }],
+    })
+    expect(server.queries.at(-1)!.sql).toContain('`region-us`.INFORMATION_SCHEMA.JOBS\n')
+    const tokyo = open({ location: 'asia-northeast1' })
+    server.seesAllJobs = false
+    try {
+      expect(await tokyo.costs('c')).toMatchObject({ own: true, total: 100 * GB, people: [{ name: 'me@example.com' }] })
+      expect(server.queries.at(-1)!.sql).toContain('`region-asia-northeast1`.INFORMATION_SCHEMA.JOBS_BY_USER')
+    } finally { server.seesAllJobs = true }
+  })
 })

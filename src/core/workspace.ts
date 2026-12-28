@@ -10,7 +10,7 @@ import { restoreObjection, ScriptReader } from '../shared/script'
 import { isHashTable, redisColumns, redisWord } from '../shared/redis'
 import { judge, literal, quoteIdent, readOnlyObjection, aiReadObjection, splitStatements } from '../shared/sql'
 import type { BackupTested,
-  BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, SlowQueries, StatementOutcome, TableColumn, TableDetail,
+  BrowsePage, BrowseRequest, Cell, ConnectionProfile, Engine, FindRequest, Found, ResultColumn, ResultSet, ResultSource, RowChange, RunReport, Secrets, ServerInfo, ServerProcess, SlowQueries, Costs, StatementOutcome, TableColumn, TableDetail,
 } from '../shared/types'
 import { elasticColumn, jsonText } from '../shared/elastic'
 import { FIND_LIMIT, hasSchemas, isClipped, isRelational, isSql, isStateless, rowNoun } from '../shared/types'
@@ -23,6 +23,8 @@ import { listProcesses, stopProcess } from './activity'
 import type { SlowReport } from '../shared/whySlow'
 import { whySlow } from './whySlow'
 import { slowestQueries } from './slowest'
+import { costs } from './costs'
+import { bigqueryOptions } from '../shared/bigquery'
 import { rehearse, REHEARSAL_MS, type Rehearsed } from './rehearse'
 import { columnsFor, dynamoServer, DynamoSession } from './dynamo'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
@@ -1061,6 +1063,10 @@ export class Workspace {
 
   slowest(key: string, database: string): Promise<SlowQueries> {
     return this.use(key, database, (session) => slowestQueries(session, this.profile.engine))
+  }
+
+  costs(key: string): Promise<Costs> {
+    return this.use(key, '', (session) => costs(session, this.profile.engine, this.profile.engine === 'bigquery' ? bigqueryOptions(this.profile.options ?? '').location : ''))
   }
 
   /** Looks at the server twice within a few seconds, for what could make it slow. */

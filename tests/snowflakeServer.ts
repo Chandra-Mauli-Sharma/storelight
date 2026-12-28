@@ -60,6 +60,8 @@ export class FakeSnowflake {
   /** What the app asked for, in its own words. */
   readonly asked: { sql: string; body: Record<string, unknown>; query: Record<string, string> }[] = []
   readonly cancelled: string[] = []
+  /** Whether the role may read what the account used. */
+  seesUsage = true
   readonly token = `pat-${randomUUID()}`
   /** How many of the next answers say that the server is busy. */
   busy = 0
@@ -205,6 +207,13 @@ export class FakeSnowflake {
     }
     const ddl = /^SELECT GET_DDL\('(\w+)', '((?:[^'\\]|\\.|'')*)'\)/.exec(sql)
     if (ddl) return this.table(['DDL'], [[ddl[1] === 'TABLE' ? 'create or replace TABLE ORDERS (\n\tID NUMBER(38,0) NOT NULL\n);' : ddl[1] === 'VIEW' ? 'create or replace view PAID_ORDERS(\n\tID\n) as SELECT id FROM orders WHERE paid;' : `CREATE OR REPLACE FUNCTION "ADD_TAX"("X" NUMBER)\nRETURNS NUMBER\nAS 'x * 1.18';`]], sql)
+    if (/ACCOUNT_USAGE\.WAREHOUSE_METERING_HISTORY/.test(sql)) {
+      if (!this.seesUsage) throw new Refused('002003', "SQL compilation error:\nObject 'SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY' does not exist or not authorized.")
+      return this.table(['KIND', 'NAME', 'WHO', 'AMOUNT', 'RUNS'], [
+        ['day', '2026-12-27', '', '7.5', '0'], ['day', '2026-12-26', '', '4.5', '0'], ['place', 'SMALL_WH', '', '2', '0'], ['place', 'BIG_WH', '', '10', '0'],
+        ['who', 'ASHA', '', '1.25', '40'], ['who', 'ETL', '', '8', '300'], ['query', 'SELECT * FROM big_log', 'ETL', '6.5', '24'], ['query', 'SELECT id FROM orders', 'ASHA, ETL', '0.004', '12'],
+      ], sql)
+    }
     if (/INFORMATION_SCHEMA\.QUERY_HISTORY/.test(sql)) return this.table(['ID', 'WHO', 'DB', 'WH', 'STATUS', 'MS', 'TEXT'], [...this.jobs].filter(([, j]) => j.ready > Date.now() && !j.cancelled).map(([id, j]) => [id, 'ASHA', 'SHOP', 'SMALL_WH', 'QUEUED_OVERLOADED', '5000', j.sql]), sql)
     const stop = /^SELECT SYSTEM\$CANCEL_QUERY\('([^']+)'\)/.exec(sql)
     if (stop) { this.cancelled.push(stop[1]!); const j = this.jobs.get(stop[1]!); if (j) j.cancelled = true; return this.table(['DONE'], [['query [x] terminated.']], sql) }

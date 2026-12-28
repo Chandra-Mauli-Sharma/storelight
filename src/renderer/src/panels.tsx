@@ -3,7 +3,7 @@ import { loadSnippets } from './snippets'
 import type { Dashboard } from '../../shared/dashboard'
 import type { Notebook } from '../../shared/notebook'
 import { isRelation } from '../../shared/routines'
-import { canListen, hasLinks, isFile, isStateless, isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
+import { canListen, chargesByQuery, hasLinks, isFile, isStateless, isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
 import { setVeil } from './veil'
 import { sendCommand } from './commands'
@@ -198,6 +198,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
       return { key: `${key}/describe`, name: `${schema} descriptions`, note: profileOf(id)?.name ?? '', icon: 'describe', run: () => openDescribe(id, database, schema) }
     }),
     ...profiles.filter((p) => !isFile(p.engine) && !isStateless(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/why`, name: `Why is ${p.name} slow right now?`, note: 'Locks, busy queries and missing indexes', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id, 'why') }) })),
+    ...profiles.filter((p) => chargesByQuery(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/cost`, name: `What ${p.name} cost`, note: 'By day, person and query, for the last 30 days', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id, 'cost') }) })),
     ...profiles.filter((p) => !isFile(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/activity`, name: `${p.name} activity`, note: 'What the server is running', icon: 'activity', run: () => void connect(p.id).then((ok) => { if (ok) openActivity(p.id) }) })),
     ...profiles.filter((p) => canListen(p.engine)).map((p): PaletteItem => ({ key: `${p.id}/live`, name: `${p.name} live`, note: p.engine === 'mongodb' ? 'Changes as they happen' : 'Messages as they come in', icon: 'live', run: () => void connect(p.id).then((ok) => { if (ok) openLive(p.id) }) })),
     ...profiles.filter((p) => !isFile(p.engine) && isRelational(p.engine) && p.engine !== 'oracle').map((p): PaletteItem => ({ key: `${p.id}/users`, name: `${p.name} users`, note: 'Users and rights', icon: 'users', run: () => void connect(p.id).then((ok) => { if (ok) openUsers(p.id) }) })),

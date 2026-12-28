@@ -30,6 +30,8 @@ export class FakeBigquery {
   readonly queries: { sql: string; body: Record<string, unknown> }[] = []
   readonly paths: string[] = []
   readonly cancelled: string[] = []
+  /** Whether the account may see the jobs of everyone in the project. */
+  seesAllJobs = true
   signIns = 0
   /** How many of the next answers say that the server is busy, or that the access has ended. */
   busy = 0
@@ -165,6 +167,19 @@ export class FakeBigquery {
     const { bytes, type } = this.look(sql)
     const done = { bytes, type, sql, ready: 0 }
     if (/SLOW/.test(sql)) return { ...done, fields: [{ name: 'n', type: 'INTEGER' }], rows: [['1']], ready: Date.now() + (/SLOW_(\d+)/.exec(sql) ? Number(/SLOW_(\d+)/.exec(sql)![1]) : 60_000) }
+    if (/INFORMATION_SCHEMA\.JOBS/.test(sql)) {
+      const own = /JOBS_BY_USER/.test(sql)
+      const region = /`(region-[a-z0-9-]+)`/.exec(sql)?.[1]
+      if (!region) throw new Error('Table "INFORMATION_SCHEMA.JOBS" must be qualified with a region.')
+      if (!own && !this.seesAllJobs) throw new Error(`Access Denied: Table ${this.project}:${region}.INFORMATION_SCHEMA.JOBS: User does not have permission to query table ${this.project}:${region}.INFORMATION_SCHEMA.JOBS.`)
+      const GB = 2 ** 30
+      const rows = [
+        ['day', '2026-12-26', '', String((own ? 40 : 300) * GB), own ? '4' : '30'], ['day', '2026-12-27', '', String((own ? 60 : 724) * GB), own ? '6' : '50'],
+        ['who', 'me@example.com', '', String(100 * GB), '10'], ...(own ? [] : [['who', 'etl@example.com', '', String(924 * GB), '70']]),
+        ['query', 'SELECT * FROM shop.big_log', own ? 'me@example.com' : 'etl@example.com, me@example.com', String((own ? 90 : 900) * GB), own ? '9' : '60'], ['query', 'SELECT id FROM shop.orders', 'me@example.com', String(10 * GB), '1'],
+      ]
+      return { ...done, fields: [{ name: 'kind', type: 'STRING' }, { name: 'name', type: 'STRING' }, { name: 'who', type: 'STRING' }, { name: 'amount', type: 'INTEGER' }, { name: 'runs', type: 'INTEGER' }], rows }
+    }
     const info = /INFORMATION_SCHEMA\.(COLUMNS|ROUTINES)/.exec(sql)
     if (info) {
       const [, dataset] = /`([^`]+)`\.INFORMATION_SCHEMA/.exec(sql)!
