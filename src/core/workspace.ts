@@ -70,7 +70,22 @@ interface Slot {
   stopped: boolean
   /** A statement changed when the server saves, so the app cannot add a transaction of its own. */
   ownSaving: boolean
+  /** How much work uses the slot or waits for it. */
+  busy: number
+  /** When the last work ended. */
+  usedAt: number
+  /** The person set something that lives as long as the connection, such as a variable or a temporary table. */
+  keeps: boolean
+  /** Gives the connection back when it was not used for a while. */
+  idle: NodeJS.Timeout | null
 }
+
+/** A MySQL connection that nobody used for this long is given back, because servers often allow a user only a few. */
+export const IDLE_MS = 2 * 60_000
+/** How long to wait for other work on the same server to end, when it allows no further connection. */
+const ROOM_MS = 5000
+/** All that have MySQL connections open: the tabs, MCP, the watch over a server and jobs. They share what the server allows. */
+const sharing = new Set<Workspace>()
 
 /** Changes that put the rows of one table back. */
 export interface RowsBack { detail: TableDetail; changes: RowChange[] }
@@ -121,6 +136,11 @@ function needsTransaction(sql: string, engine: Engine): boolean {
   if (engine !== 'mssql') return !/^\s*(?:begin|start|commit|rollback|end|abort|set|use|pragma|vacuum|attach|detach)\b/i.test(sql)
   // A block starts with BEGIN too, and more statements can follow a SET without a semicolon.
   return !/^\s*(?:begin\s+(?:distributed\s+)?tran|commit|rollback|use)/i.test(sql) && !(/^\s*set\b/i.test(sql) && judge(sql, engine).effect === 'session')
+}
+
+/** Whether a MySQL connection is the same after this statement as before it, so that a new one can take its place. */
+export function leavesNothing(sql: string): boolean {
+  return /^(?:SELECT|WITH|TABLE|VALUES|SHOW|DESC|DESCRIBE|EXPLAIN|UPDATE|DELETE)$/.test(judge(sql, 'mysql').verb) && !/@|_lock\w*\s*\(|\binto\b|sql_calc_found_rows|last_insert_id/i.test(sql)
 }
 
 export class Workspace {
@@ -184,6 +204,7 @@ export class Workspace {
   private async open(database: string): Promise<DbSession> {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
+    if (this.profile.engine === 'mysql') options.makeRoom = (since) => this.makeRoom(since)
     const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
@@ -218,16 +239,60 @@ export class Workspace {
   private slot(key: string): Slot {
     let slot = this.slots.get(key)
     if (!slot) {
-      slot = { session: null, database: '', tail: Promise.resolve(), lostTransaction: false, stopped: false, ownSaving: false }
+      slot = { session: null, database: '', tail: Promise.resolve(), lostTransaction: false, stopped: false, ownSaving: false, busy: 0, usedAt: 0, keeps: false, idle: null }
       this.slots.set(key, slot)
     }
     return slot
+  }
+
+  /** Whether the connection of a slot can be closed without anyone noticing. The next work opens a new one. */
+  private spare(slot: Slot): boolean {
+    return slot.busy === 0 && !slot.keeps && !slot.ownSaving && !slot.lostTransaction && slot.session?.alive === true && !slot.session.inTransaction
+  }
+
+  private async giveBack(slot: Slot): Promise<void> {
+    const { session } = slot
+    // First, so that work that starts now opens a new one.
+    slot.session = null
+    await session?.close()
+  }
+
+  private rest(slot: Slot): void {
+    slot.usedAt = Date.now()
+    if (this.profile.engine !== 'mysql' || !this.spare(slot)) return
+    slot.idle = setTimeout(() => { if (this.spare(slot)) void this.giveBack(slot).catch(() => {}) }, IDLE_MS)
+    slot.idle.unref()
+  }
+
+  private sameServer(other: Workspace): boolean {
+    const place = ({ host, port, user, ssh }: ConnectionProfile): string => JSON.stringify([host.toLowerCase(), port, user, ssh.enabled ? [ssh.host, ssh.port] : null])
+    return place(other.profile) === place(this.profile)
+  }
+
+  /**
+   * The server allows no further connection, so the one that was idle for the longest is closed.
+   * When all are busy, it waits a moment, unless `since` is null. False means that there is no use in trying again.
+   */
+  private async makeRoom(since: number | null): Promise<boolean> {
+    const all = [...sharing].filter((w) => this.sameServer(w)).flatMap((w) => [...w.slots.values()].map((slot) => ({ w, slot })))
+    const [oldest] = all.filter(({ w, slot }) => w.spare(slot)).sort((a, b) => a.slot.usedAt - b.slot.usedAt)
+    if (oldest) {
+      await oldest.w.giveBack(oldest.slot)
+      // The server counts a connection for a moment after it ended.
+      await new Promise((done) => setTimeout(done, 50))
+      return true
+    }
+    if (since === null || Date.now() - since > ROOM_MS || !all.some(({ slot }) => slot.busy > 0 && slot.session)) return false
+    await new Promise((done) => setTimeout(done, 200))
+    return !this.closed
   }
 
   /** Runs `work` with the slot's session, connecting or reconnecting when needed. */
   private use<T>(key: string, database: string, work: (session: DbSession, slot: Slot) => Promise<T>): Promise<T> {
     if (this.closed) return Promise.reject(new DbError('This connection is closed.', { code: 'CLOSED' }))
     const slot = this.slot(key)
+    slot.busy++
+    if (slot.idle) clearTimeout(slot.idle)
     const job = slot.tail.then(async () => {
       if (this.closed || this.slots.get(key) !== slot) throw new DbError('This connection is closed.', { code: 'CLOSED' })
       let session = slot.session
@@ -235,6 +300,7 @@ export class Workspace {
         const lost = slot.lostTransaction || session.inTransaction
         slot.session = session = null
         slot.lostTransaction = false
+        slot.keeps = false
         if (lost) {
           throw new DbError('The connection dropped and the open transaction was rolled back by the server. Run your changes again.', {
             code: 'TRANSACTION_LOST',
@@ -259,9 +325,13 @@ export class Workspace {
         }
         slot.session = session
         slot.database = wanted
+        if (this.profile.engine === 'mysql') sharing.add(this)
       }
       slot.stopped = false
       return work(session, slot)
+    }).finally(() => {
+      slot.busy--
+      if (this.slots.get(key) === slot) this.rest(slot)
     })
     slot.tail = job.catch(() => {})
     return job
@@ -404,6 +474,7 @@ export class Workspace {
         const outcome: StatementOutcome = { sql: s.sql, start: s.start, results: [] }
         outcomes.push(outcome)
         const wasOpen = session.inTransaction
+        if (engine === 'mysql' && !leavesNothing(s.sql)) slot.keeps = true
         try {
           if (options.manualCommit && isRelational(engine) && !wasOpen && needsTransaction(s.sql, engine)) {
             await session.execute('BEGIN', { maxRows: 0 })
@@ -1380,6 +1451,7 @@ export class Workspace {
   async closeSlot(key: string): Promise<void> {
     const slot = this.slots.get(key)
     this.slots.delete(key)
+    if (slot?.idle) clearTimeout(slot.idle)
     if (!slot?.session) return
     await slot.session.cancel().catch(() => {})
     await slot.session.close()
@@ -1387,6 +1459,7 @@ export class Workspace {
 
   async close(): Promise<void> {
     this.closed = true
+    sharing.delete(this)
     // A command that is still busy would keep every session waiting.
     if (this.profile.before?.use !== 'beside') this.before?.command.close()
     await Promise.all([...this.slots.keys()].map((key) => this.closeSlot(key)))

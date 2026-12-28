@@ -4,8 +4,9 @@ Newest first. Small fixes are left out.
 
 ## 1.75 (28 December 2026)
 
-Only fixes and polish, found by using the app like someone who opens it for the first time.
+Only fixes and polish. Most were found by using the app like someone who opens it for the first time.
 
+- Storelight no longer uses up the connections that a MySQL or MariaDB server allows a user (`max_user_connections`). A connection that was idle for two minutes is closed, and sooner when the server allows no more, also between tabs, MCP and the watch over a server. One with an open transaction, a variable or a temporary table stays open
 - Scroll bars always show. A Mac hides them, and a long list looked as if it ended early
 - A connection that fails says what to look at: which kind of server usually uses that port, or that the user or password was not accepted
 - A password that you typed but chose not to save is not asked for a second time

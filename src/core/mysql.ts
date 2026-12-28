@@ -85,7 +85,28 @@ function connect(options: ConnectionOptions): Promise<Connection> {
   })
 }
 
-async function dialServer(options: OpenOptions): Promise<{ connection: Connection; encrypted: boolean }> {
+/** Whether the server refused a connection because too many are open. The first code also stands for other limits, such as queries in an hour. */
+function isFull(error: unknown): boolean {
+  const { code, message } = error as { code?: string; message?: string }
+  return code === 'ER_TOO_MANY_USER_CONNECTIONS' || code === 'ER_CON_COUNT_ERROR' || (code === 'ER_USER_LIMIT_REACHED' && /max_user_connections/.test(message ?? ''))
+}
+
+/** Connects, and gives up idle connections of this app when the server allows no more. */
+async function dialServer(options: OpenOptions, wait = true): Promise<{ connection: Connection; encrypted: boolean }> {
+  const since = wait ? Date.now() : null
+  for (;;) {
+    try {
+      return await dialOnce(options)
+    } catch (error) {
+      if (!isFull(error)) throw error
+      if (await options.makeRoom?.(since)) continue
+      const { code, sqlMessage, message } = error as { code: string; sqlMessage?: string; message: string }
+      throw new DbError(sqlMessage || message, { code, hint: 'The server allows no more connections, and Storelight has no idle one left to close. Close tabs of this connection that hold a transaction, variables or temporary tables, or other programs that use the same user.' })
+    }
+  }
+}
+
+async function dialOnce(options: OpenOptions): Promise<{ connection: Connection; encrypted: boolean }> {
   const { profile, secrets, database } = options
   const attempt = async (tls: TlsOptions | null): Promise<Connection> => {
     const stream: Duplex | undefined = await options.dial?.()
@@ -345,7 +366,7 @@ export class MysqlSession implements DbSession {
       // Millions of rows can already be on their way, and reading them would leave no time to stop the query.
       this.connection.pause()
       try {
-        const { connection } = await dialServer({ ...this.options, database: '' })
+        const { connection } = await dialServer({ ...this.options, database: '' }, false)
         await new Promise<void>((resolve, reject) => {
           connection.query(`KILL QUERY ${Number(this.connection.threadId)}`, (error) => (error ? reject(error) : resolve()))
         }).finally(() => connection.end())
