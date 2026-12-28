@@ -955,7 +955,7 @@
   "{0} diagram": "{0} का डायग्राम",
   "{0} empty": "{0} खाली",
   "{0} filled": "{0} भरे",
-  "{0} for {1}{2}": "{1}{2} के लिए {0}",
+  "{0} for {1}": "{1} के लिए {0}",
   "{0} have a value": "{0} में मान है",
   "{0} have no fixed properties. These were found in a sample of them. New ones can be set with a query, such as SET {1}.name = 'value'.": "{0} के गुण तय नहीं होते। ये उनके एक नमूने में मिले। नए गुण क्वेरी से जोड़े जा सकते हैं, जैसे SET {1}.name = 'value'।",
   "{0} is marked as production.": "{0} प्रोडक्शन के रूप में चिह्नित है।",
