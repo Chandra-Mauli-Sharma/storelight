@@ -285,6 +285,8 @@ Press ⌘/ and click the keys of a command to give it others. Keys that another 
 | ⌘B | Show or hide the sidebar |
 | ⌘/ | List every shortcut, and choose other keys |
 | ⌘F | Find in the rows shown |
+| ⌘L | Go to a column by its name |
+| F2 | Rename a short name everywhere in the query, or edit a cell |
 | ⌘Z / ⇧⌘Z | Undo or redo an edit to a row. In a table without new edits, undo the last save |
 | ⌘K | Search tables, connections and actions |
 | ⌘Y | History |
