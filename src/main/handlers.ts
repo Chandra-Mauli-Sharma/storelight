@@ -438,7 +438,7 @@ export class App {
       const names = namesApart(asked.map((a) => this.profiles.get(a.connection).name))
       const places = await Promise.all(asked.map(async (a, i) => ({ ...a, name: names[i]!, engine: this.workspace(a.connection).profile.engine, words: this.meaningsOf(a.connection), ...(await this.schemaFor(a.connection, a.database, [about, ...wordsIn(about, this.meaningsOf(a.connection)).map((w) => w.means)].join('\n'), a.connection === id ? request.sql : '', asked.length)) })))
       const place = places[0]!
-      const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, request.extra, engine) }]
+      const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, request.extra, engine), ...(last.pictures ? { pictures: last.pictures } : {}) }]
       const tell = (piece: Omit<AssistantPiece, 'id'>): void => this.ui.notify('assistant-text', { id: request.id, ...piece } satisfies AssistantPiece)
       const placeNamed = (name: unknown): number => {
         const at = also.length ? names.indexOf(String(name)) : 0

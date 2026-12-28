@@ -678,6 +678,11 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .ask-problem { display: grid; gap: 6px; justify-items: start; }
 .ask-quick { display: flex; flex: none; flex-wrap: wrap; gap: 6px; padding: 8px 14px 0; border-top: 1px solid var(--line-soft); }
 .ask-quick button { height: 26px; padding: 0 9px; font-size: 12px; }
+.ask-pictures { display: flex; flex: none; flex-wrap: wrap; gap: 8px; padding: 8px 14px 0; }
+.ask-pictures > span { position: relative; display: inline-flex; }
+.ask-pictures img { height: 56px; max-width: 140px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
+.ask-pictures .icon-button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 50%; }
+.ask-question .ask-pictures { padding: 6px 0 0; }
 .ask-form { display: flex; flex: none; align-items: flex-end; gap: 8px; padding: 8px 14px 14px; }
 .ask-form textarea { flex: 1; height: auto; padding: 7px 9px; resize: none; line-height: 1.45; }
 .ask-setup { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 4px 14px 16px; }

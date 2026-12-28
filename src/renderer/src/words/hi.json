@@ -984,5 +984,10 @@
   "{0}Writing. Stop": "{0}लिख रहा है। रोकें",
   "{0}{1} on {2}{3}. {4}": "{0}{1}, {2}{3}। {4}",
   "{0}{1}, newest first": "{0}{1}, नया सबसे पहले",
-  "… and {0} more {1}": "… और {0} {1}"
+  "… and {0} more {1}": "… और {0} {1}",
+  "Add a picture, or paste one": "चित्र जोड़ें या पेस्ट करें",
+  "Add a picture": "चित्र जोड़ें",
+  "Leave picture {0} out": "चित्र {0} हटाएँ",
+  "Picture {0} for the question": "सवाल के लिए चित्र {0}",
+  "Picture {0} of the question": "सवाल का चित्र {0}"
 }

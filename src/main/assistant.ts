@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { app, net } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
-import { addressOf, MAX_STEPS, sameService, SERVICES, urlProblem, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../shared/assistant'
+import { picturesOf, addressOf, MAX_STEPS, sameService, SERVICES, urlProblem, type AssistantSettings, type AssistantStatus, type AssistantTurn } from '../shared/assistant'
 import { isEmbedder, type Embedder } from '../shared/nearest'
 import { canEncrypt, decrypt, encrypt } from './vault'
 import { inFolder, JsonFile } from './store'
@@ -208,7 +208,7 @@ export class Assistant {
   stopAll(): void { for (const job of this.running.values()) job.abort() }
 
   private async askClaude(model: string, key: string, system: string, turns: AssistantTurn[], talk: Talk): Promise<void> {
-    const messages: Anthropic.Beta.BetaMessageParam[] = turns.map((t) => ({ role: t.role, content: t.text }))
+    const messages: Anthropic.Beta.BetaMessageParam[] = turns.map((t) => { const pictures = t.role === 'user' ? picturesOf(t.pictures) : []; return { role: t.role, content: pictures.length ? [...pictures.map((p) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: p.type, data: p.data } })), { type: 'text' as const, text: t.text }] : t.text } })
     const client = this.claude(key)
     for (;;) {
       const stream = client.beta.messages.stream({
@@ -235,7 +235,7 @@ export class Assistant {
   }
 
   private async askOther(settings: AssistantSettings, key: string, system: string, turns: AssistantTurn[], talk: Talk): Promise<void> {
-    const messages: Record<string, unknown>[] = [{ role: 'system', content: system }, ...turns.map((t) => ({ role: t.role, content: t.text }))]
+    const messages: Record<string, unknown>[] = [{ role: 'system', content: system }, ...turns.map((t) => { const pictures = t.role === 'user' ? picturesOf(t.pictures) : []; return { role: t.role, content: pictures.length ? [{ type: 'text', text: t.text }, ...pictures.map((p) => ({ type: 'image_url', image_url: { url: `data:${p.type};base64,${p.data}` } }))] : t.text } })]
     for (;;) {
       const { text, calls } = await this.readOther(await this.post(settings, key, '/chat/completions', talk.signal, {
         model: settings.model, stream: true, messages,

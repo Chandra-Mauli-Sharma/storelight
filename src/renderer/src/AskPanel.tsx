@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type ReactElement, type Ref } from 'react'
-import { describeRows, firstQuestions, readAnswer, SENT_ROWS, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantStep, type AssistantTurn } from '../../shared/assistant'
+import { addPictures, pictureFiles, urlOf } from './pictures'
+import { MOST_PICTURES, type AssistantPicture, describeRows, firstQuestions, readAnswer, SENT_ROWS, SERVICES, type AssistantService, type AssistantSettings, type AssistantStatus, type AssistantStep, type AssistantTurn } from '../../shared/assistant'
 import type { DiagramKey } from '../../shared/diagram'
 import type { Catalog } from '../../shared/entities'
 import { unknownNames } from '../../shared/names'
@@ -21,6 +22,7 @@ export interface AskHandle {
 interface Exchange {
   id: string
   question: string
+  pictures: AssistantPicture[]
   /** The query that it was about. */
   sql: string
   error: string
@@ -64,6 +66,12 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   useEffect(() => { if (!tooling) void api.toolServers().then((all) => setServers(all.filter((s) => s.on).length), () => {}) }, [tooling])
   const [log, setLog] = useState<Exchange[]>([])
   const [text, setText] = useState('')
+  const [pictures, setPictures] = useState<AssistantPicture[]>([])
+  const picker = useRef<HTMLInputElement>(null)
+  const take = (files: File[]): void => {
+    if (!files.length) return
+    void addPictures(pictures, files).then(({ all, left }) => { setPictures(all); if (left) toast(`${MOST_PICTURES} pictures can go along with a question.`, 'bad') }, (error: unknown) => toast(errorInfo(error).message, 'bad'))
+  }
   /** The result whose rows go along. The next result has to be chosen again. */
   const [chosen, setChosen] = useState<ResultSet | null>(null)
   const rows = result && chosen === result.set ? result : null
@@ -89,15 +97,19 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   // One that is no longer allowed is left out.
   const also = explores ? wanted.filter((a) => status!.explores.includes(a.connection) && profileOf(a.connection)) : []
   const together = new Intl.ListFormat('en').format(also.map((a) => profileOf(a.connection)!.name))
-  const send = async (question: string, about: About | undefined = rows ? { sql: rows.sql, extra: describeRows(rows.set) } : undefined): Promise<void> => {
+  const send = async (question: string, about: About | undefined = rows ? { sql: rows.sql, extra: describeRows(rows.set) } : undefined, shown: AssistantPicture[] = []): Promise<void> => {
     if (!question.trim() || latest.current) return
     if (!connection) return toast('Choose a connection first.', 'bad')
     if (!status?.ready) { waiting.current = [question, about]; return setSetup(true) }
-    const exchange: Exchange = { id: crypto.randomUUID(), question: question.trim(), sql: about?.sql ?? current(), error: about?.error ?? '', extra: about?.extra ?? '', answer: '', steps: [], places: also.length ? [{ connection, database }, ...also] : [], state: 'writing' }
+    const exchange: Exchange = { id: crypto.randomUUID(), question: question.trim(), pictures: shown, sql: about?.sql ?? current(), error: about?.error ?? '', extra: about?.extra ?? '', answer: '', steps: [], places: also.length ? [{ connection, database }, ...also] : [], state: 'writing' }
     latest.current = exchange
-    const turns: AssistantTurn[] = log.filter((e) => e.state === 'done' && e.answer).slice(-8).flatMap((e) => [{ role: 'user', text: e.question }, { role: 'assistant', text: e.answer }])
+    // The newest pictures go along again, as many as fit, so that a second question can be about the same one.
+    let room = MOST_PICTURES - shown.length
+    const again = new Map(log.toReversed().map((e) => { const some = e.pictures.slice(0, Math.max(0, room)); room -= some.length; return [e.id, some] }))
+    const turns: AssistantTurn[] = log.filter((e) => e.state === 'done' && e.answer).slice(-8).flatMap((e) => [{ role: 'user', text: e.question, ...(again.get(e.id)!.length ? { pictures: again.get(e.id)! } : {}) }, { role: 'assistant', text: e.answer }])
     setLog((all) => [...all, exchange])
     setText('')
+    if (shown === pictures) setPictures([])
     try {
       if (!(await connect())) throw new Error('Connect to the database first.')
       const all: Also[] = []
@@ -105,7 +117,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
         if (!(await open(a.connection))) throw new Error(`Connect to ${profileOf(a.connection)?.name ?? 'the other database'} first, or ask without it.`)
         all.push({ ...a, database: a.database || getState().connected[a.connection]?.database || '' })
       }
-      const answer = await api.askAssistant(connection, { id: exchange.id, database, ...(all.length ? { also: all } : {}), turns: [...turns, { role: 'user', text: exchange.question }], sql: exchange.sql, error: exchange.error, extra: exchange.extra })
+      const answer = await api.askAssistant(connection, { id: exchange.id, database, ...(all.length ? { also: all } : {}), turns: [...turns, { role: 'user', text: exchange.question, ...(shown.length ? { pictures: shown } : {}) }], sql: exchange.sql, error: exchange.error, extra: exchange.extra })
       change(exchange.id, (e) => ({ ...e, answer, state: 'done' }))
     } catch (error) {
       change(exchange.id, (e) => ({ ...e, state: 'failed', problem: errorInfo(error) }))
@@ -167,7 +179,7 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
                 {ideas.length > 0 && <div className="ask-ideas">{ideas.map((q) => <button key={q} onClick={() => void send(q)}>{q}</button>)}</div>}
               </div>
             )}
-            {log.map((e) => <Answer key={e.id} engine={engine} catalog={catalog} exchange={e} onFix={(code, fixed) => setLog((all) => all.map((x) => (x.id === e.id ? { ...x, answer: x.answer.replace(code, () => fixed) } : x)))} onUse={(code) => onUse(code, e.sql)} onRun={(code) => onRun(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e) }} onSetUp={() => setSetup(true)} />)}
+            {log.map((e) => <Answer key={e.id} engine={engine} catalog={catalog} exchange={e} onFix={(code, fixed) => setLog((all) => all.map((x) => (x.id === e.id ? { ...x, answer: x.answer.replace(code, () => fixed) } : x)))} onUse={(code) => onUse(code, e.sql)} onRun={(code) => onRun(code, e.sql)} onRetry={() => { setLog((all) => all.filter((x) => x.id !== e.id)); latest.current = null; void send(e.question, e, e.pictures) }} onSetUp={() => setSetup(true)} />)}
           </div>
           <div className="ask-quick">
             {quick('Explain query', 'Explain what this query does.')}
@@ -186,9 +198,14 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
               Send {result.set.rows.length <= SENT_ROWS && !result.set.truncated ? 'the rows below the query' : `the first ${SENT_ROWS} rows`} too
             </label>
           )}
-          <form className="ask-form" onSubmit={(e) => { e.preventDefault(); void send(text) }}>
+          {pictures.length > 0 && <div className="ask-pictures">{pictures.map((p, i) => <span key={i}><img src={urlOf(p)} alt={`Picture ${i + 1} for the question`} /><button className="icon-button" aria-label={`Leave picture ${i + 1} out`} title="Leave out" onClick={() => setPictures(pictures.filter((_x, n) => n !== i))}><Icon name="close" size={10} /></button></span>)}</div>}
+          <form className="ask-form" onSubmit={(e) => { e.preventDefault(); void send(text, undefined, pictures) }}
+            onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.stopPropagation() } }} onDrop={(e) => { const files = pictureFiles(e.dataTransfer); if (files.length) { e.preventDefault(); e.stopPropagation(); take(files) } }}>
             <textarea ref={input} aria-label="Your question" rows={3} value={text} placeholder={rows ? 'What stands out in these rows?' : 'Customers who ordered twice this month'} onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text) } }} />
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text, undefined, pictures) } }}
+              onPaste={(e) => { const files = pictureFiles(e.clipboardData); if (files.length && !e.clipboardData.getData('text')) { e.preventDefault(); take(files) } }} />
+            <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={(e) => { take([...(e.target.files ?? [])]); e.target.value = '' }} />
+            <button type="button" className="icon-button" aria-label="Add a picture" title="Add a picture, or paste one" onClick={() => picker.current?.click()}><Icon name="picture" /></button>
             {writing ? <button type="button" className="stop" onClick={() => void api.stopAssistant(writing.id)}><Icon name="stop" />Stop</button> : <button className="primary" disabled={!text.trim()}>Ask</button>}
           </form>
         </>
@@ -204,7 +221,7 @@ function Answer({ exchange: e, engine, catalog, onFix, onUse, onRun, onRetry, on
   const failed = e.steps.filter((s) => s.error).length
   return (
     <article>
-      <p className="ask-question">{e.question}</p>
+      <p className="ask-question">{e.question}{e.pictures.length > 0 && <span className="ask-pictures">{e.pictures.map((p, i) => <img key={i} src={urlOf(p)} alt={`Picture ${i + 1} of the question`} />)}</span>}</p>
       <div className="ask-answer" aria-live="polite" aria-busy={e.state === 'writing'}>
         {e.steps.length > 0 && (
           <details className="ask-steps">

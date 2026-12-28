@@ -19,7 +19,7 @@ import {
   PulseIcon,
   ArrowDownIcon, ArrowSquareOutIcon, ArrowsClockwiseIcon, ArrowUpIcon, ArrowCounterClockwiseIcon, PlugsConnectedIcon, NotebookIcon, NotePencilIcon, CaretRightIcon, ClockCounterClockwiseIcon, AlarmIcon, CodeIcon, CopyIcon, DatabaseIcon, BookmarkSimpleIcon, ShareNetworkIcon, UploadSimpleIcon, DownloadSimpleIcon, EyeIcon, EyeSlashIcon,
   FolderSimpleIcon, FunctionIcon, GraphIcon, FunnelSimpleIcon, GearSixIcon, KeyIcon, LockSimpleIcon, MagnifyingGlassIcon, PauseIcon, PlayIcon, PlusIcon, SidebarSimpleIcon, SparkleIcon,
-  StopIcon, PuzzlePieceIcon, DeviceMobileIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
+  StopIcon, ImageIcon, PuzzlePieceIcon, DeviceMobileIcon, TableIcon, TerminalWindowIcon, TrashIcon, XIcon, type Icon as Glyph, type IconWeight,
 } from '@phosphor-icons/react'
 import { siClickhouse, siGooglebigquery, siDuckdb, siSnowflake, siTrino, siInfluxdb, siApachecouchdb, siQdrant, siNeo4j, siApachecassandra, siElasticsearch, siFirebase, siMariadb, siMongodb, siPostgresql, siRedis, siSqlite } from 'simple-icons'
 
@@ -42,6 +42,7 @@ const icons = {
   live: [BroadcastIcon, 'bold', '--kind-query'],
   find: [MagnifyingGlassIcon, 'bold', '--kind-query'],
   chart: [ChartBarIcon, 'regular'],
+  picture: [ImageIcon, 'regular'],
   map: [MapPinIcon, 'regular'],
   graph: [GraphIcon, 'regular'],
   hidden: [EyeSlashIcon, 'regular'],

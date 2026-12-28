@@ -17,9 +17,22 @@ export interface AssistantStatus extends AssistantSettings {
   /** Connections on which it may run queries that only read, by id. */
   explores: string[]
 }
+/** A picture that goes along with a question. */
+export interface AssistantPicture { type: 'image/png' | 'image/jpeg'; /** In base64. */ data: string }
+/** More would be slow and cost much. */
+export const MOST_PICTURES = 4
+/** The longest side that a picture is sent with. The services make larger ones smaller themselves. */
+export const PICTURE_SIDE = 1568
+/** Leaves out what is not a picture, and more than may go along. */
+export const picturesOf = (given: unknown): AssistantPicture[] => (Array.isArray(given) ? given : []).filter((p): p is AssistantPicture => {
+  const { type, data } = (p ?? {}) as Partial<AssistantPicture>
+  return (type === 'image/png' || type === 'image/jpeg') && typeof data === 'string' && data.length < 7_000_000 && /^[A-Za-z\d+/]+={0,2}$/.test(data)
+}).slice(0, MOST_PICTURES)
 export interface AssistantTurn {
   role: 'user' | 'assistant'
   text: string
+  /** Only with a question. */
+  pictures?: AssistantPicture[]
 }
 export interface AssistantRequest {
   id: string
