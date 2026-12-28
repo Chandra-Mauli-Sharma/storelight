@@ -8,6 +8,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { Workspace } from '../../src/core/workspace'
 import type { ConnectionProfile, Engine } from '../../src/shared/types'
+import { mailServer, type Mailbox } from '../mailServer'
 import { mainWindow } from './window'
 
 const SHOTS = process.env['SHOTS']
@@ -37,8 +38,17 @@ const onServer = async (sql: string, database = ''): Promise<string | null> => {
   return outcomes.at(-1)!.results.at(-1)?.rows[0]?.[0] as string | null
 }
 
+let hooks: Server
+let hooksAt = ''
+let box: Mailbox
+const hooked: string[] = []
+
 beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), 'db-client-faster-'))
+  box = await mailServer()
+  hooks = createServer((q, r) => { let all = ''; q.on('data', (d) => { all += d }).on('end', () => { hooked.push(all); r.end('ok') }) })
+  await new Promise<void>((done) => hooks.listen(0, '127.0.0.1', done))
+  hooksAt = `http://127.0.0.1:${(hooks.address() as AddressInfo).port}`
   service = createServer((req, res) => {
     let text = ''
     req.on('data', (d) => { text += d }).on('end', () => {
@@ -59,7 +69,7 @@ beforeAll(async () => {
     { profile: profile('lite', 'Lite', 'sqlite', { host: '', user: '', port: 1, file }), secrets: {} }, { profile: profile('pg', 'Postgres', 'postgres', { database: 'faster' }), secrets: {} },
   ]))
   await writeFile(join(folder, 'assistant.json'), JSON.stringify({ service: 'other', url: `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1`, model: 'stand-in', explores: [] }))
-  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder } })
+  app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder, DB_CLIENT_HOOKS: hooksAt } })
   page = await mainWindow(app)
   page.setDefaultTimeout(10_000)
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
@@ -69,6 +79,8 @@ afterAll(async () => {
   await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
   await app?.close().catch(() => {})
   service?.close()
+  hooks?.close()
+  box?.close()
   await onServer('DROP DATABASE IF EXISTS faster WITH (FORCE)', 'postgres')
   await server.close()
   await rm(folder, { recursive: true, force: true })
@@ -207,6 +219,38 @@ it('runs a query on a schedule, saves its rows, and stays in the tray', async ()
   await form.getByRole('button', { name: 'Sat' }).click()
   await form.getByLabel('Notify me').selectOption('above')
   await form.getByLabel('Number to compare with').fill('40')
+  // To a mailbox and a channel as well.
+  await form.getByRole('button', { name: 'Slack, Teams or email…' }).click()
+  const add = dialog('Add a place')
+  await add.getByRole('button', { name: 'Save' }).click()
+  await add.getByText('Enter a name.').waitFor()
+  await add.getByLabel('Name', { exact: true }).fill('#sales')
+  await add.getByLabel('Address of the webhook').fill('https://example.com/services/x')
+  await add.getByRole('button', { name: 'Save' }).click()
+  await add.getByText('starts with https://hooks.slack.com/services/.').waitFor()
+  await shot('place-slack')
+  await add.getByLabel('Address of the webhook').fill(`${hooksAt}/services/secret-part`)
+  await add.getByRole('button', { name: 'Save' }).click()
+  const places = dialog('Where alerts go')
+  await places.getByRole('button', { name: 'Add a place' }).click()
+  await add.getByRole('button', { name: 'Email' }).click()
+  await add.getByLabel('Name', { exact: true }).fill('Finance')
+  await add.getByLabel('To', { exact: true }).fill('asha@shop.test, omar@shop.test')
+  await add.getByLabel('From').fill('storelight@shop.test')
+  await add.getByLabel('Mail server').fill('127.0.0.1')
+  await add.getByLabel('Port').fill(String(box.port))
+  await add.getByLabel('User name').fill('storelight@shop.test')
+  await add.getByLabel('Password').fill(box.password)
+  await shot('place-email')
+  await add.getByRole('button', { name: 'Save' }).click()
+  await places.getByRole('listitem', { name: 'Finance' }).getByRole('button', { name: 'Send a test' }).click()
+  await expect.poll(() => box.mails.length).toBe(1)
+  expect(box.mails[0]!.text).toContain('This is a test.')
+  await shot('places')
+  await places.getByRole('button', { name: 'Done' }).click()
+  expect(await form.getByLabel(/^#sales/).isChecked()).toBe(true)
+  expect(await form.getByLabel(/^Finance/).isChecked()).toBe(true)
+  await form.getByLabel('Send the file along with an email').check()
   await shot('schedule')
   await form.getByRole('button', { name: 'Save schedule' }).click()
   await form.waitFor({ state: 'detached' })
@@ -216,6 +260,17 @@ it('runs a query on a schedule, saves its rows, and stays in the tray', async ()
   await list.getByRole('button', { name: 'Run The answer now' }).click()
   await list.getByText(/Ran today at .*, 1 row in/).waitFor()
   expect((await readFile(join(folder, 'The answer.csv'), 'utf8')).replaceAll('\r', '').trim()).toBe('answer\n42')
+  await expect.poll(() => [hooked.length, box.mails.length]).toEqual([1, 2])
+  expect(hooked[0]).toContain('42 is above 40, saved to The answer.csv')
+  expect(box.mails[1]!.text).toContain('Subject: The answer')
+  expect(box.mails[1]!.text).toMatch(/filename="?The answer\.csv/)
+  // Neither the web address nor the password leaves the main process.
+  const known = JSON.stringify(await page.evaluate(() => window.bridge.request('places', [])))
+  expect(known).toContain('Finance')
+  expect(known).not.toMatch(/secret-part|app-pass/)
+  // An alert of a dashboard goes there too, also while somebody looks at it.
+  await page.evaluate(async () => { const all = (await window.bridge.request('places', []) as { value: { id: string }[] }).value; await window.bridge.request('notify', ['Sales', '3 is below 5', 'board', true, all.map((p) => p.id)]) })
+  await expect.poll(() => [hooked.length, box.mails.length]).toEqual([2, 3])
   await list.getByLabel(/Keep running in the/).click()
   await list.getByRole('button', { name: 'Pause The answer' }).click()
   await list.getByText('Paused.').waitFor()

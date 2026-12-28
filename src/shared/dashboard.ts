@@ -19,7 +19,7 @@ export interface DashboardCard {
   /** When the number of the card should be noticed. */
   alert?: Alert
 }
-export interface Alert { when: 'above' | 'below'; limit: string }
+export interface Alert { when: 'above' | 'below'; limit: string; /** The places that hear it too, by their ids. */ send?: string[] }
 /** The value of a :name that the queries of the cards share. */
 export interface Filter {
   kind: 'text' | 'number' | 'date'

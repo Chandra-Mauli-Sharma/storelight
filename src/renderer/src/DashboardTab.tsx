@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { describeRows, SENT_ROWS } from '../../shared/assistant'
+import { SendTo } from './Places'
 import { alertText, CARD_ROWS, chartOf, crossed, filled, filtersOf, mainValue, moveCard, numberOf, type Alert, type Dashboard, type DashboardCard, type Filter } from '../../shared/dashboard'
 import { missingName } from '../../shared/sharing'
 import { judge, splitStatements } from '../../shared/sql'
@@ -65,8 +66,9 @@ export function DashboardTab({ tab, active }: { tab: Tab; active: boolean }): Re
     over.current.set(card.id, is)
     if (!is || was) return
     const text = `${mainValue(set.columns, set.rows)?.text ?? ''} is ${alertText(card.alert!)}`
-    if (document.hasFocus()) toast(`${card.title}: ${text}`, 'bad')
-    else void api.notify(card.title, `${text}, on ${latest.current!.name}`, latest.current!.id).catch(() => {})
+    const seen = document.hasFocus()
+    if (seen) toast(`${card.title}: ${text}`, 'bad')
+    if (!seen || card.alert!.send) void api.notify(card.title, `${text}, on ${latest.current!.name}`, latest.current!.id, seen, card.alert!.send).catch(() => {})
   }
 
   const runCard = async (card: DashboardCard): Promise<void> => {
@@ -163,7 +165,7 @@ export function DashboardTab({ tab, active }: { tab: Tab; active: boolean }): Re
     if (path) toast('Saved', 'good')
   }
   const setAlert = async (card: DashboardCard): Promise<void> => {
-    const draft: Alert = { when: card.alert?.when ?? 'above', limit: card.alert?.limit ?? '' }
+    const draft: Alert = { when: card.alert?.when ?? 'above', limit: card.alert?.limit ?? '', ...(card.alert?.send ? { send: card.alert.send } : {}) }
     const answer = await ask({ title: `Alert for ${card.title}`, confirm: card.alert ? 'Save' : 'Set alert', width: 460, body: <AlertFields draft={draft} /> })
     if (!answer) return
     const limit = draft.limit.replace(/[,\s]/g, '')
@@ -256,6 +258,7 @@ function AlertFields({ draft }: { draft: Alert }): ReactElement {
         <label className="field"><span>Tell me when it is</span><select value={draft.when} onChange={(e) => set({ when: e.target.value as Alert['when'] })}><option value="above">above</option><option value="below">below</option></select></label>
         <label className="field"><span>This number</span><input autoFocus inputMode="decimal" value={draft.limit} placeholder="Empty for no alert" onChange={(e) => set({ limit: e.target.value })} /></label>
       </div>
+      <SendTo to={draft.send} onChange={(send) => set({ send })} />
       <p className="muted small">The card is checked each time the dashboard repeats, also when you look at something else. This needs Storelight to be open, with this dashboard in a tab and its database connected.</p>
     </div>
   )

@@ -6,6 +6,7 @@ import type { ColumnSummary } from './columnSummary'
 import type { Combined, CombinedAgain, CombinedTable, CombineRequest } from './combine'
 import type { Dashboard } from './dashboard'
 import type { Notebook } from './notebook'
+import type { Place, PlaceInput } from './places'
 import type { PhoneCode, PhoneStatus } from './phone'
 import type { Plugin } from './plugins'
 import type { SharedKind } from './sharing'
@@ -218,8 +219,14 @@ export interface Requests {
   openMarkdown(): { name: string; content: string } | null
   /** Saves what is on the page as a PDF, with one page of this size in pixels. Returns the file, or null. */
   savePdf(name: string, width: number, height: number): string | null
-  /** Shows a notification of the system. A click on it opens the dashboard. */
-  notify(title: string, body: string, dashboard: string): void
+  /** Tells of an alert: with a notification of the system, unless the person is looking, and at each of the places. A click opens the dashboard. */
+  notify(title: string, body: string, dashboard: string, seen?: boolean, send?: string[]): void
+  /** The channels and mailboxes that alerts can go to. */
+  places(): Place[]
+  savePlace(place: PlaceInput): Place
+  removePlace(id: string): void
+  /** Sends a message there to try it. */
+  tryPlace(id: string): void
   schedules(): (Schedule & { running: boolean })[]
   /** Adds one, or changes the one with this id. */
   saveSchedule(schedule: Schedule): void

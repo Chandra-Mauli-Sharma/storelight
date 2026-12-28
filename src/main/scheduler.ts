@@ -15,7 +15,8 @@ export interface ScheduleHost {
   profile(id: string): ConnectionProfile
   /** The password from the keychain or from a connection that is open, or null when there is none. */
   secrets(id: string): Promise<Secrets | null>
-  tell(title: string, body: string): void
+  /** `to` are the places that hear it too, and `file` goes along where that is wanted. */
+  tell(title: string, body: string, to?: string[], file?: string): void
   changed(): void
 }
 
@@ -45,7 +46,7 @@ export class Scheduler {
   }
 
   async save(raw: Schedule): Promise<void> {
-    const { id, name, connectionId, database, sql, repeat, tell, limit, save, checks, on } = raw
+    const { id, name, connectionId, database, sql, repeat, tell, limit, save, checks, on, send, attach } = raw
     const problem = scheduleProblem(raw, this.host.profile(connectionId).engine)
     if (problem) throw new DbError(problem)
     const all = this.file.get()
@@ -53,7 +54,7 @@ export class Scheduler {
     if (!before && all.length >= MAX_SCHEDULES) throw new DbError(`There can be up to ${MAX_SCHEDULES} schedules.`)
     const next: Schedule = {
       id, name: name.trim().slice(0, 200), connectionId, database, sql, repeat: 'minutes' in repeat ? { minutes: repeat.minutes } : { time: repeat.time, days: [...repeat.days].sort() },
-      tell, ...(tell === 'above' || tell === 'below' ? { limit: limit!.trim() } : {}), save: save && { folder: save.folder, format: save.format, replace: save.replace }, ...(checks ? { checks: { schema: checks.schema, table: checks.table } } : {}), on, since: Date.now(), ...(before?.last ? { last: before.last } : {}),
+      tell, ...(send?.length ? { send: [...new Set(send.map(String))] } : {}), ...(attach && save ? { attach: true } : {}), ...(tell === 'above' || tell === 'below' ? { limit: limit!.trim() } : {}), save: save && { folder: save.folder, format: save.format, replace: save.replace }, ...(checks ? { checks: { schema: checks.schema, table: checks.table } } : {}), on, since: Date.now(), ...(before?.last ? { last: before.last } : {}),
     }
     await this.file.set([...all.filter((s) => s.id !== id), next].sort((a, b) => a.name.localeCompare(b.name)))
     this.host.changed()
@@ -83,7 +84,7 @@ export class Scheduler {
         const { body, told } = announce(now, run)
         const { told: _old, ...rest } = now
         await this.file.set(this.file.get().map((x) => (x.id === id ? { ...rest, last: run, ...(told === undefined ? {} : { told }) } : x))).catch(() => {})
-        if (body) this.host.tell(now.name, body)
+        if (body) this.host.tell(now.name, body, now.send, now.attach ? run.file : undefined)
       }
       this.host.changed()
       return run

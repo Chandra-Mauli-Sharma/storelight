@@ -1365,3 +1365,6 @@ code.plain { font: inherit; }
 .phone-code > div:last-child { display: grid; gap: 8px; }
 .phone-code svg { display: block; width: 200px; height: 200px; border-radius: 8px; }
 .phone-list { margin-top: 12px; }
+.send-to .check { display: flex; align-items: baseline; gap: 8px; }
+.send-to .check input { align-self: center; }
+.mail-server { display: grid; grid-template-columns: minmax(0, 1fr) 90px; gap: 10px; }

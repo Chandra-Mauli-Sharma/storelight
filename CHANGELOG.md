@@ -2,6 +2,10 @@
 
 Newest first. Small fixes are left out.
 
+## 1.73 (28 December 2026)
+
+- Alerts in Slack, Microsoft Teams and email: a schedule or an alert of a dashboard tells a channel or a mailbox too, and an email can bring the saved Excel or CSV file along
+
 ## 1.72 (28 December 2026)
 
 - One question across several databases: in Ask AI, choose *Ask several databases at once…*, tick a PostgreSQL shop, a MongoDB collection and an Excel file, and ask in plain words. Rows that have to be joined are joined on your computer, and only the result goes to the AI service

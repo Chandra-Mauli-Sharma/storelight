@@ -70,6 +70,8 @@ import { newDatabase, ownDatabase, readFiles, removeOwn } from './openFiles'
 import { FIRST_QUERY, SAMPLE } from './sample'
 import { inFolder, JsonFile } from './store'
 import { readDefinitions } from '../core/definitions'
+import type { PlaceMessage } from '../shared/places'
+import { Places } from './places'
 import { Scheduler } from './scheduler'
 import { newerVersion, pageUrl } from './updates'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
@@ -121,6 +123,7 @@ export class App {
   private readonly openSecrets = new Map<string, Secrets>()
   readonly ai: AiAccessServer
   readonly schedules: Scheduler
+  private readonly places: Places
   readonly phone: PhoneServer
   /** Folders picked in a dialog for the files of schedules. The interface may name no others. */
   private readonly pickedFolders = new Set<string>()
@@ -157,10 +160,15 @@ export class App {
       },
       covers: () => this.settingsFile.get().veil,
     }), (name) => this.ui.notify('phone-changed', name ?? null))
+    this.places = new Places(folder)
     this.schedules = new Scheduler(folder, {
       profile: (id) => this.profiles.get(id),
       secrets,
-      tell: (title, body) => this.tell(title, body, () => this.ui.notify('open-schedules', null)),
+      tell: (title, body, to, file) => {
+        const open = (): void => this.ui.notify('open-schedules', null)
+        this.tell(title, body, open)
+        this.sendAll(to, { title, body, ...(file ? { file } : {}) }, open)
+      },
       changed: () => this.ui.notify('schedules-changed', null),
     })
     this.ai = new AiAccessServer(folder, {
@@ -1323,7 +1331,15 @@ export class App {
       await writeFile(path, await this.window().webContents.printToPDF({ printBackground: true, pageSize: { width: inches(width), height: inches(height) }, margins: { top: 0, bottom: 0, left: 0, right: 0 } }), { mode: 0o600 })
       return path
     },
-    notify: (title, body, dashboard) => this.tell(title, body, () => this.ui.notify('open-dashboard', dashboard)),
+    notify: (title, body, dashboard, seen, send) => {
+      const open = (): void => this.ui.notify('open-dashboard', dashboard)
+      if (!seen) this.tell(title, body, open)
+      this.sendAll(send, { title, body }, open)
+    },
+    places: () => this.places.list(),
+    savePlace: (place) => this.places.save(place),
+    removePlace: (id) => this.places.remove(id),
+    tryPlace: (id) => this.places.send(id, { title: 'Storelight', body: 'This is a test. Alerts and reports will arrive here.' }),
     schedules: () => this.schedules.list(),
     saveSchedule: async (schedule) => {
       const folder = schedule.save?.folder
@@ -1483,6 +1499,11 @@ export class App {
     setUnsavedEdits: (count) => {
       this.unsavedEdits = Number(count) || 0
     },
+  }
+
+  /** Alerts to a channel or a mailbox. That one did not arrive must not go unnoticed. */
+  private sendAll(to: string[] | undefined, message: PlaceMessage, open: () => void): void {
+    if (Array.isArray(to) && to.length) void this.places.sendAll(to, message, (place, why) => this.tell(`${message.title} did not reach ${place}`, why, open))
   }
 
   private tell(title: string, body: string, open: () => void): void {

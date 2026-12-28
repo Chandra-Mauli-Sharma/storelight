@@ -16,6 +16,10 @@ export interface Schedule {
   sql: string
   repeat: Repeat
   tell: Tell
+  /** The places that hear it too, by their ids. */
+  send?: string[]
+  /** Whether an email brings the saved file along. */
+  attach?: boolean
   /** For above and below. */
   limit?: string
   save: { folder: string; format: SaveFormat; /** One file that is always the newest, or a file for each run. */ replace: boolean } | null

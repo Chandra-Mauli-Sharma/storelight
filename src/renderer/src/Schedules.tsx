@@ -5,6 +5,7 @@ import { hasSchemas } from '../../shared/types'
 import { formatDuration } from './actions'
 import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
+import { SendTo } from './Places'
 import { api } from './request'
 import { Sql } from './Sql'
 import { attempt, profileOf, setState, toast, useApp } from './state'
@@ -126,6 +127,7 @@ export function ScheduleDialog({ schedule: first, onClose }: { schedule: Schedul
           </div>
           {(tell === 'above' || tell === 'below') && <span className="muted small">Looks at the first number in the first row. You hear it when that starts, and once a day while it lasts.</span>}
         </div>
+        <SendTo to={s.send} onChange={(send) => set({ send })} />
         <div className="field"><span>Save the rows</span>
           {save
             ? <>
@@ -135,6 +137,7 @@ export function ScheduleDialog({ schedule: first, onClose }: { schedule: Schedul
                   <button type="button" className="link" onClick={() => set({ save: null })}>Do not save</button>
                 </div>
                 <label className="check"><input type="checkbox" checked={save.replace} onChange={(e) => set({ save: { ...save, replace: e.target.checked } })} />Keep one file and replace it each time</label>
+                {Boolean(s.send?.length) && <label className="check"><input type="checkbox" checked={Boolean(s.attach)} onChange={(e) => set({ attach: e.target.checked })} />Send the file along with an email</label>}
               </>
             : <div className="row"><button type="button" onClick={() => void pick()}><Icon name="open" />Choose a folder…</button></div>}
         </div>
