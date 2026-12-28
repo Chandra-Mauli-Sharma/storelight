@@ -1055,5 +1055,11 @@
   "No key file? {0}, then paste them there.": "没有密钥文件？{0}，然后粘贴到那里。",
   "Share the spreadsheet with the email address of the service account, as an editor. The key file stays on this computer.": "将电子表格共享给服务账号的电子邮件地址，并设为编辑者。密钥文件保留在这台电脑上。",
   "Paste the address of a spreadsheet.": "请粘贴电子表格的地址。",
-  "Each run replaces everything in this tab.": "每次运行都会替换此工作表中的全部内容。"
+  "Each run replaces everything in this tab.": "每次运行都会替换此工作表中的全部内容。",
+  "on the server, encrypted": "，加密保存在服务器上",
+  "on this computer, encrypted": "，加密保存在这台电脑上",
+  "in the keychain": "到钥匙串",
+  "Data": "数据",
+  "Structure": "结构",
+  "Definition": "定义"
 }

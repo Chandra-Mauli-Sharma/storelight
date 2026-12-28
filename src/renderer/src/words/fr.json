@@ -1031,5 +1031,10 @@
   "No key file? {0}, then paste them there.": "Pas de fichier de clé ? {0}, puis collez-les dedans.",
   "Share the spreadsheet with the email address of the service account, as an editor. The key file stays on this computer.": "Partagez la feuille de calcul avec l’adresse e-mail du compte de service, comme éditeur. Le fichier de clé reste sur cet ordinateur.",
   "Paste the address of a spreadsheet.": "Collez l’adresse d’une feuille de calcul.",
-  "Each run replaces everything in this tab.": "Chaque exécution remplace tout le contenu de cet onglet."
+  "Each run replaces everything in this tab.": "Chaque exécution remplace tout le contenu de cet onglet.",
+  "on the server, encrypted": "sur le serveur, avec chiffrement",
+  "on this computer, encrypted": "sur cet ordinateur, avec chiffrement",
+  "in the keychain": "dans le trousseau",
+  "Data": "Données",
+  "Definition": "Définition"
 }

@@ -88,8 +88,8 @@ function OpenTable({ tab, active }: { tab: Tab; active: boolean }): ReactElement
     <div className="tab-body">
       <div className="toolbar table-bar">
         <div className="segments" role="tablist">
-          {(['data', 'structure', 'definition'] as const).filter((v) => v !== 'definition' || (!redis && engine !== 'firestore')).map((v) => (
-            <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{v[0]!.toUpperCase() + v.slice(1)}</button>
+          {([{ v: 'data', label: 'Data' }, { v: 'structure', label: 'Structure' }, { v: 'definition', label: 'Definition' }] as const).filter(({ v }) => v !== 'definition' || (!redis && engine !== 'firestore')).map(({ v, label }) => (
+            <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{label}</button>
           ))}
         </div>
         <div className="table-actions" ref={setBar} hidden={view !== 'data'} />

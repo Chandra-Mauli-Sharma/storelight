@@ -24,4 +24,4 @@ export function errorInfo(error: unknown): DbErrorInfo {
 }
 
 /** Where saved passwords are kept, as the person knows it. */
-export const SAVED_IN = window.bridge.onTeam ? 'on the server, encrypted' : window.bridge.platform === 'win32' ? 'on this computer, encrypted' : 'in the keychain'
+export const SAVED_IN = { label: window.bridge.onTeam ? 'on the server, encrypted' : window.bridge.platform === 'win32' ? 'on this computer, encrypted' : 'in the keychain' }.label

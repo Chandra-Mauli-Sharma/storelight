@@ -1057,5 +1057,11 @@
   "No key file? {0}, then paste them there.": "की फ़ाइल नहीं है? {0}, फिर उन्हें वहाँ पेस्ट करें।",
   "Share the spreadsheet with the email address of the service account, as an editor. The key file stays on this computer.": "स्प्रेडशीट को सर्विस अकाउंट के ईमेल पते के साथ एडिटर के रूप में शेयर करें। की फ़ाइल इसी कंप्यूटर पर रहती है।",
   "Paste the address of a spreadsheet.": "स्प्रेडशीट का पता पेस्ट करें।",
-  "Each run replaces everything in this tab.": "हर बार इस टैब का सब कुछ बदल जाता है।"
+  "Each run replaces everything in this tab.": "हर बार इस टैब का सब कुछ बदल जाता है।",
+  "on the server, encrypted": "सर्वर पर, एन्क्रिप्ट करके",
+  "on this computer, encrypted": "इस कंप्यूटर पर, एन्क्रिप्ट करके",
+  "in the keychain": "कीचेन में",
+  "Data": "डेटा",
+  "Structure": "संरचना",
+  "Definition": "परिभाषा"
 }

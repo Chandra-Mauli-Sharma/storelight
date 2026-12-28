@@ -1045,5 +1045,11 @@
   "No key file? {0}, then paste them there.": "¿No tienes archivo de clave? {0} y pégalas allí.",
   "Share the spreadsheet with the email address of the service account, as an editor. The key file stays on this computer.": "Comparte la hoja de cálculo con la dirección de correo de la cuenta de servicio, como editor. El archivo de clave se queda en este equipo.",
   "Paste the address of a spreadsheet.": "Pega la dirección de una hoja de cálculo.",
-  "Each run replaces everything in this tab.": "Cada ejecución reemplaza todo lo que hay en esta pestaña."
+  "Each run replaces everything in this tab.": "Cada ejecución reemplaza todo lo que hay en esta pestaña.",
+  "on the server, encrypted": "en el servidor, con cifrado",
+  "on this computer, encrypted": "en este equipo, con cifrado",
+  "in the keychain": "en el llavero",
+  "Data": "Datos",
+  "Structure": "Estructura",
+  "Definition": "Definición"
 }
