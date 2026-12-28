@@ -48,6 +48,8 @@ All seven packages are published under the npm user who has them, such as `@my-n
 
 npm accepts a workflow without a token only for packages that exist. The first version therefore needs an npm token as the repository secret `NPM_TOKEN`, with a short life, permission to publish, and two-factor bypass. Afterwards run `npm trust github <package> --repo <owner>/<repository> --file release.yml --allow-publish` for each of the seven packages, and delete the secret and the token.
 
+At the end, `release.yml` publishes the extension to the VS Code Marketplace without a token. The publisher `cmsdev` there has a trusted publishing policy for this repository and `release.yml`, without an environment.
+
 `release.yml` opens the app on Apple silicon, 64-bit Windows and 64-bit Linux. The apps for Intel Macs and for ARM versions of Windows and Linux are built, but have not been run on such a computer.
 
 The app icon is drawn in `build/icon.svg`. Export it to `build/icon.png` at 1024 px after a change.

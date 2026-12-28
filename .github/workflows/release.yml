@@ -153,6 +153,8 @@ jobs:
           npm ci --ignore-scripts
           node vscode/build.mjs
           cd vscode && npx -y @vscode/vsce@4.1.1 package --no-dependencies -o "../files/storelight-vscode-$(node -p "require('./package.json').version").vsix"
+      - uses: actions/upload-artifact@v7
+        with: { name: vscode, path: 'files/*.vsix', compression-level: 0, retention-days: 7 }
       - name: Release
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
@@ -160,3 +162,17 @@ jobs:
           node npm/notes.mjs "$version" > notes.md
           (cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
           gh release create "v$version" files/* --target "$GITHUB_SHA" --title "Storelight $version" --notes-file notes.md --latest
+
+  # The extension also goes to the VS Code Marketplace. It trusts this workflow by its name, so there is no token.
+  # It is a job of its own at the end: when it fails, everything else is out already, and it can be started again alone.
+  marketplace:
+    needs: downloads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v8
+        with: { name: vscode, path: vscode }
+      - run: npx -y @vscode/vsce@4.1.1 publish --oidc --skip-duplicate --packagePath vscode/*.vsix
