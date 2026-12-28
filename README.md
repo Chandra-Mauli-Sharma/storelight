@@ -113,6 +113,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Find personal data, see who can read it, and save or remove everything about one person
 - Ask “Why is it slow right now?” and get the likely cause, with what to do about it
 - Rehearse a change, by you or by an AI tool: see every row before and after, then save exactly that or nothing
+- Go through a PostgreSQL function line by line, and see every value as it changes
 - Review a query before it runs: likely mistakes are marked as you write, and missing indexes are found
 - Follow a column back to the tables it comes from, and see what uses a table before you change it
 - Check the data of a table, now or on a schedule: empty values, duplicates, links that lead nowhere, and your own rules

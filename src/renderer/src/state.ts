@@ -53,6 +53,15 @@ export interface LiveTab {
   database: string
   channels?: string
 }
+export interface DebugTab {
+  type: 'debug'
+  id: string
+  title: string
+  connectionId: string
+  database: string
+  schema: string
+  object: DbObject
+}
 export interface ActivityTab {
   type: 'activity'
   id: string
@@ -126,7 +135,7 @@ export interface MigrationsTab extends Omit<CheckupTab, 'type'> { type: 'migrati
 export interface PeopleTab extends Omit<CheckupTab, 'type'> { type: 'people' }
 /** Only on the page of a team server, and at most one. */
 export interface TeamTab extends Omit<McpTab, 'type'> { type: 'team'; form?: string; look: 'forms' | 'requests' | 'record' | 'connections' | 'people' | 'you' }
-export type Tab = TeamTab | MigrationsTab | PeopleTab | NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | CompareTab
+export type Tab = TeamTab | MigrationsTab | PeopleTab | NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | DebugTab | CompareTab
 
 export interface Toast {
   id: number
@@ -305,6 +314,11 @@ export function openActivity(connectionId: string, look?: ActivityTab['look']): 
 
 export function openLive(connectionId: string, database = state.connected[connectionId]?.database ?? '', channels?: string): void {
   const tab: LiveTab = { type: 'live', id: crypto.randomUUID(), title: `${profileOf(connectionId)?.name ?? ''} live`, connectionId, database, ...(channels ? { channels } : {}) }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openDebug(connectionId: string, database: string, schema: string, object: DbObject): void {
+  const tab: DebugTab = { type: 'debug', id: crypto.randomUUID(), title: `${object.name}, line by line`, connectionId, database, schema, object }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

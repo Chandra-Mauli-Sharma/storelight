@@ -1519,3 +1519,29 @@ button.json-key { justify-content: flex-start; height: auto; padding: 0; gap: 3p
 .near-choices .field { flex: 1 1 150px; }
 .near-choices .near-count { flex: 0 0 72px; }
 .near-rows { height: 320px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+
+.debug-call { display: grid; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.debug-call textarea { height: auto; padding: 7px 9px; resize: vertical; }
+.debug { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 36%); min-height: 0; }
+.debug-source { overflow: auto; padding: 8px 0; font: 12px/1.6 var(--mono); }
+.debug-source > div { display: flex; width: max-content; min-width: 100%; }
+.debug-source > [data-here] { background: var(--accent-wash); }
+.debug-source button { position: sticky; left: 0; justify-content: flex-end; width: 58px; flex: none; height: auto; padding: 0 10px 0 0; margin-right: 8px; font: inherit; color: var(--ink-soft); background: var(--panel); border: 0; border-radius: 0; }
+.debug-source [data-here] button { color: var(--accent); background: var(--accent-wash); font-weight: 600; }
+.debug-source button i { width: 9px; height: 9px; margin-right: auto; margin-left: 9px; border-radius: 50%; }
+.debug-source button:hover:not(:disabled) i { background: color-mix(in oklab, var(--accent), transparent 60%); }
+.debug-source button[aria-pressed='true'] i { background: var(--accent); }
+.debug-line { white-space: pre; padding-right: 16px; user-select: text; }
+.debug-side { overflow: auto; padding: 12px; border-left: 1px solid var(--line); }
+.debug-side section { margin-bottom: 18px; }
+.debug-side h3 { margin: 0 0 6px; font-size: 12px; }
+.debug-side p { margin: 4px 0; overflow-wrap: anywhere; }
+.debug-side section > button { display: flex; justify-content: space-between; width: 100%; height: 28px; }
+.debug-side table { width: 100%; border-collapse: collapse; }
+.debug-side th { padding: 5px 10px 5px 0; text-align: left; vertical-align: top; font-weight: 550; white-space: nowrap; border-bottom: 1px solid var(--line-soft); }
+.debug-side th .muted { display: block; font-size: 11px; font-weight: 400; }
+.debug-side td { padding: 5px 10px 5px 0; vertical-align: top; border-bottom: 1px solid var(--line-soft); }
+.debug-side td button.link { display: block; max-width: 100%; max-height: 120px; overflow: auto; font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; color: inherit; }
+.debug-side td input { width: 100%; }
+.debug-side [data-changed] td button.link { color: var(--accent); font-weight: 600; }
+.debug-result { overflow: auto; }

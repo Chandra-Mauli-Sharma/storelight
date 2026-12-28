@@ -4,6 +4,7 @@ Newest first. Small fixes are left out.
 
 ## 1.80 (30 December 2026)
 
+- Go through a function, procedure or trigger function of PostgreSQL line by line: see and change the values at each line, step into the functions it calls, and stop where you like. What it did is taken back at the end, unless you keep it. This needs the extension `pldbgapi` on the server
 - Connect to Google Spanner: browse and edit rows, transactions, imports, the table designer, the diagram with interleaved tables, and query plans
 - Connect to Amazon Redshift, as a database of its own instead of as PostgreSQL: its materialized views, tables in S3 and shared tables are listed, and plans show where rows are sent between the nodes
 - Connect to Databricks: browse the tables of Unity Catalog without starting a warehouse, run queries and scripts, import files, design tables, and see or stop what runs

@@ -6,6 +6,7 @@ import { createCosmos } from '../../shared/cosmos'
 import { createDynamo } from '../../shared/dynamo'
 import { createElastic } from '../../shared/elastic'
 import { NEW_COLLECTION } from '../../shared/qdrant'
+import { canDebug } from '../../shared/debug'
 import { callScript, editScript, isRelation, newScript } from '../../shared/routines'
 import { ALL_KEYS, groupOf } from '../../shared/redis'
 import { qualified } from '../../shared/sql'
@@ -25,7 +26,7 @@ import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
 import { inTeam, offered } from './team'
 import { keepStructure } from './CompareTab'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openPeople, openDescribe, openCompare, openMigrations, openSince, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openPeople, openDescribe, openCompare, openMigrations, openSince, openDebug, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
 import { canTrace, LineageDialog } from './LineageDialog'
 import { ChecksDialog } from './ChecksDialog'
 import { HistoryDialog } from './HistoryDialog'
@@ -343,6 +344,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
       return [
         ...(relation ? [{ label: 'Open', run: row.action }] : []),
         ...(object.kind === 'procedure' || object.kind === 'function' ? [{ label: 'Run…', run: () => newQuery({ title: `Run ${object.name}`, connectionId: id, database, whole: true, sql: callScript(owner.engine, schema, object) }) }] : []),
+        ...(canDebug(owner.engine) && !isSystem(owner.engine, schema) && (object.kind === 'procedure' || object.kind === 'function') ? [{ label: 'Go through line by line…', run: () => openDebug(id, database, schema, object) }] : []),
         ...(object.kind === 'table' || owner.readOnly || !isSql(owner.engine) ? [] : [{ label: 'Edit…', run: () => void openScript(id, database, schema, object) }]),
         ...(relation ? [{ label: row.pinned ? 'Unpin' : 'Pin to the top', run: () => pin(`${objectsKey(id, database, schema)}/${object.kind}/${object.name}`) }] : []),
         { label: 'Copy name', run: () => void api.copy(object.name) },
