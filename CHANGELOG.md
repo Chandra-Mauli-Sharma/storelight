@@ -2,7 +2,7 @@
 
 Newest first. Small fixes are left out.
 
-## 1.74 (not released yet)
+## 1.74 (28 December 2026)
 
 - Qdrant: see collections as tables with the payload and vectors of each point, filter, edit, import and export, write its requests, search by meaning, and use it with Ask AI and MCP
 - `npx storelight --version` says which version it is
