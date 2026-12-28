@@ -37,7 +37,7 @@ export async function readShape(session: DbSession, engine: Engine, schema: stri
 }
 
 async function readDuckdb(read: (sql: string) => Promise<(string | null)[][]>, schema: string, withCode: boolean): Promise<SchemaShape> {
-  const at = inFile(schema)
+  const at = inFile(schema, 'current_database()')
   const q = (name: string): string => quoteIdent(name, 'duckdb')
   const [tables, comments, indexes, sequences] = [
     await read(`SELECT table_name, sql, comment FROM duckdb_tables() WHERE ${at} ORDER BY lower(table_name)`),

@@ -10,7 +10,7 @@ import {
 } from '@duckdb/node-api'
 
 export type DuckRequest = { id: number; session: number } & (
-  | { op: 'open'; path: string; readOnly: boolean }
+  | { op: 'open'; path: string; readOnly: boolean; /** For MotherDuck. */ token?: string }
   | { op: 'run'; sql: string; maxRows: number; maxChars: number; inside: boolean }
   | { op: 'start'; sql: string }
   | { op: 'next'; count: number }
@@ -151,7 +151,7 @@ async function keepInside(connection: DuckDBConnection, sql: string): Promise<vo
 async function handle(request: DuckRequest): Promise<DuckResult> {
   const empty: DuckResult = { columns: [], rows: [], truncated: false, changes: null }
   if (request.op === 'open') {
-    instance ??= DuckDBInstance.create(request.path, request.readOnly ? { access_mode: 'READ_ONLY' } : {})
+    instance ??= DuckDBInstance.create(request.path, request.token ? { motherduck_token: request.token } : request.readOnly ? { access_mode: 'READ_ONLY' } : {})
     instance.catch(() => { instance = null })
     const opening = instance.then(async (i): Promise<Session> => ({ connection: await i.connect(), reading: null }))
     opening.catch(() => sessions.delete(request.session))

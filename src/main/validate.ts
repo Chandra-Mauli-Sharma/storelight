@@ -8,6 +8,7 @@ import { redisDatabase } from '../core/redis'
 import { parseKeys } from '../shared/keys'
 import { mssqlOptions, writeMssqlOptions } from '../shared/mssql'
 import { athenaHost, athenaOf, checkAthena, isAthena, writeAthena } from '../shared/athena'
+import { cleanMotherDuck, motherDuckOf } from '../shared/motherduck'
 import { cleanRemote, remoteName, remoteOf } from '../shared/remoteSqlite'
 import { isFile, isSql, isStateless, COLORS, LANGUAGES, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
 
@@ -71,6 +72,12 @@ export function parseProfile(raw: unknown): ConnectionProfile {
       // Each statement can reach a session of its own there.
       delete profile.startSql
       if (!profile.name) profile.name = remoteName(remoteOf(profile.file)!)
+      return profile
+    }
+    if (profile.engine === 'duckdb' && motherDuckOf(profile.file) !== null) {
+      try { profile.file = cleanMotherDuck(profile.file) } catch (error) { throw new DbError((error as Error).message) }
+      profile.ssh.enabled = false
+      if (!profile.name) profile.name = motherDuckOf(profile.file)!
       return profile
     }
     if (!/^(?:\/|~\/|[a-z]:[\\/])/i.test(profile.file)) throw new DbError('Give the full path of the file, starting with / or ~/.')

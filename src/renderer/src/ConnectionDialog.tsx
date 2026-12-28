@@ -4,6 +4,7 @@ import { MSSQL_SIGN_INS, mssqlSignIn, signsInElsewhere, writeMssqlOptions, type 
 import { isSnowflake, snowflakeHost, writeSnowflakeOptions, type SnowflakeOptions } from '../../shared/snowflake'
 import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/dynamo'
 import { athenaHost, athenaOf, isAthena, writeAthena, type AthenaOptions } from '../../shared/athena'
+import { motherDuckOf } from '../../shared/motherduck'
 import { remoteName, remoteOf, serviceName } from '../../shared/remoteSqlite'
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
@@ -62,9 +63,9 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   })
   const setTls = (change: Partial<ConnectionProfile['tls']>): void => set({ tls: { ...p.tls, ...change } })
   const onFile = isFile(p.engine)
-  /** Where a SQLite database is: a file on this computer, a libSQL server or Cloudflare D1. */
-  const [lite, setLite] = useState<'file' | 'libsql' | 'd1'>(remoteOf(p.file)?.kind ?? 'file')
-  const place = p.engine === 'sqlite' ? lite : 'file'
+  /** Where a SQLite or DuckDB database is: a file on this computer, or a service on the web. */
+  const [lite, setLite] = useState<'file' | 'libsql' | 'd1' | 'motherduck'>(remoteOf(p.file)?.kind ?? (motherDuckOf(p.file) === null ? 'file' : 'motherduck'))
+  const place = p.engine === 'sqlite' ? (lite === 'motherduck' ? 'file' : lite) : p.engine === 'duckdb' && lite === 'motherduck' ? lite : 'file'
   const [, d1Account = '', d1Database = ''] = /^d1:\/\/([^/?]*)\/?([^?]*)/i.exec(p.file ?? '') ?? []
   // Cloudflare shows both in the address of the page of a database, so that can be pasted too.
   const setD1 = (account: string, database: string): void => {
@@ -119,7 +120,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const signin = mssqlSignIn(ms ? p.options : '')
   const setMs = (change: MssqlOptions): void => set({ options: writeMssqlOptions({ ...msOptions, ...change }) })
   const setEngine = (engine: Engine): void => set({
-    ...(engine !== p.engine && remoteOf(p.file) ? { file: '' } : {}),
+    ...(engine !== p.engine && (remoteOf(p.file) || motherDuckOf(p.file) !== null) ? { file: '' } : {}),
     engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: engine === 'bigquery' ? BIGQUERY_HOST : engine === 'firestore' ? FIRESTORE_HOST : engine === 'snowflake' && !snow ? '' : (big || snow || fire) && engine !== p.engine ? '127.0.0.1' : p.host || '127.0.0.1',
     ...(engine !== p.engine && (big || snow || fire || engine === 'firestore' || isStateless(engine)) ? { options: '', database: '' } : engine !== p.engine && (ms || engine === 'mssql') ? { options: '' } : {}),
     user: p.user === DEFAULT_USER[p.engine] ? DEFAULT_USER[engine] : p.user,
@@ -132,11 +133,11 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
     if (file !== undefined) {
       set({ engine, file })
       const remote = engine === 'sqlite' ? remoteOf(file) : null
-      setLite(remote?.kind ?? 'file')
+      setLite(remote?.kind ?? (engine === 'duckdb' && motherDuckOf(file) !== null ? 'motherduck' : 'file'))
       if (password !== undefined) setSecrets((s) => ({ ...s, password }))
       setUrl('')
-      if (remote) {
-        setUrlNote({ good: true, text: `Filled in ${serviceName(remote)}${password === undefined ? '. Enter its token below.' : ', with its token.'}` })
+      if (remote || (engine === 'duckdb' && motherDuckOf(file) !== null)) {
+        setUrlNote({ good: true, text: `Filled in ${remote ? serviceName(remote) : 'MotherDuck'}${password === undefined ? '. Enter its token below.' : ', with its token.'}` })
         return true
       }
       setUrlNote({ good: true, text: `Filled in the ${NAMES[engine]} file ${file}` })
@@ -266,7 +267,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={place !== 'file' ? (remoteOf(p.file) ? remoteName(remoteOf(p.file)!) : '') : onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : athena ? `Athena${athena.region && `, ${athena.region}`}` : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={place !== 'file' ? (remoteOf(p.file) ? remoteName(remoteOf(p.file)!) : motherDuckOf(p.file) ?? '') : onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : athena ? `Athena${athena.region && `, ${athena.region}`}` : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label data-app-only className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
@@ -282,6 +283,12 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
                 <option value="file">A file on this computer</option><option value="libsql">Turso, or another libSQL server</option><option value="d1">Cloudflare D1</option>
               </select></label>
             </div>}
+            {p.engine === 'duckdb' && <div className="row">
+              <label className="field"><span>Where it is</span><select value={place} onChange={(e) => { setLite(e.target.value as typeof lite); set({ file: '' }) }}>
+                <option value="file">A file on this computer</option><option value="motherduck">MotherDuck</option>
+              </select></label>
+              {place === 'motherduck' && <label className="field"><span>Database</span><input value={motherDuckOf(p.file) ?? ''} spellCheck={false} placeholder="my_db" onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => set({ file: e.target.value.trim() ? `md:${e.target.value}` : '' })} /></label>}
+            </div>}
             {place === 'libsql' && <div className="row">
               <label className="field wide"><span>Address</span><input value={p.file ?? ''} spellCheck={false} placeholder="libsql://shop-me.turso.io" title="In Turso, open the database and copy its URL. A server of your own can be http://127.0.0.1:8080."
                 onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => set({ file: e.target.value })}
@@ -294,11 +301,11 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
             {place !== 'file' && <>
               <div className="row">
                 <label className="field"><span>{place === 'd1' ? 'API token' : 'Token'}</span><span className="with-button">
-                  <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (place === 'd1' ? '' : 'If the server asks for one')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+                  <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (place !== 'libsql' ? '' : 'If the server asks for one')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
                   {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
                 </span></label>
               </div>
-              <p className="muted small">{place === 'd1'
+              <p className="muted small">{place === 'motherduck' ? 'Make an access token at MotherDuck, under Settings, Access Tokens. The first time, DuckDB downloads its own part for MotherDuck. Queries run there, and count towards your plan.' : place === 'd1'
                 ? 'Both IDs are in the address of the database’s page on the Cloudflare dashboard, which you can paste into either field. Make a token there under My Profile, API Tokens, with the permission D1 Edit. Cloudflare counts the rows that are read.'
                 : 'Make a token on the page of the database in Turso, or with: turso db tokens create. Turso counts the rows that are read.'}</p>
               <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save token {SAVED_IN}</label>

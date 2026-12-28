@@ -4,6 +4,7 @@ import { mssqlOptions, signInOf, writeMssqlOptions } from './mssql'
 import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowflake'
 import { regionOf, writeDynamoOptions } from './dynamo'
 import { athenaHost, checkAthena, writeAthena } from './athena'
+import { cleanMotherDuck, motherDuckToken } from './motherduck'
 import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
@@ -419,6 +420,11 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
       const token = tokenIn(bare)
       return { engine: 'sqlite', host: '', port: 1, database: '', file: address, ...(token ? { password: token } : {}), tls: {} }
     } catch { return null }
+  }
+  const mother = /^(?:jdbc:duckdb:|duckdb:(?:\/\/\/?)?)?((?:md|motherduck):.+)$/i.exec(bare)?.[1]
+  if (mother) {
+    const token = motherDuckToken(mother)
+    try { return { engine: 'duckdb', host: '', port: 1, database: '', file: cleanMotherDuck(mother), ...(token ? { password: token } : {}), tls: {} } } catch { return null }
   }
   const file = /^(?:jdbc:)?sqlite3?:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:sqlite3?|db3?)$/i.exec(bare)?.[0]
   const duck = /^(?:jdbc:)?duckdb:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:duckdb|ddb)$/i.exec(bare)?.[0]

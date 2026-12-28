@@ -1,6 +1,7 @@
 import { access, constants, realpath } from 'node:fs/promises'
 import type { Diagram } from '../shared/diagram'
 import { withoutBrackets } from '../shared/checks'
+import { motherDuckOf } from '../shared/motherduck'
 import { judge, literal } from '../shared/sql'
 import type { ColumnKind, DbObject, ForeignKey, ObjectKind, ResultSet, ServerInfo, TableDetail, TableIndex } from '../shared/types'
 import { clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
@@ -41,6 +42,8 @@ function friendly({ message: given, interrupted }: { message: string; interrupte
   const message = given.replace(/^Failed to \w+ statements?: /i, '')
   if (interrupted) return new DbError('Cancelled.', { code: 'CANCELLED' })
   if (/could not set lock|conflicting lock|being used by another process/i.test(message)) return new DbError('Another program has this file open. DuckDB lets only one program write to a file, so close it there and try again.', { code: 'DUCKDB_LOCKED' })
+  if (/motherduck/i.test(message) && /extension|install|download|HTTP/i.test(message) && !/token/i.test(message)) return new DbError('DuckDB could not get its part for MotherDuck, which it downloads from extensions.duckdb.org the first time.', { code: 'MOTHERDUCK_EXTENSION', detail: message })
+  if (/motherduck|\bjwt\b/i.test(message) && /token|authenticat|unauthori[sz]ed|sign.?in/i.test(message)) return new DbError('MotherDuck did not accept this token.', { code: 'AUTHENTICATION_FAILED', detail: message })
   if (/not a valid DuckDB database file/i.test(message)) return new DbError('This file is not a DuckDB database, or it is encrypted.', { code: 'DUCKDB_INVALID' })
   if (/version number|storage version|newer version of DuckDB/i.test(message)) return new DbError('This file was made by another version of DuckDB, which this one cannot read.', { code: 'DUCKDB_VERSION', detail: message })
   const [, text = message, line, shown, caret] = /^([\s\S]*?)\s*\n\s*LINE (\d+): (.*)\n( *)\^/.exec(message) ?? []
@@ -56,17 +59,19 @@ function friendly({ message: given, interrupted }: { message: string; interrupte
  */
 class Host {
   static readonly open = new Map<string, Host>()
-  static async for(path: string, readOnly: boolean): Promise<Host> {
-    const found = Host.open.get(path)
+  static async for(path: string, readOnly: boolean, token = ''): Promise<Host> {
+    // Two people can have a database with the same name at MotherDuck.
+    const key = `${path}\n${token}`
+    const found = Host.open.get(key)
     if (found && (readOnly || !found.readOnly)) return found
     if (found) {
       if ([...found.sessions.values()].some((s) => s.busy)) throw new DbError('Another tab is reading this file. Try again when it has finished.', { code: 'BUSY' })
       await found.stop()
     }
     // Another session may have come first while that process ended.
-    const now = Host.open.get(path)
-    if (now) return Host.for(path, readOnly)
-    return new Host(path, readOnly)
+    const now = Host.open.get(key)
+    if (now) return Host.for(path, readOnly, token)
+    return new Host(key, readOnly)
   }
 
   readonly sessions = new Map<number, DuckdbSession>()
@@ -77,9 +82,9 @@ class Host {
   private idle: NodeJS.Timeout | null = null
   private ended = false
 
-  private constructor(private readonly path: string, readonly readOnly: boolean) {
+  private constructor(private readonly key: string, readonly readOnly: boolean) {
     if (!start) throw new Error('DuckDB was not set up.')
-    Host.open.set(path, this)
+    Host.open.set(key, this)
     this.child = start()
     this.child.onMessage((reply) => {
       const waiting = this.waiting.get(reply.id)
@@ -98,7 +103,7 @@ class Host {
     if (this.ended) return
     this.ended = true
     if (this.idle) clearTimeout(this.idle)
-    if (Host.open.get(this.path) === this) Host.open.delete(this.path)
+    if (Host.open.get(this.key) === this) Host.open.delete(this.key)
     for (const session of [...this.sessions.values()]) session.lost()
     this.sessions.clear()
     for (const { reject } of this.waiting.values()) reject(new DbError('DuckDB stopped unexpectedly.', { code: 'CONNECTION_LOST' }))
@@ -150,17 +155,31 @@ export class DuckdbSession implements DbSession {
   /** Holds something that a new process would not have, such as a temporary table or a setting. */
   private sticky = false
 
-  private constructor(private readonly path: string, private readonly readOnly: boolean, private readonly limit: number) {}
+  /** The database at MotherDuck, as its name is really written. */
+  private there = ''
+
+  private constructor(private readonly path: string, private readonly readOnly: boolean, private readonly limit: number, private readonly token = '') {}
 
   static async open(options: OpenOptions): Promise<DuckdbSession> {
     const { file = '', readOnly, statementTimeoutMs } = options.profile
+    const name = motherDuckOf(file)
+    if (name !== null) {
+      const token = options.secrets.password?.trim()
+      // Without one, DuckDB would open a browser by itself and wait for it.
+      if (!token) throw new DbError('Enter an access token of MotherDuck.', { code: 'AUTHENTICATION_FAILED' })
+      // Only this database, and what a tab attaches is not kept for the next time.
+      return DuckdbSession.tried(new DuckdbSession(`md:${name}?attach_mode=single`, readOnly, statementTimeoutMs, token))
+    }
     const given = sqlitePath(file)
     // DuckDB would otherwise create an empty database wherever a path is mistyped.
     const path = await realpath(given).catch(() => { throw new DbError(`There is no file at ${file}.`, { code: 'DUCKDB_CANTOPEN' }) })
     const writable = !readOnly && (await access(path, constants.W_OK).then(() => true, () => false))
-    const session = new DuckdbSession(path, !writable, statementTimeoutMs)
+    return DuckdbSession.tried(new DuckdbSession(path, !writable, statementTimeoutMs))
+  }
+  private static async tried(session: DuckdbSession): Promise<DuckdbSession> {
     try {
-      await session.read('SELECT 1')
+      const [[name]] = (await session.read('SELECT current_database()')) as [[string]]
+      if (session.token) session.there = name
       return session
     } catch (error) {
       await session.close()
@@ -191,10 +210,10 @@ export class DuckdbSession implements DbSession {
     let timer: NodeJS.Timeout | null = null
     try {
       if (!this.host) {
-        const host = await Host.for(this.path, this.readOnly)
+        const host = await Host.for(this.path, this.readOnly, this.token)
         host.sessions.set(this.id, this)
         this.host = host
-        await host.ask(this.id, { op: 'open', path: this.path, readOnly: this.readOnly }).catch(async (error: unknown) => {
+        await host.ask(this.id, { op: 'open', path: this.path, readOnly: this.readOnly, ...(this.token ? { token: this.token } : {}) }).catch(async (error: unknown) => {
           host.sessions.delete(this.id)
           this.host = null
           if (!host.sessions.size) await host.stop()
@@ -282,10 +301,10 @@ export class DuckdbSession implements DbSession {
   }
 
   async serverInfo(): Promise<ServerInfo> {
-    const [[version, database]] = (await this.read("SELECT version(), (SELECT database_name FROM duckdb_databases() WHERE NOT internal ORDER BY database_oid LIMIT 1)")) as [[string, string]]
+    const [[version, database]] = (await this.read(`SELECT version(), ${this.there ? literal(this.there, 'text', 'duckdb') : FIRST}`)) as [[string, string]]
     // Attached databases belong to one tab, so only the file itself is listed.
     const schemas = await this.read(`SELECT schema_name FROM duckdb_schemas() WHERE database_name = ${literal(database, 'text', 'duckdb')} ORDER BY schema_name <> 'main', schema_name`)
-    return { version: version.replace(/^v/, ''), flavor: 'DuckDB', encrypted: false, database, databases: [database], schemas: schemas.map((r) => r[0]!) }
+    return { version: version.replace(/^v/, ''), flavor: 'DuckDB', ...(this.there ? { service: 'MotherDuck' } : {}), encrypted: this.there !== '', database, databases: [database], schemas: schemas.map((r) => r[0]!) }
   }
 
   async listObjects(schema: string): Promise<DbObject[]> {
@@ -300,7 +319,7 @@ export class DuckdbSession implements DbSession {
     ]
   }
 
-  private at(schema: string): string { return inFile(schema) }
+  private at(schema: string): string { return inFile(schema, this.there ? literal(this.there, 'text', 'duckdb') : FIRST) }
 
   async describeTable(schema: string, table: string): Promise<TableDetail> {
     const at = this.at(schema)
@@ -396,8 +415,9 @@ export class DuckdbSession implements DbSession {
   }
 }
 
+const FIRST = '(SELECT database_name FROM duckdb_databases() WHERE NOT internal ORDER BY database_oid LIMIT 1)'
 /** Only what is in the file itself, and not in a database that a tab attached. */
-export const inFile = (schema: string): string => `database_name = (SELECT database_name FROM duckdb_databases() WHERE NOT internal ORDER BY database_oid LIMIT 1) AND schema_name = ${literal(schema, 'text', 'duckdb')}`
+export const inFile = (schema: string, database = FIRST): string => `database_name = ${database} AND schema_name = ${literal(schema, 'text', 'duckdb')}`
 
 /** The table of a plain query and where each of its columns comes from: a name, * for all of them, or null for something that was worked out. */
 export function duckdbOrigins(tree: string): { schema: string; table: string; columns: (string | null)[] } | null {
