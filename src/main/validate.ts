@@ -7,7 +7,7 @@ import { dynamoOptions, writeDynamoOptions } from '../shared/dynamo'
 import { redisDatabase } from '../core/redis'
 import { parseKeys } from '../shared/keys'
 import { mssqlOptions, writeMssqlOptions } from '../shared/mssql'
-import { isFile, isSql, isStateless, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
+import { isFile, isSql, isStateless, LANGUAGES, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
 
 const text = (value: unknown, max = 1000): string => {
   if (typeof value !== 'string' || value.length > max || value.includes('\0')) throw new DbError('A connection setting is not valid text.')
@@ -147,13 +147,14 @@ export function parseSecrets(raw: unknown): Secrets {
   return out
 }
 
-export const DEFAULT_SETTINGS: Settings = { theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }
+export const DEFAULT_SETTINGS: Settings = { language: 'en', theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }
 
 const columnNames = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.filter((n): n is string => typeof n === 'string' && n.length <= 300).map((n) => n.toLowerCase()))].slice(0, 2000) : [])
 
 export function parseSettings(raw: unknown): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(raw as Partial<Settings>) }
   return {
+    language: Object.hasOwn(LANGUAGES, s.language) ? s.language : 'en',
     theme: oneOf(s.theme, ['system', 'light', 'dark']),
     maxRows: whole(s.maxRows, 1, 100_000, 'Row limit'),
     pageSize: whole(s.pageSize, 10, 5000, 'Page size'),

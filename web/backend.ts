@@ -39,7 +39,7 @@ const profile: ConnectionProfile = {
 const workspace = new Workspace(profile, {})
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 const platform = mac ? 'darwin' : /Win/.test(navigator.platform) ? 'win32' : 'linux'
-let settings: Settings = { ...DEFAULT_SETTINGS, checkUpdates: false, theme: 'light' }
+let settings: Settings = { ...DEFAULT_SETTINGS, checkUpdates: false, theme: 'light', language: localStorage.getItem('language') === 'hi' ? 'hi' : 'en' }
 
 const heard = { menu: new Set<(command: MenuCommand) => void>(), approval: new Set<(r: ApprovalRequest) => void>() }
 const on = <T>(set: Set<T>) => (listener: T): (() => void) => { set.add(listener); return () => void set.delete(listener) }

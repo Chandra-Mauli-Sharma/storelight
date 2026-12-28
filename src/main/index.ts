@@ -12,6 +12,7 @@ import { log, startLog } from './log'
 import { pageUrl } from './updates'
 import { Profiles } from './profiles'
 import { showSplash } from './splash'
+import hindi from '../renderer/src/words/hi.json'
 import { runVault } from './vault'
 
 const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
@@ -142,6 +143,11 @@ function confirmLeaving(): boolean {
   return choice === 1
 }
 
+/** The labels in the language of the person. What the system adds by itself is in the language of the system. */
+const inWords = (items: MenuItemConstructorOptions[], words: Record<string, string>): MenuItemConstructorOptions[] => items.map((i) => ({
+  ...i, ...(i.label && words[i.label] ? { label: words[i.label]! } : {}), ...(Array.isArray(i.submenu) ? { submenu: inWords(i.submenu, words) } : {}),
+}))
+
 function buildMenu(): void {
   const custom = state?.keys ?? {}
   const send = (command: MenuCommand) => (): void => window?.webContents.send('menu', command)
@@ -222,7 +228,8 @@ function buildMenu(): void {
       ...([['Guide', 'guide'], ['What’s New', 'news'], ['Report a Problem…', 'problem']] as const).map(([label, page]) => ({ label, click: () => void shell.openExternal(pageUrl(page)) })),
     ] },
   ]
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  const said = state?.language === 'hi' ? inWords(template, hindi) : template
+  Menu.setApplicationMenu(Menu.buildFromTemplate(said))
 }
 
 if (process.argv.includes('--mcp')) runBridge(app.getPath('userData'))
@@ -236,7 +243,8 @@ else {
 
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    contents.on('will-navigate', (event) => event.preventDefault())
+    // The page may only load itself again, which it does for another language.
+    contents.on('will-navigate', (event) => { if (event.url !== contents.getURL() || !isOurs(event.url)) event.preventDefault() })
     contents.on('will-attach-webview', (event) => event.preventDefault())
   })
 

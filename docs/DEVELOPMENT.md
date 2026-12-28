@@ -53,3 +53,7 @@ At the end, `release.yml` publishes the extension to the VS Code Marketplace wit
 `release.yml` opens the app on Apple silicon, 64-bit Windows and 64-bit Linux. The apps for Intel Macs and for ARM versions of Windows and Linux are built, but have not been run on such a computer.
 
 The app icon is drawn in `build/icon.svg`. Export it to `build/icon.png` at 1024 px after a change.
+
+## Languages
+
+The code is in English. While the app is built, `i18n/mark.ts` puts every text for people through `src/renderer/src/words.ts`, which looks it up in `src/renderer/src/words/<language>.json`. The key is the English text, with `{0}`, `{1}` for what stands in it. A text that is not in the file stays in English, so a language can be added bit by bit: make the file, then add it to `LANGUAGES` in `src/shared/types.ts`, to `words.ts`, and to the menu in `src/main/index.ts`. `tests/unit/words.test.ts` fails when a key is no longer in the code or a `{0}` is missing. Do not translate a word that the code compares with, and never put a value from a database through `t`.

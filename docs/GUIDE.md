@@ -140,6 +140,7 @@ Everything Storelight does, and where its limits are. For a short introduction, 
 
 - **Tabs:** drag them into the order you like, right-click one to close the others or to duplicate a query, and bring back a closed one with ⇧⌘T. A tab that was closed with unsaved changes comes back without them. Queries and tables are open again when you start Storelight, and a table connects when you ask for it.
 - **Two tabs side by side:** right-click a tab and choose *Show at the side*, drag it to the right half, or press Cmd+\ (Ctrl+\). Commands go to the side that you used last.
+- **Language:** choose English or Hindi in the settings. The everyday screens are in Hindi: connections, tables, the editor, copying, saving, search and settings. Other screens, messages of the databases and answers of the AI stay as they are for now. Names and values from your databases are never translated.
 - **New versions:** an Update button appears when a newer version is on npm. To find out, the app asks npm once a day and sends nothing about you or your databases. You can turn this off in Settings.
 
 ## How it protects your data

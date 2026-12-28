@@ -3,10 +3,11 @@ import { loadSnippets } from './snippets'
 import type { Dashboard } from '../../shared/dashboard'
 import type { Notebook } from '../../shared/notebook'
 import { isRelation } from '../../shared/routines'
-import { canListen, chargesByQuery, hasLinks, isFile, isStateless, isRelational, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
+import { canListen, chargesByQuery, hasLinks, isFile, isStateless, isRelational, LANGUAGES, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
 import { setVeil } from './veil'
 import { sendCommand } from './commands'
+import { keepLanguage } from './words'
 import { ask, Modal } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { api } from './request'
@@ -15,7 +16,7 @@ import { Sql } from './Sql'
 import { inTeam, APP_ONLY, openTeam } from './team'
 import { missingName } from '../../shared/sharing'
 import { SharedFooter, ShareButton } from './Sharing'
-import { attempt, newQuery, openActivity, openLive, openCheckup, openMigrations, openPeople, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
+import { attempt, newQuery, openActivity, openLive, openCheckup, openMigrations, openPeople, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, getState, profileOf, setState, useApp, toast } from './state'
 
 const dayOf = (at: number): string => {
   const date = new Date(at).toDateString()
@@ -127,10 +128,19 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
     if (await attempt(async () => { await api.saveSettings(draft); return true })) {
       setState({ settings: draft })
       onClose()
+      if (!keepLanguage(draft.language)) return
+      const busy = Object.values(getState().status).some((s) => s.running || s.edits || s.transaction)
+      if (busy) toast('The language changes when this page opens again.', 'info', { label: 'Open again', run: () => location.reload() })
+      else location.reload()
     }
   }
   return (
     <Modal title="Settings" width={420} onClose={onClose} footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => void save()}>Save</button></>}>
+      <label className="field"><span>Language</span>
+        <select value={draft.language} onChange={(e) => setDraft({ ...draft, language: e.target.value as Settings['language'] })}>
+          {Object.entries(LANGUAGES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>
       <label className="field"><span>Appearance</span>
         <select value={draft.theme} onChange={(e) => setDraft({ ...draft, theme: e.target.value as Settings['theme'] })}>
           <option value="system">Match the system</option><option value="light">Light</option><option value="dark">Dark</option>

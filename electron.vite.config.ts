@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
+import { words } from './i18n/mark'
 
 // The splash screen runs no scripts, so its version number is written in when the app is built.
 process.env['VITE_APP_VERSION'] = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version
@@ -13,7 +14,7 @@ export default defineConfig({
   renderer: {
     root: 'src/renderer',
     publicDir: resolve('src/renderer/public'),
-    plugins: [react()],
+    plugins: [words(), react()],
     build: { rollupOptions: { input: ['src/renderer/index.html', 'src/renderer/splash.html'] }, chunkSizeWarningLimit: 2000 },
   },
 })

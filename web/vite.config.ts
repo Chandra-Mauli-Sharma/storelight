@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
+import { words } from '../i18n/mark'
 
 const root = resolve(import.meta.dirname, '..')
 /** Other databases need a network connection of their own, which a browser does not give. */
@@ -22,7 +23,7 @@ const pluginPage: Plugin = { name: 'plugin-page', generateBundle() { this.emitFi
 /** Storelight as a page to try it on, with SQLite in the browser. `npm run build:web` */
 export default defineConfig({
   root: import.meta.dirname, base: './',
-  plugins: [leaveOut, pluginPage, react()],
+  plugins: [leaveOut, pluginPage, words(), react()],
   resolve: { alias: [{ find: /^node:.*/, replacement: shims }] },
   define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify((JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { version: string }).version) },
   worker: { format: 'es' },

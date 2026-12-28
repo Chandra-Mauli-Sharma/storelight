@@ -185,6 +185,7 @@ export class App {
   }
 
   /** Set by whoever has to know that the settings are different. */
+  get language(): string { return this.settingsFile.get().language }
   settingsChanged = (): void => {}
   keysChanged = (): void => {}
   get keys(): Settings['keys'] {

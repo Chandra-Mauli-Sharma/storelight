@@ -475,7 +475,11 @@ export const TRUST_MINUTES = 15
 /** A change of more rows than this is always asked about. */
 export const TRUST_ROWS = 100
 
+/** Languages of the interface. What nobody has translated yet stays in English. */
+export const LANGUAGES = { en: 'English', hi: 'हिन्दी' } as const
+
 export interface Settings {
+  language: keyof typeof LANGUAGES
   theme: 'system' | 'light' | 'dark'
   maxRows: number
   pageSize: number

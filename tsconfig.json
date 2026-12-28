@@ -7,5 +7,5 @@
     "verbatimModuleSyntax": true, "skipLibCheck": true, "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "tests", "web", "vscode/src", "*.config.ts"]
+  "include": ["src", "i18n", "tests", "web", "vscode/src", "*.config.ts"]
 }

@@ -10,6 +10,7 @@ import { RehearseDialog } from './Rehearse'
 import { closeTabs, connect, openFile, openSample, queryFiles, reopenTab } from './actions'
 import { sendCommand, useCommands } from './commands'
 import { loadPlugins, PluginsDialog } from './plugins'
+import { keepLanguage } from './words'
 import { CompareRowsTab } from './CompareRowsTab'
 import { CompareTab } from './CompareTab'
 import { FindTab } from './FindTab'
@@ -73,6 +74,8 @@ export function App(): ReactElement {
         const known = list.some((p) => p.id === t.connectionId)
         return { type: 'query', id: t.id, title: t.title, sql: t.sql, connectionId: known ? t.connectionId : null, database: known ? (t.database ?? '') : '', filePath: t.filePath, ...(t.whole ? { whole: true } : {}) }
       })
+      // The words are chosen before the settings are here, so a page that does not know the language yet starts once more.
+      if (keepLanguage(saved.language)) return location.reload()
       setState({ profiles: list, settings: saved, tabs: restored, activeTab: (restored.find((t) => stored.some((s) => s.id === t.id && s.active)) ?? restored[0])?.id ?? null, beside: restored.length > 1 ? (restored.find((t) => stored.some((s) => s.id === t.id && s.beside))?.id ?? null) : null })
     }).finally(() => setReady(true))
   }, [])
