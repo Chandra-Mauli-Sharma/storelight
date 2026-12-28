@@ -1,15 +1,21 @@
 /** Reads rows from any database into a table of a SQLite database on this computer. */
 import { once } from 'node:events'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { StreamSink } from '../core/driver'
 import { DbError } from '../core/errors'
-import type { Workspace } from '../core/workspace'
+import { Workspace } from '../core/workspace'
 import { MOST_COMBINED } from '../shared/combine'
 import { createTableSql } from '../shared/ddl'
 import { columnNames, TableGuess } from '../shared/guess'
-import { isClipped, type ResultColumn } from '../shared/types'
+import { aiReadObjection } from '../shared/sql'
+import { isClipped, type ResultColumn, type ResultSet } from '../shared/types'
+import { newDatabase } from './openFiles'
+
+const JOIN_MS = 30_000
 
 class Enough extends Error {}
 
@@ -70,5 +76,29 @@ export async function fillFrom(target: Workspace, table: string, spool: string, 
   } finally {
     file.destroy()
     await rm(spool, { force: true })
+  }
+}
+
+/** Runs one read over results of several databases, in a database that is gone afterwards. */
+export async function joinOnce(tables: { name: string; set: ResultSet }[], sql: string, maxRows: number, signal: AbortSignal): Promise<ResultSet> {
+  const objection = aiReadObjection(sql, 'sqlite')
+  if (objection) throw new DbError(`${objection} The query that joins can only read.`, { code: 'NOT_A_READ' })
+  const folder = await mkdtemp(join(tmpdir(), 'storelight-join-'))
+  const workspace = new Workspace(await newDatabase(folder, 'Joined'), {})
+  try {
+    await workspace.connect()
+    for (const { name, set } of tables) {
+      await fillFrom(workspace, name, join(folder, `${crypto.randomUUID()}.rows`), signal, async (sink) => { await sink.columns(set.columns); if (set.rows.length) await sink.rows(set.rows) }, () => {})
+    }
+    const late = AbortSignal.timeout(JOIN_MS)
+    try {
+      return await workspace.readOnce('join', '', sql, maxRows, AbortSignal.any([signal, late]))
+    } catch (error) {
+      if (late.aborted && !signal.aborted) throw new DbError(`The query that joins took longer than ${JOIN_MS / 1000} seconds. Join on columns that tell rows apart, or read less.`, { code: 'TOO_SLOW' })
+      throw error
+    }
+  } finally {
+    await workspace.close().catch(() => {})
+    await rm(folder, { recursive: true, force: true })
   }
 }

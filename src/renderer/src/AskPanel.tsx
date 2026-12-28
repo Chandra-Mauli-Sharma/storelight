@@ -7,9 +7,11 @@ import type { Engine, DbErrorInfo, ResultSet } from '../../shared/types'
 import { ask } from './dialogs'
 import { Icon } from './icons'
 import { ToolsDialog } from './AskTools'
+import { AskTogetherDialog, saveAlso, savedAlso, type Also } from './AskTogether'
+import { connect as open, formatCount } from './actions'
 import { Sql } from './Sql'
 import { api, errorInfo, SAVED_IN } from './request'
-import { toast, useApp } from './state'
+import { getState, newQuery, profileOf, toast, useApp } from './state'
 
 interface About { sql: string; error?: string; extra?: string }
 export interface AskHandle {
@@ -25,6 +27,8 @@ interface Exchange {
   answer: string
   /** Queries that were run to find the answer. */
   steps: AssistantStep[]
+  /** The databases it went to, when there were several. */
+  places: Also[]
   state: 'writing' | 'done' | 'failed'
   problem?: DbErrorInfo
 }
@@ -52,6 +56,9 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [setup, setSetup] = useState(false)
   const [tooling, setTooling] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  const [wanted, setWanted] = useState<Also[]>(() => savedAlso(connection))
+  useEffect(() => setWanted(savedAlso(connection)), [connection])
   const [servers, setServers] = useState(0)
   useEffect(() => { if (!tooling) void api.toolServers().then((all) => setServers(all.filter((s) => s.on).length), () => {}) }, [tooling])
   const [log, setLog] = useState<Exchange[]>([])
@@ -77,18 +84,27 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [log])
   useEffect(() => { if (status && !setup) input.current?.focus() }, [setup, status === null])
 
+  const explores = connection !== null && (status?.explores.includes(connection) ?? false)
+  // One that is no longer allowed is left out.
+  const also = explores ? wanted.filter((a) => status!.explores.includes(a.connection) && profileOf(a.connection)) : []
+  const together = new Intl.ListFormat('en').format(also.map((a) => profileOf(a.connection)!.name))
   const send = async (question: string, about: About | undefined = rows ? { sql: rows.sql, extra: describeRows(rows.set) } : undefined): Promise<void> => {
     if (!question.trim() || latest.current) return
     if (!connection) return toast('Choose a connection first.', 'bad')
     if (!status?.ready) { waiting.current = [question, about]; return setSetup(true) }
-    const exchange: Exchange = { id: crypto.randomUUID(), question: question.trim(), sql: about?.sql ?? current(), error: about?.error ?? '', extra: about?.extra ?? '', answer: '', steps: [], state: 'writing' }
+    const exchange: Exchange = { id: crypto.randomUUID(), question: question.trim(), sql: about?.sql ?? current(), error: about?.error ?? '', extra: about?.extra ?? '', answer: '', steps: [], places: also.length ? [{ connection, database }, ...also] : [], state: 'writing' }
     latest.current = exchange
     const turns: AssistantTurn[] = log.filter((e) => e.state === 'done' && e.answer).slice(-8).flatMap((e) => [{ role: 'user', text: e.question }, { role: 'assistant', text: e.answer }])
     setLog((all) => [...all, exchange])
     setText('')
     try {
       if (!(await connect())) throw new Error('Connect to the database first.')
-      const answer = await api.askAssistant(connection, { id: exchange.id, database, turns: [...turns, { role: 'user', text: exchange.question }], sql: exchange.sql, error: exchange.error, extra: exchange.extra })
+      const all: Also[] = []
+      for (const a of also) {
+        if (!(await open(a.connection))) throw new Error(`Connect to ${profileOf(a.connection)?.name ?? 'the other database'} first, or ask without it.`)
+        all.push({ ...a, database: a.database || getState().connected[a.connection]?.database || '' })
+      }
+      const answer = await api.askAssistant(connection, { id: exchange.id, database, ...(all.length ? { also: all } : {}), turns: [...turns, { role: 'user', text: exchange.question }], sql: exchange.sql, error: exchange.error, extra: exchange.extra })
       change(exchange.id, (e) => ({ ...e, answer, state: 'done' }))
     } catch (error) {
       change(exchange.id, (e) => ({ ...e, state: 'failed', problem: errorInfo(error) }))
@@ -113,7 +129,6 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
   }
-  const explores = connection !== null && (status?.explores.includes(connection) ?? false)
   const service = !status || status.service === 'other' ? 'your service' : status.service === 'ollama' ? 'Ollama' : SERVICES[status.service].name
   const allow = async (yes: boolean): Promise<void> => {
     if (!connection) return
@@ -143,8 +158,8 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
           <div className="ask-log" ref={list}>
             {!log.length && (
               <div className="ask-start">
-                <p>Say what you want to know, and you get a query for this database. You decide if it runs.</p>
-                <p className="muted small">With each question, {service} gets the names, types and comments of tables and columns, and the query at the cursor. “Fix with AI” adds the error from the server. {explores ? 'It may also run queries here, and gets the rows they return.' : 'Rows stay here unless you add them to a question.'}</p>
+                <p>{also.length ? `Say what you want to know, and you get the answer from ${together} and this database together.` : 'Say what you want to know, and you get a query for this database. You decide if it runs.'}</p>
+                <p className="muted small">With each question, {service} gets the names, types and comments of tables and columns, and the query at the cursor. “Fix with AI” adds the error from the server. {also.length ? `It also gets the names of ${together}, may run queries on all of them, and gets the rows of its answers.` : explores ? 'It may also run queries here, and gets the rows they return.' : 'Rows stay here unless you add them to a question.'}</p>
                 {ideas.length > 0 && <div className="ask-ideas">{ideas.map((q) => <button key={q} onClick={() => void send(q)}>{q}</button>)}</div>}
               </div>
             )}
@@ -156,6 +171,8 @@ export function AskPanel({ ref, connection, database, current, result, connect, 
             {quick('Make it faster', 'How can this query be made faster? Think of the way it is written and of the indexes there are.')}
           </div>
           {connection && <label className="check small ask-rows"><input type="checkbox" checked={explores} disabled={Boolean(writing)} onChange={(e) => void allow(e.target.checked)} />Let it run read-only queries here</label>}
+          {connection && status && <div className="small ask-rows"><button className="link" disabled={Boolean(writing)} onClick={() => setChoosing(true)}>{also.length ? `Also asks ${together}` : 'Ask several databases at once…'}</button></div>}
+          {choosing && connection && <AskTogetherDialog connection={connection} chosen={also} status={status} service={service} onClose={() => setChoosing(false)} onDone={(next, now) => { setWanted(next); saveAlso(connection, next); setStatus(now); setChoosing(false) }} />}
           <div className="small ask-rows"><button className="link" onClick={() => setTooling(true)}>{servers ? `Also uses ${servers} other MCP ${servers === 1 ? 'server' : 'servers'}` : 'Connect other tools…'}</button></div>
           {tooling && <ToolsDialog service={service} onClose={() => setTooling(false)} />}
           {result && result.set.rows.length > 0 && (
@@ -186,22 +203,30 @@ function Answer({ exchange: e, engine, catalog, onFix, onUse, onRun, onRetry, on
         {e.steps.length > 0 && (
           <details className="ask-steps">
             <summary>{[ran || (!used && !failed) ? `Ran ${ran} ${ran === 1 ? 'query' : 'queries'}` : '', used ? `${ran ? 'used' : 'Used'} a tool ${used === 1 ? 'once' : `${used} times`}` : '', failed ? `${ran || used ? 'and ' : ''}${failed} refused or failed` : ''].filter(Boolean).join(', ')}</summary>
-            {e.steps.map((s, i) => <div key={i}>{s.tool && <p className="small">{s.tool}</p>}{s.sql && <code className="block">{s.sql}</code>}<p className={s.error ? 'bad small' : 'muted small'}>{s.error ?? (s.tool ? 'Done' : `${s.rows} ${s.rows === 1 ? 'row' : 'rows'} sent`)}</p></div>)}
+            {e.steps.map((s, i) => <div key={i}>{s.on && <p className="small">{s.on}</p>}{s.tool && <p className="small">{s.tool}</p>}{s.sql && <code className="block">{s.sql}</code>}<p className={s.error ? 'bad small' : 'muted small'}>{s.error ?? (s.tool ? 'Done' : `${formatCount(s.rows)} ${s.rows === 1 ? 'row' : 'rows'} ${s.kept ? 'read, and kept on this computer' : 'sent'}`)}</p></div>)}
           </details>
         )}
-        {parts.map((part, i) => (part.type === 'text' ? <p key={i}>{inline(part.text)}</p> : (
-          <div key={i} className="ask-code">
-            <Sql className="block tall" engine={engine} text={part.text} />
-            {(e.state !== 'writing' || i < parts.length - 1) && <Doubts code={part.text} engine={engine} catalog={catalog} onFix={(fixed) => onFix(part.text, fixed)} />}
-            {(e.state !== 'writing' || i < parts.length - 1) && (
-              <div>
-                <button onClick={() => onRun(part.text)}><Icon name="play" size={12} />Run it</button>
-                <button onClick={() => onUse(part.text)}>Put in editor</button>
-                <button className="icon-button" aria-label="Copy query" title="Copy" onClick={() => { void api.copy(part.text); toast('Copied') }}><Icon name="copy" /></button>
-              </div>
-            )}
-          </div>
-        )))}
+        {parts.map((part, i) => {
+          if (part.type === 'text') return <p key={i}>{inline(part.text)}</p>
+          const other = part.place && part.place > 1 ? e.places[part.place - 1] : undefined
+          const owner = other && profileOf(other.connection)
+          const ready = e.state !== 'writing' || i < parts.length - 1
+          return (
+            <div key={i} className="ask-code">
+              <Sql className="block tall" engine={owner ? owner.engine : engine} text={part.text} />
+              {ready && !owner && <Doubts code={part.text} engine={engine} catalog={catalog} onFix={(fixed) => onFix(part.text, fixed)} />}
+              {ready && (
+                <div>
+                  {owner ? <button onClick={() => newQuery({ connectionId: other.connection, sql: part.text, ...(other.database ? { database: other.database } : {}) })}>Open in {owner.name}</button> : <>
+                    <button onClick={() => onRun(part.text)}><Icon name="play" size={12} />Run it</button>
+                    <button onClick={() => onUse(part.text)}>Put in editor</button>
+                  </>}
+                  <button className="icon-button" aria-label="Copy query" title="Copy" onClick={() => { void api.copy(part.text); toast('Copied') }}><Icon name="copy" /></button>
+                </div>
+              )}
+            </div>
+          )
+        })}
         {e.state === 'writing' && !e.answer && <p className="muted ask-wait" role="status"><span className="spinner" />Thinking</p>}
         {e.state === 'done' && !e.answer && <p className="muted">Stopped.</p>}
         {e.problem && (

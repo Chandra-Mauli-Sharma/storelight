@@ -278,8 +278,8 @@ export async function openFile(): Promise<void> {
   if (file) newQuery({ title: file.path.split(/[\\/]/).at(-1)!, sql: file.content, filePath: file.path })
 }
 
-/** Opens data files as tables that can be queried. */
-export async function queryFiles(): Promise<void> {
+/** Opens data files as tables that can be queried. Gives the connection that they became. */
+export async function queryFiles(show = true): Promise<string | undefined> {
   const jobId = crypto.randomUUID()
   const reading = new AbortController()
   let shown = false
@@ -296,9 +296,10 @@ export async function queryFiles(): Promise<void> {
     setState({ profiles })
     if (!(await connect(opened.profile.id))) return
     const [first] = opened.tables
-    openTable(opened.profile.id, '', 'main', first!.name)
+    if (show) openTable(opened.profile.id, '', 'main', first!.name)
     toast(opened.tables.length === 1 ? `Opened ${formatCount(first!.rows)} ${first!.rows === 1 ? 'row' : 'rows'}` : `Opened ${opened.tables.length} tables`, 'good')
     for (const p of opened.problems) toast(`${p.file}: ${p.message}`, 'bad')
+    return opened.profile.id
   } catch (error) {
     toast(errorInfo(error).message, 'bad')
   } finally {

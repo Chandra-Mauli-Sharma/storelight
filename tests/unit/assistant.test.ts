@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { describeRows, describeSchema, filterFrom, firstQuestions, likelyTables, question, readAnswer, sameService, urlProblem } from '../../src/shared/assistant'
+import { describeRows, describeSchema, filterFrom, firstQuestions, instructionsTogether, joinReads, likelyTables, namesApart, question, readAnswer, sameService, urlProblem } from '../../src/shared/assistant'
 import type { ResultSet, TableDetail } from '../../src/shared/types'
 
 it('reads an answer while it is still being written', () => {
@@ -63,4 +63,19 @@ it('makes up first questions from the tables there are', () => {
   ]
   expect(firstQuestions(tables, [{ table: 'orders', refTable: 'shop_customers' }])).toEqual(['How many orders were there each month?', 'Which 10 orders have the highest total?', 'Which shop customers have no orders?'])
   expect(firstQuestions(tables.slice(0, 1), [])).toEqual([])
+})
+it('tells several databases apart in one question', () => {
+  expect(namesApart(['Shop', 'Shop', 'Leads', 'Shop'])).toEqual(['Shop', 'Shop (2)', 'Leads', 'Shop (3)'])
+  const places = [
+    { name: 'Shop', engine: 'postgres' as const, version: 'PostgreSQL 18', database: 'shop', schema: 'table orders' },
+    { name: 'Visits', engine: 'mongodb' as const, version: 'MongoDB 8', database: 'web', schema: 'collection visits' },
+    { name: 'Old shop', engine: 'postgres' as const, version: 'PostgreSQL 12', database: 'old', schema: 'table old_orders' },
+  ]
+  const text = instructionsTogether(places, false)
+  expect(text).toContain('2. "Visits", MongoDB 8, in the database "web"')
+  expect(text).toContain('For "Shop" and "Old shop": Write PostgreSQL SQL.')
+  expect(text).toContain('<database name="Visits">\ncollection visits\n</database>')
+  expect(text).not.toContain('other servers')
+  expect(joinReads(places).input.properties.reads.items.properties.database.enum).toEqual(['Shop', 'Visits', 'Old shop'])
+  expect(readAnswer('Here:\n```js database=2\ndb.visits.find()\n```\n```sql\nSELECT 1\n```')).toEqual([{ type: 'text', text: 'Here:' }, { type: 'code', text: 'db.visits.find()', place: 2 }, { type: 'code', text: 'SELECT 1' }])
 })

@@ -2,6 +2,10 @@
 
 Newest first. Small fixes are left out.
 
+## 1.72 (28 December 2026)
+
+- One question across several databases: in Ask AI, choose *Ask several databases at once…*, tick a PostgreSQL shop, a MongoDB collection and an Excel file, and ask in plain words. Rows that have to be joined are joined on your computer, and only the result goes to the AI service
+
 ## 1.71 (28 December 2026)
 
 - An API from a saved query, on the server for teams: a form that reads answers a web address with its rows as JSON or CSV. A program uses the key of a person, sees no more than that person, and each call is in the record

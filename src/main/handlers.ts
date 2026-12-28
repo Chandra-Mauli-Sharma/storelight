@@ -9,7 +9,7 @@ import { compareRows } from '../core/compareRows'
 import type { StreamSink } from '../core/driver'
 import { bytesOf } from '../shared/picture'
 import { tableName, type CombinedTable } from '../shared/combine'
-import { fillFrom } from './combine'
+import { fillFrom, joinOnce } from './combine'
 import { MAX_CHECKS, sameTable, type TableChecks } from '../shared/dataChecks'
 import { MAX_KEPT, type KeptShape, type SchemaShape } from '../shared/compare'
 import { copyTables } from '../core/copy'
@@ -45,7 +45,7 @@ import { canEncrypt } from './vault'
 import { shortProblem } from '../shared/snippets'
 import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
-import { describeSchema, instructions, likelyTables, question, RUN_QUERY, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
+import { describeSchema, instructions, instructionsTogether, JOIN_ROWS, joinReads, likelyTables, MOST_TOGETHER, namesApart, question, RUN_QUERY, runQueryOn, SCHEMA_CHARS, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
 import { dynamoColumn } from '../shared/dynamo'
 import { couchColumn } from '../shared/couch'
 import { cypherFields } from '../shared/cypher'
@@ -330,7 +330,7 @@ export class App {
   }
 
   /** The tables of a database as the assistant gets to see them: names, types and comments, and no rows. */
-  private async schemaFor(id: string, database: string, about: string, sql: string): Promise<{ version: string; database: string; schema: string }> {
+  private async schemaFor(id: string, database: string, about: string, sql: string, among = 1): Promise<{ version: string; database: string; schema: string }> {
     const workspace = this.workspace(id)
     const { engine } = workspace.profile
     const info = await workspace.info(hasSchemas(engine) ? database : '')
@@ -353,7 +353,7 @@ export class App {
       const detail = await this.describe(id, database, schema, table).catch(() => null)
       if (detail) details.push(detail)
     }
-    return { version: `${info.flavor} ${info.version}`, database: name, schema: describeSchema(all, details, engine) }
+    return { version: `${info.flavor} ${info.version}`, database: name, schema: describeSchema(all, details, engine, Math.floor(SCHEMA_CHARS / among)) }
   }
 
   readonly handlers: Handlers = {
@@ -367,21 +367,55 @@ export class App {
       const { engine } = this.workspace(id).profile
       const last = request.turns.at(-1)
       if (!last?.text.trim()) throw new DbError('Write a question first.')
-      const place = await this.schemaFor(id, request.database, request.turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n'), request.sql)
+      const allowed = (connection: string): boolean => this.assistant.status().explores.includes(connection)
+      const explores = !request.direct && allowed(id)
+      const also = request.direct ? [] : (request.also ?? []).filter((a, i, all) => a.connection !== id && all.findIndex((b) => b.connection === a.connection) === i).slice(0, MOST_TOGETHER - 1)
+      if (also.length && ![id, ...also.map((a) => a.connection)].every(allowed)) throw new DbError('Allow Ask AI to run queries on each of these databases first.')
+      const asked = [{ connection: id, database: request.database }, ...also]
+      const about = request.turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n')
+      const names = namesApart(asked.map((a) => this.profiles.get(a.connection).name))
+      const places = await Promise.all(asked.map(async (a, i) => ({ ...a, name: names[i]!, engine: this.workspace(a.connection).profile.engine, ...(await this.schemaFor(a.connection, a.database, about, a.connection === id ? request.sql : '', asked.length)) })))
+      const place = places[0]!
       const turns: AssistantTurn[] = [...request.turns.slice(0, -1), { role: 'user', text: question(last.text, request.sql, request.error, request.extra, engine) }]
       const tell = (piece: Omit<AssistantPiece, 'id'>): void => this.ui.notify('assistant-text', { id: request.id, ...piece } satisfies AssistantPiece)
-      const explores = !request.direct && this.assistant.status().explores.includes(id)
-      const read = async (input: unknown, signal: AbortSignal): Promise<string> => {
-        const sql = (input as { sql?: unknown } | null)?.sql
+      const placeNamed = (name: unknown): number => {
+        const at = also.length ? names.indexOf(String(name)) : 0
+        if (at < 0) throw new DbError(`There is no database called ${String(name)}. There are ${names.join(', ')}.`)
+        return at
+      }
+      const readOn = async (at: number, sql: unknown, rows: number, signal: AbortSignal, kept = false): Promise<ResultSet> => {
         if (typeof sql !== 'string' || !sql.trim()) throw new DbError('Send the statement as sql.')
+        const { connection, database } = asked[at]!
+        const step = { sql, ...(also.length ? { on: names[at]! } : {}), ...(kept ? { kept: true as const } : {}) }
         // Asked each time, because it can be withdrawn while an answer is written.
-        if (!this.assistant.status().explores.includes(id)) throw new DbError('The person no longer allows queries.')
+        if (!allowed(connection)) throw new DbError('The person no longer allows queries.')
         try {
-          const set = await this.ai.readGuarded(this.profiles.get(id), request.database, sql, 100, { client: 'Ask AI', signal })
-          tell({ step: { sql, rows: set.rows.length } })
-          return JSON.stringify(compactResult(set))
+          const set = await this.ai.readGuarded(this.profiles.get(connection), database, sql, rows, { client: 'Ask AI', signal })
+          tell({ step: { ...step, rows: set.rows.length } })
+          return set
         } catch (error) {
-          if (!signal.aborted) tell({ step: { sql, rows: 0, error: toErrorInfo(error).message } })
+          if (!signal.aborted) tell({ step: { ...step, rows: 0, error: toErrorInfo(error).message } })
+          throw error
+        }
+      }
+      const read = async (input: unknown, signal: AbortSignal): Promise<string> => {
+        const { sql, database } = (input ?? {}) as { sql?: unknown; database?: unknown }
+        return JSON.stringify(compactResult(await readOn(placeNamed(database), sql, 100, signal)))
+      }
+      const joined = async (input: unknown, signal: AbortSignal): Promise<string> => {
+        const { reads, sql } = (input ?? {}) as { reads?: { table?: unknown; database?: unknown; sql?: unknown }[]; sql?: unknown }
+        if (!Array.isArray(reads) || !reads.length || reads.length > 8 || typeof sql !== 'string' || !sql.trim()) throw new DbError('Send one to eight reads, and the query that joins them as sql.')
+        const named = reads.map((r) => ({ ...r, table: String(r?.table ?? ''), at: placeNamed(r?.database) }))
+        if (named.some((r) => tableName(r.table) !== r.table) || new Set(named.map((r) => r.table)).size < named.length) throw new DbError('Give each read its own table name, in small letters, digits and _.')
+        const tables: { name: string; set: ResultSet }[] = []
+        for (const r of named) tables.push({ name: r.table, set: await readOn(r.at, r.sql, JOIN_ROWS, signal, true) })
+        const step = { sql, on: 'Joined on this computer' }
+        try {
+          const set = await joinOnce(tables, sql, 100, signal)
+          tell({ step: { ...step, rows: set.rows.length } })
+          return JSON.stringify({ ...compactResult(set), reads: tables.map((t) => ({ table: t.name, columns: t.set.columns.map((c) => c.name), rows: t.set.rows.length, ...(t.set.truncated ? { cut: `Only the first ${JOIN_ROWS} rows were used, so sums and counts over it are too low.` } : {}) })) })
+        } catch (error) {
+          if (!signal.aborted) tell({ step: { ...step, rows: 0, error: toErrorInfo(error).message } })
           throw error
         }
       }
@@ -399,7 +433,9 @@ export class App {
           }
         },
       }))
-      return this.assistant.ask(request.id, instructions(engine, place.version, place.database, place.schema, explores, others.length > 0), turns, (text) => tell({ text }), [...(explores ? [{ ...RUN_QUERY, run: read }] : []), ...others])
+      const system = also.length ? instructionsTogether(places, others.length > 0) : instructions(engine, place.version, place.database, place.schema, explores, others.length > 0)
+      const own = also.length ? [{ ...runQueryOn(places), run: read }, { ...joinReads(places), run: joined }] : explores ? [{ ...RUN_QUERY, run: read }] : []
+      return this.assistant.ask(request.id, system, turns, (text) => tell({ text }), [...own, ...others])
     },
     toolServers: () => this.toolServers.list(),
     saveToolServer: (server, secret) => this.toolServers.save(server, secret),
