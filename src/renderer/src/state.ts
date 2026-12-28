@@ -159,6 +159,8 @@ export interface AppState {
   saves: Record<string, RowChange[][]>
   /** A change that is being rehearsed. */
   rehearsing: { connection: string; database: string; sql: string } | null
+  /** How often the rows of a table tab were changed from elsewhere. */
+  reread: Record<string, number>
   /** On the page of a team server: who this is, and what they may do. */
   team: TeamStatus | null
   /** What an administrator of a team is filling in. */
@@ -167,7 +169,7 @@ export interface AppState {
 
 let state: AppState = {
   profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, beside: null, status: {}, plugins: [],
-  settings: { language: 'en', theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }, sharedFolder: null, toasts: [], saves: {}, rehearsing: null, team: null, sharing: null,
+  settings: { language: 'en', theme: 'system', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }, sharedFolder: null, toasts: [], saves: {}, rehearsing: null, reread: {}, team: null, sharing: null,
 }
 const listeners = new Set<() => void>()
 
@@ -356,6 +358,12 @@ export function openCompare(connectionId: string, database: string, schema: stri
 export function openSince(connectionId: string, database: string, schema: string): void {
   const tab: CompareTab = { type: 'compare', id: crypto.randomUUID(), title: `Changes in ${placeName(connectionId, schema)}`, connectionId, database, schema, since: true }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+/** Open tabs of this table read their rows again. Those with unsaved edits keep what they have. */
+export function rowsChanged(connectionId: string, database: string, schema: string, table: string): void {
+  const same = (t: Tab): boolean => t.type === 'table' && t.connectionId === connectionId && catalogDatabase(connectionId, t.database) === catalogDatabase(connectionId, database) && t.schema === schema && t.table === table
+  setState((s) => ({ reread: { ...s.reread, ...Object.fromEntries(s.tabs.filter(same).map((t) => [t.id, (s.reread[t.id] ?? 0) + 1])) } }))
 }
 
 /** Points open tabs at a table that was changed or renamed, and closes them when it was dropped. */

@@ -4,6 +4,7 @@ Newest first. Small fixes are left out.
 
 ## 1.73 (28 December 2026)
 
+- Find and replace in a table: press *Replace*, type both texts, and see what changes. Do it on the page, where you save the new values like any edit, or in the whole table, where a rehearsal shows every row before and after first
 - Alerts in Slack, Microsoft Teams and email: a schedule or an alert of a dashboard tells a channel or a mailbox too, and an email can bring the saved Excel or CSV file along
 
 ## 1.72 (28 December 2026)

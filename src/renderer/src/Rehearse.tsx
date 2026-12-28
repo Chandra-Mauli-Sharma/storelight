@@ -5,7 +5,7 @@ import { Modal } from './dialogs'
 import { Icon } from './icons'
 import { api, errorInfo } from './request'
 import { Sql } from './Sql'
-import { catalogDatabase, profileOf, tableChanged, toast } from './state'
+import { profileOf, rowsChanged, toast } from './state'
 import { useVeil } from './veil'
 
 const KINDS = { changed: 'Changed', added: 'Added', removed: 'Removed' } as const
@@ -69,7 +69,7 @@ export function RehearseDialog({ connection, database, sql, onClose }: { connect
   const [busy, setBusy] = useState(false)
   const [typed, setTyped] = useState('')
   // Open tabs of these tables read their rows again.
-  const refresh = (r: Rehearsal): void => { for (const t of r.tables) if (t.rows.length || t.gap) void tableChanged(connection, catalogDatabase(connection, database), t.schema, t.name, t.name) }
+  const refresh = (r: Rehearsal): void => { for (const t of r.tables) if (t.rows.length || t.gap) rowsChanged(connection, database, t.schema, t.name) }
   const work = async (what: () => Promise<Rehearsal | null>): Promise<void> => {
     setBusy(true)
     setProblem('')

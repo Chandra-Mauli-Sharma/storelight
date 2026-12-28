@@ -18,6 +18,8 @@ import { Sql } from './Sql'
 import { useUndo } from './undo'
 import { ColumnPanel } from './ColumnPanel'
 import { RepeatButton, useRepeat } from './Repeat'
+import { ReplaceDialog, type Found } from './ReplaceDialog'
+import { replaceSql, type Replacing } from '../../shared/replace'
 import { canSummarise } from '../../shared/columnSummary'
 import { changedCells, rowChanges, WATCH_LIMIT, type SeenChange } from '../../shared/watch'
 import { optionsOf } from '../../shared/options'
@@ -29,7 +31,7 @@ import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { putRowsBack, saveRows, useSaves } from './saveRows'
 import { useVeil } from './veil'
-import { attempt, catalogDatabase, openTable, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
+import { attempt, catalogDatabase, openTable, setState, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
 
 type Draft = Record<string, string | null>
 /** Cassandra knows no opposite of a condition, and does not look for what is missing. */
@@ -124,6 +126,8 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState<FilePreview | null>(null)
   const [combining, setCombining] = useState(false)
+  /** What find and replace starts with. */
+  const [replacing, setReplacing] = useState<string | null>(null)
   const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const [summed, setSummed] = useState<string | null>(null)
   const [every, setEvery] = useState<number | null>(null)
@@ -174,6 +178,8 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     }
   }, [tab.connectionId, tab.id, database])
   useEffect(() => void load(request), [])
+  const reread = useApp((s) => s.reread[tab.id] ?? 0)
+  useEffect(() => { if (reread && !pending) void load(request) }, [reread])
 
   const shown = useShown()
   useRepeat(every, shown && pending === 0 && !error && !saving, async () => { if (!loading && page) await load(request, page) })
@@ -300,6 +306,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     if (items.length) items.push('line')
     if (cell !== undefined && !isClipped(cell)) {
       const add = (op: FilterOp): void => void filterBy(op, column.name, cell ?? '')
+      if (editable && cell && column.kind === 'text') items.push({ label: 'Replace this text…', run: () => setReplacing(cell) })
       items.push(
         { label: 'Filter by this value', run: () => add(cell === null ? 'is null' : '=') },
         { label: 'Leave out this value', run: () => add(cell === null ? 'is not null' : '!=') }, 'line',
@@ -364,6 +371,16 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     refresh: () => void go({}), 'save-file': () => void save(),
     cancel: () => { if (loading) void attempt(() => api.cancel(tab.connectionId, tab.id)) },
   }, active)
+  /** Fills in the new values as edits, to be looked at and saved like any other. */
+  const replaceHere = (found: Found[]): void => {
+    for (const { row, column, to } of found) edit(row, columns.findIndex((c) => c.name === column), to)
+    setReplacing(null)
+  }
+  const replaceEverywhere = (r: Replacing): void => {
+    if (pending) return void toast('Save or discard your new changes first')
+    setReplacing(null)
+    setState({ rehearsing: { connection: tab.connectionId, database, sql: replaceSql(r, detail, request, profile!.engine as 'mysql') } })
+  }
 
   const focus = selection?.focus
   const estimate = useApp((s) => s.objects[JSON.stringify([tab.connectionId, tab.database, tab.schema])]?.find((o) => o.name === tab.table)?.rowEstimate)
@@ -391,6 +408,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
               setSelection({ anchor: { row: rows.length, col: 0 }, focus: { row: rows.length, col: 0 } })
             }}><Icon name="plus" />Add {noun}</button>
             <button className="quiet" disabled={!selection} onClick={removeSelected}><Icon name="trash" />{selection && deleted.has(selection.focus.row) ? `Keep ${noun}` : `Delete ${noun}`}</button>
+            <button className="quiet" disabled={!page} title="Find and replace" onClick={() => setReplacing('')}><Icon name="find" />Replace</button>
             {saves > 0 && <button className="quiet" disabled={pending > 0 || saving} title="Put back what you last saved in this table" onClick={() => void putBack()}><Icon name="undo" />Undo save</button>}
           </>
         ) : <span className="muted"><Icon name="lock" size={13} /> {why}</span>}
@@ -429,6 +447,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
           )}
         </div>
       )}
+      {replacing !== null && profile && <ReplaceDialog first={replacing} engine={profile.engine} detail={detail} rows={rows} canEdit={canEdit} filtered={filters > 0} total={total ?? (filters ? null : estimate ?? null)} onHere={replaceHere} onEverywhere={replaceEverywhere} onClose={() => setReplacing(null)} />}
       {combining && <CombineDialog from={{ connectionId: tab.connectionId, database, source: { browse: request }, name: tab.table }} onClose={() => setCombining(false)} />}
       {tracing !== null && profile && <LineageDialog profile={profile} database={tab.database} about={{ schema: tab.schema, table: tab.table, column: tracing }} onClose={() => setTracing(null)} />}
       {importing && profile && <ImportDialog schema={tab.schema} table={redis ? (/^[^*]*:(?=\*$)/.exec(tab.table)?.[0] ?? '') : tab.table} database={database} detail={redis ? null : detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}

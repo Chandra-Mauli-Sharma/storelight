@@ -1368,3 +1368,10 @@ code.plain { font: inherit; }
 .send-to .check { display: flex; align-items: baseline; gap: 8px; }
 .send-to .check input { align-self: center; }
 .mail-server { display: grid; grid-template-columns: minmax(0, 1fr) 90px; gap: 10px; }
+.replace-texts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.replace-how { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.replace-found ul { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; font: 12.5px/1.5 var(--mono); }
+.replace-found li { overflow-wrap: anywhere; }
+.replace-found .muted { margin-right: 10px; font-family: var(--sans, inherit); }
+.replace-found del { color: var(--ink-soft); }
+.replace-found ins { font-weight: 600; text-decoration: none; }

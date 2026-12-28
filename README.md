@@ -97,6 +97,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Back up, restore, and copy tables between kinds of database
 - Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
 - Import and export CSV, Excel and JSON, or query the files with SQL
+- Find and replace text in a table, and see every change before it is saved
 - Run queries on a schedule, with alerts on your computer, in Slack or Teams, or by email
 - Give each AI tool its own rules: what it sees, how many rows it may change, and at what hours
 - Replay what an AI tool did step by step, and go back to before any step
