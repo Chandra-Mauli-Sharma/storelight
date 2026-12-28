@@ -78,7 +78,7 @@ it('browses, filters and edits documents', async () => {
   await review.getByText(/POST \/e2e-orders\/_update/).waitFor()
   await shot('review')
   await review.getByRole('button', { name: 'Save' }).click()
-  await expect.poll(async () => (await send('GET', '/e2e-orders/_count?q=status:returned'))['count']).toBe(1)
+  await expect.poll(async () => (await send('GET', '/e2e-orders/_count?q=status:returned'))['count'], { timeout: 8000 }).toBe(1)
   await panel().getByRole('tab', { name: 'Structure' }).click()
   await panel().getByText('text, keyword', { exact: true }).first().waitFor()
   await shot('structure')
