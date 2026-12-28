@@ -5,7 +5,6 @@ import type { BrowseRequest, DbErrorInfo, ProfileSummary, ResultSet, TableDetail
 import { cellText, formatDuration } from './actions'
 import { Modal } from './dialogs'
 import { Grid, type CellRef } from './Grid'
-import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
 import { newQuery } from './state'
