@@ -894,6 +894,22 @@ code.plain { font: inherit; }
 /* Personal data */
 .people-search { display: flex; gap: 8px; max-width: 480px; margin: 10px 0; }
 .people-search input { flex: 1; min-width: 0; }
+.checkup-page > ul[aria-label='Migrations'] { max-width: none; }
+.migrations .checkup-page li { display: block; padding: 0; }
+.migration-line { display: grid; grid-template-columns: minmax(130px, 1.2fr) minmax(0, 1.2fr) 76px minmax(0, 1fr) 96px; align-items: center; gap: 14px; min-height: 40px; }
+.migration-line .state { grid-column: 5; text-align: right; }
+.migration-line .when { grid-column: 4; text-align: right; }
+.migration-line .name { overflow: hidden; font: 12px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.migration-open { display: grid; gap: 10px; max-width: 860px; padding: 2px 0 16px; }
+.migration-open p { margin: 0; line-height: 1.45; }
+.migration-note { display: flex; align-items: center; gap: 16px; padding: 10px 14px; background: var(--well); border-radius: 10px; }
+.migration-note p { flex: 1; margin: 0; line-height: 1.45; }
+.migration-note button { flex: none; }
+.migration-findings { display: grid; gap: 6px; margin: 10px 0 12px; padding: 0; line-height: 1.4; list-style: none; }
+.migration-findings li { display: flex; gap: 8px; }
+.migration-findings svg { flex: none; margin-top: 1px; }
+.migration-form { display: grid; gap: 12px; }
+.migration-form textarea { width: 100%; height: auto; padding: 8px 10px; resize: vertical; }
 .checkup-page .people-columns li { grid-template-columns: minmax(120px, 200px) minmax(100px, 150px) minmax(0, 1fr); }
 .person { display: grid; gap: 10px; margin: 12px 0; padding: 12px 14px; background: var(--well); border-radius: 10px; }
 .person p { margin: 0; }

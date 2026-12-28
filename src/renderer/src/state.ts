@@ -118,10 +118,11 @@ export interface McpTab {
   database: ''
 }
 export interface DescribeTab extends Omit<CheckupTab, 'type'> { type: 'describe' }
+export interface MigrationsTab extends Omit<CheckupTab, 'type'> { type: 'migrations' }
 export interface PeopleTab extends Omit<CheckupTab, 'type'> { type: 'people' }
 /** Only on the page of a team server, and at most one. */
 export interface TeamTab extends Omit<McpTab, 'type'> { type: 'team'; form?: string; look: 'forms' | 'requests' | 'record' | 'connections' | 'people' | 'you' }
-export type Tab = TeamTab | PeopleTab | NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | CompareTab
+export type Tab = TeamTab | MigrationsTab | PeopleTab | NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | CompareTab
 
 export interface Toast {
   id: number
@@ -328,6 +329,13 @@ export function openPeople(connectionId: string, database: string, schema: strin
   const existing = state.tabs.find((t) => t.type === 'people' && t.connectionId === connectionId && t.database === database && t.schema === schema)
   if (existing) return setState({ activeTab: existing.id })
   const tab: PeopleTab = { type: 'people', id: crypto.randomUUID(), title: `Privacy of ${placeName(connectionId, schema)}`, connectionId, database, schema }
+  setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
+}
+
+export function openMigrations(connectionId: string, database: string, schema: string): void {
+  const existing = state.tabs.find((t) => t.type === 'migrations' && t.connectionId === connectionId && t.database === database && t.schema === schema)
+  if (existing) return setState({ activeTab: existing.id })
+  const tab: MigrationsTab = { type: 'migrations', id: crypto.randomUUID(), title: `Migrations of ${placeName(connectionId, schema)}`, connectionId, database, schema }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

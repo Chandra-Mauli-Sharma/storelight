@@ -18,6 +18,7 @@ import type { Timing } from './speedup'
 import type { ColumnPlan, TestDataContext } from './testData'
 import type { RowsReport, RowsRequest } from './compareRows'
 import type { Diagram } from './diagram'
+import type { Migrations } from './migrations'
 import type {
   Affected, AiStep, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, BackupTested, Branch, Branched, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
   ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, SlowQueries, Costs, Settings, TableDetail,
@@ -108,6 +109,18 @@ export interface Requests {
   branch(id: string, database: string, name: string, jobId: string): Branched
   /** Deletes a branch. Databases that are not a branch are refused. */
   dropBranch(id: string, database: string): void
+  /** The files of the folder that belongs to a database, and what each of them is to it. */
+  migrations(id: string, database: string, schema: string): Migrations
+  migrationFolder(id: string, database: string, schema: string): string | null
+  /** Asks for the folder. Returns false when nobody chose one. */
+  pickMigrationFolder(id: string, database: string, schema: string): boolean
+  /** Writes a new file after the last one, and returns its name. With `ran`, the database has the change already. */
+  newMigration(id: string, database: string, schema: string, title: string, up: string, down: string, ran: boolean): string
+  /** Runs these files in order, or takes them back. Each is refused when it is not the one that was looked at. Returns how many are done. */
+  runMigrations(id: string, database: string, schema: string, files: { name: string; checksum: string }[], back: boolean, jobId: string): number
+  /** Only changes the history. With false it is forgotten that the files ran. */
+  markMigrations(id: string, database: string, schema: string, names: string[], ran: boolean): void
+  showMigration(id: string, database: string, schema: string, name: string): void
   cancelExport(jobId: string): void
   openImport(): FilePreview | null
   /** Makes a small database to try the app with, and a first query for it. */

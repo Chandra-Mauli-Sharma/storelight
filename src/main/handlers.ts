@@ -35,6 +35,9 @@ import { CARD_ROWS, MAX_CARDS, type Dashboard } from '../shared/dashboard'
 import { MAX_CELLS, type Notebook } from '../shared/notebook'
 import { missingName } from '../shared/sharing'
 import { SharedFolder } from './sharedFolder'
+import { MigrationFolders } from './migrationFolders'
+import { Migrator, readRuns } from '../core/migrations'
+import { withHistory } from '../shared/migrations'
 import { MAX_TEST_ROWS } from '../shared/testData'
 import { checkUp } from '../core/checkup'
 import { changeClient, clientStates, configFiles } from './aiClients'
@@ -99,6 +102,7 @@ export class App {
   /** What was kept of the structure of databases. Each one is a file of its own in the folder `structures`. */
   private readonly keptFile: JsonFile<KeptShape[]>
   private readonly branchesFile: JsonFile<Branch[]>
+  private readonly migrationFolders: MigrationFolders
   private readonly checksFile: JsonFile<TableChecks[]>
   /** Where the tables come from that were copied to be joined. */
   private readonly combinedFile: JsonFile<CombinedTable[]>
@@ -167,6 +171,7 @@ export class App {
     this.dashboardsFile = new JsonFile<Dashboard[]>(inFolder(folder, 'dashboards.json'), [], list<Dashboard>)
     this.notebooksFile = new JsonFile<Notebook[]>(inFolder(folder, 'notebooks.json'), [], list<Notebook>)
     this.checksFile = new JsonFile<TableChecks[]>(inFolder(folder, 'checks.json'), [], list<TableChecks>)
+    this.migrationFolders = new MigrationFolders(folder)
     this.branchesFile = new JsonFile<Branch[]>(inFolder(folder, 'branches.json'), [], list<Branch>)
     this.keptFile = new JsonFile<KeptShape[]>(inFolder(folder, 'structures.json'), [], list<KeptShape>)
     this.combinedFile = new JsonFile<CombinedTable[]>(inFolder(folder, 'combined.json'), [], list<CombinedTable>)
@@ -458,6 +463,7 @@ export class App {
       const own = ownDatabase(this.folder, this.profiles.get(id))
       await this.profiles.remove(id)
       for (const k of this.keptFile.get().filter((k) => k.connectionId === id)) await this.handlers.removeKeptShape(k.id)
+      await this.migrationFolders.forget(id)
       if (this.branchesFile.get().some((b) => b.connectionId === id)) await this.branchesFile.set(this.branchesFile.get().filter((b) => b.connectionId !== id))
       if (this.checksFile.get().some((c) => c.connectionId === id)) await this.checksFile.set(this.checksFile.get().filter((c) => c.connectionId !== id))
       if (own) await removeOwn(own)
@@ -753,6 +759,66 @@ export class App {
       }
       await this.branchesFile.set(this.branchesFile.get().filter((b) => b !== branch))
     },
+    migrations: async (id, database, schema) => {
+      const workspace = this.workspace(id)
+      const { engine } = workspace.profile
+      const folder = this.migrationFolders.of(id, database, schema)
+      const files = folder ? await this.migrationFolders.read(folder) : []
+      const { runs, other } = await workspace.apart(database, new AbortController().signal, (session) => readRuns(session, engine, schema, files.map((f) => f.name)))
+      return { folder, all: withHistory(files, runs, engine), other }
+    },
+    migrationFolder: (id, database, schema) => this.migrationFolders.of(id, database, schema),
+    pickMigrationFolder: async (id, database, schema) => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.window(), { properties: ['openDirectory', 'createDirectory'] })
+      if (canceled || !filePaths[0]) return false
+      await this.migrationFolders.use(id, database, schema, filePaths[0])
+      return true
+    },
+    newMigration: async (id, database, schema, title, up, down, ran) => {
+      const file = await this.migrationFolders.add(this.migrationFolders.need(id, database, schema), title, up, down)
+      if (ran) await this.handlers.markMigrations(id, database, schema, [file], true)
+      return file
+    },
+    runMigrations: async (id, database, schema, chosen, back, jobId) => {
+      const workspace = this.workspace(id)
+      if (workspace.profile.readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
+      const files = new Map((await this.migrationFolders.read(this.migrationFolders.need(id, database, schema))).map((f) => [f.name, f]))
+      const list = chosen.map(({ name, checksum }) => {
+        const file = files.get(name)
+        if (!file) throw new DbError(`${name} is not in the folder any more. Nothing was run.`)
+        if (file.checksum !== checksum) throw new DbError(`${name} has changed since you looked at it. Nothing was run. Refresh and look again.`)
+        return file
+      })
+      const job = new AbortController()
+      this.exports.set(jobId, job)
+      let done = 0
+      try {
+        for (const file of list) {
+          job.signal.throwIfAborted()
+          this.progress({ jobId, rows: done, note: file.name })
+          await workspace.apart(database, job.signal, async (session) => (await Migrator.open(session, workspace.profile, schema)).apply(file, back))
+          done++
+        }
+        return done
+      } catch (error) {
+        const { message, ...info } = toErrorInfo(error)
+        const before = done ? ` ${done === 1 ? 'The file before it is' : `The ${done} files before it are`} ${back ? 'taken back' : 'done'}.` : ''
+        throw job.signal.aborted ? new DbError(`Stopped.${before} Refresh to see what is left.`, { code: 'STOPPED' }) : new DbError(`${message}${before}`, info)
+      } finally {
+        this.exports.delete(jobId)
+      }
+    },
+    markMigrations: async (id, database, schema, names, ran) => {
+      const workspace = this.workspace(id)
+      if (workspace.profile.readOnly) throw new DbError('This connection is read-only.', { code: 'READ_ONLY' })
+      const files = ran ? (await this.migrationFolders.read(this.migrationFolders.need(id, database, schema))).filter((f) => names.includes(f.name)) : []
+      if (ran && files.length !== names.length) throw new DbError('One of these files is not in the folder any more. Refresh and look again.')
+      await workspace.apart(database, new AbortController().signal, async (session) => {
+        const own = await Migrator.open(session, workspace.profile, schema)
+        await (ran ? own.mark(files) : own.forget(names))
+      })
+    },
+    showMigration: (id, database, schema, name) => shell.showItemInFolder(this.migrationFolders.path(this.migrationFolders.need(id, database, schema), name)),
     cancelExport: (jobId) => this.exports.get(jobId)?.abort(),
     diagram: (id, database, schema) => this.workspace(id).catalog(database, (s) => s.diagram(schema)),
     shape: (id, database, schema) => this.workspace(id).shape(database, schema),

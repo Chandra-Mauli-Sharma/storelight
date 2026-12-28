@@ -15,7 +15,7 @@ import { Sql } from './Sql'
 import { inTeam, APP_ONLY, openTeam } from './team'
 import { missingName } from '../../shared/sharing'
 import { SharedFooter, ShareButton } from './Sharing'
-import { attempt, newQuery, openActivity, openLive, openCheckup, openPeople, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
+import { attempt, newQuery, openActivity, openLive, openCheckup, openMigrations, openPeople, openDescribe, openDashboard, openNotebook, openDiagram, openTable, openUsers, profileOf, setState, useApp, toast } from './state'
 
 const dayOf = (at: number): string => {
   const date = new Date(at).toDateString()
@@ -193,6 +193,10 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return { key: `${key}/people`, name: `${schema} personal data`, note: profileOf(id)?.name ?? '', icon: 'people', run: () => openPeople(id, database, schema) }
     }),
+    ...Object.keys(objects).filter((key) => isRelational(profileOf((JSON.parse(key) as [string])[0])?.engine)).map((key): PaletteItem => {
+      const [id, database, schema] = JSON.parse(key) as [string, string, string]
+      return { key: `${key}/migrations`, name: `${schema} migrations`, note: profileOf(id)?.name ?? '', icon: 'migrations', run: () => openMigrations(id, database, schema) }
+    }),
     ...Object.keys(objects).filter((key) => profileOf((JSON.parse(key) as [string])[0])?.engine !== 'redis').map((key): PaletteItem => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return { key: `${key}/describe`, name: `${schema} descriptions`, note: profileOf(id)?.name ?? '', icon: 'describe', run: () => openDescribe(id, database, schema) }
@@ -210,7 +214,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
       .map(([command, name, icon]): PaletteItem => ({ key: command, name, note: 'Action', icon, keys: shortcutOf(command), run: () => sendCommand(command) })),
     { key: 'veil', name: veil ? 'Show personal data' : 'Hide personal data', note: 'Action', icon: 'hidden', run: () => void setVeil(!veil) },
     ...(inTeam ? [{ key: 'team', name: 'Team', note: 'Action', icon: 'team', run: () => openTeam() } as PaletteItem] : []),
-  ] as PaletteItem[]).filter((i) => !inTeam || !(APP_ONLY.has(i.key) || /\/(?:people|describe|activity|live|users|why)$/.test(i.key))), [objects, profiles, saved, boards, books, veil])
+  ] as PaletteItem[]).filter((i) => !inTeam || !(APP_ONLY.has(i.key) || /\/(?:people|migrations|describe|activity|live|users|why)$/.test(i.key))), [objects, profiles, saved, boards, books, veil])
   const matches = useMemo(() => {
     const needle = search.trim().toLowerCase()
     if (!needle) return [...items.filter((i) => i.note === 'Action'), ...items.filter((i) => i.note !== 'Action')].slice(0, 60)

@@ -22,7 +22,7 @@ import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
 import { inTeam, offered } from './team'
 import { keepStructure } from './CompareTab'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openPeople, openDescribe, openCompare, openSince, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openPeople, openDescribe, openCompare, openMigrations, openSince, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
 import { canTrace, LineageDialog } from './LineageDialog'
 import { ChecksDialog } from './ChecksDialog'
 import { TestDataDialog } from './TestDataDialog'
@@ -398,7 +398,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(isRelational(owner.engine) ? [{ label: 'Check up…', run: () => openCheckup(id, database, schema) }, ...(system ? [] : [{ label: 'Personal data…', run: () => openPeople(id, database, schema) }])] : []),
         ...(owner.engine === 'redis' || system ? [] : [{ label: owner.engine === 'mongodb' || owner.engine === 'firestore' ? 'Describe collections…' : owner.engine === 'elastic' ? 'Describe indices…' : 'Describe tables…', run: () => openDescribe(id, database, schema) }]),
         ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Move to another database…', run: () => setCopying({ profile: owner, database, schema, whole: true }) }, { label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }, { label: 'Copy a small piece to…', run: () => setCopying({ profile: owner, database, schema, piece: true }) }]),
-        ...(!isRelational(owner.engine) || system ? [] : [...(hasSchemas(owner.engine) && branchOf(id, database) ? [{ label: `Compare with ${branchOf(id, database)!.origin}`, run: () => openCompare(id, database, schema, undefined, { database: branchOf(id, database)!.origin, schema }) }] : []), { label: 'Compare with…', run: () => openCompare(id, database, schema) }, { label: 'Keep this structure…', run: () => void keepStructure({ connectionId: id, database, schema }) }, { label: 'See what changed…', run: () => openSince(id, database, schema) }]),
+        ...(!isRelational(owner.engine) || system ? [] : [...(hasSchemas(owner.engine) && branchOf(id, database) ? [{ label: `Compare with ${branchOf(id, database)!.origin}`, run: () => openCompare(id, database, schema, undefined, { database: branchOf(id, database)!.origin, schema }) }] : []), { label: 'Compare with…', run: () => openCompare(id, database, schema) }, { label: 'Migrations…', run: () => openMigrations(id, database, schema) }, { label: 'Keep this structure…', run: () => void keepStructure({ connectionId: id, database, schema }) }, { label: 'See what changed…', run: () => openSince(id, database, schema) }]),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
         ...(owner.engine === 'oracle' ? (system ? [] : backups(id, database, schema)) : hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),

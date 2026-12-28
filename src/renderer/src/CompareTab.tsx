@@ -4,9 +4,10 @@ import { hasSchemas, isFile, isRelational, type DbErrorInfo, type ServerInfo } f
 import { connect, formatCount } from './actions'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
+import { NewMigration } from './MigrationsTab'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
-import { attempt, catalogDatabase, newQuery, openSince, placeName, toast, useApp, type CompareTab as Tab } from './state'
+import { attempt, catalogDatabase, newQuery, openMigrations, openSince, placeName, toast, useApp, type CompareTab as Tab } from './state'
 
 export interface Side { connectionId: string; database: string; schema: string; /** A kept structure, rather than what is there now. */ kept?: string }
 const STATUS = { missing: 'Missing', different: 'Different', extra: 'Extra' }
@@ -84,6 +85,14 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
     }
     newQuery({ title: `Update ${called(found.target)}`, connectionId: found.target.connectionId, database: found.target.database, whole: true, sql: migrationScript(picked, found.target.schema, found.flavor) })
   }
+  /** The database that the script is for, or that has the changes already, when its migrations are in a folder. */
+  const [folder, setFolder] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const home = found?.target
+  useEffect(() => {
+    setFolder(false)
+    if (home) void api.migrationFolder(home.connectionId, catalogDatabase(home.connectionId, home.database), home.schema).then((f) => setFolder(f !== null), () => {})
+  }, [home])
   const toggle = (d: TableDiff): void => setChosen((s) => { const next = new Set(s); if (!next.delete(id(d))) next.add(id(d)); return next })
   const choose = (set: (s: Side) => void) => (s: Side): void => { set(s); reset() }
   const keep = async (): Promise<void> => {
@@ -131,10 +140,15 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
             <footer className="toolbar statusbar">
               <span>{counted(found.diffs.length, news ? 'change' : 'difference')}, {counted(found.same, 'table')} the same</span>
               <span className="grow" />
+              {folder && <button disabled={!picked.length} onClick={() => setAdding(true)}>Add to the migrations…</button>}
               <button className="primary" disabled={!picked.length} title={news ? 'SQL that makes the same changes to another database' : undefined} onClick={() => void open()}>{news ? 'Save as a migration' : `Write SQL for ${targetName}`}, {formatCount(picked.length)} chosen</button>
             </footer>
           </>
         )}
+      {adding && home && (
+        <NewMigration place={[home.connectionId, catalogDatabase(home.connectionId, home.database), home.schema]} up={migrationScript(picked, home.schema, found!.flavor)} ran={news} onClose={() => setAdding(false)}
+          onDone={(name) => { setAdding(false); toast(`Wrote ${name}`, 'good', { label: 'Open', run: () => openMigrations(home.connectionId, home.database, home.schema) }) }} />
+      )}
     </div>
   )
 }
