@@ -64,7 +64,6 @@ it('offers every way to sign in, and connects to a named instance', async () => 
   await d.getByText(/Connected to .*SQL Server/).waitFor()
   await d.getByLabel(/^Save password/).uncheck()
   await d.getByRole('button', { name: 'Save and connect' }).click()
-  await dialog('Connect to Sales').getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('treeitem', { name: /^Sales/ }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: /^Edit/ }).click()
   expect(await dialog('Edit connection').getByLabel('Host', { exact: true }).inputValue()).toBe('127.0.0.1\\SALES')

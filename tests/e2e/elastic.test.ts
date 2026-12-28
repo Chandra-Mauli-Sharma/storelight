@@ -56,10 +56,6 @@ it('connects with a pasted URL', async () => {
   await shot('connect')
   if (await d.getByLabel(/Save password/).isEnabled()) await d.getByLabel(/Save password/).uncheck()
   await d.getByRole('button', { name: 'Save and connect' }).click()
-  const ask = dialog(/^Connect to/)
-  await ask.getByLabel(/^Password for/).fill('testpw')
-  await ask.getByLabel('Save in the keychain').uncheck()
-  await ask.getByRole('button', { name: 'Connect' }).click()
   await page.getByRole('treeitem', { name: /e2e-orders/ }).waitFor()
 })
 
