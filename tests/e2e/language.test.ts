@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -70,5 +70,23 @@ it('keeps the language, asks before it drops work, and goes back to English', as
   await dialog('सेटिंग').getByRole('button', { name: 'सेव करें' }).click()
   await page.getByRole('button', { name: 'Settings' }).waitFor()
   expect(await inMenu(0)).toContain('Open SQL File…')
+  expect(problems).toEqual([])
+})
+
+it('speaks each other language, and reads only its words', async () => {
+  const words = async (language: string): Promise<Record<string, string>> => JSON.parse(await readFile(`src/renderer/src/words/${language}.json`, 'utf8')) as Record<string, string>
+  let now: Record<string, string> = {}
+  const say = (text: string): string => now[text] ?? text
+  for (const language of ['de', 'es', 'fr', 'pt', 'zh', 'en']) {
+    await page.getByRole('button', { name: say('Settings'), exact: true }).click()
+    const d = dialog(say('Settings'))
+    await d.getByLabel(say('Language')).selectOption(language)
+    await d.getByRole('button', { name: say('Save'), exact: true }).click()
+    now = language === 'en' ? {} : await words(language)
+    await page.getByRole('button', { name: say('Settings'), exact: true }).waitFor()
+    await shot(language)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    if (language !== 'en') expect(await inMenu(0)).toContain(say('Open SQL File…'))
+  }
   expect(problems).toEqual([])
 })

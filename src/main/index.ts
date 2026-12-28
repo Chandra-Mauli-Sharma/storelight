@@ -12,7 +12,12 @@ import { log, startLog } from './log'
 import { pageUrl } from './updates'
 import { Profiles } from './profiles'
 import { showSplash } from './splash'
-import hindi from '../renderer/src/words/hi.json'
+import de from '../renderer/src/words/de.json'
+import es from '../renderer/src/words/es.json'
+import fr from '../renderer/src/words/fr.json'
+import hi from '../renderer/src/words/hi.json'
+import pt from '../renderer/src/words/pt.json'
+import zh from '../renderer/src/words/zh.json'
 import { runVault } from './vault'
 import { Windows } from './windows'
 
@@ -241,7 +246,8 @@ function buildMenu(): void {
       ...([['Guide', 'guide'], ['What’s New', 'news'], ['Report a Problem…', 'problem']] as const).map(([label, page]) => ({ label, click: () => void shell.openExternal(pageUrl(page)) })),
     ] },
   ]
-  const said = state?.language === 'hi' ? inWords(template, hindi) : template
+  const words = { de, es, fr, hi, pt, zh, en: null }[state?.language ?? 'en']
+  const said = words ? inWords(template, words) : template
   Menu.setApplicationMenu(Menu.buildFromTemplate(said))
 }
 

@@ -46,7 +46,6 @@ it('connects with an address, shows a table and queries it', async () => {
   await shot('local')
   await d.getByRole('button', { name: 'Save and connect' }).click()
   await d.waitFor({ state: 'detached' })
-  await page.getByRole('treeitem', { name: /^default/ }).click()
   await page.getByRole('treeitem', { name: /^pens/ }).last().click()
   await panel().getByRole('gridcell', { name: 'red' }).waitFor()
   await shot('table')

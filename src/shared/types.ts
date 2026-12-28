@@ -500,7 +500,7 @@ export const TRUST_MINUTES = 15
 export const TRUST_ROWS = 100
 
 /** Languages of the interface. What nobody has translated yet stays in English. */
-export const LANGUAGES = { en: 'English', hi: 'हिन्दी' } as const
+export const LANGUAGES = { en: 'English', de: 'Deutsch', es: 'Español', fr: 'Français', hi: 'हिन्दी', pt: 'Português (Brasil)', zh: '简体中文' } as const
 
 /** The colours of buttons, marks and what is chosen. */
 export const COLORS = { teal: 'Teal', blue: 'Blue', violet: 'Violet', rose: 'Rose', amber: 'Amber', gray: 'Gray' } as const

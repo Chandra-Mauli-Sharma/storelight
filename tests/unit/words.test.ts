@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseSync } from 'vite'
 import { describe, expect, it } from 'vitest'
+import { LANGUAGES } from '../../src/shared/types'
 import { isInterface, mark } from '../../i18n/mark'
 
 const marked = (code: string): string => mark(code, '/x/src/renderer/src/A.tsx').code
@@ -24,11 +25,14 @@ describe('marking the words of the interface', () => {
   })
 })
 
-describe('Hindi', () => {
-  const words = JSON.parse(readFileSync('src/renderer/src/words/hi.json', 'utf8')) as Record<string, string>
+describe.each(Object.keys(LANGUAGES).filter((l) => l !== 'en'))('The language %s', (language) => {
+  const words = JSON.parse(readFileSync(`src/renderer/src/words/${language}.json`, 'utf8')) as Record<string, string>
   it('has no text that is gone from the interface', () => {
     const known = new Set([...all.flatMap((a) => a.keys), ...[...readFileSync('src/main/index.ts', 'utf8').matchAll(/(?:label: |\[)['`]([^'`]+)['`]/g)].map((m) => m[1]!.replace('${APP_NAME}', 'Storelight'))])
     expect(Object.keys(words).filter((k) => !known.has(k))).toEqual([])
+  })
+  it('has the words that everyone sees', () => {
+    for (const word of ['New connection', 'Save and connect', 'Run all', 'Settings', 'Language', 'Copy', 'Search…']) expect(words[word], word).toBeTruthy()
   })
   it('has the same places for names and numbers', () => {
     expect(Object.entries(words).filter(([k, v]) => !v || String(holes(k)) !== String(holes(v))).map(([k]) => k)).toEqual([])

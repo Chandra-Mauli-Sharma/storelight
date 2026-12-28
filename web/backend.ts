@@ -16,7 +16,7 @@ import { commandFor, pressed } from '../src/shared/keys'
 import { browseSql } from '../src/shared/rows'
 import { withPlugin, type Plugin } from '../src/shared/plugins'
 import { judge } from '../src/shared/sql'
-import type { Affected, AiStatus, ApprovalRequest, ConnectionProfile, HistoryEntry, ProfileSummary, RowChange, SavedTab, Settings, TableDetail, TextFormat } from '../src/shared/types'
+import { LANGUAGES, type Affected, type AiStatus, type ApprovalRequest, type ConnectionProfile, type HistoryEntry, type ProfileSummary, type RowChange, type SavedTab, type Settings, type TableDetail, type TextFormat } from '../src/shared/types'
 
 /** The whole of Storelight but its main process, with SQLite in the browser. Nothing is sent anywhere. */
 const worker = new Worker(new URL('./sqliteWorker.ts', import.meta.url), { type: 'module' })
@@ -39,7 +39,8 @@ const profile: ConnectionProfile = {
 const workspace = new Workspace(profile, {})
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 const platform = mac ? 'darwin' : /Win/.test(navigator.platform) ? 'win32' : 'linux'
-let settings: Settings = { ...DEFAULT_SETTINGS, checkUpdates: false, theme: 'light', language: localStorage.getItem('language') === 'hi' ? 'hi' : 'en' }
+const languageOf = (kept: string | null): Settings['language'] => (kept && Object.hasOwn(LANGUAGES, kept) ? kept as Settings['language'] : 'en')
+let settings: Settings = { ...DEFAULT_SETTINGS, checkUpdates: false, theme: 'light', language: languageOf(localStorage.getItem('language')) }
 
 const heard = { menu: new Set<(command: MenuCommand) => void>(), approval: new Set<(r: ApprovalRequest) => void>() }
 const on = <T>(set: Set<T>) => (listener: T): (() => void) => { set.add(listener); return () => void set.delete(listener) }

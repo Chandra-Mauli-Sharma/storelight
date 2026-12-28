@@ -1,11 +1,11 @@
 import { Fragment, createElement, type ReactNode } from 'react'
-import hi from './words/hi.json'
 
 /** The words of the interface in other languages. The code is in English, and i18n/mark.ts puts its words through here while the app is built. */
-const WORDS: Partial<Record<string, Record<string, string>>> = { hi }
+const WORDS = import.meta.glob<Record<string, string>>('./words/*.json', { import: 'default' })
 /** Read before anything else, because words also stand in lists that are made once. */
 const chosen = ((): string => { try { return localStorage.getItem('language') ?? 'en' } catch { return 'en' } })()
-const words = WORDS[chosen]
+/** Only the words of one language are read, and the interface waits for them. */
+const words = Object.hasOwn(WORDS, `./words/${chosen}.json`) ? await WORDS[`./words/${chosen}.json`]!().catch(() => null) : null
 if (words) document.documentElement.lang = chosen
 
 /** Remembers the language for the next start. Returns whether it is another one than now. */
