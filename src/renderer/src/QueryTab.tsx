@@ -3,6 +3,7 @@ import { format } from 'sql-formatter'
 import { suggestChart, type ChartConfig } from '../../shared/chart'
 import { extensionOf, formatter } from '../../shared/export'
 import { compactPlan, explainSql, planStyle, readPlan, type PlanNode } from '../../shared/plan'
+import type { SheetPlace } from '../../shared/sheets'
 import { judge, splitStatements, statementAt, asScript, tokenize } from '../../shared/sql'
 import { hasTransactions, isClipped, isRelational, isSql, type Cell, type DbErrorInfo, type Engine, type ExportFormat, type ProfileSummary, type ResultSet, type ResultSource, type RowChange, type RunReport, type StatementUndo } from '../../shared/types'
 import { canRehearse, confirmRun, connect, formatCount, formatDuration, hasClipped } from './actions'
@@ -16,7 +17,8 @@ import { ask } from './dialogs'
 import { Editor, type EditorHandle } from './Editor'
 import { CombineDialog } from './CombineDialog'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
-import { CopyMenu } from './copying'
+import { SheetDialog } from './SheetDialog'
+import { copyValues, CopyMenu } from './copying'
 import { LookButton, OtherLook, useTall, type Look } from './Looks'
 import { Grid, Inspector, wholeValue, NothingPicked, type CellRef, isBlock, SelectionSummary } from './Grid'
 import { Sql } from './Sql'
@@ -695,6 +697,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const [sort, setSort] = useState<{ index: number; descending: boolean } | null>(null)
   const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const exporter = useExport()
+  const [sheeting, setSheeting] = useState<{ personal?: true } | null>(null)
 
   const [summed, setSummed] = useState<number | null>(null)
   const [every, setEvery] = useState<number | null>(null)
@@ -858,6 +861,14 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
     await exporter.start(tab.connectionId!, tab.database, { format, source: { sql }, suggestedName: 'result', ...(personal ? { personal: true } : {}) })
   }
 
+  const toSheet = async (place: SheetPlace, replace: boolean): Promise<void> => {
+    const { personal } = sheeting!
+    const complete = !set.truncated && !hasClipped(set)
+    if (!complete && judge(sql, engine).effect === 'read') return exporter.send(tab.connectionId!, tab.database, { source: { sql }, place, replace, ...(personal ? { personal } : {}) })
+    if (!complete) toast('Only the rows shown are sent, because this statement cannot be run again safely.')
+    await exporter.send(tab.connectionId!, tab.database, { source: { columns: set.columns, rows: personal ? madeUp(set.columns, rows, from?.detail.name) : rows }, place, replace })
+  }
+
   const undoButton = undo && profile && (canUndo
     ? <button disabled={saving || locked} title={locked ? 'Commit or roll back first' : 'See what this puts back, before it happens'} onClick={() => void undoStatement(profile, `${tab.id}:edit`, undoIn, undo, setSaving)}><Icon name="undo" />{saving ? 'Putting back' : 'Undo this change'}</button>
     : <span className="muted">Put back</span>)
@@ -901,6 +912,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
       {choosing && <ContextMenu x={choosing.x} y={choosing.y} close={() => setChoosing(null)} items={others.map((o) => ({ label: o.label, checked: against?.set === o.set, run: () => setAgainst(o) }))} />}
       {tracing !== null && profile && <LineageDialog profile={profile} database={tab.database || getState().connected[profile.id]?.database || ''} about={{ sql, column: tracing, name: set.columns[tracing]!.name }} onClose={() => setTracing(null)} />}
       {scheduling && profile && <ScheduleDialog schedule={newSchedule({ name: /^Query \d+$/.test(tab.title) ? '' : tab.title, connectionId: profile.id, database: tab.database, sql })} onClose={() => setScheduling(false)} />}
+      {sheeting && <SheetDialog name={from?.detail.name ?? 'result'} onSend={(place, replace) => void toSheet(place, replace)} onCopy={() => copyValues({ columns: set.columns, rows: sheeting.personal ? madeUp(set.columns, rows, from?.detail.name) : rows, hidden: new Set(), selection: null, engine: engine ?? 'mysql' }, 'names')} onClose={() => setSheeting(null)} />}
       {combining && profile && <CombineDialog from={{ connectionId: profile.id, database: catalogDatabase(profile.id, tab.database) || tab.database, source: { sql }, name: from?.detail.name ?? (/^Query \d+$/.test(tab.title) ? 'result' : tab.title) }} onClose={() => setCombining(false)} />}
       {explaining && profile && <WhyChange about={{ connection: profile.id, database: tab.database, sql, set }} onClose={() => setExplaining(false)} />}
       {pinning && profile && <PinDialog set={set} sql={sql} written={written} engine={engine} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}
@@ -927,7 +939,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         {plain && <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} disabled={!set.columns.length} />}
         {plain && <CopyMenu columns={veil.columns} rows={veil.rows} selection={selection} whole={veil.whole(whole)} hidden={hiddenColumns} engine={engine} table={from ? { schema: from.detail.schema, name: from.detail.name } : undefined} />}
-        <ExportMenu engine={engine} onPick={(f, personal) => void exportAs(f, personal)} onCombine={repeats && !locked && profile ? () => setCombining(true) : undefined} disabled={exporter.running !== null} />
+        <ExportMenu engine={engine} onPick={(f, personal) => void exportAs(f, personal)} onSheet={(personal) => setSheeting(personal ? { personal } : {})} onCombine={repeats && !locked && profile ? () => setCombining(true) : undefined} disabled={exporter.running !== null} />
         {repeats && !locked && profile && <button className="quiet" title="Put this on a dashboard" onClick={() => setPinning(true)}><Icon name="dashboards" />Pin</button>}
         {repeats && !locked && profile && <button className="icon-button" aria-label="Run on a schedule" title="Run this on a schedule" onClick={() => setScheduling(true)}><Icon name="schedule" /></button>}
         {repeats && !locked && profile && isSql(engine) && !pending && pointsOf(set.columns, set.rows) && <button className="quiet" title="See which parts of the data made a number go up or down" onClick={() => setExplaining(true)}><Icon name="spark" />Why?</button>}

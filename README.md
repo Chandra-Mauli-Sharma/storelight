@@ -97,6 +97,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Back up, restore, and copy tables between kinds of database
 - Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
 - Import and export CSV, Excel and JSON, or query the files with SQL
+- Send a result to Google Sheets, by hand or on a schedule
 - Bring the different spellings of a value together, with help from AI
 - Keep the history of a table: who changed a row, when, and what was there before, and put it back
 - Search by meaning in PostgreSQL with pgvector, in DuckDB and in Qdrant

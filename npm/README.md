@@ -92,6 +92,7 @@ Draw a database with its foreign keys, and copy the diagram as Mermaid.
 - Keep the structure of a database, see later what changed, and save the changes as a migration
 - Copy tables between different kinds of database
 - Import CSV, Excel and JSON, and export CSV, Excel, JSON, SQL, Markdown, HTML and XML
+- Send a result to Google Sheets, by hand or on a schedule
 - Find a value in every table at once, or a word in the SQL of views, routines and triggers
 - Fill tables with realistic test data
 - Connect through an SSH tunnel or TLS

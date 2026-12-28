@@ -18,6 +18,7 @@ import type { ToolQuestion, ToolServer, ToolServerState } from './askTools'
 import type { DataCheck } from './dataChecks'
 import type { Definition } from './lineage'
 import type { Schedule, ScheduleRun } from './schedule'
+import type { SheetResult } from './sheets'
 import type { CheckReport } from './checkup'
 import type { PeopleColumn, PeopleReport, PersonFound } from './people'
 import type { KeptShape, SchemaShape } from './compare'
@@ -28,7 +29,7 @@ import type { Diagram } from './diagram'
 import type { Migrations } from './migrations'
 import type {
   Affected, AiStep, Rehearsal, AiClient, AiClientId, AiSettings, AiStatus, ApprovalRequest, BrowsePage, BrowseRequest, Cell, BackupTested, Branch, Branched, ConnectionProfile, CopyRequest, CopyResult, Subset, SubsetReport, DbObject, ExportProgress, ExportRequest, FileImport, FilePreview, ImportSource, OpenedFiles, FindRequest, Found, UndoLook, HistoryEntry, LiveBatch, Outcome, ProfileSummary,
-  ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, SlowQueries, Costs, Settings, TableDetail,
+  ResultColumn, ResultSource, RowChange, RunReport, SavedRows, SavedQuery, SavedTab, SecretName, Secrets, ServerInfo, ServerProcess, SlowQueries, Costs, SheetRequest, Settings, TableDetail,
   ResultSet,
 } from './types'
 import type { Account, Dialect, UserRights, UsersInfo } from './users'
@@ -206,6 +207,10 @@ export interface Requests {
   fillTable(id: string, database: string, schema: string, table: string, request: { jobId: string; plan: ColumnPlan[]; count: number }): number
   /** Saves rows that are here already as an Excel file. */
   saveSheet(suggestedName: string, columns: ResultColumn[], rows: Cell[][]): ExportResult | null
+  /** Writes a table, a query or rows that are here already to a tab of a Google spreadsheet. `cancelExport` stops it. */
+  toSheet(id: string, database: string, request: SheetRequest): SheetResult
+  /** Opens a spreadsheet that was written to in the browser, or an empty one. */
+  openSheet(url: string | null): void
   saveText(suggestedName: string, content: string): string | null
   /** Saves a binary value that is given as text. */
   saveBytes(suggestedName: string, value: string): string | null

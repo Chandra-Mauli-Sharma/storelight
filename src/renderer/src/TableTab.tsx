@@ -11,7 +11,8 @@ import { Designer } from './Designer'
 import { ask } from './dialogs'
 import { CombineDialog } from './CombineDialog'
 import { ExportMenu, ExportStatus, useExport } from './ExportMenu'
-import { CopyMenu } from './copying'
+import { SheetDialog } from './SheetDialog'
+import { copyValues, CopyMenu } from './copying'
 import { LookButton, OtherLook, useTall, type Look } from './Looks'
 import { canTrace, LineageDialog } from './LineageDialog'
 import { Grid, Inspector, NothingPicked, wholeValue, type CellRef, SelectionSummary } from './Grid'
@@ -37,7 +38,7 @@ import { ErrorPanel } from './QueryTab'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { putRowsBack, saveRows, useSaves } from './saveRows'
-import { useVeil } from './veil'
+import { madeUp, useVeil } from './veil'
 import { attempt, catalogDatabase, openTable, setState, setStatus, tableChanged, toast, useApp, type TableTab as Tab } from './state'
 
 type Draft = Record<string, string | null>
@@ -149,6 +150,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   // What the rows are told apart by, and which values are covered, as they are when the rows come in.
   const watching = useRef<{ columns: string[]; keys: string[]; hidden: (row: number, col: number) => boolean }>({ columns: [], keys: [], hidden: () => false })
   const exporter = useExport()
+  const [sheeting, setSheeting] = useState<{ personal?: true } | null>(null)
   const latest = useRef(0)
 
   const pending = Object.keys(edits).filter((r) => !deleted.has(Number(r))).length + deleted.size + added.length
@@ -479,6 +481,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
       {past && profile && <HistoryDialog profile={profile} database={tab.database} schema={tab.schema} table={tab.table} row={past} onClose={() => setPast(null)} />}
       {cleaning !== null && profile && <CleanDialog first={cleaning} connection={tab.connectionId} database={database} engine={profile.engine} detail={detail} request={request} onClose={() => setCleaning(null)}
         onRehearse={(sql) => { setCleaning(null); setState({ rehearsing: { connection: tab.connectionId, database, sql } }) }} />}
+      {sheeting && <SheetDialog name={tab.table} onSend={(place, replace) => void exporter.send(tab.connectionId, database, { source: { browse: request }, place, replace, ...sheeting })} onCopy={() => copyValues({ columns: page?.result.columns ?? [], rows: sheeting.personal ? madeUp(page?.result.columns ?? [], loaded, tab.table) : loaded, hidden: new Set(), selection: null, engine: profile?.engine ?? 'mysql' }, 'names')} onClose={() => setSheeting(null)} />}
       {combining && <CombineDialog from={{ connectionId: tab.connectionId, database, source: { browse: request }, name: tab.table }} onClose={() => setCombining(false)} />}
       {tracing !== null && profile && <LineageDialog profile={profile} database={tab.database} about={{ schema: tab.schema, table: tab.table, column: tracing }} onClose={() => setTracing(null)} />}
       {importing && profile && <ImportDialog schema={tab.schema} table={redis ? (/^[^*]*:(?=\*$)/.exec(tab.table)?.[0] ?? '') : tab.table} database={database} detail={redis ? null : detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
@@ -525,7 +528,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
         <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} />
         <CopyMenu {...{ selection, whole }} columns={veil.columns} rows={veil.rows} hidden={hiddenColumns} engine={profile?.engine ?? 'mysql'} keyColumns={detail.rowKey} table={{ schema: tab.schema, name: tab.table }} />
-        <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format, personal) => void exporter.start(tab.connectionId, database, { format, ...(personal ? { personal: true } : {}), source: { browse: request }, suggestedName: tab.table })} onCombine={() => setCombining(true)} />
+        <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format, personal) => void exporter.start(tab.connectionId, database, { format, ...(personal ? { personal: true } : {}), source: { browse: request }, suggestedName: tab.table })} onSheet={(personal) => setSheeting(personal ? { personal } : {})} onCombine={() => setCombining(true)} />
         <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>
       </div>
     </>

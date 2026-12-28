@@ -7,6 +7,7 @@ import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
 import { SendTo } from './Places'
 import { api } from './request'
+import { keepSheet, lastSheet, SheetFields } from './SheetDialog'
 import { Sql } from './Sql'
 import { attempt, profileOf, setState, toast, useApp } from './state'
 
@@ -62,9 +63,10 @@ export function SchedulesDialog({ onClose }: { onClose: () => void }): ReactElem
           <div key={s.id} data-off={s.on ? undefined : ''}>
             <button aria-label={`Change ${s.name}`} onClick={() => setEditing(s)}>
               <strong>{s.name}</strong>
-              <span className="muted">{[repeatText(s.repeat), profileOf(s.connectionId)?.name ?? 'Connection removed', s.save && `saves ${FORMATS.find(([f]) => f === s.save!.format)![1]} to ${folderName(s.save.folder)}`, tellText(s)].filter(Boolean).join(', ')}</span>
+              <span className="muted">{[repeatText(s.repeat), profileOf(s.connectionId)?.name ?? 'Connection removed', s.save && `saves ${FORMATS.find(([f]) => f === s.save!.format)![1]} to ${folderName(s.save.folder)}`, s.sheet && `sends rows to the tab ${s.sheet.tab}`, tellText(s)].filter(Boolean).join(', ')}</span>
               <span className="muted small">{state(s)}</span>
             </button>
+            {s.last?.sheet && <button className="icon-button" aria-label={`Open the sheet of ${s.name}`} title="Open the sheet" onClick={() => void attempt(() => api.showScheduleFile(s.id))}><Icon name="open" /></button>}
             {s.last?.file && <button className="icon-button" aria-label={`Show the file of ${s.name}`} title="Show the file" onClick={() => void attempt(() => api.showScheduleFile(s.id))}><Icon name="open" /></button>}
             <button className="icon-button" aria-label={`Run ${s.name} now`} title="Run now" disabled={s.running} onClick={() => void run(s)}><Icon name="run" /></button>
             <button className="icon-button" aria-label={s.on ? `Pause ${s.name}` : `Turn on ${s.name}`} title={s.on ? 'Pause' : 'Turn on'} onClick={() => void attempt(() => api.saveSchedule({ ...s, on: !s.on }))}><Icon name={s.on ? 'pause' : 'schedule'} /></button>
@@ -91,6 +93,7 @@ export function ScheduleDialog({ schedule: first, onClose }: { schedule: Schedul
     const wrong = !profile ? 'Its connection was removed.' : scheduleProblem(s, profile.engine)
     if (wrong) return setProblem(wrong)
     if (await attempt(async () => { await api.saveSchedule(s); return true })) {
+      if (s.sheet) keepSheet(s.sheet)
       toast(`${s.name.trim()}: ${repeatText(repeat).toLowerCase().replace(/monday|tuesday|wednesday|thursday|friday|saturday|sunday/g, (d) => d[0]!.toUpperCase() + d.slice(1))}`, 'good')
       onClose()
     }
@@ -139,7 +142,9 @@ export function ScheduleDialog({ schedule: first, onClose }: { schedule: Schedul
                 <label className="check"><input type="checkbox" checked={save.replace} onChange={(e) => set({ save: { ...save, replace: e.target.checked } })} />Keep one file and replace it each time</label>
                 {Boolean(s.send?.length) && <label className="check"><input type="checkbox" checked={Boolean(s.attach)} onChange={(e) => set({ attach: e.target.checked })} />Send the file along with an email</label>}
               </>
-            : <div className="row"><button type="button" onClick={() => void pick()}><Icon name="open" />Choose a folder…</button></div>}
+            : s.sheet
+              ? <><SheetFields place={s.sheet} set={(sheet) => set({ sheet })} /><p className="muted small">Each run replaces everything in this tab.</p><div className="row"><button type="button" className="link" onClick={() => setS(({ sheet: _none, ...rest }) => rest)}>Do not send</button></div></>
+              : <div className="row"><button type="button" onClick={() => void pick()}><Icon name="open" />Choose a folder…</button><button type="button" onClick={() => set({ sheet: lastSheet(s.name.trim()) })}>Google Sheets…</button></div>}
         </div>
         <p className="muted small">It runs while Storelight is open. One that was missed runs when you open it again. The query can only read.</p>
         <button type="submit" hidden />

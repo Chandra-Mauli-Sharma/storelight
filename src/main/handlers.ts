@@ -16,6 +16,7 @@ import { copyTables } from '../core/copy'
 import { findPeople, findPerson } from '../core/people'
 import { Debugging, readRoutine } from '../core/debugger'
 import { Rehearsals } from '../core/rehearse'
+import { writeSheet } from '../core/sheets'
 import { pickSubset } from '../core/subset'
 import { mongoColumn } from '../core/mongo'
 import { readRights, readUsers } from '../core/users'
@@ -29,6 +30,7 @@ import { extensionOf } from '../shared/export'
 import { SheetWriter } from '../core/xlsxWrite'
 import { browseSql, type SqlEngine } from '../shared/rows'
 import { changeRedis, rowToKey } from '../shared/redis'
+import { isSheetUrl } from '../shared/sheets'
 import { judge, quoteIdent, redact } from '../shared/sql'
 import { dropSql } from '../shared/routines'
 import { createHash } from 'node:crypto'
@@ -1258,6 +1260,18 @@ export class App {
       await writeFile(path, Buffer.concat([sheet.open(columns), sheet.rows(rows), sheet.close()]), { mode: 0o600 })
       return { path, rows: rows.length, ...shortNote(sheet) }
     },
+    toSheet: async (id, database, { source, place, replace, jobId, personal }) => {
+      const table = 'browse' in source ? source.browse.table : ''
+      const read = 'rows' in source
+        ? async (sink: StreamSink) => { await sink.columns(source.columns); await sink.rows(source.rows) }
+        : await this.reader(id, database, source)
+      const settings = this.settingsFile.get()
+      return this.asJob(jobId, (signal) => writeSheet(place, replace, signal, (sink) => read(personal ? withStandIns(sink, settings.personalKey, settings.personal, table) : sink, signal), (rows) => this.progress({ jobId, rows })))
+    },
+    openSheet: async (url) => {
+      if (url !== null && !isSheetUrl(url)) throw new DbError('This is not the address of a Google spreadsheet.')
+      await shell.openExternal(url ?? 'https://sheets.new')
+    },
     saveText: async (name, content) => {
       const extension = extname(name).slice(1) || 'txt'
       const path = await this.askWhereToSave(name, [{ name: extension.toUpperCase(), extensions: [extension] }])
@@ -1442,7 +1456,8 @@ export class App {
       return path ?? null
     },
     showScheduleFile: (id) => {
-      const file = this.schedules.get(id)?.last?.file
+      const { file, sheet } = this.schedules.get(id)?.last ?? {}
+      if (sheet && isSheetUrl(sheet)) void shell.openExternal(sheet)
       if (file) shell.showItemInFolder(file)
     },
     timeQuery: async (job, id, database, sql, once) => {

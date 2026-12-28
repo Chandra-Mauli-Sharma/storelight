@@ -11,6 +11,7 @@ Newest first. Small fixes are left out.
 - Connect to Azure Cosmos DB for NoSQL, with a key or with Microsoft Entra: browse, filter and edit items, run its queries over all partitions, import files, and change or delete many items with one statement
 - Connect to SAP HANA 2 without its client: browse and edit rows, transactions, SQLScript procedures, functions and triggers, imports, the table designer, the diagram, query plans, and see or stop what runs
 - Connect to IBM Db2 for Linux, Unix and Windows without its client: browse and edit rows, transactions, SQL PL procedures, functions and triggers, imports, the table designer, the diagram, query plans, and see or stop what runs
+- Send a table or a result to Google Sheets, into a new tab or in place of what a tab holds, by hand or on a schedule. This needs the key file of a service account of Google Cloud
 
 ## 1.79 (29 December 2026)
 

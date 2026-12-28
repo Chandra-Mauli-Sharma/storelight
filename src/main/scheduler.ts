@@ -1,5 +1,7 @@
 import { join } from 'node:path'
+import type { StreamSink } from '../core/driver'
 import { DbError, toErrorInfo } from '../core/errors'
+import { writeSheet } from '../core/sheets'
 import { Workspace } from '../core/workspace'
 import { CARD_ROWS, numberOf } from '../shared/dashboard'
 import { announce, dueAt, fileNameFor, MAX_SCHEDULES, scheduleProblem, wrongText, type Schedule, type ScheduleRun } from '../shared/schedule'
@@ -46,7 +48,7 @@ export class Scheduler {
   }
 
   async save(raw: Schedule): Promise<void> {
-    const { id, name, connectionId, database, sql, repeat, tell, limit, save, checks, on, send, attach } = raw
+    const { id, name, connectionId, database, sql, repeat, tell, limit, save, checks, on, send, attach, sheet } = raw
     const problem = scheduleProblem(raw, this.host.profile(connectionId).engine)
     if (problem) throw new DbError(problem)
     const all = this.file.get()
@@ -54,7 +56,7 @@ export class Scheduler {
     if (!before && all.length >= MAX_SCHEDULES) throw new DbError(`There can be up to ${MAX_SCHEDULES} schedules.`)
     const next: Schedule = {
       id, name: name.trim().slice(0, 200), connectionId, database, sql, repeat: 'minutes' in repeat ? { minutes: repeat.minutes } : { time: repeat.time, days: [...repeat.days].sort() },
-      tell, ...(send?.length ? { send: [...new Set(send.map(String))] } : {}), ...(attach && save ? { attach: true } : {}), ...(tell === 'above' || tell === 'below' ? { limit: limit!.trim() } : {}), save: save && { folder: save.folder, format: save.format, replace: save.replace }, ...(checks ? { checks: { schema: checks.schema, table: checks.table } } : {}), on, since: Date.now(), ...(before?.last ? { last: before.last } : {}),
+      tell, ...(send?.length ? { send: [...new Set(send.map(String))] } : {}), ...(attach && save ? { attach: true } : {}), ...(tell === 'above' || tell === 'below' ? { limit: limit!.trim() } : {}), save: save && { folder: save.folder, format: save.format, replace: save.replace }, ...(sheet && !save ? { sheet: { link: sheet.link.trim(), key: sheet.key.trim(), tab: sheet.tab.trim() } } : {}), ...(checks ? { checks: { schema: checks.schema, table: checks.table } } : {}), on, since: Date.now(), ...(before?.last ? { last: before.last } : {}),
     }
     await this.file.set([...all.filter((s) => s.id !== id), next].sort((a, b) => a.name.localeCompare(b.name)))
     this.host.changed()
@@ -112,18 +114,20 @@ export class Scheduler {
       workspace = new Workspace({ ...profile, readOnly: true, statementTimeoutMs: Math.min(profile.statementTimeoutMs || RUN_LIMIT_MS, RUN_LIMIT_MS) }, secrets)
       const sql = splitStatements(s.sql, profile.engine)[0]!.sql
       const open = workspace
-      if (!s.save) {
+      if (!s.save && !s.sheet) {
         const set = await open.readOnce('schedule', s.database, sql, CARD_ROWS, job.signal)
         rows = set.rows.length
         columns = set.columns
         first = set.rows[0]
         return result(s.checks && rows ? { wrong: wrongText(set.rows) } : {})
       }
-      const path = join(s.save.folder, fileNameFor(s, at))
-      await writeExport({ path, format: s.save.format, engine: profile.engine, table: null, jobId: crypto.randomUUID() }, job, (sink) => open.export(s.database, sql, {
+      const read = (sink: StreamSink): Promise<void> => open.export(s.database, sql, {
         columns: (c) => { columns = c; return sink.columns(c) },
         rows: (batch) => { first ??= batch[0]; rows += batch.length; return sink.rows(batch) },
-      }, job.signal))
+      }, job.signal)
+      if (!s.save) return result({ sheet: (await writeSheet(s.sheet!, true, job.signal, read)).url })
+      const path = join(s.save.folder, fileNameFor(s, at))
+      await writeExport({ path, format: s.save.format, engine: profile.engine, table: null, jobId: crypto.randomUUID() }, job, read)
       return result({ file: path })
     } catch (error) {
       const { message } = toErrorInfo(error)

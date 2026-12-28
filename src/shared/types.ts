@@ -1,5 +1,6 @@
 import { mssqlSignIn, signsInElsewhere } from './mssql'
 import type { CustomKeys } from './keys'
+import type { SheetPlace } from './sheets'
 export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'cosmos' | 'oracle' | 'bigquery' | 'snowflake' | 'trino' | 'influx' | 'couch' | 'neo4j' | 'firestore' | 'qdrant' | 'spanner' | 'redshift' | 'databricks' | 'hana' | 'db2'
 /** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. The languages of Cassandra, DynamoDB and InfluxDB look like SQL and lack most of it. */
 export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'cosmos' | 'influx' | 'couch' | 'neo4j' | 'firestore' | 'qdrant'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'influx' && engine !== 'couch' && engine !== 'firestore' && engine !== 'neo4j' && engine !== 'qdrant'
@@ -313,6 +314,14 @@ export interface ExportRequest {
   source: { sql: string } | { browse: BrowseRequest }
   suggestedName: string
   /** Puts made-up values in place of personal ones. */
+  personal?: true
+}
+export interface SheetRequest {
+  jobId: string
+  source: ExportRequest['source'] | { columns: ResultColumn[]; rows: Cell[][] }
+  place: SheetPlace
+  /** Puts the rows in place of what the tab holds. Without it, a tab with this name is an error. */
+  replace: boolean
   personal?: true
 }
 export interface ExportProgress {

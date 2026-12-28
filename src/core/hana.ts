@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { connect as tcp } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
-import hdb, { type Client, type Column, type Cursor, type Large, type ServerFailure } from 'hdb'
+import type { Client, Column, Cursor, Large, ServerFailure } from 'hdb'
 import type { Diagram } from '../shared/diagram'
 import { fromCesu, hanaDefault, hanaKind, hanaType, plainDecimal, shapeText } from '../shared/hana'
 import { judge, literal, qualified, tokenize } from '../shared/sql'
@@ -87,6 +87,8 @@ async function dialServer({ profile, secrets, dial }: OpenOptions): Promise<{ cl
   })
   const safe = tls && (profile.tls.mode !== 'prefer' || (await speaksTls(socket, Math.min(4000, profile.connectTimeoutMs)))) ? tls : null
   const tenant = profile.database.trim()
+  // Read only when needed, because Node warns about old code in it, which would show in the command line tool.
+  const { default: hdb } = await import('hdb')
   const client = hdb.createClient({
     host, port: profile.port, user: profile.user, password: secrets.password ?? '', dataFormatSupport: 8, initializationTimeout: profile.connectTimeoutMs, 'SESSIONVARIABLE:APPLICATION': 'Storelight', ...(tenant ? { databaseName: tenant } : {}),
   })

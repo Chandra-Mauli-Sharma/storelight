@@ -1,12 +1,13 @@
 /** Queries that the app runs by itself at set times. */
 import { grouped } from './dashboard'
+import { sheetProblem, type SheetPlace } from './sheets'
 import { judge, splitStatements } from './sql'
 import { isClipped, type Cell, type Engine, type TextFormat } from './types'
 
 export type Repeat = { minutes: number } | { /** HH:MM, by the clock of this computer. */ time: string; /** 0 is Sunday. */ days: number[] }
 export type Tell = 'always' | 'rows' | 'empty' | 'above' | 'below' | 'never'
 export type SaveFormat = Extract<TextFormat, 'csv' | 'json'> | 'xlsx'
-export interface ScheduleRun { at: number; ms: number; rows: number; value: number | null; file?: string; error?: string; /** For data checks: what was wrong, in words. */ wrong?: string }
+export interface ScheduleRun { at: number; ms: number; rows: number; value: number | null; file?: string; /** The address of the tab that was written to. */ sheet?: string; error?: string; /** For data checks: what was wrong, in words. */ wrong?: string }
 export interface Schedule {
   id: string
   name: string
@@ -23,6 +24,8 @@ export interface Schedule {
   /** For above and below. */
   limit?: string
   save: { folder: string; format: SaveFormat; /** One file that is always the newest, or a file for each run. */ replace: boolean } | null
+  /** The tab of a Google spreadsheet that always holds the newest rows. */
+  sheet?: SheetPlace
   /** The table whose checks this runs. */
   checks?: { schema: string; table: string }
   on: boolean
@@ -81,7 +84,8 @@ export function scheduleProblem(s: Schedule, engine: Engine): string | null {
   if ('minutes' in s.repeat ? !Number.isInteger(s.repeat.minutes) || s.repeat.minutes < 1 || s.repeat.minutes > 1440 : !isTime(s.repeat.time)) return 'Choose when it should run.'
   if ('days' in s.repeat && (!s.repeat.days.length || s.repeat.days.some((d) => !EVERY_DAY.includes(d)))) return 'Choose at least one day.'
   if ((s.tell === 'above' || s.tell === 'below') && (!s.limit?.trim() || !Number.isFinite(Number(s.limit)))) return 'Enter the number to compare with.'
-  if (s.tell === 'never' && !s.save) return 'Choose a notification, a file, or both.'
+  if (s.sheet) { const wrong = sheetProblem(s.sheet); if (wrong) return wrong }
+  if (s.tell === 'never' && !s.save && !s.sheet) return 'Choose a notification, a file, or both.'
   return null
 }
 

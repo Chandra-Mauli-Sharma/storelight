@@ -1045,5 +1045,17 @@
   "What it changed is taken back.": "इसके बदलाव वापस ले लिए गए हैं।",
   "Only the first {0} rows are shown.": "केवल पहली {0} पंक्तियाँ दिख रही हैं।",
   "{0}, line by line": "{0}, लाइन दर लाइन",
-  "Go through line by line…": "लाइन दर लाइन चलाएँ…"
+  "Go through line by line…": "लाइन दर लाइन चलाएँ…",
+  "Google Sheets…": "Google Sheets…",
+  "Address of the spreadsheet": "स्प्रेडशीट का पता",
+  "Name of the tab": "टैब का नाम",
+  "Send to Google Sheets": "Google Sheets में भेजें",
+  "Send rows": "पंक्तियाँ भेजें",
+  "Do not send": "न भेजें",
+  "Replace everything in this tab when it is there already": "यह टैब पहले से हो तो उसका सब कुछ बदल दें",
+  "Copy the rows shown and open an empty spreadsheet": "दिख रही पंक्तियाँ कॉपी करें और खाली स्प्रेडशीट खोलें",
+  "No key file? {0}, then paste them there.": "की फ़ाइल नहीं है? {0}, फिर उन्हें वहाँ पेस्ट करें।",
+  "Share the spreadsheet with the email address of the service account, as an editor. The key file stays on this computer.": "स्प्रेडशीट को सर्विस अकाउंट के ईमेल पते के साथ एडिटर के रूप में शेयर करें। की फ़ाइल इसी कंप्यूटर पर रहती है।",
+  "Paste the address of a spreadsheet.": "स्प्रेडशीट का पता पेस्ट करें।",
+  "Each run replaces everything in this tab.": "हर बार इस टैब का सब कुछ बदल जाता है।"
 }

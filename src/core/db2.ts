@@ -1,7 +1,7 @@
 import { connect as tcp, type Server, type Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
-import { Db2Connection, newConfig, type Config, type QueryStreamRow } from '@justybase/db2'
+import type { Config, Db2Connection, QueryStreamRow } from '@justybase/db2'
 import { createTableSql, draftFrom } from '../shared/ddl'
 import { db2Kind, db2Type } from '../shared/db2'
 import type { Diagram } from '../shared/diagram'
@@ -105,6 +105,7 @@ async function dialServer({ profile, secrets, dial }: OpenOptions): Promise<Open
     let first: Duplex | null = await secure()
     door = await openDoor(() => { const one = first; first = null; return one ? Promise.resolve(one) : secure() })
   }
+  const { Db2Connection: Driver, newConfig } = await import('@justybase/db2')
   const address = door?.address()
   const config: Config = {
     ...newConfig(), host: door ? '127.0.0.1' : host, port: address && typeof address === 'object' ? address.port : profile.port, database: profile.database.trim(), user: profile.user, password: secrets.password ?? '', timeoutMs: profile.connectTimeoutMs, useSsl: false,
@@ -113,8 +114,8 @@ async function dialServer({ profile, secrets, dial }: OpenOptions): Promise<Open
     securityMechanism: safe ? 0 : 9,
   }
   try {
-    const db = await Db2Connection.connect(config).catch((error: Error & { category?: string }) => {
-      if (config.securityMechanism === 9 && error.category === 'unsupported-feature') return Db2Connection.connect({ ...config, securityMechanism: 0 })
+    const db = await Driver.connect(config).catch((error: Error & { category?: string }) => {
+      if (config.securityMechanism === 9 && error.category === 'unsupported-feature') return Driver.connect({ ...config, securityMechanism: 0 })
       throw error
     })
     return { db, door, encrypted: safe !== null }
