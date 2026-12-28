@@ -82,6 +82,8 @@ export class PostgresSession implements DbSession {
   private cancelling: Promise<void> | null = null
   private notices: string[] = []
   private readonly typeNames = new Map<number, string>()
+  /** Told of each notice as it comes, and not only at the end of the statement. */
+  heard: ((message: string) => void) | null = null
 
   protected constructor(
     private readonly client: pg.Client,
@@ -96,6 +98,7 @@ export class PostgresSession implements DbSession {
     client.on('error', died)
     client.on('end', died)
     client.on('notice', (notice) => {
+      this.heard?.(notice.message ?? '')
       if (this.notices.length < 100) this.notices.push(`${notice.severity ?? 'NOTICE'}: ${notice.message ?? ''}`)
     })
   }
@@ -164,6 +167,16 @@ export class PostgresSession implements DbSession {
     set.notices = this.notices
     set.columns = await this.describeFields(fields)
     return [set]
+  }
+
+  /**
+   * Sends a short query as one message, and gives its rows. Functions that wait in the server for something else, such
+   * as those of its debugger, give up when anything more arrives from here, as it does when rows are read bit by bit.
+   */
+  async ask(sql: string): Promise<(string | null)[][]> {
+    const lost = this.gone.then((): never => { throw new DbError('The connection to the server was lost.', { code: 'CONNECTION_LOST' }) })
+    const { rows } = await Promise.race([this.client.query({ text: sql, rowMode: 'array', types: RAW_TYPES }), lost])
+    return rows as (string | null)[][]
   }
 
   private async readCursor(sql: string, maxRows: number, set: ResultSet): Promise<Field[]> {
@@ -264,8 +277,7 @@ export class PostgresSession implements DbSession {
         const { client } = await dialServer(this.options)
         await client.query('SELECT pg_cancel_backend($1)', [this.pid]).finally(() => client.end())
       } catch {
-        this.dead = true
-        ;(this.client as unknown as { connection: { stream: Duplex } }).connection.stream.destroy()
+        this.abandon()
       }
     })()
     return this.cancelling
@@ -307,6 +319,12 @@ export class PostgresSession implements DbSession {
     await this.client.query(channels.map((c) => `LISTEN ${quoteIdent(c, 'postgres')}`).join('; '))
     ready()
     return lost
+  }
+
+  /** Drops the connection at once, whatever the server is doing with it. */
+  abandon(): void {
+    this.dead = true
+    ;(this.client as unknown as { connection: { stream: Duplex } }).connection.stream.destroy()
   }
 
   async close(): Promise<void> {

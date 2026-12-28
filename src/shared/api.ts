@@ -7,6 +7,7 @@ import type { Embedder } from './nearest'
 import type { AssistantPiece, AssistantRequest, AssistantSettings, AssistantStatus } from './assistant'
 import type { ColumnSummary } from './columnSummary'
 import type { Combined, CombinedAgain, CombinedTable, CombineRequest } from './combine'
+import type { DebugAnswer, DebugRoutine, DebugStart, DebugStep, DebugStop } from './debug'
 import type { Dashboard } from './dashboard'
 import type { Notebook } from './notebook'
 import type { Place, PlaceInput } from './places'
@@ -178,6 +179,15 @@ export interface Requests {
   /** Stays open until `stopListening`, and what comes in arrives through onLive. */
   listen(id: string, listener: string, database: string, channels: string[]): void
   stopListening(listener: string): void
+  /** Reads a function or procedure that is to be gone through line by line. */
+  debugOpen(id: string, database: string, schema: string, object: Pick<DbObject, 'name' | 'signature'>): DebugRoutine
+  /** Each run has a key of its own, which the other calls name. */
+  debugStart(id: string, key: string, database: string, start: DebugStart): DebugAnswer
+  debugStep(key: string, how: DebugStep): DebugAnswer
+  debugLook(key: string, frame: number): DebugStop
+  debugMark(key: string, oid: string, line: number, on: boolean): void
+  debugChange(key: string, name: string, line: number, value: string): DebugStop
+  debugEnd(key: string): void
   stopProcess(id: string, tab: string, process: ServerProcess, what: 'query' | 'connection'): void
   /** Changes the structure of the database. */
   applySchema(id: string, database: string, statements: string[]): void

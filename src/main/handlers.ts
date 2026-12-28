@@ -14,6 +14,7 @@ import { MAX_CHECKS, sameTable, type TableChecks } from '../shared/dataChecks'
 import { MAX_KEPT, type KeptShape, type SchemaShape } from '../shared/compare'
 import { copyTables } from '../core/copy'
 import { findPeople, findPerson } from '../core/people'
+import { Debugging, readRoutine } from '../core/debugger'
 import { Rehearsals } from '../core/rehearse'
 import { pickSubset } from '../core/subset'
 import { mongoColumn } from '../core/mongo'
@@ -104,6 +105,8 @@ export class App {
   private readonly workspaces = new Map<string, Workspace>()
   private readonly exports = new Map<string, AbortController>()
   private readonly listeners = new Map<string, { connection: string; job: AbortController }>()
+  /** Functions that are gone through line by line, each by the key of its tab. */
+  private readonly debugs = new Map<string, { connection: string; run: Debugging }>()
   private readonly timers = new Map<string, AbortController>()
   private readonly historyFile: JsonFile<HistoryEntry[]>
   private readonly settingsFile: JsonFile<Settings>
@@ -246,6 +249,7 @@ export class App {
     for (const job of this.exports.values()) job.abort()
     for (const { job } of this.listeners.values()) job.abort()
     this.assistant.stopAll()
+    await this.endDebugs(() => true)
     await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.health.stop().catch(() => {}), this.phone.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
@@ -352,6 +356,18 @@ export class App {
 
   private aiEntries(): HistoryEntry[] {
     return this.historyFile.get().filter((h) => h.source && h.source !== 'Ask AI').map((h) => { const undo = h.undone ? 'done' : this.ai.undoState(h.id); return undo ? { ...h, undo } : h })
+  }
+
+  private debugging(key: string): Debugging {
+    const found = this.debugs.get(key)
+    if (!found) throw new DbError('This has ended already. Start it again.')
+    return found.run
+  }
+  /** Lets functions go that wait at a line, because the server would hold them for good. */
+  private async endDebugs(which: (debug: { connection: string }) => boolean): Promise<void> {
+    const ending = [...this.debugs].filter(([, d]) => which(d))
+    for (const [key] of ending) this.debugs.delete(key)
+    await Promise.all(ending.map(([, d]) => d.run.end().catch(() => {})))
   }
 
   private async remember(entries: HistoryEntry[]): Promise<void> {
@@ -595,6 +611,7 @@ export class App {
     disconnect: async (id) => {
       const workspace = this.workspaces.get(id)
       for (const l of this.listeners.values()) if (l.connection === id) l.job.abort()
+      await this.endDebugs((d) => d.connection === id)
       this.workspaces.delete(id)
       this.openSecrets.delete(id)
       if (workspace) this.windows.tellOthers({ gone: id } satisfies Elsewhere)
@@ -951,6 +968,29 @@ export class App {
       }
     },
     stopListening: (listener) => this.listeners.get(listener)?.job.abort(),
+    debugOpen: (id, database, schema, object) => this.workspace(id).catalog(database, (s) => readRoutine(s, schema, object)),
+    debugStart: async (id, key, database, start) => {
+      const workspace = this.workspace(id)
+      await this.debugs.get(key)?.run.end()
+      const run = new Debugging(workspace, database, start)
+      this.debugs.set(key, { connection: id, run })
+      const at = Date.now()
+      const answer = await run.start().catch((error: unknown) => { this.debugs.delete(key); throw error })
+      await this.remember([{
+        id: crypto.randomUUID(), at, connectionId: id, connectionName: workspace.profile.name, database,
+        sql: redact(`-- Went through it line by line${start.keep ? '' : ', and took back what it did'}\n${start.call}`), durationMs: Date.now() - at, ok: !answer.end?.error, rows: null,
+      }])
+      return answer
+    },
+    debugStep: (key, how) => this.debugging(key).step(how),
+    debugLook: (key, frame) => this.debugging(key).lookAt(frame),
+    debugMark: (key, oid, line, on) => this.debugging(key).mark(oid, line, on),
+    debugChange: (key, name, line, value) => this.debugging(key).change(name, line, value),
+    debugEnd: async (key) => {
+      const debug = this.debugs.get(key)
+      this.debugs.delete(key)
+      await debug?.run.end()
+    },
     stopProcess: async (id, tab, process, what) => {
       const workspace = this.workspace(id)
       const at = Date.now()
