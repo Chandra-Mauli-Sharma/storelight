@@ -1428,7 +1428,8 @@ it('filters the sidebar to what matches, and goes through it with the keyboard',
   await filter.press('Escape')
   expect(await filter.inputValue()).toBe('')
   await items.first().press('End')
-  await expect.poll(async () => page.evaluate(() => document.activeElement!.getAttribute('role'))).toBe('treeitem')
+  // The last row is drawn first and then gets the focus. A key that is pressed before that goes nowhere.
+  await expect.poll(async () => page.evaluate(() => Number((document.activeElement as HTMLElement).dataset['index'] ?? 0))).toBeGreaterThan(0)
   await page.keyboard.press('Home')
   await expect.poll(async () => page.evaluate(() => (document.activeElement as HTMLElement).dataset['index'])).toBe('0')
 })
