@@ -23,7 +23,7 @@ export async function readShape(session: DbSession, engine: Engine, schema: stri
   if (engine === 'sqlite') {
     // Tables that belong to a virtual one come and go with it, and those of SQLite itself cannot be changed.
     const all = await read(
-      `SELECT m.type, m.name, m.tbl_name, m.sql FROM ${quoteIdent(schema, engine)}.sqlite_schema m WHERE m.sql IS NOT NULL AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+      `SELECT m.type, m.name, m.tbl_name, m.sql FROM ${quoteIdent(schema, engine)}.sqlite_schema m WHERE m.sql IS NOT NULL AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND m.tbl_name NOT LIKE '\\_cf\\_%' ESCAPE '\\'
          AND m.tbl_name NOT IN (SELECT name FROM pragma_table_list WHERE type = 'shadow' AND schema = ${literal(schema, 'text', engine)}) ORDER BY m.name COLLATE NOCASE`,
     )
     const tables = all.filter(([type]) => type === 'table').map(([, name, , sql]) => parseSqliteTable(name!, sql!))

@@ -25,7 +25,7 @@ const digest = (row: Row): string => createHash('sha1').update(JSON.stringify(ro
 
 /** Reads each table as it was at one moment, with times written alike on every server. */
 async function begin(session: DbSession, engine: Engine): Promise<void> {
-  const run = async (sql: string): Promise<void> => void (await session.execute(sql, { maxRows: 1 }))
+  const run = async (sql: string): Promise<void> => void (await session.execute(sql, { maxRows: 1, readOnly: true }))
   if (engine === 'postgres') await run("SET TIME ZONE 'UTC'")
   if (engine === 'mysql') await run("SET time_zone = '+00:00'")
   if (engine === 'mssql') {

@@ -60,6 +60,8 @@ import { qdrantColumn } from '../shared/qdrant'
 import { fireColumn } from '../shared/firestore'
 import { cypherFields } from '../shared/cypher'
 import { influxFields } from '../shared/influx'
+import type { BackupSink } from '../core/backup'
+import { remoteOf } from '../shared/remoteSqlite'
 import { canBeOpen, hasSchemas, isFile, mainSchema } from '../shared/types'
 import type { Timing } from '../shared/speedup'
 import type { Branch, ExportFormat, ExportProgress, ExportRequest, HistoryEntry, LiveBatch, LiveMessage, OpenedFiles, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
@@ -692,7 +694,8 @@ export class App {
     backup: async (id, database, jobId, schema) => {
       const workspace = this.workspace(id)
       const { engine, name } = workspace.profile
-      const extension = isFile(engine) ? engine : 'sql'
+      const remote = engine === 'sqlite' && remoteOf(workspace.profile.file) !== null
+      const extension = isFile(engine) && !remote ? engine : 'sql'
       const stamp = new Date().toISOString().slice(0, 10)
       const path = await this.askWhereToSave(`${isFile(engine) ? name.replace(/\.\w+$/, '') : schema || database}-${stamp}.${extension}`, [{ name: { sql: 'SQL', sqlite: 'SQLite', duckdb: 'DuckDB' }[extension as 'sql' | 'sqlite' | 'duckdb'], extensions: [extension] }])
       if (!path) return null
@@ -702,7 +705,7 @@ export class App {
       let rows = 0
       let reported = 0
       try {
-        if (engine === 'sqlite') await workspace.backupSqlite(partial, job.signal)
+        if (engine === 'sqlite' && !remote) await workspace.backupSqlite(partial, job.signal)
         else if (engine === 'duckdb') await workspace.backupDuckdb(partial, job.signal)
         else {
           const file = createWriteStream(partial, { mode: 0o600 })
@@ -710,14 +713,15 @@ export class App {
           else {
             const failed = new Promise<never>((_, reject) => file.on('error', (error) => { job.abort(); reject(error) }))
             failed.catch(() => {})
-            const work = workspace.backupScript(database, {
+            const sink: BackupSink = {
               write: async (text) => { if (!file.write(text)) await once(file, 'drain', { signal: job.signal }) },
               progress: (n, table) => {
                 if (Date.now() - reported < 200) return
                 reported = Date.now()
                 this.progress({ jobId, rows: n, note: table })
               },
-            }, job.signal, schema)
+            }
+            const work = remote ? workspace.backupRemote(database, sink, job.signal) : workspace.backupScript(database, sink, job.signal, schema)
             work.catch(() => {})
             rows = await Promise.race([work, failed])
             await Promise.race([new Promise<void>((resolve) => file.end(resolve)), failed])

@@ -81,7 +81,7 @@ export async function copyTables(from: Place, to: Place, request: CopyRequest & 
         const [set] = await source.execute('SELECT snapshot_isolation_state FROM sys.databases WHERE database_id = DB_ID()', { maxRows: 1 })
         if (set!.rows[0]?.[0] === '1') await source.execute('SET TRANSACTION ISOLATION LEVEL SNAPSHOT', { maxRows: 0 })
       }
-      await source.execute(a === 'sqlite' || a === 'mssql' ? 'BEGIN' : a === 'duckdb' ? 'BEGIN TRANSACTION READ ONLY' : a === 'oracle' ? 'START TRANSACTION READ ONLY' : a === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', { maxRows: 0 })
+      await source.execute(a === 'sqlite' || a === 'mssql' ? 'BEGIN' : a === 'duckdb' ? 'BEGIN TRANSACTION READ ONLY' : a === 'oracle' ? 'START TRANSACTION READ ONLY' : a === 'mysql' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', { maxRows: 0, ...(a === 'sqlite' ? { readOnly: true } : {}) })
     }
     const out: CopyResult[] = []
     const keys: { result: CopyResult; sql: string }[] = []
@@ -284,13 +284,15 @@ async function copyRows(
   const alone = new Set([goal.rowKey, ...goal.indexes.filter((i) => i.unique).map((i) => i.columns), ...detail.indexes.filter((i) => i.unique).map((i) => i.columns)].flat())
   const swap = standIns ? standInRows(pairs.map((p) => p.from), standIns.key, standIns.names, detail.name, (c) => ({ number: pairs[c]!.to.kind === 'number', unique: alone.has(pairs[c]!.to.name), most: textLimit(pairs[c]!.to.type) })) : (rows: Cell[][]) => rows
   let done = 0
-  await target.execute('BEGIN', { maxRows: 0 })
+  // Cloudflare D1 saves each statement at once.
+  const whole = b !== 'sqlite' || target.atomic !== false
+  if (whole) await target.execute('BEGIN', { maxRows: 0 })
   try {
     for (const condition of picked ? conditionsFor(picked, detail, a as SqlEngine) : ['']) await source.stream(`SELECT ${pairs.map((p) => quoteIdent(p.from.name, a)).join(', ')} FROM ${qualified(detail.schema, detail.name, a)}${condition ? ` WHERE ${condition}` : ''}`, {
       columns: () => {},
       rows: async (rows) => {
         const plain = (swap(rows) as (string | null)[][]).map((row) => row.map((v, i) => convertValue(v, pairs[i]!.from, pairs[i]!.to, a, b)))
-        for (const part of chunkRows(plain, b === 'oracle' ? 100 : undefined)) {
+        for (const part of chunkRows(plain, b === 'oracle' ? 100 : undefined, target.longest)) {
           signal.throwIfAborted()
           try {
             const [set] = await target.execute(insertSql(names, part.map((r) => rowValues(r, names, goal, b)), goal, b, true), { maxRows: 0 })
@@ -298,7 +300,7 @@ async function copyRows(
           } catch (error) {
             signal.throwIfAborted()
             const { position: _position, message, ...info } = toErrorInfo(error)
-            throw new DbError(message, { ...info, detail: `The problem is between rows ${done + 1} and ${done + part.length}.` })
+            throw new DbError(message, { ...info, detail: `The problem is between rows ${done + 1} and ${done + part.length}.${whole || !done ? '' : ' The rows before them were copied already.'}` })
           }
           done += part.length
           progress(done)
@@ -314,10 +316,10 @@ async function copyRows(
         `SELECT pg_catalog.setval(s, greatest((SELECT max(${name}) FROM ${table}), 1)) FROM pg_catalog.pg_get_serial_sequence(${literal(table, 'text', b)}, ${literal(numbered.name, 'text', b)}) AS s WHERE s IS NOT NULL`, { maxRows: 1 },
       )
     }
-    await target.execute('COMMIT', { maxRows: 0 })
+    if (whole) await target.execute('COMMIT', { maxRows: 0 })
     return done
   } catch (error) {
-    if (target.alive) await target.execute('ROLLBACK', { maxRows: 0 }).catch(() => target.close())
+    if (whole && target.alive) await target.execute('ROLLBACK', { maxRows: 0 }).catch(() => target.close())
     throw error
   }
 }

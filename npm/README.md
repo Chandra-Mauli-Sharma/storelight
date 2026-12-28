@@ -32,6 +32,7 @@ No database at hand? [Try it in your browser](https://chandra-mauli-sharma.githu
 | **SQL Server** | Query, edit, design tables, routines and triggers, manage users, back up |
 | **Oracle** | Query, edit, design tables, run and edit PL/SQL with packages and triggers, manage users, compare, back up |
 | **SQLite** | Query, edit, design tables, views and triggers, back up |
+| **Turso, libSQL and Cloudflare D1** | Query, edit, design tables, views and triggers, back up |
 | **DuckDB** | Query, edit, design tables, macros, query plans, back up |
 | **ClickHouse** | Query, browse, chart, explain, import and export |
 | **BigQuery** | The same, with a limit on what a query may read and cost (new) |

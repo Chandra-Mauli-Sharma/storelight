@@ -7,6 +7,7 @@ import { dynamoOptions, writeDynamoOptions } from '../shared/dynamo'
 import { redisDatabase } from '../core/redis'
 import { parseKeys } from '../shared/keys'
 import { mssqlOptions, writeMssqlOptions } from '../shared/mssql'
+import { cleanRemote, remoteName, remoteOf } from '../shared/remoteSqlite'
 import { isFile, isSql, isStateless, COLORS, LANGUAGES, type ConnectionProfile, type Secrets, type Settings } from '../shared/types'
 
 const text = (value: unknown, max = 1000): string => {
@@ -62,6 +63,15 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   if (isFile(profile.engine)) {
     profile.file = text(p.file ?? '').trim()
     if (!profile.file) throw new DbError('Choose a database file.')
+    if (profile.engine === 'sqlite' && /^(?:libsql|https?|wss?|d1):/i.test(profile.file)) {
+      // A token in the address would be kept where anyone can read it.
+      try { profile.file = cleanRemote(profile.file) } catch (error) { throw new DbError((error as Error).message) }
+      profile.ssh.enabled = false
+      // Each statement can reach a session of its own there.
+      delete profile.startSql
+      if (!profile.name) profile.name = remoteName(remoteOf(profile.file)!)
+      return profile
+    }
     if (!/^(?:\/|~\/|[a-z]:[\\/])/i.test(profile.file)) throw new DbError('Give the full path of the file, starting with / or ~/.')
     profile.ssh.enabled = false
     if (!profile.name) profile.name = profile.file.split(/[\\/]/).at(-1)!

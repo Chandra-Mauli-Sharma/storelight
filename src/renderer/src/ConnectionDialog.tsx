@@ -3,6 +3,7 @@ import { FIRESTORE_HOST } from '../../shared/firestore'
 import { MSSQL_SIGN_INS, mssqlSignIn, signsInElsewhere, writeMssqlOptions, type MssqlOptions, type MssqlSignIn } from '../../shared/mssql'
 import { isSnowflake, snowflakeHost, writeSnowflakeOptions, type SnowflakeOptions } from '../../shared/snowflake'
 import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/dynamo'
+import { remoteName, remoteOf, serviceName } from '../../shared/remoteSqlite'
 import { useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
 import { type BeforeCommand, isFile, isSql, isStateless, type ConnectionProfile, type Engine, type ProfileSummary, type ProxyConfig, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
@@ -60,6 +61,16 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   })
   const setTls = (change: Partial<ConnectionProfile['tls']>): void => set({ tls: { ...p.tls, ...change } })
   const onFile = isFile(p.engine)
+  /** Where a SQLite database is: a file on this computer, a libSQL server or Cloudflare D1. */
+  const [lite, setLite] = useState<'file' | 'libsql' | 'd1'>(remoteOf(p.file)?.kind ?? 'file')
+  const place = p.engine === 'sqlite' ? lite : 'file'
+  const [, d1Account = '', d1Database = ''] = /^d1:\/\/([^/?]*)\/?([^?]*)/i.exec(p.file ?? '') ?? []
+  // Cloudflare shows both in the address of the page of a database, so that can be pasted too.
+  const setD1 = (account: string, database: string): void => {
+    const page = /dash\.cloudflare\.com\/([\da-f]{32})\/.*\/([\da-f-]{36})/i.exec(account) ?? /dash\.cloudflare\.com\/([\da-f]{32})\/.*\/([\da-f-]{36})/i.exec(database)
+    const [a, b] = page ? [page[1]!, page[2]!] : [account.trim(), database.trim()]
+    set({ file: a || b ? `d1://${a}/${b}${/\?.*$/.exec(p.file ?? '')?.[0] ?? ''}` : '' })
+  }
   const mongo = p.engine === 'mongodb'
   const redis = p.engine === 'redis'
   const click = p.engine === 'clickhouse'
@@ -101,6 +112,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const signin = mssqlSignIn(ms ? p.options : '')
   const setMs = (change: MssqlOptions): void => set({ options: writeMssqlOptions({ ...msOptions, ...change }) })
   const setEngine = (engine: Engine): void => set({
+    ...(engine !== p.engine && remoteOf(p.file) ? { file: '' } : {}),
     engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: engine === 'bigquery' ? BIGQUERY_HOST : engine === 'firestore' ? FIRESTORE_HOST : engine === 'snowflake' && !snow ? '' : (big || snow || fire) && engine !== p.engine ? '127.0.0.1' : p.host || '127.0.0.1',
     ...(engine !== p.engine && (big || snow || fire || engine === 'firestore' || isStateless(engine)) ? { options: '', database: '' } : engine !== p.engine && (ms || engine === 'mssql') ? { options: '' } : {}),
     user: p.user === DEFAULT_USER[p.engine] ? DEFAULT_USER[engine] : p.user,
@@ -112,7 +124,14 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
     const { engine, host, port, database, user, password, tls, file, srv = false, options = '' } = parsed
     if (file !== undefined) {
       set({ engine, file })
+      const remote = engine === 'sqlite' ? remoteOf(file) : null
+      setLite(remote?.kind ?? 'file')
+      if (password !== undefined) setSecrets((s) => ({ ...s, password }))
       setUrl('')
+      if (remote) {
+        setUrlNote({ good: true, text: `Filled in ${serviceName(remote)}${password === undefined ? '. Enter its token below.' : ', with its token.'}` })
+        return true
+      }
       setUrlNote({ good: true, text: `Filled in the ${NAMES[engine]} file ${file}` })
       return true
     }
@@ -137,7 +156,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
         const answered = await withKeychain(() => (team ? teamApi.testTeamConnection : api.testProfile)(profile, secrets))
         if (!answered) break
         const info: ServerInfo = answered.value
-        setOutcome({ good: true, text: isFile(profile.engine) ? `The file opens with ${info.flavor} ${info.version}.` : `Connected to ${`${info.flavor} ${info.version}`.trim()}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
+        setOutcome({ good: true, text: isFile(profile.engine) && !info.service ? `The file opens with ${info.flavor} ${info.version}.` : `Connected to ${info.service ?? `${info.flavor} ${info.version}`.trim()}. ${info.encrypted ? 'The connection is encrypted.' : profile.ssh.enabled ? 'It is protected by the SSH tunnel.' : 'The connection is not encrypted.'}` })
         break
       } catch (error) {
         const info = errorInfo(error)
@@ -208,7 +227,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
         <button onClick={() => void test()} disabled={busy !== null || urlNote?.good === false}>{busy === 'test' ? 'Testing' : 'Test'}</button>
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file : !p.host || ((big || fire) && !cloud.get('project') && !cloud.get('key'))) || urlNote?.good === false}>{team ? 'Save' : 'Save and connect'}</button>
+        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file || (place === 'd1' && (!d1Account || !d1Database)) : !p.host || ((big || fire) && !cloud.get('project') && !cloud.get('key'))) || urlNote?.good === false}>{team ? 'Save' : 'Save and connect'}</button>
       </>
     }>
       <form className="connection-form" onSubmit={(e) => { e.preventDefault(); if (urlNote?.good !== false) void save() }}>
@@ -234,7 +253,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={place !== 'file' ? (remoteOf(p.file) ? remoteName(remoteOf(p.file)!) : '') : onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label data-app-only className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
@@ -245,11 +264,37 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
         </div>
         {onFile && (
           <>
-            <div className="row">
+            {p.engine === 'sqlite' && <div className="row">
+              <label className="field"><span>Where it is</span><select value={lite} onChange={(e) => { setLite(e.target.value as typeof lite); set({ file: '' }) }}>
+                <option value="file">A file on this computer</option><option value="libsql">Turso, or another libSQL server</option><option value="d1">Cloudflare D1</option>
+              </select></label>
+            </div>}
+            {place === 'libsql' && <div className="row">
+              <label className="field wide"><span>Address</span><input value={p.file ?? ''} spellCheck={false} placeholder="libsql://shop-me.turso.io" title="In Turso, open the database and copy its URL. A server of your own can be http://127.0.0.1:8080."
+                onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => set({ file: e.target.value })}
+                onBlur={() => { const typed = p.file?.trim(); if (typed && !typed.includes('://')) set({ file: `libsql://${typed}` }) }} /></label>
+            </div>}
+            {place === 'd1' && <div className="row">
+              <label className="field"><span>Account ID</span><input className="mono" value={d1Account} spellCheck={false} onChange={(e) => setD1(e.target.value, d1Database)} /></label>
+              <label className="field"><span>Database ID</span><input className="mono" value={d1Database} spellCheck={false} onChange={(e) => setD1(d1Account, e.target.value)} /></label>
+            </div>}
+            {place !== 'file' && <>
+              <div className="row">
+                <label className="field"><span>{place === 'd1' ? 'API token' : 'Token'}</span><span className="with-button">
+                  <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={saved('password') || (place === 'd1' ? '' : 'If the server asks for one')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+                  {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
+                </span></label>
+              </div>
+              <p className="muted small">{place === 'd1'
+                ? 'Both IDs are in the address of the database’s page on the Cloudflare dashboard, which you can paste into either field. Make a token there under My Profile, API Tokens, with the permission D1 Edit. Cloudflare counts the rows that are read.'
+                : 'Make a token on the page of the database in Turso, or with: turso db tokens create. Turso counts the rows that are read.'}</p>
+              <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save token {SAVED_IN}</label>
+            </>}
+            {place === 'file' && <div className="row">
               {file('Database file', p.file ?? '', p.engine === 'duckdb' ? 'duckdb' : 'database', (path) => set({ file: path }), <button type="button" onClick={() => void attempt(() => api.pickFile(p.engine === 'duckdb' ? 'new-duckdb' : 'new-database')).then((path) => path && set({ file: path }))}>Create new</button>)}
-            </div>
+            </div>}
             <label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
-            <details open={Boolean(existing?.startSql)}><summary>Start-up SQL</summary>{startSql}</details>
+            {place === 'file' && <details open={Boolean(existing?.startSql)}><summary>Start-up SQL</summary>{startSql}</details>}
           </>
         )}
         {!onFile && (<>

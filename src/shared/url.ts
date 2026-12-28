@@ -3,6 +3,7 @@ import { BIGQUERY_HOST, bigqueryOptions, writeBigqueryOptions } from './bigquery
 import { mssqlOptions, signInOf, writeMssqlOptions } from './mssql'
 import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowflake'
 import { regionOf, writeDynamoOptions } from './dynamo'
+import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
 export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443 }
@@ -394,6 +395,14 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^dynamo(?:db)?:\/\/|^arn:aws[\w-]*:dynamodb:|^(?:https?:\/\/)?dynamodb\.[a-z\d-]+\.amazonaws\.com/i.test(bare)) return dynamoUrl(bare)
   if (/^(?:elastic(?:search)?|opensearch|es)(?:\+https?|s)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:9200|9243)(?:[/?]|$)|\.es\.[^/]+|\.(?:elastic-cloud\.com|elastic\.cloud|found\.io)(?:[:/?]|$))/i.test(bare)) return elasticUrl(bare)
   if (/^(?:redis|valkey)s?:\/\//i.test(bare)) return redisUrl(bare)
+  // A page of a Worker can be at any https address, so only those of Turso are read as a database.
+  if (/^(?:libsql|d1):\/\//i.test(bare) || /^(?:https|wss):\/\/[^/?#]+\.turso\.io(?:[/?#]|$)/i.test(bare)) {
+    try {
+      const address = cleanRemote(bare)
+      const token = tokenIn(bare)
+      return { engine: 'sqlite', host: '', port: 1, database: '', file: address, ...(token ? { password: token } : {}), tls: {} }
+    } catch { return null }
+  }
   const file = /^(?:jdbc:)?sqlite3?:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:sqlite3?|db3?)$/i.exec(bare)?.[0]
   const duck = /^(?:jdbc:)?duckdb:(?:\/\/(?=\/|~\/|[a-z]:)|(?!\/\/))((?:\/|~\/|[a-z]:[\\/])[^?#]*)/i.exec(bare)?.[1] ?? /^(?:\/|~\/|[a-z]:[\\/]).*\.(?:duckdb|ddb)$/i.exec(bare)?.[0]
   // SQLAlchemy writes an absolute path with four slashes.

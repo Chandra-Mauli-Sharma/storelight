@@ -2,6 +2,13 @@
 
 Newest first. Small fixes are left out.
 
+## 1.77 (28 December 2026)
+
+- Connect to Turso, any other libSQL server, and Cloudflare D1. They are under SQLite, and browsing, editing, the table designer, the diagram, import, copying and backup work as with a file
+- Checks in the table designer: a condition that every row has to keep, such as `price >= 0`. *Try it* counts the rows that break it before you save. For PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, and new DuckDB tables
+- A row that breaks a check says which condition it was
+- Move a tab to its own window: drag it out, right-click it, or choose *Move Tab to a New Window* in the View menu. Closing that window puts the tab back
+
 ## 1.76 (28 December 2026)
 
 For everyday work with queries and wide tables:

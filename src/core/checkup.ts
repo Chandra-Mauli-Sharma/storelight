@@ -197,7 +197,7 @@ async function duckdb(session: DbSession, schema: string): Promise<CheckReport> 
 }
 
 async function sqlite(session: DbSession): Promise<CheckReport> {
-  const own = "FROM pragma_table_list t WHERE t.schema = 'main' AND t.type = 'table' AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
+  const own = "FROM pragma_table_list t WHERE t.schema = 'main' AND t.type = 'table' AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND t.name NOT LIKE '\\_cf\\_%' ESCAPE '\\'"
   const tables = await rows(session, `SELECT t.name, (SELECT json_group_array(name) FROM (SELECT c.name FROM pragma_table_info(t.name) c WHERE c.pk > 0 ORDER BY c.pk)) ${own}`)
   const counted = new Map((await optional(session, 'SELECT tbl, max(CAST(stat AS INTEGER)) FROM main.sqlite_stat1 GROUP BY tbl')).map((r) => [r[0], number(r[1])]))
   const parts = await rows(session,

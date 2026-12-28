@@ -90,7 +90,7 @@ export class Migrator {
     const before = await this.find(file.name)
     if (!back && (before?.state === 'done' || before?.state === 'marked')) throw new DbError(`${file.name} has run already, ${before.by ? `by ${before.by}, ` : ''}at ${before.at}. Refresh to see it.`, { code: 'ALREADY_RUN' })
     if (back && !before) throw new DbError(`${file.name} has not run here, so there is nothing to take back. Refresh to see it.`, { code: 'NOT_RUN' })
-    const whole = isWhole(sql!, engine)
+    const whole = isWhole(sql!, engine) && !(engine === 'sqlite' && this.session.atomic === false)
     const started = performance.now()
     let done = 0
     if (whole) await this.send('BEGIN')
@@ -115,7 +115,7 @@ export class Migrator {
       const place = done < statements.length ? `statement ${done + 1} of ${statements.length}` : 'the end'
       const own = this.session.inTransaction || whole
       if (own && this.session.alive) await this.send('ROLLBACK').catch(() => {})
-      const kept = whole ? 'Nothing of it was saved.' : done ? `${done === 1 ? 'The statement' : `The ${done} statements`} before it may have been saved, because ${engine === 'mysql' ? 'MySQL and MariaDB save' : engine === 'oracle' ? 'Oracle saves' : 'this file saves'} each change at once.` : 'Nothing before it was changed.'
+      const kept = whole ? 'Nothing of it was saved.' : done ? `${done === 1 ? 'The statement' : `The ${done} statements`} before it may have been saved, because ${engine === 'mysql' ? 'MySQL and MariaDB save' : engine === 'oracle' ? 'Oracle saves' : engine === 'sqlite' && this.session.atomic === false ? 'Cloudflare D1 saves' : 'this file saves'} each change at once.` : 'Nothing before it was changed.'
       if (!whole && this.session.alive) await this.send(changeRun(this.table, this.run(file, 'failed', performance.now() - started, `${back ? 'Taking it back stopped' : 'Stopped'} at ${place}: ${message}`), engine)).catch(() => {})
       const line = position === undefined || !statements[done] ? '' : ` Line ${sql!.slice(0, statements[done]!.start + position).split('\n').length} of the ${back ? 'way back' : 'file'}.`
       throw new DbError(`${file.name} stopped at ${place}. ${message}`, { ...info, detail: [`${kept}${line}`, info.detail, statements[done]?.sql.slice(0, 500)].filter(Boolean).join('\n') })

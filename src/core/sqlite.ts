@@ -3,11 +3,13 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Diagram } from '../shared/diagram'
 import { checksIn } from '../shared/checks'
+import { remoteOf, serviceName, type RemoteSqlite } from '../shared/remoteSqlite'
 import { judge, literal, quoteIdent } from '../shared/sql'
 import type { ColumnKind, DbObject, ForeignKey, ObjectKind, ResultColumn, ResultSet, ServerInfo, TableCheck, TableDetail, TableIndex } from '../shared/types'
 import { clip, diagramOf, emptyResult, incomingKeys, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
 import { DbError } from './errors'
 import type { HostColumn, HostReply, HostRequest, HostResult } from './sqliteHost'
+import { RemoteProcess } from './sqliteRemote'
 
 /** The process that SQLite runs in. The app and the tests start it in different ways. */
 export interface SqliteProcess {
@@ -15,6 +17,8 @@ export interface SqliteProcess {
   onMessage(listener: (reply: HostReply) => void): void
   onExit(listener: () => void): void
   kill(): void
+  /** Known at any time only for a database that is asked over the web, where a statement that fails can end the transaction. */
+  readonly inTransaction?: boolean
 }
 let start: (() => SqliteProcess) | null = null
 export const setSqliteProcess = (spawn: () => SqliteProcess): void => { start = spawn }
@@ -41,7 +45,9 @@ function resultColumn({ name, type, numeric, origin }: HostColumn, rows: number)
   return type ? { name, type: type.toLowerCase(), kind: sqliteKind(type), ...from } : { ...from, name, type: '', kind: numeric && rows > 0 ? 'number' : 'text' }
 }
 
-function friendly(error: { message: string; code?: number }): DbError {
+function friendly(error: { message: string; code?: number }): Error {
+  // What a server on the web says is in the words for the person already.
+  if (error instanceof Error) return error
   // The low byte is the kind of error. The rest says more about it.
   const kind = (error.code ?? 0) & 0xff
   if (kind === 5 || kind === 6) return new DbError('Another program or tab is writing to this file. Try again when it has finished.', { code: 'SQLITE_BUSY' })
@@ -69,10 +75,21 @@ export class SqliteSession implements DbSession {
   private sticky = false
   private idle: NodeJS.Timeout | null = null
 
-  private constructor(private readonly options: OpenOptions) {}
+  /** False when the server keeps no transaction open from one statement to the next. */
+  readonly atomic: boolean
+  /** The most characters that one statement may have. */
+  readonly longest?: number
+
+  private constructor(private readonly options: OpenOptions, private readonly remote: RemoteSqlite | null) {
+    this.atomic = remote?.kind !== 'd1'
+    // D1 takes 100 KB, and quotes and letters beyond English take more room than they are counted for.
+    if (!this.atomic) this.longest = 45_000
+  }
 
   static async open(options: OpenOptions): Promise<SqliteSession> {
     const { file = '', readOnly } = options.profile
+    const remote = remoteOf(file)
+    if (remote) return SqliteSession.tried(new SqliteSession(options, remote))
     const path = sqlitePath(file)
     // SQLite would otherwise create an empty database wherever a path is mistyped.
     try {
@@ -81,7 +98,9 @@ export class SqliteSession implements DbSession {
       throw new DbError(`There is no file at ${file}.`, { code: 'SQLITE_CANTOPEN' })
     }
     const writable = !readOnly && (await access(path, constants.W_OK).then(() => true, () => false))
-    const session = new SqliteSession({ ...options, profile: { ...options.profile, file: path, readOnly: !writable } })
+    return SqliteSession.tried(new SqliteSession({ ...options, profile: { ...options.profile, file: path, readOnly: !writable } }, null))
+  }
+  private static async tried(session: SqliteSession): Promise<SqliteSession> {
     try {
       await session.read('SELECT COUNT(*) FROM sqlite_schema')
       return session
@@ -96,8 +115,8 @@ export class SqliteSession implements DbSession {
   readonly transactionFailed = false
 
   private async launch(): Promise<void> {
-    if (!start) throw new Error('SQLite was not set up.')
-    const child = start()
+    if (!this.remote && !start) throw new Error('SQLite was not set up.')
+    const child: SqliteProcess = this.remote ? new RemoteProcess(this.options, this.remote) : start!()
     this.process = child
     child.onMessage((reply) => {
       const waiting = this.waiting
@@ -106,7 +125,10 @@ export class SqliteSession implements DbSession {
       if (reply.result) {
         this.transaction = reply.result.inTransaction
         waiting.resolve(reply.result)
-      } else waiting.reject(friendly(reply.error!))
+      } else {
+        this.transaction = child.inTransaction ?? this.transaction
+        waiting.reject(friendly(reply.error!))
+      }
     })
     child.onExit(() => {
       if (this.process === child) this.lost()
@@ -163,12 +185,17 @@ export class SqliteSession implements DbSession {
     }
   }
 
-  execute(sql: string, { maxRows }: ExecuteOptions): Promise<ResultSet[]> {
+  execute(sql: string, { maxRows, readOnly }: ExecuteOptions): Promise<ResultSet[]> {
     const { effect, verb } = judge(sql, 'sqlite')
+    if (!this.atomic && effect === 'transaction') {
+      // What only reads can do without.
+      if (readOnly) return Promise.resolve([emptyResult(sql)])
+      return Promise.reject(new DbError('Cloudflare D1 keeps no transaction open between two statements, so each one is saved at once.', { code: 'NOT_SUPPORTED' }))
+    }
     const started = performance.now()
     return this.work(async () => {
       const result = await this.ask({ op: 'run', sql, maxRows: effect === 'read' ? maxRows : Math.max(maxRows, 1000), maxChars: MAX_RESULT_CHARS })
-      if (!['read', 'write', 'transaction'].includes(effect)) this.sticky = true
+      if (!this.remote && !['read', 'write', 'transaction'].includes(effect)) this.sticky = true
       return [{
         ...emptyResult(sql),
         columns: result.columns.map((c) => resultColumn(c, result.rows.length)),
@@ -179,6 +206,11 @@ export class SqliteSession implements DbSession {
         durationMs: performance.now() - started,
       }]
     })
+  }
+
+  /** Saves all of these or none of them, where no transaction can be open. With `one`, each has to reach exactly one row. */
+  batch(statements: string[], one = false): Promise<void> {
+    return this.work(() => (this.process as RemoteProcess).batch(statements, one))
   }
 
   async stream(sql: string, sink: StreamSink, signal: AbortSignal): Promise<void> {
@@ -228,12 +260,20 @@ export class SqliteSession implements DbSession {
     return Promise.resolve()
   }
 
+  /** Tables that the service keeps for itself. Asking D1 about them is refused, so they are left out before that. */
+  private own(name: string): string { return this.remote ? ` AND ${name} NOT LIKE '!_cf!_%' ESCAPE '!' AND ${name} NOT LIKE 'libsql!_%' ESCAPE '!'` : '' }
+
   private async read(sql: string): Promise<(string | null)[][]> {
     const [set] = await this.execute(sql, { maxRows: 200_000 })
     return set!.rows as (string | null)[][]
   }
 
   async serverInfo(): Promise<ServerInfo> {
+    if (this.remote) {
+      // D1 does not say which version it has.
+      const version = this.atomic ? (await this.read('SELECT sqlite_version()'))[0]![0]! : ''
+      return { version, flavor: 'SQLite', service: serviceName(this.remote), encrypted: this.remote.encrypted, database: 'main', databases: ['main'], schemas: ['main'] }
+    }
     const [version] = await this.read('SELECT sqlite_version()')
     // Attached databases belong to one tab, so only the file itself is listed.
     return { version: version![0]!, flavor: 'SQLite', encrypted: false, database: 'main', databases: ['main'], schemas: ['main'] }
@@ -241,12 +281,12 @@ export class SqliteSession implements DbSession {
 
   async listObjects(): Promise<DbObject[]> {
     // Virtual tables keep their data in "shadow" tables that nobody should edit.
-    const rows = await this.read(`SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name COLLATE NOCASE`)
+    const rows = await this.read(`SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow' AND name NOT LIKE 'sqlite!_%' ESCAPE '!'${this.own('name')} ORDER BY name COLLATE NOCASE`)
     const triggers = await this.read("SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger' ORDER BY name COLLATE NOCASE")
     const sizes = new Map<string, number>()
-    // SQLite keeps no counts. Small tables are counted here, for as long as nobody would notice.
+    // SQLite keeps no counts. Small tables are counted here, for as long as nobody would notice. Over the web, someone would pay for it.
     const until = performance.now() + COUNT_FOR
-    for (const [name] of rows.filter((r) => r[1] === 'table')) {
+    for (const [name] of this.remote ? [] : rows.filter((r) => r[1] === 'table')) {
       if (performance.now() > until) break
       const count = await this.read(`SELECT count(*) FROM (SELECT 1 FROM ${quoteIdent(name!, 'sqlite')} LIMIT ${COUNT_TO + 1})`).then((r) => Number(r[0]![0]), () => null)
       if (count !== null && count <= COUNT_TO) sizes.set(name!, count)
@@ -268,11 +308,11 @@ export class SqliteSession implements DbSession {
     const keyRows = await this.read(`SELECT id, "from", "table", "to", on_update, on_delete, seq FROM pragma_foreign_key_list(${t}) ORDER BY id, seq`)
     const incoming = await this.read(
       `SELECT f.id, 'main', m.name, f."from", COALESCE(f."to", (SELECT p.name FROM pragma_table_info(${t}) p WHERE p.pk = f.seq + 1))
-       FROM sqlite_schema m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f."table" = ${t} COLLATE NOCASE ORDER BY m.name, f.id, f.seq`,
+       FROM sqlite_schema m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table'${this.own('m.name')} AND f."table" = ${t} COLLATE NOCASE ORDER BY m.name, f.id, f.seq`,
     )
 
     const [made] = found[0] === 'table' ? await this.read(`SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ${t}`) : []
-    const checks = checksIn(made?.[0] ?? '', 'sqlite').map((c): TableCheck => ({ name: c.name ?? '', sql: c.sql, ...(c.name ? {} : { fixed: 'It has no name, so SQLite cannot remove it by itself.' }) }))
+    const checks = checksIn(made?.[0] ?? '', 'sqlite').map((c): TableCheck => ({ name: c.name ?? '', sql: c.sql, ...(c.name ? {} : { fixed: 'It has no name, so SQLite cannot remove it by itself.' }), ...(this.remote ? { fixed: 'The SQLite of this server cannot remove a check once the table exists.' } : {}) }))
 
     const primary = columnRows.filter((c) => c[4] !== '0').sort((a, b) => Number(a[4]) - Number(b[4])).map((c) => c[0]!)
     const rowid = primary.length === 1 && found[1] === '0' && columnRows.find((c) => c[0] === primary[0])?.[1]?.toUpperCase() === 'INTEGER'
@@ -312,7 +352,7 @@ export class SqliteSession implements DbSession {
   }
 
   async diagram(): Promise<Diagram> {
-    const tables = `FROM pragma_table_list l WHERE l.schema = 'main' AND l.type = 'table' AND l.name NOT LIKE 'sqlite!_%' ESCAPE '!'`
+    const tables = `FROM pragma_table_list l WHERE l.schema = 'main' AND l.type = 'table' AND l.name NOT LIKE 'sqlite!_%' ESCAPE '!'${this.own('l.name')}`
     return diagramOf(
       await this.read(`SELECT t.name, c.name, lower(c.type), c.pk > 0 FROM (SELECT l.name ${tables}) t JOIN pragma_table_xinfo(t.name) c WHERE c.hidden <> 1 ORDER BY t.name, c.cid`),
       // A key may spell the other table in another case, so its real name is looked up.
@@ -326,7 +366,7 @@ export class SqliteSession implements DbSession {
 
   async columnNames(): Promise<Record<string, string[]>> {
     const rows = await this.read(
-      `SELECT l.name, c.name FROM pragma_table_list l JOIN pragma_table_xinfo(l.name) c WHERE l.schema = 'main' AND l.type <> 'shadow' AND l.name NOT LIKE 'sqlite!_%' ESCAPE '!' AND c.hidden <> 1 ORDER BY l.name, c.cid`,
+      `SELECT l.name, c.name FROM pragma_table_list l JOIN pragma_table_xinfo(l.name) c WHERE l.schema = 'main' AND l.type <> 'shadow' AND l.name NOT LIKE 'sqlite!_%' ESCAPE '!'${this.own('l.name')} AND c.hidden <> 1 ORDER BY l.name, c.cid`,
     )
     const out = new Map<string, string[]>()
     for (const [table, column] of rows) out.set(table!, [...(out.get(table!) ?? []), column!])

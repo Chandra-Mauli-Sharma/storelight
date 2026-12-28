@@ -2,7 +2,7 @@
   "name": "storelight",
   "displayName": "Storelight: safety check for SQL migrations",
   "description": "Underlines the statements in a SQL file that lose data, stop an app or need a rewrite of the table, and adds the Storelight database client to AI tools through MCP.",
-  "version": "1.76.0",
+  "version": "1.77.0",
   "publisher": "cmsdev",
   "license": "MIT",
   "icon": "icon.png",

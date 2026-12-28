@@ -240,6 +240,8 @@ export interface TableDetail {
 export interface ServerInfo {
   version: string
   flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle' | 'BigQuery' | 'Snowflake' | 'Trino' | 'InfluxDB' | 'CouchDB' | 'Qdrant' | 'Neo4j' | 'Firestore'
+  /** Who runs the SQLite that is reached over the web. */
+  service?: string
   encrypted: boolean
   database: string
   databases: string[]

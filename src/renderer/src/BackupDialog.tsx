@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { isFile, type BackupTested, type DbErrorInfo, type ProfileSummary } from '../../shared/types'
+import { remoteOf } from '../../shared/remoteSqlite'
 import { formatCount } from './actions'
 import { Modal } from './dialogs'
 import { ErrorPanel } from './QueryTab'
@@ -25,6 +26,7 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
   const test = kind === 'test'
   const restore = kind === 'restore' || test
   const { engine } = profile
+  const remote = engine === 'sqlite' ? remoteOf(profile.file) : null
   const production = profile.environment === 'production'
   const label = isFile(engine) ? profile.name : schema ?? database
   useEffect(() => window.bridge.onExportProgress((p) => {
@@ -113,7 +115,7 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
             <button disabled={busy} onClick={() => void choose()}>Choose file</button>
             <span className={file ? '' : 'muted'}>{file ? file.split(/[\\/]/).at(-1) : 'A .sql or .sql.gz file'}</span>
           </div>
-          <p className="muted small">{engine === 'mysql' || engine === 'oracle' ? `${engine === 'mysql' ? 'MySQL' : 'Oracle'} cannot undo this. If a statement fails, what ran before it stays.` : 'If anything fails, nothing is changed.'} Only run files that you trust.</p>
+          <p className="muted small">{engine === 'mysql' || engine === 'oracle' || remote?.kind === 'd1' ? `${engine === 'mysql' ? 'MySQL' : engine === 'oracle' ? 'Oracle' : 'Cloudflare D1'} cannot undo this. If a statement fails, what ran before it stays.` : 'If anything fails, nothing is changed.'} Only run files that you trust.</p>
           {production && (
             <label className="field"><span>This is production. Type <strong>{profile.name}</strong> to continue</span><input value={typed} disabled={busy} onChange={(e) => setTyped(e.target.value)} /></label>
           )}
@@ -126,7 +128,7 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
             mssql: 'This saves the tables, rows, views, triggers and routines as one SQL file. Tables are read one after the other, so if others write meanwhile they may not match each other, unless the database allows snapshot isolation.',
             mongodb: '', clickhouse: '', bigquery: '', snowflake: '', trino: '', influx: '', couch: '', qdrant: '', firestore: '', neo4j: '', elastic: '', cassandra: '', dynamo: '', oracle: 'This saves the tables, rows, sequences, synonyms, views, triggers, routines and packages of this schema as one SQL file, all as they are at this moment. It can be restored into a schema with another name.',
             redis: '',
-            sqlite: 'This saves a copy of the file as it is at this moment, even if a program is using it.',
+            sqlite: remote ? 'This saves the tables, rows, indexes, views and triggers as one SQL file, which can be restored here or into a SQLite file. Rows are read in parts, so if others write meanwhile the tables may not match each other.' : 'This saves a copy of the file as it is at this moment, even if a program is using it.',
             duckdb: 'This writes the tables, rows, views and macros into a new DuckDB file, as they are at this moment.',
           }[engine]}</p>
           {!isFile(engine) && <p className="muted small">User accounts and their rights are not part of it.</p>}

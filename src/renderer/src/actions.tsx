@@ -46,10 +46,10 @@ export async function connect(id: string, typed: Secrets = {}): Promise<boolean>
     /** Typed in place of a password that is locked in the keychain, so there is no use in saving it. */
     let typedOnly = false
     const askPassword = async (saves = true): Promise<boolean> => {
-      const what = profile!.engine === 'mssql' && mssqlSignIn(profile!.options) === 'app' ? 'Secret' : profile!.engine === 'qdrant' ? 'API key' : profile!.engine !== 'snowflake' ? 'Password' : new URLSearchParams(profile!.options ?? '').get('key') ? 'Passphrase of the key' : 'Access token'
+      const what = profile!.engine === 'mssql' && mssqlSignIn(profile!.options) === 'app' ? 'Secret' : profile!.engine === 'qdrant' ? 'API key' : profile!.engine === 'sqlite' ? 'Token' : profile!.engine !== 'snowflake' ? 'Password' : new URLSearchParams(profile!.options ?? '').get('key') ? 'Passphrase of the key' : 'Access token'
       const answer = await ask({
         title: `Connect to ${profile!.name}`, confirm: 'Connect',
-        input: { label: `${what} for ${profile!.user && `${profile!.user}@`}${profile!.host}`, password: true, ...(saves ? { checkbox: `Save ${SAVED_IN}` } : {}) },
+        input: { label: `${what} for ${profile!.engine === 'sqlite' ? profile!.name : `${profile!.user && `${profile!.user}@`}${profile!.host}`}`, password: true, ...(saves ? { checkbox: `Save ${SAVED_IN}` } : {}) },
       })
       if (!answer) return false
       secrets.password = answer.text
@@ -78,7 +78,7 @@ export async function connect(id: string, typed: Secrets = {}): Promise<boolean>
       } catch (error) {
         const info = errorInfo(error)
         // Some servers have no password, so it is asked for once the server wants one.
-        const wanted = info.code === 'NOAUTH' || ((['clickhouse', 'elastic', 'cassandra', 'dynamo', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
+        const wanted = info.code === 'NOAUTH' || ((['sqlite', 'clickhouse', 'elastic', 'cassandra', 'dynamo', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
         if (wanted && secrets.password === undefined) {
           if (!(await askPassword())) return false
           continue

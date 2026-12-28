@@ -54,6 +54,8 @@ import { plainColumns, schemaRead } from '../shared/oracle'
 import { PostgresSession } from './postgres'
 import { readShape } from './shape'
 import { SqliteSession } from './sqlite'
+import { backupRemote } from './backupRemote'
+import { remoteOf } from '../shared/remoteSqlite'
 import { asSocket, SshTunnel } from './tunnel'
 import { Before } from './before'
 import { dialThrough } from './proxy'
@@ -152,6 +154,9 @@ export class Workspace {
   private before: { command: Before; ready: Promise<string | undefined>; at: number } | null = null
   /** The fields of MongoDB collections, DynamoDB tables, Elasticsearch indices and Redis hashes that have been seen, so that a column keeps its place and type while the connection is open. */
   private readonly fields = new Map<string, TableColumn[]>()
+
+  /** SQLite that is asked over the web, and not a file. */
+  private get remote(): boolean { return this.profile.engine === 'sqlite' && remoteOf(this.profile.file) !== null }
 
   constructor(
     readonly profile: ConnectionProfile,
@@ -517,8 +522,8 @@ export class Workspace {
       signal.throwIfAborted()
       const abort = (): void => void session.cancel()
       signal.addEventListener('abort', abort, { once: true })
-      // Commands that change something were refused before this. MongoDB and Redis have no transaction that is only for reading, and ClickHouse, BigQuery and Snowflake are told with the query.
-      if (!isRelational(this.profile.engine)) {
+      // Commands that change something were refused before this. MongoDB and Redis have no transaction that is only for reading, and ClickHouse, BigQuery and Snowflake are told with the query. SQLite over the web takes no such setting, and nothing that a SELECT calls can change data there.
+      if (!isRelational(this.profile.engine) || this.remote) {
         try {
           const [result] = await session.execute(sql, { maxRows, readOnly: true })
           signal.throwIfAborted()
@@ -906,6 +911,11 @@ export class Workspace {
     const statements = groups.flatMap((g) => g.changes.map((change) => ({ change, sql: changeSql(change, g.detail, engine) })))
     if (engine === 'redis') return this.use(key, database, async (session) => { await (session as RedisSession).saveKeys(statements, detail); return statements.length })
     return this.use(key, database, async (session) => {
+      if (session instanceof SqliteSession && !session.atomic) {
+        await session.batch(statements.map((s) => s.sql), true)
+        undo?.(null)
+        return statements.length
+      }
       await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
       const back = undo && isSql(engine) && session.atomic !== false && statements.length <= MAX_UNDO ? new Undo(session, detail, engine) : null
@@ -1007,6 +1017,12 @@ export class Workspace {
     const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
+      if (session instanceof SqliteSession && !session.atomic) {
+        return session.batch(statements).catch((error: unknown) => {
+          const { position: _position, message, ...rest } = toErrorInfo(error)
+          throw new DbError(message, { ...rest, detail: [rest.detail, 'Nothing was changed.'].filter(Boolean).join(' ') })
+        })
+      }
       if (together) await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
       try {
@@ -1045,10 +1061,10 @@ export class Workspace {
       }
       try {
         const click = engine === 'clickhouse'
-        const whole = !click && engine !== 'dynamo' && engine !== 'firestore' && engine !== 'influx' && !isStateless(engine)
+        const whole = !click && !(engine === 'sqlite' && !session.atomic) && engine !== 'dynamo' && engine !== 'firestore' && engine !== 'influx' && !isStateless(engine)
         if (whole) await session.execute('BEGIN', { maxRows: 0 })
         for await (const rows of click ? together(batches) : batches) {
-          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : isStateless(engine) || engine === 'influx' ? 5000 : engine === 'firestore' || engine === 'qdrant' ? 500 : undefined, engine === 'influx' || engine === 'firestore' || engine === 'qdrant' ? 5_000_000 : undefined)) {
+          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : isStateless(engine) || engine === 'influx' ? 5000 : engine === 'firestore' || engine === 'qdrant' ? 500 : undefined, engine === 'influx' || engine === 'firestore' || engine === 'qdrant' ? 5_000_000 : session.longest)) {
             if (signal.aborted) fail(null, 0, 0)
             const values: string[] = []
             for (const [i, row] of part.entries()) {
@@ -1220,6 +1236,11 @@ export class Workspace {
   /** Copies a SQLite file as it is at this moment, also while something is writing to it. */
   async backupSqlite(path: string, signal: AbortSignal): Promise<void> {
     await this.apart('', signal, (session) => session.execute(`VACUUM INTO ${literal(path, 'text', 'sqlite')}`, { maxRows: 0 }))
+  }
+
+  /** Writes a script that builds a SQLite database on the web again, which cannot be copied as a file. */
+  backupRemote(database: string, sink: BackupSink, signal: AbortSignal): Promise<number> {
+    return this.apart(database, signal, (session) => backupRemote(session, sink, signal))
   }
 
   /** Writes the whole database into a new DuckDB file, while other tabs go on. */
@@ -1402,8 +1423,8 @@ export class Workspace {
     if (readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
     const sqlite = engine === 'sqlite'
     // These two save each change to a table at once.
-    const together = engine !== 'mysql' && engine !== 'oracle'
     return this.apart(database, signal, async (session) => {
+      const together = engine !== 'mysql' && engine !== 'oracle' && !(sqlite && !session.atomic)
       if (engine === 'oracle') await session.execute(`ALTER SESSION SET CURRENT_SCHEMA = ${quoteIdent(schema, engine)}`, { maxRows: 0 })
       const reader = new ScriptReader(engine)
       let done = 0
@@ -1413,6 +1434,8 @@ export class Workspace {
         try {
           const objection = restoreObjection(sql, database, engine)
           if (objection) throw new DbError(objection)
+          // Cloudflare D1 knows no transaction, so those of the file are left out.
+          if (sqlite && !together && /^(?:begin|commit|end|rollback|savepoint|release)\b/i.test(sql)) return
           if (together) {
             // The whole file is one transaction, so its own are left out. A PRAGMA may only work before it.
             if ((sqlite ? /^(?:begin|commit|end|rollback)\b/i : /^(?:begin\s+tran|commit|rollback)/i).test(sql)) return
@@ -1430,7 +1453,7 @@ export class Workspace {
       for await (const piece of text) for (const sql of reader.push(piece)) await run(sql)
       for (const sql of reader.end()) await run(sql)
       signal.throwIfAborted()
-      if (begun || (!together && done)) await session.execute('COMMIT', { maxRows: 0 })
+      if (begun || (!together && !sqlite && done)) await session.execute('COMMIT', { maxRows: 0 })
       return done
     })
   }

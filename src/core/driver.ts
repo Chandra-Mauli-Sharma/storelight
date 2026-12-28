@@ -6,7 +6,7 @@ import type {
 
 export interface ExecuteOptions {
   maxRows: number
-  /** Asks the server to refuse every change. Only for ClickHouse, BigQuery, Snowflake and Trino, where a transaction cannot do that. */
+  /** Asks the server to refuse every change. Only for ClickHouse, BigQuery, Snowflake and Trino, where a transaction cannot do that. With BEGIN, it says that nothing will be changed. */
   readOnly?: boolean
 }
 
@@ -23,6 +23,8 @@ export interface DbSession {
   readonly transactionFailed: boolean
   /** False when several changes cannot be made as one, as on a MongoDB server on its own. */
   readonly atomic?: boolean
+  /** The most characters that one statement should have, where that is little. */
+  readonly longest?: number
   execute(sql: string, options: ExecuteOptions): Promise<ResultSet[]>
   /** Reads a whole result with backpressure, for exports. Values are never clipped. */
   stream(sql: string, sink: StreamSink, signal: AbortSignal): Promise<void>

@@ -175,6 +175,11 @@ services:
     environment: { QDRANT__SERVICE__API_KEY: testkey }
     ports: ['127.0.0.1:16333:6333']
 
+  # The server that Turso runs. It asks for no token here.
+  libsql:
+    image: ghcr.io/tursodatabase/libsql-server:v0.24.32
+    ports: ['127.0.0.1:18080:8080']
+
   # Google's own emulator. It asks for no account, and it keeps nothing.
   firestore:
     image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
