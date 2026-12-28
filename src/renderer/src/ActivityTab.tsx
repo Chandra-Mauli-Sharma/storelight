@@ -8,6 +8,9 @@ import { ErrorPanel } from './QueryTab'
 import { Slowest } from './Slowest'
 import { Costs } from './Costs'
 import { WhySlow } from './WhySlow'
+import { canWatchHealth } from '../../shared/health'
+import { HealthView } from './HealthView'
+import { inTeam } from './team'
 import { useShown } from './shown'
 import { api, errorInfo } from './request'
 import { attempt, newQuery, profileOf, setState, toast, useApp, type ActivityTab as Tab } from './state'
@@ -33,9 +36,11 @@ export function ActivityTab({ tab, active }: { tab: Tab; active: boolean }): Rea
       <button aria-pressed={look === 'now'} onClick={() => show('now')}>Now</button>
       {countsQueries(engine) && <button aria-pressed={look === 'slowest'} onClick={() => show('slowest')}>Slowest queries</button>}
       {!isStateless(engine) && <button aria-pressed={look === 'why'} onClick={() => show('why')}>Why is it slow?</button>}
+      {!inTeam && canWatchHealth(engine) && <button aria-pressed={look === 'health'} onClick={() => show('health')}>Over time</button>}
       {chargesByQuery(engine) && <button aria-pressed={look === 'cost'} onClick={() => show('cost')}>What it cost</button>}
     </div>
   )
+  if (look === 'health') return <HealthView tab={tab} active={active} choice={choice} />
   if (look === 'cost') return <Costs tab={tab} active={active} choice={choice} />
   return look === 'why' ? <WhySlow tab={tab} active={active} choice={choice} /> : look === 'slowest' ? <Slowest tab={tab} active={active} choice={choice} /> : <Now tab={tab} active={active} choice={choice} />
 }

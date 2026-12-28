@@ -98,6 +98,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
 - Import and export CSV, Excel and JSON, or query the files with SQL
 - Bring the different spellings of a value together, with help from AI
+- Watch how a server does over days and weeks, and hear when it stops answering
 - See why a number went up or down, split by what changed it most
 - Draw new tables and foreign keys in the diagram, and create them all at once
 - Translate a query from one kind of database to another

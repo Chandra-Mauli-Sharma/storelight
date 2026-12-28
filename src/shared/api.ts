@@ -1,3 +1,4 @@
+import type { Health } from './health'
 import type { SlowReport } from './whySlow'
 import type { Brought } from './bring'
 import type { Discovered } from './found'
@@ -166,6 +167,10 @@ export interface Requests {
   costs(id: string, tab: string): Costs
   /** What makes the server slow at this moment. Takes a few seconds. */
   whySlow(id: string, tab: string, database: string): SlowReport
+  /** What was seen of a server that is looked at once a minute. */
+  health(id: string): Health
+  /** Begins to look at it, or stops and deletes what was seen. */
+  watchHealth(id: string, on: boolean): void
   /** Stays open until `stopListening`, and what comes in arrives through onLive. */
   listen(id: string, listener: string, database: string, channels: string[]): void
   stopListening(listener: string): void

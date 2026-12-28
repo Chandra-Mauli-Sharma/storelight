@@ -72,6 +72,7 @@ import { inFolder, JsonFile } from './store'
 import { readDefinitions } from '../core/definitions'
 import type { PlaceMessage } from '../shared/places'
 import { Places } from './places'
+import { HealthKeeper } from './health'
 import { Scheduler } from './scheduler'
 import { newerVersion, pageUrl } from './updates'
 import { DEFAULT_SETTINGS, parseProfile, parseSecrets, parseSettings } from './validate'
@@ -123,6 +124,7 @@ export class App {
   private readonly openSecrets = new Map<string, Secrets>()
   readonly ai: AiAccessServer
   readonly schedules: Scheduler
+  readonly health: HealthKeeper
   private readonly places: Places
   readonly phone: PhoneServer
   /** Folders picked in a dialog for the files of schedules. The interface may name no others. */
@@ -171,6 +173,7 @@ export class App {
       },
       changed: () => this.ui.notify('schedules-changed', null),
     })
+    this.health = new HealthKeeper(folder, { profile: (id) => this.profiles.get(id), secrets, tell: (title, body) => this.tell(title, body, () => {}) }, Number(process.env['DB_CLIENT_HEALTH_MS']) || undefined)
     this.ai = new AiAccessServer(folder, {
       ...ui,
       profiles: () => this.profiles.list(),
@@ -229,7 +232,7 @@ export class App {
     for (const job of this.exports.values()) job.abort()
     for (const { job } of this.listeners.values()) job.abort()
     this.assistant.stopAll()
-    await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.phone.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
+    await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.health.stop().catch(() => {}), this.phone.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
     await closeDuckdb()
@@ -479,11 +482,13 @@ export class App {
       // The old settings must not stay in use.
       await this.handlers.disconnect(profile.id)
       await this.ai.forget(profile.id, false)
+      await this.health.renew(profile.id)
       return saved
     },
     removeProfile: async (id) => {
       await this.handlers.disconnect(id)
       await this.ai.forget(id, true)
+      await this.health.forget(id)
       await this.assistant.setExploring(id, false)
       const own = ownDatabase(this.folder, this.profiles.get(id))
       await this.profiles.remove(id)
@@ -877,6 +882,8 @@ export class App {
     activity: (id, tab) => this.workspace(id).processes(tab),
     slowest: (id, tab, database) => this.workspace(id).slowest(tab, database),
     costs: (id, tab) => this.workspace(id).costs(tab),
+    health: (id) => this.health.get(id),
+    watchHealth: (id, on) => this.health.watch(id, on === true),
     whySlow: (id, tab, database) => this.workspace(id).whySlow(tab, database),
     listen: async (id, listener, database, channels) => {
       const names = [...new Set(channels.map((c) => c.trim()).filter(Boolean))].slice(0, 100)

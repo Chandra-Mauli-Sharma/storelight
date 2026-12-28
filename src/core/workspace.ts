@@ -22,6 +22,8 @@ import { clip, emptyResult, type DbSession, type OpenOptions, type StreamSink } 
 import { listProcesses, stopProcess } from './activity'
 import type { SlowReport } from '../shared/whySlow'
 import { whySlow } from './whySlow'
+import type { Look } from '../shared/health'
+import { lookAt } from './health'
 import { slowestQueries } from './slowest'
 import { costs } from './costs'
 import { bigqueryOptions } from '../shared/bigquery'
@@ -1083,6 +1085,11 @@ export class Workspace {
   }
 
   /** Looks at the server twice within a few seconds, for what could make it slow. */
+  /** A quick look for the record of how the server is doing. */
+  health(withSize: boolean): Promise<Look & { most: number | null }> {
+    return this.use('health', '', (session) => lookAt(session, this.profile.engine, withSize))
+  }
+
   whySlow(key: string, database: string): Promise<SlowReport> {
     return this.use(key, database, (session) => whySlow(session, this.profile.engine))
   }

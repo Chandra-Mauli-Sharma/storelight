@@ -286,6 +286,7 @@ else {
     )
     void state.ai.start()
     state.schedules.start()
+    state.health.start()
     void state.phone.start()
     state.settingsChanged = updateTray
     state.keysChanged = buildMenu
