@@ -9,6 +9,7 @@ Newest first. Small fixes are left out.
 - Connect to Amazon Redshift, as a database of its own instead of as PostgreSQL: its materialized views, tables in S3 and shared tables are listed, and plans show where rows are sent between the nodes
 - Connect to Databricks: browse the tables of Unity Catalog without starting a warehouse, run queries and scripts, import files, design tables, and see or stop what runs
 - Connect to Azure Cosmos DB for NoSQL, with a key or with Microsoft Entra: browse, filter and edit items, run its queries over all partitions, import files, and change or delete many items with one statement
+- Connect to SAP HANA 2 without its client: browse and edit rows, transactions, SQLScript procedures, functions and triggers, imports, the table designer, the diagram, query plans, and see or stop what runs
 
 ## 1.79 (29 December 2026)
 

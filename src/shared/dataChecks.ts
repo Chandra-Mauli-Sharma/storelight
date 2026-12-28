@@ -28,7 +28,7 @@ export interface DataCheck {
 }
 export interface TableChecks { connectionId: string; database: string; schema: string; table: string; checks: DataCheck[] }
 export const sameTable = (a: Omit<TableChecks, 'checks'>, b: Omit<TableChecks, 'checks'>): boolean => a.connectionId === b.connectionId && a.database === b.database && a.schema === b.schema && a.table === b.table
-export const canCheck = (engine: Engine | undefined): engine is SqlEngine => engine !== undefined && (isRelational(engine) || engine === 'clickhouse' || engine === 'bigquery' || engine === 'snowflake' || engine === 'trino' || engine === 'spanner' || engine === 'redshift' || engine === 'databricks')
+export const canCheck = (engine: Engine | undefined): engine is SqlEngine => engine !== undefined && (isRelational(engine) || engine === 'clickhouse' || engine === 'bigquery' || engine === 'snowflake' || engine === 'trino' || engine === 'spanner' || engine === 'redshift' || engine === 'databricks' || engine === 'hana')
 export const wholeTable = (kind: CheckKind): boolean => kind === 'rows' || kind === 'rule'
 export const MAX_CHECKS = 100
 
@@ -78,6 +78,7 @@ function ago(hours: number, engine: SqlEngine, type: string): string {
     case 'sqlite': return `datetime('now', '-${hours} hours')`
     case 'spanner':
     case 'bigquery': return engine === 'spanner' || /^timestamp/i.test(type) ? `TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL ${hours} HOUR)` : `DATETIME_SUB(CURRENT_DATETIME(), INTERVAL ${hours} HOUR)`
+    case 'hana': return `ADD_SECONDS(CURRENT_TIMESTAMP, -${hours * 3600})`
     case 'databricks': return `CURRENT_TIMESTAMP() - INTERVAL ${hours} HOURS`
     case 'redshift': return /with time zone|timestamptz/i.test(type) ? `DATEADD(hour, -${hours}, SYSDATE)::timestamptz` : `DATEADD(hour, -${hours}, SYSDATE)`
     case 'snowflake': return `DATEADD(hour, -${hours}, CURRENT_TIMESTAMP())`
@@ -126,7 +127,7 @@ function countWrong(c: DataCheck, detail: TableDetail, engine: SqlEngine): strin
 /** One row for each check that finds something wrong. No rows means that everything is fine. */
 export function checksSql(checks: DataCheck[], detail: TableDetail, engine: SqlEngine, all = false): string {
   // Oracle and SQL Server want the columns named in the first of the parts.
-  const parts = checks.map((c, i) => `  SELECT ${i + 1} AS nr, ${literal(checkText(c), 'text', engine)} AS problem, ${engine === 'clickhouse' ? 'toInt64(ifNull(' : ''}(${countWrong(c, detail, engine)})${engine === 'clickhouse' ? ', 0))' : ''} AS wrong${engine === 'oracle' ? ' FROM dual' : ''}`)
+  const parts = checks.map((c, i) => `  SELECT ${i + 1} AS nr, ${literal(checkText(c), 'text', engine)} AS problem, ${engine === 'clickhouse' ? 'toInt64(ifNull(' : ''}(${countWrong(c, detail, engine)})${engine === 'clickhouse' ? ', 0))' : ''} AS wrong${engine === 'oracle' ? ' FROM dual' : engine === 'hana' ? ' FROM DUMMY' : ''}`)
   const wrong = all ? '' : '\nWHERE wrong > 0'
   return `SELECT ${all ? 'nr, ' : ''}problem, wrong FROM (\n${parts.join('\n  UNION ALL\n')}\n) checks${wrong}\nORDER BY ${all ? 'nr' : 'wrong DESC'}`
 }

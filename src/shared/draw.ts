@@ -13,7 +13,7 @@ export interface End { table: string; /** Nothing for the table as a whole, whic
 export const noPlan = (): Plan => ({ tables: [], keys: [] })
 export const isPlanned = (plan: Plan): boolean => plan.tables.length + plan.keys.length > 0
 
-const DRAWS = new Set<Engine>(['mysql', 'postgres', 'sqlite', 'mssql', 'oracle', 'duckdb', 'snowflake'])
+const DRAWS = new Set<Engine>(['mysql', 'postgres', 'sqlite', 'mssql', 'oracle', 'duckdb', 'snowflake', 'hana'])
 export const canDraw = (engine: Engine | undefined): boolean => !!engine && DRAWS.has(engine)
 /** These take foreign keys only together with a new table. */
 const onlyNew = (engine: Engine): boolean => engine === 'sqlite' || engine === 'duckdb'

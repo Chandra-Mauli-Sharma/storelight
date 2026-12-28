@@ -22,7 +22,7 @@ export const TOP_VALUES = 10
 
 export const canSummarise = (kind: ColumnKind, engine: Engine): boolean => engine !== 'redis' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'influx' && engine !== 'couch' && engine !== 'qdrant' && engine !== 'firestore' && kind !== 'binary' && !((engine === 'elastic' || engine === 'neo4j') && kind === 'json') && !((engine === 'mysql' || engine === 'oracle') && kind === 'other')
 /** Some types cannot be compared or sorted, so their text is. */
-const plainKind = (kind: ColumnKind, type: string, engine: Engine): boolean => (kind === 'number' || kind === 'temporal' || kind === 'boolean' || kind === 'text') && !(engine === 'mssql' ? /^(?:n?text|xml)$/ : engine === 'oracle' ? /^(?:n?clob|long|xmltype)$/ : /^xml$/).test(type)
+const plainKind = (kind: ColumnKind, type: string, engine: Engine): boolean => (kind === 'number' || kind === 'temporal' || kind === 'boolean' || kind === 'text') && !(engine === 'mssql' ? /^(?:n?text|xml)$/ : engine === 'oracle' ? /^(?:n?clob|long|xmltype)$/ : engine === 'hana' ? /^(?:N?CLOB|(?:BIN)?TEXT)$/ : /^xml$/).test(type)
 const ranged = (kind: ColumnKind, type: string): boolean => (kind === 'number' && type !== 'bit') || kind === 'temporal'
 
 /** Two statements, whose names start with s_ because ClickHouse would mistake a name for a column. The first gives total, filled, different, low, high and average, and the second gives each common value with its count. */

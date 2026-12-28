@@ -75,6 +75,13 @@ const Oracle = SQLDialect.define({
   types: PLSQL.spec.types ?? '', builtin: PLSQL.spec.builtin ?? '', doubleDollarQuotedStrings: false, doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~:', caseInsensitiveIdentifiers: true, plsqlQuotingMechanism: true, unquotedBitLiterals: false,
 })
 
+const Hana = SQLDialect.define({
+  keywords: `${StandardSQL.spec.keywords ?? ''} column comment cube declare do dummy elseif explain foreach hierarchy history identity ifnull index intersect limit loop minus nclob nulls offset over partition plan referencing rename replace returns row sqlscript string_agg synonym table temporary top trigger truncate upsert while within`,
+  types: 'alphanum bigint binary blob boolean char clob date decimal double float integer nchar nclob nvarchar real real_vector seconddate shorttext smalldecimal smallint st_geometry st_point text time timestamp tinyint varbinary varchar',
+  builtin: 'add_days add_months add_seconds ascii bintohex ceil coalesce concat current_date current_schema current_timestamp current_user days_between floor greatest hextobin instr json_query json_table json_value lag lead least length locate lower lpad ltrim map median mod month monthname nullif rank replace_regexpr right round row_number rpad rtrim seconds_between session_context substr_regexpr substring sysuuid to_date to_decimal to_integer to_nvarchar to_timestamp to_varchar trim upper weekday year',
+  doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~&|/^:', caseInsensitiveIdentifiers: true,
+})
+
 const Databricks = SQLDialect.define({
   keywords: `${StandardSQL.spec.keywords ?? ''} analyze anti catalog cluster clone comment copy cube delta describe distribute explain explode format history ignore ilike lateral limit location materialized merge minus nulls offset optimize options over overwrite partition partitioned pivot properties qualify refresh rename replace restore returns rollup schema semi show sort streaming tables tblproperties timestamp truncate unpivot use using vacuum version view volume window zorder`,
   types: 'array bigint binary boolean date decimal double float int interval long map object short smallint string struct timestamp timestamp_ltz timestamp_ntz tinyint variant void',
@@ -89,7 +96,7 @@ const Redshift = SQLDialect.define({
   doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~&|/^:', backslashEscapes: true, doubleDollarQuotedStrings: true, caseInsensitiveIdentifiers: true,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'couch' | 'qdrant' | 'neo4j' | 'firestore'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, cosmos: CosmosDB, oracle: Oracle, bigquery: BigQuery, spanner: Spanner, redshift: Redshift, databricks: Databricks, snowflake: Snowflake, trino: Trino, influx: InfluxQL }
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'couch' | 'qdrant' | 'neo4j' | 'firestore'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, cosmos: CosmosDB, oracle: Oracle, bigquery: BigQuery, spanner: Spanner, redshift: Redshift, databricks: Databricks, hana: Hana, snowflake: Snowflake, trino: Trino, influx: InfluxQL }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -113,7 +120,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'spanner' && engine !== 'redshift' && engine !== 'databricks' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'influx' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'spanner' && engine !== 'redshift' && engine !== 'databricks' && engine !== 'hana' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'influx' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

@@ -11,7 +11,7 @@ import { cleanMotherDuck, motherDuckToken } from './motherduck'
 import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439, databricks: 443, cosmos: 443 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439, databricks: 443, hana: 30015, cosmos: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -333,6 +333,21 @@ function snowflakeUrl(url: string): ParsedUrl | null {
   return { engine: 'snowflake', host, port: Number(given ?? 443), database: decode(database ?? '') || (asked.get('db') ?? asked.get('database') ?? ''), user: user ? decode(user) : asked.get('user') ?? '', ...(password ? { password } : {}), options, tls: { mode: 'verify' } }
 }
 
+/** jdbc:sap://host:30015/?databaseName=HXE&user=…, and hana://user:password@host:39015/HXE as the libraries for Python and Node.js write it. */
+function hanaUrl(url: string): ParsedUrl | null {
+  const [, user, secret, host, port, path, query = ''] = /:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^/?#:;,]+)(?::(\d+))?(?:[;,][^/?]*)?(?:\/([^/?#]*))?\/?(?:\?(.*))?$/i.exec(url) ?? []
+  if (!host) return null
+  const asked = new Map([...new URLSearchParams(query)].map(([k, v]) => [k.toLowerCase(), v]))
+  const id = user ? decode(user) : asked.get('user')
+  const password = secret ? decode(secret) : asked.get('password')
+  const cloud = /\.hanacloud\.ondemand\.com$/i.test(host)
+  const safe = cloud || /^(?:true|1)$/i.test(asked.get('encrypt') ?? asked.get('usetls') ?? '')
+  return {
+    engine: 'hana', host: host.replace(/^\[|\]$/g, ''), port: Number(port ?? (cloud ? 443 : PORTS.hana)), database: asked.get('databasename') ?? (path ? decode(path) : ''), ...(id ? { user: id } : {}), ...(password ? { password } : {}),
+    tls: safe ? { mode: /^(?:false|0)$/i.test(asked.get('validatecertificate') ?? asked.get('sslvalidatecertificate') ?? '') ? 'require' : 'verify' } : {},
+  }
+}
+
 /** jdbc:databricks://host:443/default;httpPath=/sql/1.0/warehouses/…;PWD=…, and databricks://token:…@host?http_path=…&catalog=…&schema=… */
 function databricksUrl(url: string): ParsedUrl | null {
   const rest = url.replace(/^.*?:\/\//, '')
@@ -447,6 +462,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^(?:jdbc:)?(?:cloud)?spanner(?:\+\w+)?:|^projects\/[^/]+\/instances\//i.test(bare)) return spannerUrl(bare)
   if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
   if (/^(?:jdbc:)?databricks(?:\+\w+)?:\/\//i.test(bare)) return databricksUrl(bare)
+  if (/^(?:jdbc:sap|hana(?:\+\w+)?|hdb):\/\//i.test(bare) || /^[\w.-]+\.hanacloud\.ondemand\.com(?::\d+)?$/i.test(bare)) return hanaUrl(bare.includes('://') ? bare : `hana://${bare}`)
   if (/^(?:jdbc:)?snowflake:\/\//i.test(bare)) return snowflakeUrl(bare)
   if (/^firestore:\/\/|^https:\/\/console\.(?:firebase|cloud)\.google\.com\/(?:[^?#]*\/)?firestore(?:[/?]|$)/i.test(bare)) return firestoreUrl(bare)
   if (/^(?:neo4j|bolt)(?:\+s(?:sc)?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::747[34](?:[/?]|$)|\.databases\.neo4j\.io(?:[:/?]|$))/i.test(bare)) return neo4jUrl(bare)

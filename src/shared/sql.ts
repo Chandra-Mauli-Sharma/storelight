@@ -6,6 +6,7 @@
  * and statements begin and end.
  */
 import { databricksLiteral, databricksOutside, databricksTyped, splitDatabricks } from './databricks'
+import { hanaLiteral, hanaTyped, splitHana } from './hana'
 import { redshiftLiteral, redshiftTyped } from './redshift'
 import { spannerName, spannerTyped } from './spanner'
 import { bigqueryLiteral, bigqueryOutside, bigqueryTyped, datasetParts, judgeBigquery, splitBigquery } from './bigquery'
@@ -41,6 +42,8 @@ const WORD = /[\p{L}\p{N}_$@]/u
 /** In Oracle an @ comes before the name of another database, and a name can have a #. */
 const ORACLE_START = /\p{L}/u
 const ORACLE_WORD = /[\p{L}\p{N}_$#]/u
+/** In HANA a table that is only for now has a name that starts with a #. */
+const HANA_START = /[\p{L}_#]/u
 const ORACLE_QUOTE: Record<string, string> = { '[': ']', '{': '}', '(': ')', '<': '>' }
 
 export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
@@ -61,8 +64,9 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const red = engine === 'redshift'
   const bricks = engine === 'databricks'
   const cosmos = engine === 'cosmos'
-  const starts = oracle ? ORACLE_START : WORD_START
-  const inside = oracle ? ORACLE_WORD : WORD
+  const hana = engine === 'hana'
+  const starts = oracle ? ORACLE_START : hana ? HANA_START : WORD_START
+  const inside = oracle || hana ? ORACLE_WORD : WORD
   let i = from
   let depth = 0
   const n = sql.length
@@ -132,7 +136,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push(mysql || neo || bricks || cosmos ? 'string' : 'ident', i, quoted(i, '"', mysql || click || influx || neo || bricks || cosmos))
       continue
     }
-    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino && !influx && !red) {
+    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino && !influx && !red && !hana) {
       push('ident', i, quoted(i, '`', click || big))
       continue
     }
@@ -227,6 +231,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'bigquery') return splitBigquery(script)
   if (engine === 'databricks') return splitDatabricks(script)
   if (engine === 'snowflake') return splitSnowflake(script)
+  if (engine === 'hana') return splitHana(script)
   if (engine === 'trino') return splitBlocks(script, engine, () => false)
   const out: Statement[] = []
   const add = (start: number, end: number): void => {
@@ -528,6 +533,8 @@ export function judge(sql: string, engine: Engine): Judgement {
     return judge(sql.slice(tokens.filter((t) => t.kind === 'word')[1]!.start), engine)
   }
 
+  if (engine === 'hana' && (verb === 'UPSERT' || verb === 'CALL')) return { verb, effect: verb === 'CALL' ? 'unknown' : 'write', dangers }
+
   // What a procedure does, or a statement that was prepared earlier, cannot be told from here.
   if (engine === 'trino' && (verb === 'CALL' || verb === 'EXECUTE')) return { verb, effect: 'unknown', dangers }
 
@@ -691,6 +698,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'trino') return trinoLiteral(value, kind)
   if (engine === 'redshift') return redshiftLiteral(value, kind)
   if (engine === 'databricks') return databricksLiteral(value, kind)
+  if (engine === 'hana') return hanaLiteral(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {
@@ -768,6 +776,7 @@ export function typedLiteral(value: string | null, column: { kind: ColumnKind; t
   if (engine === 'trino') return trinoTyped(value, column.type)
   if (engine === 'redshift') return redshiftTyped(value, column)
   if (engine === 'databricks') return databricksTyped(value, column.type)
+  if (engine === 'hana') return hanaTyped(value, column)
   const plain = literal(value, column.kind, engine)
   if (engine !== 'clickhouse' || column.kind !== 'json' || value === null || /^JSON|^Object/.test(column.type)) return plain
   try { JSON.parse(value) } catch { return plain }

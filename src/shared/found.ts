@@ -75,6 +75,7 @@ const KINDS: Kind[] = [
   { engine: 'cassandra', image: /cassandra|scylla/, port: 9042, read: () => ({ user: 'cassandra' }) },
   { engine: 'dynamo', image: /dynamodb-local/, port: 8000, read: () => ({ user: 'local', password: 'local' }) },
   { engine: 'cosmos', image: /cosmos-emulator/, port: 8081, read: () => ({}) },
+  { engine: 'hana', image: /hana(?:express|-express)/, port: 39041, read: () => ({ user: 'SYSTEM' }) },
   { engine: 'trino', image: /trino/, port: 8080, read: () => ({ user: 'storelight' }) },
   { engine: 'influx', image: /influxdb/, sign: /^(?:DOCKER_)?INFLUXDB_/, port: 8086, read: (e) => {
     const token = first(e, 'DOCKER_INFLUXDB_INIT_ADMIN_TOKEN')

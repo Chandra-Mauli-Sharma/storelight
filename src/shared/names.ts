@@ -32,7 +32,7 @@ yy yyyy qq mm dd ww wk hh mi ss ms ns dayofyear dy weekday dw iso_week isoweek e
 leading trailing both binary signed unsigned char varchar nvarchar text int integer bigint smallint tinyint decimal numeric float real double date time datetime timestamp json jsonb xml uuid boolean interval array row rows range distinct all any some exists not case when then else end
 nolock recompile rowlock updlock holdlock tablock paglock readpast first last next only following preceding unbounded current ties nulls separator collate escape similar glob regexp rlike match against div mod xor sounds columns struct map list lambda filename partition skip locked nowait sets separator format share mode lock`.split(/\s+/))
 const WRITES_INTO = /^(?:insert|replace|merge|ignore|overwrite)$/
-const QUOTES: Partial<Record<Engine, string>> = { postgres: 'PostgreSQL', oracle: 'Oracle', snowflake: 'Snowflake' }
+const QUOTES: Partial<Record<Engine, string>> = { postgres: 'PostgreSQL', oracle: 'Oracle', snowflake: 'Snowflake', hana: 'SAP HANA' }
 
 /** Letters that have to change to make one word of the other, where two swapped ones count once. */
 export function distance(a: string, b: string): number {

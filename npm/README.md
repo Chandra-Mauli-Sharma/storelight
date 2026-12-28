@@ -4,7 +4,7 @@
 
 # Storelight, a universal database client
 
-**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Spanner, Snowflake, Redshift, Databricks, Trino, InfluxDB, MongoDB, CouchDB, Qdrant, Neo4j, Cassandra, DynamoDB, Cosmos DB, Elasticsearch and Redis.**<br>
+**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Spanner, Snowflake, Redshift, Databricks, SAP HANA, Trino, InfluxDB, MongoDB, CouchDB, Qdrant, Neo4j, Cassandra, DynamoDB, Cosmos DB, Elasticsearch and Redis.**<br>
 SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, Windows and Linux.
 
 [Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions) · [Compare](https://chandra-mauli-sharma.github.io/storelight/compare/) · [What is new](https://chandra-mauli-sharma.github.io/storelight/news/)
@@ -40,6 +40,7 @@ No database at hand? [Try it in your browser](https://chandra-mauli-sharma.githu
 | **Snowflake** | The same, with an access token or a private key (new) |
 | **Amazon Redshift** | Query, transactions, imports, design tables, diagram, plans that show where rows are sent (new) |
 | **Databricks** | Browse Unity Catalog without a warehouse, query, imports, design tables, query plans (new) |
+| **SAP HANA** | Browse, edit rows, procedures and functions, imports, design tables, query plans, sessions (new) |
 | **Azure Cosmos DB** | Browse, edit, query over all partitions, imports, change many items with one statement (new) |
 | **Amazon Athena** | Browse without cost, query, and see how much each query read (new) |
 | **MotherDuck** | Everything that works with a DuckDB file (new) |

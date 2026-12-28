@@ -78,7 +78,7 @@ function deleteStatements(rows: number, keys: CopyPlace['keys'], table: { schema
 /** A query that gives these rows, to put in front of another one as a WITH. */
 function selectValues({ columns, rows }: Block, engine: Engine): string {
   const names = uniqueNames(columns).map((n) => quoteIdent(n, engine))
-  return rows.map((r, n) => `SELECT ${columns.map((c, i) => `${typedLiteral(text(r[i]), c, engine)}${n === 0 ? ` AS ${names[i]}` : ''}`).join(', ')}${engine === 'oracle' ? ' FROM dual' : ''}`).join(' UNION ALL\n')
+  return rows.map((r, n) => `SELECT ${columns.map((c, i) => `${typedLiteral(text(r[i]), c, engine)}${n === 0 ? ` AS ${names[i]}` : ''}`).join(', ')}${engine === 'oracle' ? ' FROM dual' : engine === 'hana' ? ' FROM DUMMY' : ''}`).join(' UNION ALL\n')
 }
 
 export function writeAs(block: Block, format: CopyAs, options: CopyOptions, place: CopyPlace): string {
