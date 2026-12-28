@@ -11,6 +11,8 @@ export const join = (...parts: string[]): string => parts.join('/')
 export const constants = { W_OK: 2 }
 /** The only file is the one that the sample is in. */
 export const access = async (): Promise<void> => {}
+/** What asks for this takes the file for a plain one when it cannot be read. */
+export const open = async (): Promise<never> => { throw new Error('There are no files here.') }
 export const createServer = (): never => { throw new Error('Not in a browser.') }
 export const createHash = createServer
 export const spawn = createServer
