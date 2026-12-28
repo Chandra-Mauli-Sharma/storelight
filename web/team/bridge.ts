@@ -95,7 +95,7 @@ export const bridge: Bridge = {
   leaveTeam: () => { void fetch('/api/sign-out', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).finally(() => location.reload()) },
   onMenu: on(listeners.menu),
   onExportProgress: never, onApproval: never, onApprovalEnded: never, onOpenQuery: never, onOpenDashboard: never, onOpenNotebook: never, onToolQuestion: never, onToolQuestionEnded: never,
-  onOpenSchedules: never, onSchedulesChanged: never, onAiChanged: never, onAssistantText: never, onLive: never,
+  onPhoneChanged: () => () => {}, onOpenSchedules: never, onSchedulesChanged: never, onAiChanged: never, onAssistantText: never, onLive: never,
   platform: mac ? 'darwin' : /Win/.test(navigator.platform) ? 'win32' : 'linux',
 }
 

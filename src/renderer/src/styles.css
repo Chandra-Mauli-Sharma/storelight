@@ -1360,3 +1360,8 @@ code.plain { font: inherit; }
 .plugin-list li > div { display: grid; flex: 1; gap: 2px; min-width: 0; }
 .plugin-list li[data-off] > div { opacity: 0.55; }
 .plugin-view { display: block; width: 100%; height: min(620px, 65vh); background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.phone-facts { display: grid; gap: 6px; margin: 0; padding-left: 18px; }
+.phone-code { display: grid; grid-template-columns: 200px 1fr; gap: 18px; align-items: center; margin-bottom: 14px; }
+.phone-code > div:last-child { display: grid; gap: 8px; }
+.phone-code svg { display: block; width: 200px; height: 200px; border-radius: 8px; }
+.phone-list { margin-top: 12px; }

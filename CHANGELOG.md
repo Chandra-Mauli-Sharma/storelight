@@ -7,6 +7,7 @@ Newest first. Small fixes are left out.
 - One question across several databases: in Ask AI, choose *Ask several databases at once…*, tick a PostgreSQL shop, a MongoDB collection and an Excel file, and ask in plain words. Rows that have to be joined are joined on your computer, and only the result goes to the AI service
 - Migration files with a history: right-click a database, *Migrations…*, and choose a folder of SQL files. Storelight runs the new ones in order, remembers in the database which ran and by whom, points out what loses data before you run it, takes a change back, and takes over from Flyway, Prisma, dbmate, goose and golang-migrate
 - Hindi: choose the language in the settings. The everyday screens are translated, and the rest stays in English for now
+- Your phone: scan a code and see your dashboards, run saved queries that only read, check how a server is doing, and allow or refuse what an AI tool wants to change. It works on the same Wi-Fi while Storelight is open, is off until you turn it on, and goes through nobody else's server
 - Plugins: small pieces of JavaScript that add ways to copy rows, look at them, or change a query. They run apart from everything else, without the network, your files or your databases
 - Firestore: see collections as tables, also those below documents, filter and edit documents, write queries as in the library for Node.js, count and add up, import and export files, and use it with Ask AI and MCP
 

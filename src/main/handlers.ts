@@ -1,7 +1,7 @@
 import { createWriteStream } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
-import { basename, extname } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { app, clipboard, ClipboardItem, dialog, nativeTheme, Notification, shell, type BrowserWindow, type FileFilter } from 'electron'
 import { closeDuckdb, createDuckdb } from '../core/duckdb'
 import { DbError, toErrorInfo } from '../core/errors'
@@ -36,6 +36,8 @@ import { MAX_CELLS, type Notebook } from '../shared/notebook'
 import { missingName } from '../shared/sharing'
 import { SharedFolder } from './sharedFolder'
 import { MigrationFolders } from './migrationFolders'
+import { PhoneServer } from './phone'
+import { phoneAnswers } from './phoneAnswers'
 import { readPlugins, withPlugin, type Plugin } from '../shared/plugins'
 import { Migrator, readRuns } from '../core/migrations'
 import { withHistory } from '../shared/migrations'
@@ -119,6 +121,7 @@ export class App {
   private readonly openSecrets = new Map<string, Secrets>()
   readonly ai: AiAccessServer
   readonly schedules: Scheduler
+  readonly phone: PhoneServer
   /** Folders picked in a dialog for the files of schedules. The interface may name no others. */
   private readonly pickedFolders = new Set<string>()
   private readonly notes = new Set<Notification>()
@@ -144,6 +147,16 @@ export class App {
       const found = this.openSecrets.get(id) ?? (await this.profiles.secrets(id, { quiet: true }))
       return found.password === undefined && !canBeOpen(this.profiles.get(id)) ? null : found
     }
+    this.phone = new PhoneServer(folder, join(import.meta.dirname, '../renderer'), phoneAnswers({
+      requests: () => [...this.ai.questions.values()], answer: (id, allow) => this.ai.answer(id, allow, false),
+      dashboards: async () => this.handlers.dashboards(), queries: async () => this.handlers.savedQueries(), profiles: () => this.profiles.list(),
+      open: async (id) => { if (!this.workspaces.has(id)) await this.handlers.connect(id, {}, false); return this.workspace(id) },
+      cover: (set) => {
+        const { veil, personalKey, personal } = this.settingsFile.get()
+        return veil ? { ...set, rows: standInRows(set.columns, personalKey, personal)(set.rows) } : set
+      },
+      covers: () => this.settingsFile.get().veil,
+    }), (name) => this.ui.notify('phone-changed', name ?? null))
     this.schedules = new Scheduler(folder, {
       profile: (id) => this.profiles.get(id),
       secrets,
@@ -208,7 +221,7 @@ export class App {
     for (const job of this.exports.values()) job.abort()
     for (const { job } of this.listeners.values()) job.abort()
     this.assistant.stopAll()
-    await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
+    await Promise.all([this.ai.stop().catch(() => {}), this.schedules.stop().catch(() => {}), this.phone.stop().catch(() => {}), this.toolServers.stop().catch(() => {})])
     await Promise.all([...this.workspaces.values()].map((w) => w.close().catch(() => {})))
     this.workspaces.clear()
     await closeDuckdb()
@@ -1280,6 +1293,10 @@ export class App {
       await this.dashboardsFile.set(byName([...this.dashboardsFile.get().filter((d) => d.id !== id), saved]))
     },
     notebooks: async () => byName([...this.notebooksFile.get(), ...(await this.shared.read()).notebooks]),
+    phoneStatus: () => this.phone.status(),
+    setPhone: async (on) => { await this.phone.set(on === true); return this.phone.status() },
+    newPhoneCode: () => this.phone.newCode(),
+    removePhone: async (id) => { await this.phone.remove(id); return this.phone.status() },
     plugins: () => this.pluginsFile.get(),
     savePlugin: (plugin) => this.pluginsFile.set(withPlugin(this.pluginsFile.get(), plugin)),
     removePlugin: (id) => this.pluginsFile.set(this.pluginsFile.get().filter((p) => p.id !== id)),

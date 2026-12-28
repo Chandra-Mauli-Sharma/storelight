@@ -44,7 +44,7 @@ export interface AiHost {
   savedQueries(): SavedQuery[]
   addDashboard(dashboard: Dashboard): Promise<void>
   addNotebook(notebook: Notebook): Promise<void>
-  notify(channel: 'approval' | 'approval-ended' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard' | 'open-notebook' | 'open-schedules' | 'tool-question' | 'tool-question-ended' | 'schedules-changed' | 'live', value: unknown): void
+  notify(channel: 'approval' | 'approval-ended' | 'phone-changed' | 'open-query' | 'ai-changed' | 'assistant-text' | 'open-dashboard' | 'open-notebook' | 'open-schedules' | 'tool-question' | 'tool-question-ended' | 'schedules-changed' | 'live', value: unknown): void
   /** Brings the app to the front so that an approval is seen. */
   attention(): void
 }
@@ -89,6 +89,8 @@ export class AiAccessServer implements Gateway {
   /** By the id in the history. They hold rows, so they are never written to disk. */
   /** Changes that wait for an answer, and what they did when the person rehearsed them. */
   private readonly waiting = new Map<string, { profile: ConnectionProfile; database: string; sql: string; seen?: Rehearsed }>()
+  /** The questions that nobody has answered yet, for the phone. */
+  readonly questions = new Map<string, ApprovalRequest>()
   private readonly seen = new Map<string, { columns: string[]; rows: Cell[][] }>()
   private readonly undos = new Map<string, { connectionId: string; database: string; back: RowsBack[]; done: boolean }>()
   private server: net.Server | null = null
@@ -779,6 +781,7 @@ export class AiAccessServer implements Gateway {
 
   private approve(request: ApprovalRequest, { signal, session }: Caller, waits: { profile: ConnectionProfile; database: string; sql: string; seen?: Rehearsed }): Promise<boolean> {
     this.waiting.set(request.id, waits)
+    this.questions.set(request.id, request)
     return new Promise((resolve) => {
       const done = (allow: boolean, trust = false): void => {
         if (allow && trust && request.canTrust && session) {
@@ -790,6 +793,7 @@ export class AiAccessServer implements Gateway {
         signal.removeEventListener('abort', cancel)
         this.approvals.delete(request.id)
         this.waiting.delete(request.id)
+        this.questions.delete(request.id)
         this.host.notify('approval-ended', request.id)
         resolve(allow)
       }

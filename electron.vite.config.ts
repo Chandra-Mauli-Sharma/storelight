@@ -15,6 +15,6 @@ export default defineConfig({
     root: 'src/renderer',
     publicDir: resolve('src/renderer/public'),
     plugins: [words(), react()],
-    build: { rollupOptions: { input: ['src/renderer/index.html', 'src/renderer/splash.html'] }, chunkSizeWarningLimit: 2000 },
+    build: { rollupOptions: { input: ['src/renderer/index.html', 'src/renderer/splash.html', 'src/renderer/phone.html'] }, chunkSizeWarningLimit: 2000 },
   },
 })

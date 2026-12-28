@@ -1,0 +1,42 @@
+html { -webkit-text-size-adjust: 100%; }
+body { font-size: 15px; overflow: auto; user-select: auto; }
+/* The app's own frame around its main part is not for a phone. */
+.phone > main, .phone-alone { grid-area: auto; margin: 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
+.phone { display: grid; grid-template-rows: auto 1fr auto; height: 100dvh; font-size: 15px; }
+.phone-top { display: flex; align-items: center; gap: 4px; min-height: 52px; padding: max(8px, env(safe-area-inset-top)) 16px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.phone-top h1 { flex: 1; min-width: 0; overflow: hidden; font-size: 19px; text-overflow: ellipsis; white-space: nowrap; }
+.phone-top .icon-button { width: 44px; height: 44px; margin: -4px -8px; }
+.phone-top .icon-button[aria-label='Back'] svg { rotate: 180deg; }
+.phone > main { display: grid; align-content: start; gap: 12px; padding: 14px 16px 24px; overflow: auto; overscroll-behavior: contain; }
+.phone nav { display: grid; grid-template-columns: repeat(4, 1fr); padding-bottom: env(safe-area-inset-bottom); background: var(--panel); border-top: 1px solid var(--line); }
+.phone nav button { position: relative; display: grid; justify-items: center; gap: 2px; height: 56px; padding: 6px 0; font-size: 11.5px; color: var(--ink-soft); background: none; border: 0; border-radius: 0; }
+.phone nav button[aria-current] { color: var(--accent); font-weight: 600; }
+.phone nav b { position: absolute; top: 4px; left: calc(50% + 6px); min-width: 17px; padding: 0 4px; font-size: 11px; line-height: 17px; color: #fff; background: #c93a1e; border-radius: 9px; }
+.phone-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: 12px; }
+.phone-card[data-alarm] { border-color: var(--production); }
+.phone-card > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
+.phone-card > footer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.phone-card > footer button, .phone-wide, .phone-alone button { height: 46px; font-size: 15px; border-radius: 10px; }
+.phone-wide { width: 100%; }
+.phone .block { max-height: 40vh; margin: 0; padding: 10px 12px; overflow: auto; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--well); border-radius: 8px; }
+.phone .where { padding: 0; font-size: 12.5px; color: var(--ink-soft); background: none; }
+.phone .where[data-env='production'] { color: var(--production); font-weight: 600; }
+.phone-danger { display: flex; gap: 6px; align-items: baseline; color: var(--production); overflow-wrap: anywhere; }
+.phone-number { font-size: 34px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.phone-chart { display: grid; height: 240px; }
+.phone-rows { max-height: 55vh; margin: 0 -14px; overflow: auto; }
+.phone > main > .phone-rows { margin: 0 -16px; }
+.phone-rows table { border-collapse: collapse; font-size: 13px; }
+.phone-rows th { position: sticky; top: 0; text-align: left; font-weight: 600; background: var(--well); }
+.phone-rows th, .phone-rows td { max-width: 260px; padding: 8px 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line-soft); }
+.phone-rows [data-number] { text-align: right; font-variant-numeric: tabular-nums; }
+.phone-list-page { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.phone-list-page button { display: grid; justify-items: start; gap: 2px; width: 100%; height: auto; min-height: 56px; padding: 10px 14px; text-align: left; white-space: normal; background: var(--panel); border-color: var(--line-soft); border-radius: 12px; }
+.phone-none { max-width: 34ch; margin: 18vh auto 0; text-align: center; color: var(--ink-soft); text-wrap: balance; }
+.phone-away { padding: 10px 12px; color: var(--staging); background: var(--panel); border-radius: 10px; }
+.phone-alone { display: grid; align-content: center; justify-items: center; gap: 12px; min-height: 100dvh; padding: 24px; text-align: center; text-wrap: balance; }
+.phone-alone h1 { font-size: 21px; }
+.phone-alone p { max-width: 36ch; color: var(--ink-soft); }
+.phone .field { display: grid; gap: 4px; }
+/* Smaller text makes an iPhone zoom in on the field. */
+.phone input { height: 44px; font-size: 16px; }

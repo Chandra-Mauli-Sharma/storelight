@@ -20,6 +20,7 @@ const bridge: Bridge = {
   onOpenNotebook: (listener) => listen<string>('open-notebook', listener),
   onToolQuestion: (listener) => listen<Parameters<typeof listener>[0]>('tool-question', listener),
   onToolQuestionEnded: (listener) => listen<string>('tool-question-ended', listener),
+  onPhoneChanged: (listener) => listen<string | null>('phone-changed', listener),
   onOpenSchedules: (listener) => listen<null>('open-schedules', listener),
   onSchedulesChanged: (listener) => listen<null>('schedules-changed', listener),
   onAiChanged: (listener) => listen<AiStatus>('ai-changed', listener),

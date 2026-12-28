@@ -6,6 +6,7 @@ import type { ColumnSummary } from './columnSummary'
 import type { Combined, CombinedAgain, CombinedTable, CombineRequest } from './combine'
 import type { Dashboard } from './dashboard'
 import type { Notebook } from './notebook'
+import type { PhoneCode, PhoneStatus } from './phone'
 import type { Plugin } from './plugins'
 import type { SharedKind } from './sharing'
 import type { ToolQuestion, ToolServer, ToolServerState } from './askTools'
@@ -204,6 +205,11 @@ export interface Requests {
   notebooks(): Notebook[]
   saveNotebook(notebook: Notebook): void
   removeNotebook(id: string): void
+  /** The page for a phone on the same Wi-Fi. */
+  phoneStatus(): PhoneStatus
+  setPhone(on: boolean): PhoneStatus
+  newPhoneCode(): PhoneCode
+  removePhone(id: string): PhoneStatus
   /** The code of plugins is only kept here. It runs in a page of its own, see plugin.html. */
   plugins(): Plugin[]
   savePlugin(plugin: Plugin): void
@@ -293,7 +299,7 @@ export type RequestName = keyof Requests
 export type MenuCommand =
   | 'bring-connections' | 'find-servers' | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'sidebar' | 'beside' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
-  | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins'
+  | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins' | 'phone'
   | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format'
 
 export interface Bridge {
@@ -309,6 +315,8 @@ export interface Bridge {
   onOpenNotebook(listener: (id: string) => void): () => void
   onToolQuestion(listener: (question: ToolQuestion) => void): () => void
   onToolQuestionEnded(listener: (id: string) => void): () => void
+  /** A phone was paired, with its name. */
+  onPhoneChanged(listener: (name: string | null) => void): () => void
   onOpenSchedules(listener: () => void): () => void
   onSchedulesChanged(listener: () => void): () => void
   onAiChanged(listener: (status: AiStatus) => void): () => void

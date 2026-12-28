@@ -87,6 +87,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Create and change tables, views, routines and triggers
 - Compare two databases, and get the SQL that makes them alike
 - See what changed in a database, and save it as a migration
+- See dashboards, run saved queries and answer AI tools from your phone, on the same Wi-Fi
 - Use the everyday screens in Hindi
 - Add your own ways to copy, show and change things with plugins in JavaScript, which cannot reach the network or your databases
 - Run migration files in order, with a history of what ran, when and by whom

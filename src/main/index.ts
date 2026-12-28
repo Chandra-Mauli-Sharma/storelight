@@ -210,6 +210,7 @@ function buildMenu(): void {
         { label: 'Notebooks…', ...does('notebooks') },
         { label: 'Schedules…', ...does('schedules') },
         { label: 'Plugins…', ...does('plugins') },
+        { label: 'Your Phone…', ...does('phone') },
         { label: 'MCP for AI Tools', ...does('ai-access') },
         { label: 'Show or Hide Sidebar', ...does('sidebar') },
         { label: 'Two Tabs Side by Side', ...does('beside') },
@@ -283,6 +284,7 @@ else {
     )
     void state.ai.start()
     state.schedules.start()
+    void state.phone.start()
     state.settingsChanged = updateTray
     state.keysChanged = buildMenu
     ipcMain.handle('request', (event, name: string, args: unknown[]) => {

@@ -9,6 +9,7 @@ import { FoundDialog } from './FoundDialog'
 import { RehearseDialog } from './Rehearse'
 import { closeTabs, connect, openFile, openSample, queryFiles, reopenTab } from './actions'
 import { sendCommand, useCommands } from './commands'
+import { PhoneDialog } from './PhoneDialog'
 import { loadPlugins, PluginsDialog } from './plugins'
 import { keepLanguage } from './words'
 import { CompareRowsTab } from './CompareRowsTab'
@@ -42,7 +43,7 @@ import { APP_ONLY, inTeam, loadTeam, mustAsk, onPhone, openTeam } from './team'
 import { AskTeamDialog, SharingDialogs, TeamTab } from './TeamTab'
 import { UsersTab } from './UsersTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'bring' | 'found' | 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'bring' | 'found' | 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins' | 'phone' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -205,7 +206,7 @@ export function App(): ReactElement {
     },
     'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
     'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': newConnection, 'find-servers': () => setDialog({ type: 'found' }), 'bring-connections': () => setDialog({ type: 'bring' }),
-    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), notebooks: () => setDialog({ type: 'notebooks' }), schedules: () => setDialog({ type: 'schedules' }), plugins: () => setDialog({ type: 'plugins' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
+    settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), notebooks: () => setDialog({ type: 'notebooks' }), schedules: () => setDialog({ type: 'schedules' }), plugins: () => setDialog({ type: 'plugins' }), phone: () => setDialog({ type: 'phone' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
     'ask-ai': () => {
       // A query tab opens the panel on its own.
       if (dialog || current?.type === 'query') return
@@ -323,6 +324,7 @@ export function App(): ReactElement {
       {dialog?.type === 'dashboards' && <DashboardsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'notebooks' && <NotebooksDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'schedules' && <SchedulesDialog onClose={() => setDialog(null)} />}
+      {dialog?.type === 'phone' && <PhoneDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'plugins' && <PluginsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'saved-queries' && <SavedQueriesDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'go-to' && <Palette onClose={() => setDialog(null)} />}

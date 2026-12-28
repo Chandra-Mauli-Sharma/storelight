@@ -241,7 +241,7 @@ export const bridge: Bridge = {
   },
   onMenu: on(heard.menu), onApproval: on(heard.approval), onOpenQuery: () => () => {},
   onExportProgress: () => () => {}, onApprovalEnded: () => () => {}, onOpenDashboard: () => () => {}, onOpenNotebook: () => () => {}, onToolQuestion: () => () => {}, onToolQuestionEnded: () => () => {},
-  onOpenSchedules: () => () => {}, onSchedulesChanged: () => () => {}, onAiChanged: () => () => {}, onAssistantText: () => () => {}, onLive: () => () => {},
+  onPhoneChanged: () => () => {}, onOpenSchedules: () => () => {}, onSchedulesChanged: () => () => {}, onAiChanged: () => () => {}, onAssistantText: () => () => {}, onLive: () => () => {},
   platform,
 }
 
