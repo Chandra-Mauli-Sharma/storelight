@@ -73,6 +73,13 @@ function Form({ form: f }: { form: TeamForm }): ReactElement {
         <button className={report || request ? undefined : 'primary'} disabled={busy}>{busy ? <><span className="spinner" /> Working</> : f.approval ? 'Ask for this change' : f.changes ? 'See what changes' : 'Show'}</button>
       </form>
       {problem && <p className="bad" role="alert">{problem}</p>}
+      {!f.changes && (
+        <details className="form-api">
+          <summary>Use it from a program</summary>
+          <p className="muted">A script, a spreadsheet or another service gets the same rows from this address, as JSON. Add <code>format=csv</code> for a CSV file. The key is one that you make under <em>You</em>, <em>Connect an AI tool</em>, and the record shows each call.</p>
+          <pre><code>{`curl -H "Authorization: Bearer sl_…" "${location.origin}/v1/forms/${f.id}${f.fields.length ? `?${f.fields.map((x) => `${encodeURIComponent(x.name)}=${encodeURIComponent(values[x.name] ?? '')}`).join('&')}` : ''}"`}</code></pre>
+        </details>
+      )}
       {rows && <div className="form-result">
         <Table set={rows} engine={f.engine} />
         {rows.rows.length > 0 && <p className="cell-note muted"><span>{formatCount(rows.rows.length)} {rows.rows.length === 1 ? 'row' : 'rows'}{rows.truncated ? ', and there are more' : ''}</span><span className="grow" /><button className="link" onClick={save}>Save as CSV</button></p>}

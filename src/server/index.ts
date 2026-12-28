@@ -98,6 +98,7 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
     const { pathname } = new URL(request.url ?? '/', 'http://server')
     if (pathname === '/health') return say(response, 200, { ok: true })
     if (pathname === '/mcp') return tools.answer(request, response, sender(request), HEADERS)
+    if (pathname === '/v1/forms' || pathname.startsWith('/v1/forms/')) return tools.api(request, response, sender(request), HEADERS)
     if (!pathname.startsWith('/api/')) return request.method === 'GET' || request.method === 'HEAD' ? page(response, decodeURIComponent(pathname)) : say(response, 405, {})
     const token = tokenOf(request)
     const person: TeamPerson | null = token ? people.visitor(token) : null

@@ -134,7 +134,7 @@ The [guide for teams](docs/TEAMS.md) covers people, https and backups.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: Chandra-Mauli-Sharma/storelight@v1.70.0
+- uses: Chandra-Mauli-Sharma/storelight@v1.71.0
 ```
 
 The [guide to the check](docs/CHECK.md) lists what it finds and how to allow a change that is meant.

@@ -2,6 +2,10 @@
 
 Newest first. Small fixes are left out.
 
+## 1.71 (28 December 2026)
+
+- An API from a saved query, on the server for teams: a form that reads answers a web address with its rows as JSON or CSV. A program uses the key of a person, sees no more than that person, and each call is in the record
+
 ## 1.70 (28 December 2026)
 
 - An extension for VS Code: it underlines the statements in a SQL file that lose data, stop an app or rewrite a table, says what is usually done in their place, and has a quick fix for a change that is meant. It also offers Storelight to the AI tools of VS Code through MCP. Each release has it as a `.vsix` file

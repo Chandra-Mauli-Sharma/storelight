@@ -15,7 +15,7 @@ import { explainSql, planStyle, readPlan } from '../shared/plan'
 import { detailWithoutHidden, diagramWithoutHidden, isHiddenColumn, isHiddenTable, reportWithoutHidden, withoutHidden } from '../shared/privacy'
 import { judge, splitStatements } from '../shared/sql'
 import type { TeamPerson, TeamRequest, TeamTool } from '../shared/team'
-import { hasSchemas, isClipped, isRelational, isSql, type ResultSet, type SavedQuery } from '../shared/types'
+import { hasSchemas, isClipped, isRelational, isSql, type Cell, type ResultSet, type SavedQuery } from '../shared/types'
 import type { Forms } from './forms'
 import type { Right, Team } from './team'
 import { digest, newToken } from './vault'
@@ -259,6 +259,58 @@ export class Tools {
     if (!tool || person?.state !== 'active') return null
     if ((tool.used ?? 0) < Date.now() - 60_000) void this.file.set(this.file.get().map((t) => (t.id === tool.id ? { ...t, used: Date.now() } : t))).catch(() => {})
     return { person, tool }
+  }
+
+  /**
+   * Forms as addresses for programs: `GET /v1/forms` lists them, and `GET` or `POST /v1/forms/<id>` answers with the rows of one.
+   * The key of an AI tool says who asks. Only forms that read are answered here, because a change needs a person who sees it first.
+   */
+  async api(request: IncomingMessage, response: ServerResponse, from: string, headers: Record<string, string>): Promise<void> {
+    const say = (status: number, body: unknown, type = 'application/json'): void => {
+      response.writeHead(status, { ...headers, 'content-type': type, 'cache-control': 'no-store', ...(status === 401 ? { 'www-authenticate': 'Bearer' } : {}) })
+      response.end(typeof body === 'string' ? body : JSON.stringify(body))
+    }
+    const who = this.visitor(request.headers.authorization ?? '')
+    if (!who) {
+      try { this.team.people.guard(`tool from ${from}`) } catch (error) { return say(429, { error: toErrorInfo(error).message }) }
+      if (request.headers.authorization) this.team.people.failed(`tool from ${from}`)
+      return say(401, { error: 'Send a key as "Authorization: Bearer sl_…". Make one in Storelight, under Team, You.' })
+    }
+    const url = new URL(request.url ?? '/', 'http://server')
+    const forms = this.forms.forTools(who.person, who.tool.connections)
+    if (url.pathname === '/v1/forms') {
+      if (request.method !== 'GET') return say(405, { error: 'Use GET here.' })
+      return say(200, { forms: forms.map((f) => ({ id: f.id, name: f.name, about: f.about, reads_only: !f.changes, values: f.fields.map((v) => ({ name: v.name, means: v.label, kind: v.kind, ...(v.kind === 'choice' ? { choices: v.choices } : {}), ...(v.optional ? { optional: true } : {}) })) })) })
+    }
+    const form = forms.find((f) => `/v1/forms/${f.id}` === url.pathname)
+    if (!form) return say(404, { error: 'There is no such form, or this key may not use it.' })
+    if (request.method !== 'GET' && request.method !== 'POST') return say(405, { error: 'Use GET or POST.' })
+    if (form.changes) return say(403, { error: 'This form changes data, so a person has to see the change first. Fill it in on the page, or let an AI tool ask.' })
+    try {
+      const values: Record<string, string> = {}
+      for (const [name, value] of url.searchParams) if (name !== 'format') values[name] = value
+      if (request.method === 'POST') {
+        const parts: Buffer[] = []
+        let size = 0
+        for await (const part of request as AsyncIterable<Buffer>) { size += part.length; if (size > 100_000) return say(413, { error: 'That is too much to send.' }); parts.push(part) }
+        const sent: unknown = parts.length ? JSON.parse(Buffer.concat(parts).toString('utf8')) : {}
+        if (!sent || typeof sent !== 'object' || Array.isArray(sent)) return say(400, { error: 'Send the values as one JSON object, such as {"city": "Pune"}.' })
+        for (const [name, value] of Object.entries(sent)) values[name] = value === null ? '' : String(value)
+      }
+      const done = await this.forms.run(who.person, form.id, values, '', `api/${who.tool.id}`, who.tool.name)
+      const set = done.set!
+      const names = set.columns.map((c) => c.name)
+      const plain = (cell: Cell): string | null => (isClipped(cell) ? cell.preview : cell)
+      if (url.searchParams.get('format') === 'csv') {
+        const field = (text: string | null): string => (text === null ? '' : /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text)
+        return say(200, [names, ...set.rows.map((row) => row.map(plain))].map((row) => row.map(field).join(',')).join('\r\n') + '\r\n', 'text/csv; charset=utf-8')
+      }
+      return say(200, { form: form.name, columns: names, rows: set.rows.map((row) => Object.fromEntries(row.map((cell, i) => [names[i]!, plain(cell)]))), more: set.truncated })
+    } catch (error) {
+      if (error instanceof SyntaxError) return say(400, { error: 'The body is not JSON.' })
+      const { message, code } = toErrorInfo(error)
+      return say(code === 'READ_ONLY' ? 403 : 400, { error: message })
+    }
   }
 
   async answer(request: IncomingMessage, response: ServerResponse, from: string, headers: Record<string, string>): Promise<void> {

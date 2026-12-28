@@ -66,6 +66,18 @@ A tool reads, or also asks for changes. A person says yes to each change after s
 
 The record says which tool did what. The rows that a tool reads go to the service behind it, such as Anthropic or OpenAI. A key is shown once, and stops working when it is removed or when the person may no longer sign in.
 
+## For programs
+
+A form that reads is also an address, so a script, a spreadsheet or another service can get its rows without a password to the database and without SQL of its own. Open the form and look under *Use it from a program*:
+
+```
+curl -H "Authorization: Bearer sl_…" "https://db.example.com/v1/forms/<id of the form>?city=Pune"
+```
+
+The answer is JSON with `columns` and `rows`. Add `format=csv` for a CSV file, or send the values as a JSON object with `POST`. `GET /v1/forms` lists the forms a key may use, with their values.
+
+The key is one that a person makes under *You*, *Connect an AI tool*, for a connection where an administrator allows AI tools. The program can never see more than that person, hidden columns stay hidden, a value is always a value and never SQL, and the record shows each call. A form that changes data is not answered here, because a change needs a person who sees it first. An answer holds up to 5,000 rows, and `more` says when there were more.
+
 ## On a phone
 
 Open the address of the server in the browser of a phone and sign in. Everything is there: answer a change after seeing every row, fill in a form, look at tables, dashboards and the record. *Add to home screen* in the browser gives it an icon and a window of its own. A phone outside your network needs the server behind https or a VPN, see below.

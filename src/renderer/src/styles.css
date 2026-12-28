@@ -1305,3 +1305,6 @@ code.plain { font: inherit; }
 .seen-kind.new { color: var(--sql-type); }
 .seen-kind.changed { color: var(--staging); }
 .seen-kind.left { color: var(--ink-soft); }
+.form-api { margin-top: 14px; }
+.form-api summary { cursor: pointer; color: var(--ink-soft); }
+.form-api pre { margin: 6px 0 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 8px; overflow: auto; user-select: all; }

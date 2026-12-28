@@ -268,6 +268,29 @@ it('lets an AI tool work in the name of a person, who says yes to its change', a
   await request.getByRole('button', { name: 'Yes, save it' }).click()
   expect(JSON.stringify(await change)).toContain('rows_changed')
   expect(await city(2)).toBe('Kochi')
+
+  // The same key lets a program get the rows of a form from an address.
+  const origin = new URL(url!).origin
+  const get = async (path: string, init: RequestInit = {}): Promise<{ status: number; body: string }> => {
+    const answer = await fetch(`${origin}${path}`, { ...init, headers: { authorization: authorization!, ...init.headers } })
+    return { status: answer.status, body: await answer.text() }
+  }
+  const listed = JSON.parse((await get('/v1/forms')).body) as { forms: { id: string; name: string; reads_only: boolean; values: { name: string }[] }[] }
+  const look = listed.forms.find((f) => f.name === 'Look up a customer')!
+  expect(look).toMatchObject({ reads_only: true, values: [{ name: 'city' }] })
+  const kochi = JSON.parse((await get(`/v1/forms/${look.id}?city=Kochi`)).body) as { columns: string[]; rows: Record<string, string>[] }
+  expect(kochi.columns).toEqual(['name', 'city'])
+  expect(kochi.rows.length).toBeGreaterThan(0)
+  expect(kochi.rows.every((r) => r['city'] === 'Kochi')).toBe(true)
+  expect((await get(`/v1/forms/${look.id}`, { method: 'POST', body: JSON.stringify({ city: 'Kochi' }) })).body).toBe(JSON.stringify({ form: 'Look up a customer', ...kochi, more: false }))
+  expect((await get(`/v1/forms/${look.id}?city=Kochi&format=csv`)).body.split('\r\n')[0]).toBe('name,city')
+  // A value is a value and never SQL, a form that changes data is not answered here, and nothing is answered without a key.
+  expect(JSON.parse((await get(`/v1/forms/${look.id}?city=${encodeURIComponent("x' OR '1'='1")}`)).body).rows).toEqual([])
+  const changing = listed.forms.find((f) => !f.reads_only)
+  if (changing) expect((await get(`/v1/forms/${changing.id}`)).status).toBe(403)
+  expect((await get('/v1/forms/none')).status).toBe(404)
+  expect((await fetch(`${origin}/v1/forms`)).status).toBe(401)
+  expect((await fetch(`${origin}/v1/forms`, { headers: { authorization: 'Bearer sl_wrongwrongwrongwrongwrong' } })).status).toBe(401)
 })
 
 it('fits on a phone, where someone answers a request and looks at a table', async () => {
