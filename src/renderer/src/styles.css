@@ -1416,3 +1416,8 @@ code.plain { font: inherit; }
 .change-parts :is(td, th):last-child { width: 24%; text-align: left; }
 .change-bar i { display: block; height: 9px; background: var(--series-1); border-radius: 0 3px 3px 0; }
 .change-bar[data-down] i { background: var(--series-2); }
+.merges { display: grid; gap: 6px; max-height: 300px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.merges li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 200px); align-items: center; gap: 9px; padding: 4px 0; border-bottom: 1px solid var(--line-soft); }
+.merge-from { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.merge-ask { display: flex; gap: 8px; }
+.merge-ask input { flex: 1; }

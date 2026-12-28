@@ -15,7 +15,7 @@ function near(from: string, to: string): [string, string] {
   return [cut(from), cut(to)]
 }
 
-export function ReplaceDialog({ first, engine, detail, rows, canEdit, filtered, total, onHere, onEverywhere, onClose }: {
+export function ReplaceDialog({ first, engine, detail, rows, canEdit, filtered, total, onHere, onEverywhere, onClean, onClose }: {
   first: string
   engine: Engine
   detail: TableDetail
@@ -26,6 +26,7 @@ export function ReplaceDialog({ first, engine, detail, rows, canEdit, filtered, 
   total: number | string | null
   onHere: (found: Found[]) => void
   onEverywhere: (r: Replacing) => void
+  onClean: (() => void) | undefined
   onClose: () => void
 }): ReactElement {
   const [r, setR] = useState<Replacing>({ find: first, replace: '', exact: true, whole: false, column: null })
@@ -71,6 +72,7 @@ export function ReplaceDialog({ first, engine, detail, rows, canEdit, filtered, 
             <ul>{found.slice(0, SHOWN).map((f) => { const [from, to] = near(f.from, f.to); return <li key={`${f.row}:${f.column}`}><span className="muted">{f.column}</span><del>{from}</del> <ins>{to || <i>empty</i>}</ins></li> })}</ul>
           </section>}
           <p className="muted small">{everywhere ? 'A rehearsal shows every row before and after, and takes it all back. Then you decide.' : 'The new values are marked in the table. Nothing is saved until you save them.'}</p>
+          {onClean && <p className="small">Is the same thing written in different ways? <button type="button" className="link" onClick={onClean}>Clean up a column…</button></p>}
           <button type="submit" hidden />
         </form>
       )}

@@ -18,7 +18,9 @@ import { Sql } from './Sql'
 import { useUndo } from './undo'
 import { ColumnPanel } from './ColumnPanel'
 import { RepeatButton, useRepeat } from './Repeat'
+import { CleanDialog } from './CleanDialog'
 import { ReplaceDialog, type Found } from './ReplaceDialog'
+import { cleanable } from '../../shared/clean'
 import { replaceSql, type Replacing } from '../../shared/replace'
 import { canSummarise } from '../../shared/columnSummary'
 import { changedCells, rowChanges, WATCH_LIMIT, type SeenChange } from '../../shared/watch'
@@ -128,6 +130,8 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const [combining, setCombining] = useState(false)
   /** What find and replace starts with. */
   const [replacing, setReplacing] = useState<string | null>(null)
+  /** The column that cleaning up starts with. */
+  const [cleaning, setCleaning] = useState<string | null>(null)
   const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const [summed, setSummed] = useState<string | null>(null)
   const [every, setEvery] = useState<number | null>(null)
@@ -307,6 +311,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     if (cell !== undefined && !isClipped(cell)) {
       const add = (op: FilterOp): void => void filterBy(op, column.name, cell ?? '')
       if (editable && cell && column.kind === 'text') items.push({ label: 'Replace this text…', run: () => setReplacing(cell) })
+      if (editable && profile && cleanable(detail, profile.engine).some((c) => c.name === column.name)) items.push({ label: `Clean up ${column.name}…`, run: () => clean(column.name) })
       items.push(
         { label: 'Filter by this value', run: () => add(cell === null ? 'is null' : '=') },
         { label: 'Leave out this value', run: () => add(cell === null ? 'is not null' : '!=') }, 'line',
@@ -375,6 +380,11 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const replaceHere = (found: Found[]): void => {
     for (const { row, column, to } of found) edit(row, columns.findIndex((c) => c.name === column), to)
     setReplacing(null)
+  }
+  const clean = (column: string): void => {
+    if (pending) return void toast('Save or discard your new changes first')
+    setReplacing(null)
+    setCleaning(column)
   }
   const replaceEverywhere = (r: Replacing): void => {
     if (pending) return void toast('Save or discard your new changes first')
@@ -447,7 +457,9 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
           )}
         </div>
       )}
-      {replacing !== null && profile && <ReplaceDialog first={replacing} engine={profile.engine} detail={detail} rows={rows} canEdit={canEdit} filtered={filters > 0} total={total ?? (filters ? null : estimate ?? null)} onHere={replaceHere} onEverywhere={replaceEverywhere} onClose={() => setReplacing(null)} />}
+      {replacing !== null && profile && <ReplaceDialog first={replacing} engine={profile.engine} detail={detail} rows={rows} canEdit={canEdit} filtered={filters > 0} total={total ?? (filters ? null : estimate ?? null)} onHere={replaceHere} onEverywhere={replaceEverywhere} onClean={cleanable(detail, profile.engine).length ? () => clean('') : undefined} onClose={() => setReplacing(null)} />}
+      {cleaning !== null && profile && <CleanDialog first={cleaning} connection={tab.connectionId} database={database} engine={profile.engine} detail={detail} request={request} onClose={() => setCleaning(null)}
+        onRehearse={(sql) => { setCleaning(null); setState({ rehearsing: { connection: tab.connectionId, database, sql } }) }} />}
       {combining && <CombineDialog from={{ connectionId: tab.connectionId, database, source: { browse: request }, name: tab.table }} onClose={() => setCombining(false)} />}
       {tracing !== null && profile && <LineageDialog profile={profile} database={tab.database} about={{ schema: tab.schema, table: tab.table, column: tracing }} onClose={() => setTracing(null)} />}
       {importing && profile && <ImportDialog schema={tab.schema} table={redis ? (/^[^*]*:(?=\*$)/.exec(tab.table)?.[0] ?? '') : tab.table} database={database} detail={redis ? null : detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
