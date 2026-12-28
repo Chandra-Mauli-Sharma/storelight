@@ -123,7 +123,7 @@ export function NearDialog({ profile, database, detail, request, row, onClose }:
       {error && <ErrorPanel error={error} />}
       {found && (!found.set.rows.length ? <p className="empty">{row ? 'No other row has these numbers.' : 'No row has these numbers yet.'}</p> : <>
         <div className="with-inspector near-rows"><Grid engine={engine} columns={veil.columns} rows={veil.rows} personal={veil.kinds} selection={selection} onSelect={setSelection} hidden={hidden} onHide={setHidden} /></div>
-        <p className="muted small" role="status">The nearest first, in {formatDuration(found.ms)}. {measure === 'euclidean' ? 'A smaller distance is nearer.' : measure === 'cosine' ? 'A closeness of 1 is the same direction.' : 'A higher closeness is nearer.'}{make && <> Without an index each search reads the whole table. <button className="link" onClick={() => { newQuery({ title: `Index for ${name}`, connectionId: profile.id, database, sql: make }); onClose() }}><Icon name="spark" size={12} /> Write one</button></>}</p>
+        <p className="muted small" role="status">The nearest first, in {formatDuration(found.ms)}. {measure === 'euclidean' ? 'A smaller distance is nearer.' : measure === 'cosine' ? 'A closeness of 1 is the same direction.' : 'A higher closeness is nearer.'}{make && <> Without an index each search reads the whole table. <button className="link" onClick={() => { newQuery({ title: `Index for ${name}`, connectionId: profile.id, database, sql: make }); onClose() }}>Write one</button></>}</p>
       </>)}
     </Modal>
   )
