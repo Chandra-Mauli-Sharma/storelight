@@ -1,18 +1,18 @@
 import { mssqlSignIn, signsInElsewhere } from './mssql'
 import type { CustomKeys } from './keys'
-export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'cosmos' | 'oracle' | 'bigquery' | 'snowflake' | 'trino' | 'influx' | 'couch' | 'neo4j' | 'firestore' | 'qdrant' | 'spanner' | 'redshift' | 'databricks' | 'hana'
+export type Engine = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'mongodb' | 'redis' | 'clickhouse' | 'duckdb' | 'elastic' | 'cassandra' | 'dynamo' | 'cosmos' | 'oracle' | 'bigquery' | 'snowflake' | 'trino' | 'influx' | 'couch' | 'neo4j' | 'firestore' | 'qdrant' | 'spanner' | 'redshift' | 'databricks' | 'hana' | 'db2'
 /** MongoDB, Redis and Elasticsearch have commands of their own, and collections or groups of keys in place of tables. The languages of Cassandra, DynamoDB and InfluxDB look like SQL and lack most of it. */
 export const isSql = (engine: Engine | undefined): engine is Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'cosmos' | 'influx' | 'couch' | 'neo4j' | 'firestore' | 'qdrant'> => engine !== 'mongodb' && engine !== 'redis' && engine !== 'elastic' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'influx' && engine !== 'couch' && engine !== 'firestore' && engine !== 'neo4j' && engine !== 'qdrant'
 /** Speaks SQL, and also has transactions, foreign keys and rows with a unique key. ClickHouse, BigQuery, Snowflake and Trino have none of those that hold. Spanner has them, in ways of its own, and Redshift has transactions but does not check its keys. */
-export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse' && engine !== 'spanner' && engine !== 'redshift' && engine !== 'hana' && !isStateless(engine)
+export const isRelational = (engine: Engine | undefined): boolean => isSql(engine) && engine !== 'clickhouse' && engine !== 'spanner' && engine !== 'redshift' && engine !== 'hana' && engine !== 'db2' && !isStateless(engine)
 /** Can keep a transaction open between two statements. */
-export const hasTransactions = (engine: Engine | undefined): boolean => isRelational(engine) || engine === 'spanner' || engine === 'redshift' || engine === 'hana'
+export const hasTransactions = (engine: Engine | undefined): boolean => isRelational(engine) || engine === 'spanner' || engine === 'redshift' || engine === 'hana' || engine === 'db2'
 /** Is asked over the web and keeps nothing between two requests: no transaction, variable or temporary table. */
 export const isStateless = (engine: Engine | undefined): boolean => engine === 'bigquery' || engine === 'snowflake' || engine === 'trino' || engine === 'databricks'
 /** Names without quotes mean capitals there. */
-export const inCapitals = (engine: Engine | undefined): boolean => engine === 'oracle' || engine === 'snowflake' || engine === 'hana'
+export const inCapitals = (engine: Engine | undefined): boolean => engine === 'oracle' || engine === 'snowflake' || engine === 'hana' || engine === 'db2'
 /** Whether tables can point at each other, even when the server does not check that they do. */
-export const hasLinks = (engine: Engine | undefined): boolean => isRelational(engine) || engine === 'snowflake' || engine === 'neo4j' || engine === 'spanner' || engine === 'redshift' || engine === 'databricks' || engine === 'hana'
+export const hasLinks = (engine: Engine | undefined): boolean => isRelational(engine) || engine === 'snowflake' || engine === 'neo4j' || engine === 'spanner' || engine === 'redshift' || engine === 'databricks' || engine === 'hana' || engine === 'db2'
 /** One file on this computer, without a server. */
 export const isFile = (engine: Engine | undefined): boolean => engine === 'sqlite' || engine === 'duckdb'
 /** What one row is called. */
@@ -20,9 +20,9 @@ export const rowNoun = (engine: Engine | undefined): string => (engine === 'mong
 /** Whether these servers can be used without a user name or password. */
 export const canBeOpen = (profile: { engine: Engine; user: string; aws?: object; options?: string; before?: { use: string } }): boolean => profile.before?.use === 'password' || isFile(profile.engine) || profile.aws !== undefined || profile.engine === 'redis' || profile.engine === 'clickhouse' || profile.engine === 'bigquery' || profile.engine === 'spanner' || (profile.engine === 'snowflake' && new URLSearchParams(profile.options ?? '').has('key')) || profile.engine === 'elastic' || profile.engine === 'influx' || profile.engine === 'couch' || profile.engine === 'qdrant' || profile.engine === 'neo4j' || profile.engine === 'firestore' || profile.engine === 'dynamo' || profile.engine === 'cosmos' || profile.engine === 'trino' || (profile.engine === 'mssql' && signsInElsewhere(mssqlSignIn(profile.options))) || ((profile.engine === 'mongodb' || profile.engine === 'cassandra') && !profile.user)
 /** A database holds schemas, and each database needs a connection of its own. */
-export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'redshift' || engine === 'databricks' || engine === 'mssql' || engine === 'duckdb' || engine === 'oracle' || engine === 'snowflake' || engine === 'trino' || engine === 'neo4j' || engine === 'hana'
+export const hasSchemas = (engine: Engine | undefined): boolean => engine === 'postgres' || engine === 'redshift' || engine === 'databricks' || engine === 'mssql' || engine === 'duckdb' || engine === 'oracle' || engine === 'snowflake' || engine === 'trino' || engine === 'neo4j' || engine === 'hana' || engine === 'db2'
 /** In Oracle each user has a schema of their own, which is the first in the list. Trino's is put first by its connection. */
-export const mainSchema = (engine: Engine, schemas: string[]): string => (engine === 'oracle' || engine === 'hana' || engine === 'trino' || engine === 'neo4j' ? (schemas[0] ?? '') : engine === 'mssql' ? 'dbo' : engine === 'duckdb' ? 'main' : engine === 'databricks' ? (schemas.includes('default') ? 'default' : schemas[0] ?? '') : engine === 'snowflake' ? (schemas.includes('PUBLIC') ? 'PUBLIC' : schemas[0] ?? '') : 'public')
+export const mainSchema = (engine: Engine, schemas: string[]): string => (engine === 'oracle' || engine === 'hana' || engine === 'db2' || engine === 'trino' || engine === 'neo4j' ? (schemas[0] ?? '') : engine === 'mssql' ? 'dbo' : engine === 'duckdb' ? 'main' : engine === 'databricks' ? (schemas.includes('default') ? 'default' : schemas[0] ?? '') : engine === 'snowflake' ? (schemas.includes('PUBLIC') ? 'PUBLIC' : schemas[0] ?? '') : 'public')
 export type Environment = 'development' | 'staging' | 'production'
 export type TlsMode = 'disable' | 'prefer' | 'require' | 'verify'
 
@@ -241,7 +241,7 @@ export interface TableDetail {
 
 export interface ServerInfo {
   version: string
-  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle' | 'BigQuery' | 'Spanner' | 'Redshift' | 'Databricks' | 'SAP HANA' | 'Cosmos DB' | 'Snowflake' | 'Trino' | 'InfluxDB' | 'CouchDB' | 'Qdrant' | 'Neo4j' | 'Firestore'
+  flavor: 'MySQL' | 'MariaDB' | 'PostgreSQL' | 'SQLite' | 'SQL Server' | 'MongoDB' | 'Redis' | 'Valkey' | 'Dragonfly' | 'ClickHouse' | 'DuckDB' | 'Elasticsearch' | 'OpenSearch' | 'Cassandra' | 'ScyllaDB' | 'DynamoDB' | 'Oracle' | 'BigQuery' | 'Spanner' | 'Redshift' | 'Databricks' | 'SAP HANA' | 'Db2' | 'Cosmos DB' | 'Snowflake' | 'Trino' | 'InfluxDB' | 'CouchDB' | 'Qdrant' | 'Neo4j' | 'Firestore'
   /** Who runs the SQLite that is reached over the web. */
   service?: string
   encrypted: boolean

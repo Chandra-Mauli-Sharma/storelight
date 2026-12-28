@@ -76,6 +76,7 @@ export function editScript(engine: Engine, schema: string, object: Named, defini
   if (isStateless(engine)) return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   if (engine === 'duckdb' && object.kind === 'view') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   // It keeps the old one when the new one has a mistake.
+  if (engine === 'db2') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   if (engine === 'hana') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   if (engine === 'redshift' && object.kind === 'view') return `${sql.replace(/^CREATE\b(?!\s+OR\b)/i, 'CREATE OR REPLACE')};\n`
   if ((engine === 'postgres' || engine === 'redshift' || engine === 'duckdb' || engine === 'oracle') && /^CREATE OR REPLACE\b/i.test(sql)) return `${sql};\n`
@@ -126,6 +127,11 @@ export function newScript(engine: Engine, schema: string, kind: WrittenKind, dat
   if (engine === 'snowflake') {
     if (kind === 'function') return `CREATE FUNCTION ${name('NEW_FUNCTION')}(amount NUMBER(12,2))\nRETURNS NUMBER(12,2)\nAS $$\n  amount * 2\n$$;\n`
     return `CREATE PROCEDURE ${name('NEW_PROCEDURE')}(some_id NUMBER)\nRETURNS VARCHAR\nLANGUAGE SQL\nAS $$\nBEGIN\n  UPDATE some_table SET some_column = 0 WHERE id = :some_id;\n  RETURN 'Done';\nEND\n$$;\n`
+  }
+  if (engine === 'db2') {
+    if (kind === 'trigger') return `CREATE OR REPLACE TRIGGER ${name('NEW_TRIGGER')} AFTER INSERT ON ${name('SOME_TABLE')}\nREFERENCING NEW AS ADDED FOR EACH ROW\nBEGIN\n  INSERT INTO ${name('SOME_LOG')} (ID, HAPPENED_AT) VALUES (ADDED.ID, CURRENT TIMESTAMP);\nEND;\n`
+    if (kind === 'function') return `CREATE OR REPLACE FUNCTION ${name('NEW_FUNCTION')} (AMOUNT DECIMAL(12,2))\nRETURNS DECIMAL(22,2)\nLANGUAGE SQL\nRETURN AMOUNT * 2;\n`
+    return `CREATE OR REPLACE PROCEDURE ${name('NEW_PROCEDURE')} (IN SOME_ID INTEGER)\nLANGUAGE SQL\nBEGIN\n  UPDATE SOME_TABLE SET SOME_COLUMN = 0 WHERE ID = SOME_ID;\nEND;\n`
   }
   if (engine === 'hana') {
     if (kind === 'trigger') return `CREATE TRIGGER ${name('NEW_TRIGGER')} AFTER INSERT ON ${name('SOME_TABLE')}\nREFERENCING NEW ROW ADDED FOR EACH ROW\nBEGIN\n  INSERT INTO ${name('SOME_LOG')} (ID, HAPPENED_AT) VALUES (:ADDED.ID, CURRENT_TIMESTAMP);\nEND;\n`
@@ -186,11 +192,13 @@ export function callScript(engine: Engine, schema: string, object: Named): strin
     const name = (named?.[1] ?? `arg${i + 1}`).replace(/[^\p{L}\p{N}_]/gu, '_').replace(/^(?=\d)/, '_')
     const way = mode?.[1]?.toUpperCase()
     if (engine === 'mysql' && (way === 'OUT' || way === 'INOUT')) { outs.push(name); return `@${name}` }
+    if (engine === 'db2' && way === 'OUT') return '?'
     if (engine === 'hana' && way) return way === 'IN' ? `:${name}` : way === 'OUT' ? '?' : `:${name}`
     if (way === 'OUT') return 'NULL'
     return `${way === 'VARIADIC' ? 'VARIADIC ' : ''}:${name}${engine === 'postgres' ? `::${named?.[2] ?? rest}` : ''}`
   })
   const call = `${routineName(engine, schema, object)}(${args.join(', ')})`
+  if (engine === 'db2' && object.kind === 'function') return object.rows ? `SELECT * FROM TABLE(${call}) AS T;\n` : `VALUES ${call};\n`
   if (engine === 'hana' && object.kind === 'function') return object.rows ? `SELECT * FROM ${call};\n` : `SELECT ${call} AS RESULT FROM DUMMY;\n`
   if (engine === 'databricks' && object.rows) return `SELECT * FROM ${call};\n`
   if (engine === 'snowflake' && object.rows) return `SELECT * FROM TABLE(${call});\n`

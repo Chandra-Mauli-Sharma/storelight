@@ -99,7 +99,7 @@ export async function whySlow(session: DbSession, engine: Engine, spanMs = SPAN_
   if (session.processes === undefined || engine === 'oracle' || engine === 'clickhouse') {
     for (let i = 0; i < 3; i++) {
       const from = performance.now()
-      await rows(engine === 'hana' ? 'SELECT 1 FROM DUMMY' : engine === 'oracle' ? 'SELECT 1 FROM DUAL' : 'SELECT 1')
+      await rows(engine === 'db2' ? 'VALUES 1' : engine === 'hana' ? 'SELECT 1 FROM DUMMY' : engine === 'oracle' ? 'SELECT 1 FROM DUAL' : 'SELECT 1')
       roundTrip = Math.min(roundTrip, performance.now() - from)
     }
   } else roundTrip = 0

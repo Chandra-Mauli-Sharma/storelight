@@ -11,7 +11,7 @@ import { cleanMotherDuck, motherDuckToken } from './motherduck'
 import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439, databricks: 443, hana: 30015, cosmos: 443 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439, databricks: 443, hana: 30015, db2: 50000, cosmos: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -348,6 +348,20 @@ function hanaUrl(url: string): ParsedUrl | null {
   }
 }
 
+/** jdbc:db2://host:50000/SAMPLE:user=…;password=…; as the driver of Java takes it, db2://user:password@host/SAMPLE, and DATABASE=…;HOSTNAME=…;UID=… */
+function db2Url(url: string): ParsedUrl | null {
+  const settings = !url.includes('://')
+  const [, user, secret, host, port, path, rest = ''] = settings ? [] : /:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^/?#:;,]+)(?::(\d+))?(?:\/([^/?#:;]*))?[:?/]?(.*)$/i.exec(url) ?? []
+  const asked = new Map<string, string>()
+  for (const part of (settings ? url : rest).split(/[;&]/)) { const at = part.indexOf('='); if (at > 0) asked.set(part.slice(0, at).trim().toLowerCase(), settings || url.startsWith('jdbc') ? part.slice(at + 1).trim() : decode(part.slice(at + 1))) }
+  const address = host ?? asked.get('hostname')
+  if (!address) return null
+  const id = user ? decode(user) : asked.get('user') ?? asked.get('uid')
+  const password = secret ? decode(secret) : asked.get('password') ?? asked.get('pwd')
+  const safe = /^db2s:/i.test(url) || /^(?:true|ssl)$/i.test(asked.get('sslconnection') ?? asked.get('security') ?? asked.get('ssl') ?? '')
+  return { engine: 'db2', host: address.replace(/^\[|\]$/g, ''), port: Number(port ?? asked.get('port') ?? (safe ? 50001 : PORTS.db2)), database: path ? decode(path) : asked.get('database') ?? asked.get('dbname') ?? '', ...(id ? { user: id } : {}), ...(password ? { password } : {}), tls: safe ? { mode: 'verify' } : {} }
+}
+
 /** jdbc:databricks://host:443/default;httpPath=/sql/1.0/warehouses/…;PWD=…, and databricks://token:…@host?http_path=…&catalog=…&schema=… */
 function databricksUrl(url: string): ParsedUrl | null {
   const rest = url.replace(/^.*?:\/\//, '')
@@ -455,6 +469,7 @@ function oracleUrl(text: string): ParsedUrl | null {
 export function parseConnectionUrl(text: string): ParsedUrl | null {
   const cosmos = /AccountEndpoint\s*=.*$/i.exec(text.trim())?.[0].replace(/["'`]$/, '')
   if (cosmos) return cosmosUrl(cosmos)
+  if (/(?:^|;)\s*HOSTNAME\s*=/i.test(text) && !text.includes('://')) return db2Url(text.trim().replace(/^(["'`])(.*)\1;?$/, '$2'))
   const settings = sqlServerSettings(text)
   if (settings) return settings
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
@@ -463,6 +478,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
   if (/^(?:jdbc:)?databricks(?:\+\w+)?:\/\//i.test(bare)) return databricksUrl(bare)
   if (/^(?:jdbc:sap|hana(?:\+\w+)?|hdb):\/\//i.test(bare) || /^[\w.-]+\.hanacloud\.ondemand\.com(?::\d+)?$/i.test(bare)) return hanaUrl(bare.includes('://') ? bare : `hana://${bare}`)
+  if (/^(?:jdbc:)?(?:db2s?|ibm_db(?:_sa)?)(?:\+\w+)?:\/\//i.test(bare)) return db2Url(bare)
   if (/^(?:jdbc:)?snowflake:\/\//i.test(bare)) return snowflakeUrl(bare)
   if (/^firestore:\/\/|^https:\/\/console\.(?:firebase|cloud)\.google\.com\/(?:[^?#]*\/)?firestore(?:[/?]|$)/i.test(bare)) return firestoreUrl(bare)
   if (/^(?:neo4j|bolt)(?:\+s(?:sc)?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::747[34](?:[/?]|$)|\.databases\.neo4j\.io(?:[:/?]|$))/i.test(bare)) return neo4jUrl(bare)

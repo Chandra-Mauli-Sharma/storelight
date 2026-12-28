@@ -65,7 +65,7 @@ export function readHanaError(error: unknown, sql = '', limit = 0): Error {
 }
 
 /** Whether the server speaks TLS on this port. A plain one does not know the greeting and says nothing useful. */
-async function speaksTls(open: () => Promise<Duplex>, wait: number): Promise<boolean> {
+export async function speaksTls(open: () => Promise<Duplex>, wait: number): Promise<boolean> {
   const plain = await open()
   return new Promise((resolve) => {
     const socket = tlsConnect({ socket: plain as never, rejectUnauthorized: false })

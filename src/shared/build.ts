@@ -94,6 +94,7 @@ const PERIODS: Record<SqlEngine, Record<'day' | 'month' | 'year', (x: string) =>
   oracle: { day: (x) => `TO_CHAR(${x}, 'YYYY-MM-DD')`, month: (x) => `TO_CHAR(${x}, 'YYYY-MM')`, year: (x) => `EXTRACT(YEAR FROM ${x})` },
   bigquery: { day: (x) => `DATE(${x})`, month: (x) => `FORMAT_DATE('%Y-%m', DATE(${x}))`, year: (x) => `EXTRACT(YEAR FROM ${x})` },
   spanner: { day: (x) => `DATE(${x})`, month: (x) => `FORMAT_DATE('%Y-%m', DATE(${x}))`, year: (x) => `EXTRACT(YEAR FROM ${x})` },
+  db2: { day: (x) => `DATE(${x})`, month: (x) => `VARCHAR_FORMAT(${x}, 'YYYY-MM')`, year: (x) => `YEAR(${x})` },
   hana: { day: (x) => `TO_DATE(${x})`, month: (x) => `TO_VARCHAR(${x}, 'YYYY-MM')`, year: (x) => `YEAR(${x})` },
   databricks: { day: (x) => `TO_DATE(${x})`, month: (x) => `DATE_FORMAT(${x}, 'yyyy-MM')`, year: (x) => `YEAR(${x})` },
   redshift: { day: (x) => `CAST(${x} AS date)`, month: (x) => `TO_CHAR(${x}, 'YYYY-MM')`, year: (x) => `EXTRACT(YEAR FROM ${x})` },

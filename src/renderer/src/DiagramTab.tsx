@@ -276,7 +276,7 @@ export function DiagramTab({ tab, active }: { tab: Tab; active: boolean }): Reac
           <button className={profile.environment === 'production' ? 'danger' : 'primary'} onClick={() => void make(making)}>Create</button>
         </>}>
           <Sql className="block tall" engine={profile.engine} text={making.map((s) => `${s};`).join('\n')} />
-          {['mysql', 'oracle', 'snowflake', 'hana'].includes(profile.engine) && <p className="muted small">These run one after the other. If one fails, the ones before it stay, and the rest is still in the diagram.</p>}
+          {['mysql', 'oracle', 'snowflake', 'hana', 'db2'].includes(profile.engine) && <p className="muted small">These run one after the other. If one fails, the ones before it stay, and the rest is still in the diagram.</p>}
         </Modal>
       )}
     </div>

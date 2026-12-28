@@ -75,6 +75,7 @@ const KINDS: Kind[] = [
   { engine: 'cassandra', image: /cassandra|scylla/, port: 9042, read: () => ({ user: 'cassandra' }) },
   { engine: 'dynamo', image: /dynamodb-local/, port: 8000, read: () => ({ user: 'local', password: 'local' }) },
   { engine: 'cosmos', image: /cosmos-emulator/, port: 8081, read: () => ({}) },
+  { engine: 'db2', image: /(?:^|\/)db2(?:_community|express|:|$)/, port: 50000, read: (e) => ({ user: first(e, 'DB2INSTANCE') ?? 'db2inst1', password: first(e, 'DB2INST1_PASSWORD'), database: first(e, 'DBNAME') }) },
   { engine: 'hana', image: /hana(?:express|-express)/, port: 39041, read: () => ({ user: 'SYSTEM' }) },
   { engine: 'trino', image: /trino/, port: 8080, read: () => ({ user: 'storelight' }) },
   { engine: 'influx', image: /influxdb/, sign: /^(?:DOCKER_)?INFLUXDB_/, port: 8086, read: (e) => {

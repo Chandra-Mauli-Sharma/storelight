@@ -45,6 +45,7 @@ import { BigquerySession } from './bigquery'
 import { SnowflakeSession } from './snowflake'
 import { AthenaSession } from './athena'
 import { DatabricksSession } from './databricks'
+import { Db2Session } from './db2'
 import { HanaSession } from './hana'
 import { RedshiftSession } from './redshift'
 import { SpannerSession } from './spanner'
@@ -220,7 +221,7 @@ export class Workspace {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
     if (this.profile.engine === 'mysql') options.makeRoom = (since) => this.makeRoom(since)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, cosmos: CosmosSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession, redshift: RedshiftSession, databricks: DatabricksSession, hana: HanaSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, cosmos: CosmosSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession, redshift: RedshiftSession, databricks: DatabricksSession, hana: HanaSession, db2: Db2Session }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
@@ -725,7 +726,7 @@ export class Workspace {
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
     if (engine === 'duckdb') return this.duckdbSource(database, sql, columns)
-    if (engine === 'oracle' || engine === 'spanner' || engine === 'hana') return this.readSource(database, sql, table, columns, engine)
+    if (engine === 'oracle' || engine === 'spanner' || engine === 'hana' || engine === 'db2') return this.readSource(database, sql, table, columns, engine)
     const origins = columns.map((c) => c.origin ?? null)
     const found = origins.filter((o) => o !== null)
     const [first] = found
@@ -787,8 +788,8 @@ export class Workspace {
     })
   }
 
-  /** Oracle, Spanner and HANA do not say where columns come from either, so this reads the query itself. */
-  private readSource(database: string, sql: string, table: string, columns: ResultColumn[], engine: 'oracle' | 'spanner' | 'hana'): Promise<ResultSource> {
+  /** Oracle, Spanner, HANA and Db2 do not say where columns come from either, so this reads the query itself. */
+  private readSource(database: string, sql: string, table: string, columns: ResultColumn[], engine: 'oracle' | 'spanner' | 'hana' | 'db2'): Promise<ResultSource> {
     return this.catalog(database, async (session) => {
       const named = schemaRead(sql, engine)
       const schema = engine === 'spanner' ? database : named ?? (await session.serverInfo()).schemas[0]!
@@ -1041,7 +1042,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'oracle', 'hana', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'databricks', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
+    const together = !['mysql', 'oracle', 'hana', 'db2', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'databricks', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (session instanceof SqliteSession && !session.atomic) {

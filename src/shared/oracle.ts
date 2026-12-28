@@ -3,7 +3,7 @@ import { qualified, tokenize, type Judgement, type StatementEffect, type Token }
 import type { ColumnKind } from './types'
 
 const word = (t: Token | undefined): string => (t?.kind === 'word' ? t.text.toUpperCase() : '')
-const code = (sql: string, engine: 'oracle' | 'spanner' | 'hana' = 'oracle'): Token[] => tokenize(sql, engine).filter((t) => t.kind !== 'comment')
+const code = (sql: string, engine: 'oracle' | 'spanner' | 'hana' | 'db2' = 'oracle'): Token[] => tokenize(sql, engine).filter((t) => t.kind !== 'comment')
 /** The name that a word means: in capitals, unless it is in quotes. */
 const nameOf = (t: Token): string => (t.kind === 'ident' ? t.text.slice(1, -1) : t.text.toUpperCase())
 /** The name as it was written, for databases that find it in any case. */
@@ -205,7 +205,7 @@ export function oracleLiteral(value: string | null, kind: ColumnKind, readable =
  * Which column of the table each column of a result is, for a query that only names columns. Null where it is something else.
  * The server itself does not say.
  */
-export function plainColumns(sql: string, all: string[], engine: 'oracle' | 'spanner' | 'hana' = 'oracle'): (string | null)[] | null {
+export function plainColumns(sql: string, all: string[], engine: 'oracle' | 'spanner' | 'hana' | 'db2' = 'oracle'): (string | null)[] | null {
   const tokens = code(sql, engine)
   if (word(tokens[0]) !== 'SELECT' || /^(?:DISTINCT|UNIQUE)$/.test(word(tokens[1]))) return null
   const from = tokens.findIndex((t) => t.depth === 0 && word(t) === 'FROM')
@@ -232,7 +232,7 @@ export function plainColumns(sql: string, all: string[], engine: 'oracle' | 'spa
 }
 
 /** The schema that a query on one table names, or null when it names only the table. */
-export function schemaRead(sql: string, engine: 'oracle' | 'spanner' | 'hana' = 'oracle'): string | null {
+export function schemaRead(sql: string, engine: 'oracle' | 'spanner' | 'hana' | 'db2' = 'oracle'): string | null {
   const tokens = code(sql, engine)
   const from = tokens.findIndex((t) => t.depth === 0 && word(t) === 'FROM')
   return tokens[from + 2]?.text === '.' ? (engine === 'spanner' ? written : nameOf)(tokens[from + 1]!) : null

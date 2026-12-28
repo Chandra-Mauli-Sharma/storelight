@@ -1,7 +1,7 @@
 import { judge, tokenize, type Judgement, type Statement, type Token } from './sql'
 import type { Engine } from './types'
 
-/** Scripts of BigQuery, Snowflake, Trino, Databricks and HANA, which have blocks of statements. */
+/** Scripts of BigQuery, Snowflake, Trino, Databricks, HANA and Db2, which have blocks of statements. */
 const word = (t: Token | undefined): string => (t?.kind === 'word' ? t.text.toUpperCase() : '')
 const LOOPS = new Set(['IF', 'LOOP', 'WHILE', 'REPEAT', 'FOR'])
 
@@ -12,7 +12,7 @@ const LOOPS = new Set(['IF', 'LOOP', 'WHILE', 'REPEAT', 'FOR'])
 export function splitBlocks(script: string, engine: Engine, holds: (words: string[]) => boolean): Statement[] {
   const tokens = tokenize(script, engine).filter((t) => t.kind !== 'comment')
   const snow = engine === 'snowflake'
-  const hana = engine === 'hana'
+  const hana = engine === 'hana' || engine === 'db2'
   const out: Statement[] = []
   const add = (from: number, to: number): void => {
     const [first, last] = [tokens[from], tokens[to - 1]]

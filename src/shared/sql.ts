@@ -6,6 +6,7 @@
  * and statements begin and end.
  */
 import { databricksLiteral, databricksOutside, databricksTyped, splitDatabricks } from './databricks'
+import { db2Literal, db2Typed, splitDb2 } from './db2'
 import { hanaLiteral, hanaTyped, splitHana } from './hana'
 import { redshiftLiteral, redshiftTyped } from './redshift'
 import { spannerName, spannerTyped } from './spanner'
@@ -65,8 +66,9 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const bricks = engine === 'databricks'
   const cosmos = engine === 'cosmos'
   const hana = engine === 'hana'
-  const starts = oracle ? ORACLE_START : hana ? HANA_START : WORD_START
-  const inside = oracle || hana ? ORACLE_WORD : WORD
+  const db2 = engine === 'db2'
+  const starts = oracle ? ORACLE_START : hana || db2 ? HANA_START : WORD_START
+  const inside = oracle || hana || db2 ? ORACLE_WORD : WORD
   let i = from
   let depth = 0
   const n = sql.length
@@ -136,7 +138,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       push(mysql || neo || bricks || cosmos ? 'string' : 'ident', i, quoted(i, '"', mysql || click || influx || neo || bricks || cosmos))
       continue
     }
-    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino && !influx && !red && !hana) {
+    if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino && !influx && !red && !hana && !db2) {
       push('ident', i, quoted(i, '`', click || big))
       continue
     }
@@ -232,6 +234,7 @@ export function splitStatements(script: string, engine: Engine): Statement[] {
   if (engine === 'databricks') return splitDatabricks(script)
   if (engine === 'snowflake') return splitSnowflake(script)
   if (engine === 'hana') return splitHana(script)
+  if (engine === 'db2') return splitDb2(script)
   if (engine === 'trino') return splitBlocks(script, engine, () => false)
   const out: Statement[] = []
   const add = (start: number, end: number): void => {
@@ -533,6 +536,11 @@ export function judge(sql: string, engine: Engine): Judgement {
     return judge(sql.slice(tokens.filter((t) => t.kind === 'word')[1]!.start), engine)
   }
 
+  if (engine === 'db2') {
+    if (verb === 'CALL' || verb === 'BEGIN' && words.length > 1) return { verb, effect: 'unknown', dangers }
+    // A query can read the rows that a change inside it leaves behind.
+    if ((READ.has(verb) || verb === 'WITH') && tokens.some((t, i) => t.kind === 'word' && /^(?:INSERT|UPDATE|DELETE|MERGE)$/i.test(t.text) && tokens[i - 1]?.text === '(')) return { verb, effect: 'write', dangers }
+  }
   if (engine === 'hana' && (verb === 'UPSERT' || verb === 'CALL')) return { verb, effect: verb === 'CALL' ? 'unknown' : 'write', dangers }
 
   // What a procedure does, or a statement that was prepared earlier, cannot be told from here.
@@ -699,6 +707,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'redshift') return redshiftLiteral(value, kind)
   if (engine === 'databricks') return databricksLiteral(value, kind)
   if (engine === 'hana') return hanaLiteral(value, kind)
+  if (engine === 'db2') return db2Literal(value, kind)
   if (value === null) return engine === 'mongodb' ? 'null' : 'NULL'
   if (engine === 'mongodb') return mongoLiteral(value, { number: 'double', text: 'string', temporal: 'date', boolean: 'bool', binary: 'binary', json: 'object', other: '' }[kind])
   if (engine === 'clickhouse') {
@@ -777,6 +786,7 @@ export function typedLiteral(value: string | null, column: { kind: ColumnKind; t
   if (engine === 'redshift') return redshiftTyped(value, column)
   if (engine === 'databricks') return databricksTyped(value, column.type)
   if (engine === 'hana') return hanaTyped(value, column)
+  if (engine === 'db2') return db2Typed(value, column)
   const plain = literal(value, column.kind, engine)
   if (engine !== 'clickhouse' || column.kind !== 'json' || value === null || /^JSON|^Object/.test(column.type)) return plain
   try { JSON.parse(value) } catch { return plain }

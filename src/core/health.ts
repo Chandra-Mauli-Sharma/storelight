@@ -32,7 +32,7 @@ const STATUS = ['Threads_connected', 'Threads_running', 'Innodb_row_lock_current
 export async function lookAt(session: DbSession, engine: Engine, withSize: boolean): Promise<Look & { most: number | null }> {
   const ask = async (sql: string): Promise<Cell[][]> => (await session.execute(sql, { maxRows: 100 }))[0]?.rows ?? []
   const started = performance.now()
-  await ask(engine === 'hana' ? 'SELECT 1 FROM DUMMY' : engine === 'oracle' ? 'SELECT 1 FROM dual' : 'SELECT 1')
+  await ask(engine === 'db2' ? 'VALUES 1' : engine === 'hana' ? 'SELECT 1 FROM DUMMY' : engine === 'oracle' ? 'SELECT 1 FROM dual' : 'SELECT 1')
   const ping = performance.now() - started
   let row: (number | null)[]
   if (engine === 'mysql') {

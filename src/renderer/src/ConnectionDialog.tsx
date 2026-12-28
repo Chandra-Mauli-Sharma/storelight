@@ -29,10 +29,10 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a database file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '', snowflake: '', trino: 'admin', influx: '', couch: 'admin', qdrant: '', neo4j: 'neo4j', firestore: '', spanner: '', redshift: 'awsuser', databricks: '', hana: 'SYSTEM', cosmos: '' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', neo4j: 'Neo4j', firestore: 'Firestore', spanner: 'Spanner', redshift: 'Redshift', databricks: 'Databricks', hana: 'SAP HANA', cosmos: 'Azure Cosmos DB' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '', snowflake: '', trino: 'admin', influx: '', couch: 'admin', qdrant: '', neo4j: 'neo4j', firestore: '', spanner: '', redshift: 'awsuser', databricks: '', hana: 'SYSTEM', db2: 'db2inst1', cosmos: '' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', neo4j: 'Neo4j', firestore: 'Firestore', spanner: 'Spanner', redshift: 'Redshift', databricks: 'Databricks', hana: 'SAP HANA', db2: 'IBM Db2', cosmos: 'Azure Cosmos DB' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'spanner', 'redshift', 'databricks', 'hana', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'qdrant', 'neo4j', 'firestore']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'spanner', 'redshift', 'databricks', 'hana', 'db2', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'qdrant', 'neo4j', 'firestore']
 
 /** For a connection of a whole team, which lives on its server. */
 interface Shared { grants: TeamGrant[] | null; ai: boolean; done: (connection: TeamConnection) => void }
@@ -160,7 +160,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Spanner, Redshift, Databricks, SAP HANA, Cosmos DB, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Spanner, Redshift, Databricks, SAP HANA, Db2, Cosmos DB, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const trinoKinds = <div className="row"><label className="field"><span>Where it is</span>
     <select value={athena ? 'athena' : 'server'} onChange={(e) => set(e.target.value === 'athena'
@@ -230,7 +230,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   // These keep no session, so there is nothing that a start could prepare.
   const startSql = isSql(p.engine) && !isStateless(p.engine) && (
     <label className="field"><span>Start-up SQL, run by every new session of this connection</span>
-      <textarea className="mono" rows={2} spellCheck={false} value={p.startSql ?? ''} placeholder={p.engine === 'mysql' ? "SET time_zone = '+05:30';" : p.engine === 'postgres' ? 'SET search_path TO shop, public; SET ROLE reader;' : p.engine === 'oracle' ? 'ALTER SESSION SET CURRENT_SCHEMA = SHOP;' : hana ? 'SET SCHEMA SHOP;' : p.engine === 'sqlite' ? 'PRAGMA foreign_keys = ON;' : p.engine === 'mssql' ? 'SET LOCK_TIMEOUT 5000;' : ''} onChange={(e) => set({ startSql: e.target.value })} />
+      <textarea className="mono" rows={2} spellCheck={false} value={p.startSql ?? ''} placeholder={p.engine === 'mysql' ? "SET time_zone = '+05:30';" : p.engine === 'postgres' ? 'SET search_path TO shop, public; SET ROLE reader;' : p.engine === 'oracle' ? 'ALTER SESSION SET CURRENT_SCHEMA = SHOP;' : hana ? 'SET SCHEMA SHOP;' : p.engine === 'db2' ? 'SET CURRENT SCHEMA SHOP;' : p.engine === 'sqlite' ? 'PRAGMA foreign_keys = ON;' : p.engine === 'mssql' ? 'SET LOCK_TIMEOUT 5000;' : ''} onChange={(e) => set({ startSql: e.target.value })} />
     </label>
   )
   const file = (label: string, value: string, kind: FileKind, change: (path: string) => void, more?: ReactElement): ReactElement => (
@@ -481,7 +481,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
         <div className="row">
           {dynamo && region && <label className="field"><span>AWS profile</span><input value={p.user ? '' : aws.get('profile') ?? ''} disabled={p.user !== ''} placeholder={p.user ? 'Not used with a key' : 'default'} title="The name of a profile of the AWS command line tool, also one that signs in through a browser" onChange={(e) => setAws({ profile: e.target.value })} /></label>}
           {dynamo && !region && <label className="field"><span>Region it stands for</span><input value={aws.get('region') ?? ''} placeholder="us-east-1" onChange={(e) => setAws({ region: e.target.value })} /></label>}
-          {!elastic && !dynamo && !couch && !qdrant && <label className="field"><span>{influx ? 'Database or bucket' : cassandra ? 'Keyspace' : oracle ? 'Service name or SID' : trino ? 'Catalog' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : oracle ? 'FREEPDB1' : hana ? 'Its name, when the port is that of the system database' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
+          {!elastic && !dynamo && !couch && !qdrant && <label className="field"><span>{influx ? 'Database or bucket' : cassandra ? 'Keyspace' : oracle ? 'Service name or SID' : trino ? 'Catalog' : 'Database'}</span><input value={p.database} placeholder={redis ? 'A number, 0 when empty' : p.engine === 'db2' ? 'SAMPLE' : oracle ? 'FREEPDB1' : hana ? 'Its name, when the port is that of the system database' : 'Optional'} onChange={(e) => set({ database: e.target.value })} /></label>}
           {couch && <label className="field"><span>Database</span><input value={new URLSearchParams(p.options ?? '').get('only') ?? ''} placeholder="Only if you are not an admin" onChange={(e) => set({ options: e.target.value ? new URLSearchParams({ only: e.target.value }).toString() : '' })} /></label>}
           {trino && <label className="field"><span>Schema</span><input value={new URLSearchParams(p.options ?? '').get('schema') ?? ''} placeholder="Optional" onChange={(e) => set({ options: e.target.value ? new URLSearchParams({ schema: e.target.value }).toString() : '' })} /></label>}
           <div className="field checks">

@@ -1,4 +1,5 @@
 import { databricksPlan } from './databricks'
+import { db2Plan } from './db2'
 import { hanaPlan } from './hana'
 import { redshiftPlan } from './redshift'
 import { spannerPlan, type SpannerNode } from './spanner'
@@ -20,7 +21,7 @@ export interface PlanNode {
   children: PlanNode[]
 }
 /** `table` is the plain EXPLAIN of MySQL before 8.0.18. */
-export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle' | 'bigquery' | 'snowflake' | 'trino' | 'neo4j' | 'spanner' | 'redshift' | 'databricks' | 'hana'
+export type PlanStyle = 'postgres' | 'mysql' | 'mariadb' | 'table' | 'sqlite' | 'mssql' | 'clickhouse' | 'duckdb' | 'oracle' | 'bigquery' | 'snowflake' | 'trino' | 'neo4j' | 'spanner' | 'redshift' | 'databricks' | 'hana' | 'db2'
 
 export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'PostgreSQL') return 'postgres'
@@ -33,6 +34,7 @@ export function planStyle(flavor: string, version: string): PlanStyle {
   if (flavor === 'Spanner') return 'spanner'
   if (flavor === 'Databricks') return 'databricks'
   if (flavor === 'SAP HANA') return 'hana'
+  if (flavor === 'Db2') return 'db2'
   if (flavor === 'Redshift') return 'redshift'
   if (flavor === 'Snowflake') return 'snowflake'
   if (flavor === 'Trino') return 'trino'
@@ -55,7 +57,7 @@ export function explainSql(sql: string, style: PlanStyle, analyze: boolean): str
   if (style === 'neo4j') return `${analyze ? 'PROFILE' : 'EXPLAIN'} ${sql}`
   if (style === 'snowflake') return `EXPLAIN USING TABULAR ${sql}`
   // The connection has the plan written to a table and reads it from there.
-  if (style === 'oracle' || style === 'hana') return `EXPLAIN ${sql}`
+  if (style === 'oracle' || style === 'hana' || style === 'db2') return `EXPLAIN ${sql}`
   if (style === 'sqlite') return `EXPLAIN QUERY PLAN ${sql}`
   if (style === 'mysql') return analyze ? `EXPLAIN ANALYZE ${sql}` : `EXPLAIN FORMAT=TREE ${sql}`
   return analyze && style === 'mariadb' ? `ANALYZE ${sql}` : `EXPLAIN ${sql}`
@@ -256,6 +258,7 @@ export function readPlan(columns: string[], rows: (string | null)[][], style: Pl
   if (style === 'spanner') return spannerPlan(JSON.parse(rows[0]![0]!) as SpannerNode[])
   if (style === 'databricks') return databricksPlan(rows.map((r) => r[0] ?? '').join('\n'))
   if (style === 'hana') return hanaPlan(columns, rows)
+  if (style === 'db2') return db2Plan(columns, rows)
   if (style === 'redshift') return redshiftPlan(rows.map((r) => r[0] ?? '').join('\n'))
   if (style === 'snowflake') return fromSnowflake(columns, rows)
   if (style === 'bigquery') {

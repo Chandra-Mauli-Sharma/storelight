@@ -134,7 +134,7 @@ const FOR_KEY = 'Choose the SSH key'
 
 // ---- DBeaver keeps one JSON file for each project.
 const DBEAVER: [RegExp, Engine][] = [
-  [/mysql|maria/, 'mysql'], [/clickhouse/, 'clickhouse'], [/bigquery/, 'bigquery'], [/snowflake/, 'snowflake'], [/trino/, 'trino'], [/duckdb/, 'duckdb'], [/redshift/, 'redshift'], [/databricks/, 'databricks'], [/\bhana|^sap_?hana|saphana/, 'hana'], [/postgre|timescale|cockroach/, 'postgres'], [/mssql|sqlserver|sql_server|azure/, 'mssql'], [/oracle/, 'oracle'],
+  [/mysql|maria/, 'mysql'], [/clickhouse/, 'clickhouse'], [/bigquery/, 'bigquery'], [/snowflake/, 'snowflake'], [/trino/, 'trino'], [/duckdb/, 'duckdb'], [/redshift/, 'redshift'], [/databricks/, 'databricks'], [/\bhana|^sap_?hana|saphana/, 'hana'], [/\bdb2|^ibm_?db2/, 'db2'], [/postgre|timescale|cockroach/, 'postgres'], [/mssql|sqlserver|sql_server|azure/, 'mssql'], [/oracle/, 'oracle'],
   [/sqlite/, 'sqlite'], [/mongo/, 'mongodb'], [/redis|valkey/, 'redis'], [/elastic|opensearch/, 'elastic'], [/cassandra|scylla/, 'cassandra'], [/dynamo/, 'dynamo'], [/cosmos/, 'cosmos'], [/influx/, 'influx'], [/couch/, 'couch'], [/qdrant/, 'qdrant'], [/firestore/, 'firestore'], [/neo4j/, 'neo4j'],
 ]
 const engineNamed = (...names: (string | undefined)[]): Engine | undefined => {

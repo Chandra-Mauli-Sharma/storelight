@@ -162,6 +162,19 @@ class Column {
         default: return 'string'
       }
     }
+    if (engine === 'db2') {
+      switch (this.kind) {
+        case 'whole': return 'BIGINT'
+        case 'decimal': return this.digits + this.scale > 31 ? 'DECFLOAT(34)' : `DECIMAL(31,${this.scale})`
+        case 'float': return 'DOUBLE'
+        case 'bool': return 'BOOLEAN'
+        case 'day': return 'DATE'
+        case 'moment': return 'TIMESTAMP'
+        case 'json': return 'CLOB(2M)'
+        // A length counts bytes, and it has no type for a moment with its zone.
+        default: return this.longest > 2000 ? 'CLOB(2M)' : this.longest > 250 ? 'VARCHAR(8000)' : 'VARCHAR(1000)'
+      }
+    }
     if (engine === 'hana') {
       switch (this.kind) {
         case 'whole': return 'BIGINT'
@@ -296,7 +309,7 @@ export class TableGuess {
   }
   /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner', 'redshift', 'databricks', 'hana'].includes(this.engine))
+    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner', 'redshift', 'databricks', 'hana', 'db2'].includes(this.engine))
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {
