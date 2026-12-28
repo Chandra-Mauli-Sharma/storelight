@@ -3,7 +3,7 @@ import { loadSnippets } from './snippets'
 import type { Dashboard } from '../../shared/dashboard'
 import type { Notebook } from '../../shared/notebook'
 import { isRelation } from '../../shared/routines'
-import { canListen, chargesByQuery, hasLinks, isFile, isStateless, isRelational, LANGUAGES, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
+import { canListen, chargesByQuery, COLORS, hasLinks, isFile, isStateless, isRelational, LANGUAGES, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
 import { setVeil } from './veil'
 import type { MenuCommand } from '../../shared/api'
@@ -147,6 +147,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
           <option value="system">Match the system</option><option value="light">Light</option><option value="dark">Dark</option>
         </select>
       </label>
+      <div className="field"><span>Color</span>
+        <div className="colors" role="radiogroup" aria-label="Color">
+          {Object.entries(COLORS).map(([id, name]) => <button key={id} type="button" role="radio" aria-checked={draft.color === id} aria-label={name} title={name} data-color={id} onClick={() => setDraft({ ...draft, color: id as Settings['color'] })} />)}
+        </div>
+      </div>
       {number('Most rows a query shows', 'maxRows', 1, 100_000)}
       {number('Rows on each table page', 'pageSize', 10, 5000)}
       {number('Text size in the editor and grid', 'fontSize', 10, 24)}

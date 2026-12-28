@@ -478,9 +478,13 @@ export const TRUST_ROWS = 100
 /** Languages of the interface. What nobody has translated yet stays in English. */
 export const LANGUAGES = { en: 'English', hi: 'हिन्दी' } as const
 
+/** The colours of buttons, marks and what is chosen. */
+export const COLORS = { teal: 'Teal', blue: 'Blue', violet: 'Violet', rose: 'Rose', amber: 'Amber', gray: 'Gray' } as const
+
 export interface Settings {
   language: keyof typeof LANGUAGES
   theme: 'system' | 'light' | 'dark'
+  color: keyof typeof COLORS
   maxRows: number
   pageSize: number
   fontSize: number

@@ -33,6 +33,11 @@
   --sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   font: 13px/1.45 var(--sans);
 }
+[data-color='blue'] { --accent: light-dark(#1f62c9, #79b0ff); --accent-ink: light-dark(#ffffff, #07162c); --accent-wash: light-dark(#dce8fb, #1b2f4d); }
+[data-color='violet'] { --accent: light-dark(#7440c4, #bd9bff); --accent-ink: light-dark(#ffffff, #180a30); --accent-wash: light-dark(#eae1fa, #32254b); }
+[data-color='rose'] { --accent: light-dark(#b8326a, #ff8fb6); --accent-ink: light-dark(#ffffff, #300716); --accent-wash: light-dark(#fbe0ea, #4b2233); }
+[data-color='amber'] { --accent: light-dark(#8f5a00, #f0b04a); --accent-ink: light-dark(#ffffff, #2a1a00); --accent-wash: light-dark(#fbeccd, #453313); }
+[data-color='gray'] { --accent: light-dark(#454f54, #c3ccd0); --accent-ink: light-dark(#ffffff, #14191b); --accent-wash: light-dark(#e1e6e8, #333b40); }
 :root[data-theme='light'] { color-scheme: light; }
 :root[data-theme='dark'] { color-scheme: dark; }
 
@@ -689,12 +694,48 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .sql-type { color: var(--sql-type); }
 code.plain { font: inherit; }
 
+/* The colours to choose from. The first one is what the app has without a choice. */
+.colors { display: flex; gap: 8px; }
+.colors button { width: 26px; height: 26px; padding: 0; background: var(--accent); border: 0; border-radius: 50%; }
+.colors button:hover { background: var(--accent); }
+.colors [data-color='teal'] { --accent: light-dark(#007b76, #35cfc2); }
+.colors [aria-checked='true'] { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.editor .cm-foldGutter { width: 14px; }
+.fold-mark { display: block; width: 14px; height: 100%; opacity: 0; cursor: pointer; }
+.fold-mark::after { content: ''; position: relative; top: 0.55em; left: 3px; display: block; width: 5px; height: 5px; border: solid var(--ink-soft); border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
+.fold-mark[data-open='false'] { opacity: 1; }
+.fold-mark[data-open='false']::after { rotate: -45deg; }
+.editor .cm-gutters:hover .fold-mark { opacity: 1; }
+.editor .cm-foldPlaceholder { padding: 0 6px; color: var(--ink-soft); background: var(--well); border: 1px solid var(--line); }
+
+.json-tree { flex: 1; margin: 0 10px; padding: 6px 8px; overflow: auto; font: 12px/1.55 var(--mono); background: var(--well); border-radius: var(--radius); user-select: text; }
+.json-row { display: flex; align-items: baseline; gap: 8px; min-height: 22px; }
+.json-row .icon-button { width: 20px; height: 20px; margin-left: auto; align-self: center; opacity: 0; }
+.json-row:hover .icon-button, .json-row .icon-button:focus-visible { opacity: 1; }
+.json-key { flex: none; max-width: 60%; overflow: hidden; color: var(--sql-keyword); font: inherit; text-overflow: ellipsis; white-space: nowrap; }
+button.json-key { justify-content: flex-start; height: auto; padding: 0; gap: 3px; margin-left: -14px; background: none; border: 0; }
+[aria-expanded='true'] > .json-row > .json-key svg { rotate: 90deg; }
+.json-value { min-width: 0; overflow-wrap: anywhere; }
+.json-value[data-kind='string'] { color: var(--sql-string); }
+.json-value[data-kind='number'] { color: var(--sql-number); }
+.json-value:is([data-kind='null'], [data-kind='boolean']) { color: var(--sql-type); }
+.json-tree > [role='treeitem'] { padding-left: 14px; }
+.json-inside { padding-left: 14px; border-left: 1px solid var(--line); }
+.json-inside > [role='treeitem'] { padding-left: 10px; }
+
+.find-bar .column-list { position: absolute; top: calc(100% + 4px); right: 0; left: 0; max-height: 300px; margin: 0; padding: 4px; overflow: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.18); }
+.find-bar .column-list button { width: 100%; height: 28px; padding: 0 8px; justify-content: space-between; background: none; border: 0; }
+.find-bar .column-list [aria-selected='true'] button { background: var(--accent-wash); }
+.find-bar .column-list small { overflow: hidden; color: var(--ink-soft); text-overflow: ellipsis; }
+
 .grid-wrap { position: relative; display: flex; flex: 1; min-width: 0; }
 .find-bar { position: absolute; top: 6px; right: 18px; z-index: 8; display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; color: var(--ink-soft); background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.18); }
 .find-bar input:not([type='checkbox']) { width: 190px; height: 26px; padding: 0 4px; color: var(--ink); background: none; border: 0; outline: 0; }
 .find-bar .muted { min-width: 58px; padding-right: 4px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
 .grid-td[data-found]:not([data-focused]) { background: var(--dirty); }
 
+.value-name .segments { margin: -4px 0 -4px auto; }
 .value-name { display: flex; gap: 8px; padding: 2px 14px 8px; overflow: hidden; white-space: nowrap; }
 .inspector .search { flex: none; margin: 0 10px 8px; }
 .row-form { flex: 1; min-height: 0; padding: 0 10px 10px; overflow: auto; }

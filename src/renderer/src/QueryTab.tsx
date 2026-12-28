@@ -78,6 +78,8 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const logged = useMemo(() => fromLog(tab.sql, engine), [tab.sql, engine])
   const [results, setResults] = useState<Result[]>([])
   const [skipped, setSkipped] = useState(0)
+  /** What did not run after a statement that failed, when it can still run. */
+  const [rest, setRest] = useState<string | null>(null)
   const [shown, setShown] = useState(0)
   const [manual, setManual] = useState(false)
   const [startedAt, setStartedAt] = useState<number | null>(null)
@@ -117,6 +119,37 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const database = tab.database || info?.database || ''
   const { schema, names } = useKnown(tab.connectionId, tab.database, engine)
 
+  const resultsOf = (report: RunReport, written: string[]): Result[] => {
+    for (const o of report.outcomes) if (o.undo) keepUndo(profile!.id, catalogDatabase(profile!.id, tab.database), o.undo)
+    return report.outcomes.flatMap((o, i): Result[] => [
+      ...o.results.map((set, at) => ({ sql: o.sql, set, ...(o.undo && at === o.results.length - 1 ? { undo: o.undo } : {}), ...(written[i] === undefined ? {} : { written: written[i] }) })),
+      ...(o.error ? [{ sql: o.sql, error: o.error }] : []),
+    ])
+  }
+  /** Runs what is left of a script after an error, and does not stop at the next one. The person has said yes to the whole script before. */
+  const goOn = async (script: string): Promise<void> => {
+    if (busy.current || !profile) return
+    busy.current = true
+    try {
+      if (!(await leaveEdits()) || !(await connect(profile.id))) return
+      setStartedAt(Date.now())
+      setStatus(tab.id, { running: true })
+      const report = await api.run(profile.id, { tab: tab.id, database: tab.database, script, maxRows: getState().settings.maxRows, manualCommit: false, goOn: true })
+      const failed = report.outcomes.filter((o) => o.error).length
+      setResults([...results, ...resultsOf(report, [])])
+      setSkipped(report.skipped)
+      setRest(null)
+      setStatus(tab.id, { transaction: report.inTransaction })
+      if (report.outcomes.some((o) => !o.error && judge(o.sql, engine).effect === 'schema')) void refreshObjects(profile.id)
+      toast(`${formatCount(report.outcomes.length - failed)} more ran${failed ? `, and ${formatCount(failed)} failed` : ''}`, failed ? 'bad' : 'good')
+    } catch (error) {
+      toast(errorInfo(error).message, 'bad')
+    } finally {
+      busy.current = false
+      setStartedAt(null)
+      setStatus(tab.id, { running: false })
+    }
+  }
   const run = async (all: boolean): Promise<void> => {
     if (busy.current || !editor.current) return
     if (!profile) return toast('Choose a connection first.', 'bad')
@@ -141,15 +174,13 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       // The statements as they were written, with their names, when values were filled in.
       const written = script === target.text ? [] : splitStatements(target.text, engine).map((s) => s.sql)
       const asWritten = written.length === report.outcomes.length + report.skipped
-      const next = report.outcomes.flatMap((o, i): Result[] => [
-        ...o.results.map((set, at) => ({ sql: o.sql, set, ...(o.undo && at === o.results.length - 1 ? { undo: o.undo } : {}), ...(asWritten ? { written: written[i]! } : {}) })),
-        ...(o.error ? [{ sql: o.sql, error: o.error }] : []),
-      ])
-      for (const o of report.outcomes) if (o.undo) keepUndo(profile.id, catalogDatabase(profile.id, tab.database), o.undo)
+      const next = resultsOf(report, asWritten ? written : [])
       keep(results)
       ranAt.current = clock()
       setResults(next)
       setSkipped(report.skipped)
+      // The rest of a file that sets its own delimiter would not be read the same way without its start.
+      setRest(report.skipped && report.outcomes.at(-1)?.error && !report.inTransaction && !/^\s*delimiter\b/im.test(script) ? script.slice(splitStatements(script, engine)[report.outcomes.length]?.start ?? script.length) : null)
       const failed = next.findIndex((r) => r.error)
       const lastWithRows = next.findLastIndex((r) => r.set?.columns.length)
       setShown(failed >= 0 ? failed : lastWithRows >= 0 ? lastWithRows : Math.max(next.length - 1, 0))
@@ -162,6 +193,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
       const failure = errorInfo(error)
       setResults([{ sql: target.text, error: failure }])
       setSkipped(0)
+      setRest(null)
       setShown(0)
       if (failure.code === 'TRANSACTION_LOST') setStatus(tab.id, { transaction: false })
     } finally {
@@ -414,7 +446,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     at.put(lead, start, text.length)
     at.put(code, start + lead.length, start + lead.length)
   }
-  useCommands({ 'write-query': () => void write(), 'ask-ai': () => setAsking((open) => !open), 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, translate: () => startTranslating(), race: () => startRacing(), 'save-file': () => void save() }, active)
+  useCommands({ rename: () => editor.current?.rename(), 'write-query': () => void write(), 'ask-ai': () => setAsking((open) => !open), 'save-query': () => void saveForLater(), run: () => void run(false), explain: () => void explain(), 'run-all': () => void run(true), cancel: stop, format: tidy, translate: () => startTranslating(), race: () => startRacing(), 'save-file': () => void save() }, active)
 
   /** The two statements that are selected or in the tab, or the one at the cursor beside that of another tab. */
   const startRacing = (): void => {
@@ -545,7 +577,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
             </div>
           )}
           {running ? <Running since={startedAt} /> : !result ? <div className="empty results-empty"><p>Results appear here.</p><p><KeysFor command="run">{tab.whole ? 'runs everything' : 'runs the statement at the cursor'}</KeysFor></p><p data-app-only><KeysFor command="ask-ai">asks AI to write it</KeysFor></p></div>
-            : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} columns={columnsFor(result.error, result.sql)} meant={meant(result.sql)} onMeant={(m) => void mean(result.sql, m)} onFix={() => void fix(result.error, result.sql)} />
+            : result.error ? <ErrorPanel error={result.error} sql={result.sql} engine={engine} columns={columnsFor(result.error, result.sql)} meant={meant(result.sql)} onMeant={(m) => void mean(result.sql, m)} onFix={() => void fix(result.error, result.sql)} {...(rest !== null && !manual ? { left: skipped, onGoOn: () => void goOn(rest) } : {})} />
             : result.plan ? <PlanView plan={result.plan.nodes} measured={result.plan.measured} measure={() => void explain(result.sql)} onAsk={() => void explainPlan(result.plan, result.sql)} onFaster={engine !== 'neo4j' && judge(result.sql, engine).effect === 'read' ? () => setFaster({ sql: result.sql, ...result.plan }) : undefined}
                 canMeasure={judge(result.sql, engine).effect === 'read' && !(info && ['table', 'sqlite', 'clickhouse', 'oracle', 'snowflake', 'trino'].includes(planStyle(info.flavor, info.version)))} />
             : <ResultView key={shown} set={result.set} sql={result.sql} written={result.written} undo={result.undo} tab={tab} engine={engine} chart={chart} setChart={setChart} others={[...results.flatMap((r, i) => (i !== shown && r.set?.columns.length ? [{ label: `Result ${i + 1} of this run`, set: r.set }] : [])), ...earlier]}
@@ -585,7 +617,7 @@ function Running({ since }: { since: number }): ReactElement {
 /** A name that is probably a slip of the pen, and the right one. */
 interface Meant { was: string; instead: string; places: number[] }
 
-export function ErrorPanel({ error, sql, engine, columns, meant = [], onMeant, onFix }: { error: DbErrorInfo; sql?: string; engine?: Engine; columns?: string; meant?: Meant[]; onMeant?: (meant: Meant) => void; onFix?: () => void }): ReactElement {
+export function ErrorPanel({ error, sql, engine, columns, meant = [], onMeant, onFix, left = 0, onGoOn }: { error: DbErrorInfo; sql?: string; engine?: Engine; columns?: string; meant?: Meant[]; onMeant?: (meant: Meant) => void; onFix?: () => void; left?: number; onGoOn?: () => void }): ReactElement {
   return (
     <div className="error-panel" role="alert">
       <h3>{error.message}</h3>
@@ -594,10 +626,11 @@ export function ErrorPanel({ error, sql, engine, columns, meant = [], onMeant, o
       {columns && <p>{columns}</p>}
       {error.code && <p className="muted">Code {error.code}</p>}
       {sql && <Sql engine={engine} text={sql.slice(0, 2000)} />}
-      {(onFix || meant.length > 0) && (
+      {(onFix || onGoOn || meant.length > 0) && (
         <p className="choices">
           {meant.slice(0, 3).map((m) => <button key={m.was} title={`Writes ${m.instead} in the query and runs it again`} onClick={() => onMeant?.(m)}><Icon name="play" />Change {m.was} to {m.instead}</button>)}
           {onFix && <button onClick={onFix}><Icon name="spark" />Fix with AI</button>}
+          {onGoOn && <button title="Leaves this statement out, and does not stop at the next error" onClick={onGoOn}><Icon name="play" />Run the other {formatCount(left)}</button>}
         </p>
       )}
     </div>

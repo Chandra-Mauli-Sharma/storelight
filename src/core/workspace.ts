@@ -94,6 +94,8 @@ export interface RunOptions {
   database: string
   maxRows: number
   manualCommit: boolean
+  /** A statement that fails does not stop the ones after it, unless the connection or an open transaction is lost with it. */
+  goOn?: boolean
   /** Called before each statement. */
   onStatement?: (index: number, total: number) => void
   /** Finds the table of an UPDATE or DELETE whose rows should be remembered. */
@@ -495,7 +497,7 @@ export class Workspace {
             slot.lostTransaction = false
             if (wasOpen) outcome.error.hint = 'The open transaction was rolled back by the server.'
           }
-          break
+          if (!options.goOn || !session.alive || session.inTransaction || wasOpen) break
         }
       }
       return {

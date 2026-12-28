@@ -9,6 +9,7 @@ import { summarise } from '../../shared/summary'
 import { cellText } from './actions'
 import { CopyAsDialog, copyItems, copyValues, say, type Copyable } from './copying'
 import { Icon } from './icons'
+import { JsonTree } from './JsonTree'
 import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
 import { attempt, toast, useApp } from './state'
@@ -145,6 +146,8 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
 
   const [headMenu, setHeadMenu] = useState<{ x: number; y: number; col: number } | null>(null)
   const [find, setFind] = useState<string | null>(null)
+  /** The person looks for a column by its name. */
+  const [finding, setFinding] = useState(false)
   const [foundAt, setFoundAt] = useState(0)
   // Millions of cells take a moment to look through, so that waits until the typing stops.
   const [wanted, setWanted] = useState('')
@@ -204,6 +207,13 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
       e.preventDefault()
       e.stopPropagation()
       setFind(find ?? '')
+      return
+    }
+    if (command && e.key.toLowerCase() === 'l') {
+      e.preventDefault()
+      e.stopPropagation()
+      setFind(null)
+      setFinding(true)
       return
     }
     if (command && editing && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
@@ -329,6 +339,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
       ] : []),
       ...(onSummary ? [{ label: 'Summarize column', run: () => onSummary(index) }, ...(trace ? [] : ['line' as const])] : []),
       ...(trace ? [{ label: trace.label, run: () => trace.run(index) }, 'line' as const] : []),
+      { label: 'Go to a column…', run: () => { setFind(null); setFinding(true) } },
       { label: 'Copy name', run: () => { void api.copy(name); toast('Copied the name') } },
       { label: 'Copy its values', disabled: !rows.length, run: () => void copyValues({ ...copyable, selection: { anchor: { row: 0, col: index }, focus: { row: rows.length - 1, col: index } } }, 'plain') },
       ...(personal ? [personal[index] ? { label: 'Not personal data, show it', run: () => void markPersonal(name, false) } : { label: 'Personal data, hide it', run: () => void markPersonal(name, true) }] : []),
@@ -396,6 +407,13 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   }
   return (
     <div className="grid-wrap">
+    {finding && <ColumnFinder columns={columns} onClose={() => { setFinding(false); scroller.current?.focus({ preventScroll: true }) }} onPick={(col) => {
+      setFinding(false)
+      if (isHidden(col)) onHide(new Set([...hidden].filter((k) => k !== columnKey(columns[col]!, col))))
+      const at = { row: selection?.focus.row ?? 0, col }
+      onSelect({ anchor: at, focus: at })
+      scroller.current?.focus({ preventScroll: true })
+    }} />}
     {find !== null && (
       <div className="find-bar" role="search">
         <Icon name="search" size={14} />
@@ -472,6 +490,32 @@ export function wholeValue(connection: string, database: string, detail: TableDe
   const keys = detail.rowKey.map((name) => ({ name, cell: row?.[names.indexOf(name)] }))
   if (!keys.length || keys.some((k) => typeof k.cell !== 'string')) return undefined
   return async (column) => (await api.wholeValue(connection, database, { schema: detail.schema, table: detail.name, filters: keys.map((k) => ({ column: k.name, op: '=', value: k.cell as string })), rawWhere: '', sort: null, limit: 1, offset: 0 }, names[column]!)) ?? ''
+}
+
+/** Finds a column of a wide table by a part of its name, and goes there. */
+function ColumnFinder({ columns, onPick, onClose }: { columns: ResultColumn[]; onPick: (col: number) => void; onClose: () => void }): ReactElement {
+  const [text, setText] = useState('')
+  const [at, setAt] = useState(0)
+  const needle = text.trim().toLowerCase()
+  const found = columns.map((c, i) => ({ c, i, place: c.name.toLowerCase().indexOf(needle) })).filter((x) => x.place >= 0).sort((a, b) => Math.min(a.place, 1) - Math.min(b.place, 1)).slice(0, 100)
+  return (
+    <div className="find-bar" role="search">
+      <Icon name="search" size={14} />
+      <input autoFocus aria-label="Go to a column" placeholder="Go to a column" value={text} onBlur={onClose} onChange={(e) => { setText(e.target.value); setAt(0) }} onKeyDown={(e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (found.length) setAt((at + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length) }
+        if (e.key === 'Enter') { e.preventDefault(); if (found[at]) onPick(found[at].i) }
+        if (e.key === 'Escape') { e.stopPropagation(); onClose() }
+      }} />
+      <ul className="column-list" role="listbox" aria-label="Columns">
+        {found.map(({ c, i }, k) => (
+          <li key={i} role="option" aria-selected={k === at} ref={k === at ? (e) => e?.scrollIntoView({ block: 'nearest' }) : undefined}>
+            <button tabIndex={-1} onPointerDown={(e) => { e.preventDefault(); onPick(i) }}><span>{c.name}</span><small>{c.type}</small></button>
+          </li>
+        ))}
+        {!found.length && <li className="muted pad">No column has this in its name.</li>}
+      </ul>
+    </div>
+  )
 }
 
 export function Inspector({ columns, row, col, canEdit, onChange, onPick, onClose, load }: InspectorProps): ReactElement {
@@ -556,16 +600,21 @@ function OneValue({ column, cell, onChange, load }: { column: ResultColumn; cell
     }
   }, [text, draft, column.kind])
   const binary = column.kind === 'binary' || picture !== null
+  const [asTree, setAsTree] = useState(() => localStorage.getItem('json') === 'tree')
+  const nested = pretty !== null && !clipped
+  const look = (tree: boolean): void => { setAsTree(tree); localStorage.setItem('json', tree ? 'tree' : 'text') }
   const readings = useMemo(() => (clipped || picture || cell === null || cell === undefined ? [] : readingsOf(text, column.kind, column.name)), [text, clipped, picture, column])
   /** Two letters for each byte, after 0x. */
   const hex = binary && /^(?:0x|\\x)[\da-f]+$/i.test(short)
   return (
     <>
-      <div className="value-name"><strong>{column.name}</strong><span className="muted">{column.type}</span></div>
+      <div className="value-name"><strong>{column.name}</strong><span className="muted">{column.type}</span>{nested && (
+        <div className="segments" role="group" aria-label="How to show JSON"><button aria-pressed={!asTree} onClick={() => look(false)}>Text</button><button aria-pressed={asTree} onClick={() => look(true)}>Tree</button></div>
+      )}</div>
       {cell === null && draft === null && <p className="muted pad">NULL</p>}
       {clipped && <p className="muted pad">{load ? <>This is only its start. <button className="link" disabled={loading} onClick={() => void loadAll()}>{loading ? 'Loading' : picture ? 'Show the picture' : 'Load all of it'}</button></> : 'This value is too large to show in full. Export it to get all of it.'}</p>}
       {shown && draft === null && <figure><img src={shown} alt={`Picture in ${column.name}`} onLoad={(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} /><figcaption>{picture!.extension.toUpperCase()}{size && `, ${size}`}</figcaption></figure>}
-      <textarea data-below={shown ? '' : undefined} spellCheck={false} aria-label={`Value of ${column.name}`} readOnly={!onChange || isClipped(cell)} value={draft ?? pretty ?? (binary && text.length > 20_000 ? `${text.slice(0, 20_000)}…` : text)} placeholder={cell === undefined ? 'The default will be used' : ''} onChange={(e) => setDraft(e.target.value)} />
+      {nested && asTree ? <JsonTree key={text} text={text} /> : <textarea data-below={shown ? '' : undefined} spellCheck={false} aria-label={`Value of ${column.name}`} readOnly={!onChange || isClipped(cell)} value={draft ?? pretty ?? (binary && text.length > 20_000 ? `${text.slice(0, 20_000)}…` : text)} placeholder={cell === undefined ? 'The default will be used' : ''} onChange={(e) => setDraft(e.target.value)} />}
       {readings.length > 0 && draft === null && (
         <dl className="readings" aria-label="Also reads as">
           {readings.map((r) => <div key={r.label}><dt>{r.label}<button className="icon-button" aria-label={`Copy ${r.label.toLowerCase()}`} title="Copy" onClick={() => { void api.copy(r.text); toast('Copied') }}><Icon name="copy" size={13} /></button></dt><dd>{r.text.slice(0, 4000)}</dd></div>)}

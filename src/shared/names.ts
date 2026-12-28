@@ -121,7 +121,7 @@ export function read(sql: string, start: number, engine: Engine, catalog: Catalo
     }
   }
   // UPDATE o SET … FROM orders o: the first name is the short one of a table that comes later.
-  out.sources = out.sources.filter((x) => x.table || x.path.length > 1 || !out.sources.some((o) => o !== x && same(o.as, x.path[0]!)))
+  out.sources = out.sources.filter((x) => x.table || x.path.length > 1 || lower(tokens[tokens.indexOf(x.token) - 1]) !== 'update' || !out.sources.some((o) => o !== x && same(o.as, x.path[0]!)))
   return out
 }
 

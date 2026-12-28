@@ -2,6 +2,17 @@
 
 Newest first. Small fixes are left out.
 
+## 1.76 (28 December 2026)
+
+What other database clients did better:
+
+- Rename a short name, a name from `WITH` or a column from `AS` everywhere in a query: put the cursor on it and press F2
+- Fold parts of a long query, such as the queries in `WITH`
+- When a statement in a script fails, *Run the other…* runs the rest, past every other error, and each result and error gets its own tab
+- Go to a column of a wide table by a part of its name, with ⌘L or Ctrl+L
+- JSON as a tree in the value panel, with a button that copies the path of a part
+- Choose one of six colors for the app in Settings
+
 ## 1.75 (28 December 2026)
 
 Only fixes and polish. Most were found by using the app like someone who opens it for the first time.

@@ -196,6 +196,7 @@ function buildMenu(): void {
         { label: 'Stop', ...does('cancel') },
         { type: 'separator' },
         { label: 'Format SQL', ...does('format') },
+        { label: 'Rename in This Query', ...does('rename') },
         { label: 'Translate to Another Database…', ...does('translate') },
         { label: 'Speed Test of Two Queries…', ...does('race') },
         { type: 'separator' },

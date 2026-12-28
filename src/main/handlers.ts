@@ -602,6 +602,7 @@ export class App {
         database: request.database,
         maxRows: Math.min(Math.max(1, request.maxRows), 100_000),
         manualCommit: request.manualCommit,
+        ...(request.goOn ? { goOn: true } : {}),
         ...(this.settingsFile.get().keepUndo && !request.repeated ? { undoIn: (names) => this.tableNamed(id, request.database, names) } : {}),
       })
       if (!request.repeated) await this.remember(

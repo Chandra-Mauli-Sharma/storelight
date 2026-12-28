@@ -219,3 +219,18 @@ it('backs up a file while it is in use, and runs a SQL file into it as one chang
   await expect(other.catalog('', (x) => x.describeTable('main', 'half'))).rejects.toThrow(/no longer exists/)
   await other.close()
 })
+
+it('goes on after an error only when asked to, and not in an open transaction', async () => {
+  const script = 'CREATE TABLE goes_on (a INT); INSERT INTO nowhere VALUES (1); INSERT INTO goes_on VALUES (1); INSERT INTO nowhere VALUES (2); INSERT INTO goes_on VALUES (2)'
+  const options = { database: 'main', maxRows: 10, manualCommit: false }
+  const stopped = await ws.run('go', script, options)
+  expect([stopped.outcomes.length, stopped.skipped]).toEqual([2, 3])
+  await run('DROP TABLE goes_on')
+  const all = await ws.run('go', script, { ...options, goOn: true })
+  expect(all.outcomes.map((o) => Boolean(o.error))).toEqual([false, true, false, true, false])
+  expect(await rowsOf('SELECT a FROM goes_on')).toHaveLength(2)
+  const open = await ws.run('go', 'BEGIN; INSERT INTO nowhere VALUES (1); INSERT INTO goes_on VALUES (3)', { ...options, goOn: true })
+  expect([open.outcomes.length, open.skipped, open.inTransaction]).toEqual([2, 1, true])
+  await ws.run('go', 'ROLLBACK', options)
+  await run('DROP TABLE goes_on')
+})

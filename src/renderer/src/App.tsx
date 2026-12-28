@@ -128,7 +128,7 @@ export function App(): ReactElement {
     return () => clearTimeout(timer)
   }, [tabs, activeTab, beside, ready])
 
-  useEffect(() => { document.documentElement.dataset['theme'] = settings.theme }, [settings.theme])
+  useEffect(() => { Object.assign(document.documentElement.dataset, { theme: settings.theme, color: settings.color }) }, [settings.theme, settings.color])
 
   const current = tabs.find((t) => t.id === activeTab)
   // The tab at the right stays there. At the left is the last other one that was active.

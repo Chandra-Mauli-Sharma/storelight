@@ -267,13 +267,13 @@ export class Server {
           for (const s of statements) {
             try { outcomes.push({ sql: s.sql, start: s.start, results: [await read(id, request.database, s.sql, request.maxRows, slot(request.tab))] }) } catch (error) {
               outcomes.push({ sql: s.sql, start: s.start, results: [], error: toErrorInfo(error) })
-              break
+              if (!request.goOn) break
             }
           }
           return { outcomes, skipped: statements.length - outcomes.length, inTransaction: false }
         }
         const workspace = writing(id)
-        const report = await workspace.run(slot(request.tab), request.script, { database: request.database, maxRows: Math.min(Math.max(1, request.maxRows), MOST_ROWS), manualCommit: false, undoIn: (names) => team.table(workspace, request.database, names) })
+        const report = await workspace.run(slot(request.tab), request.script, { database: request.database, maxRows: Math.min(Math.max(1, request.maxRows), MOST_ROWS), manualCommit: false, ...(request.goOn ? { goOn: true } : {}), undoIn: (names) => team.table(workspace, request.database, names) })
         for (const o of report.outcomes) {
           const last = o.results.at(-1)
           const back: RowsBack[] | null = o.undo ? [{ detail: await workspace.describe(place(id, request.database), o.undo.schema, o.undo.table), changes: o.undo.changes }] : null

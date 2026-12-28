@@ -1,15 +1,16 @@
 import { autocompletion, closeCompletion, closeBrackets, closeBracketsKeymap, completionKeymap, completionStatus, startCompletion } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
+import { bracketMatching, codeFolding, foldGutter, foldKeymap, foldService, HighlightStyle, indentOnInput, matchBrackets, syntaxHighlighting } from '@codemirror/language'
 import { linter } from '@codemirror/lint'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState, Prec } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState, Prec } from '@codemirror/state'
 import { Decoration, drawSelection, EditorView, WidgetType, crosshairCursor, highlightActiveLine, highlightActiveLineGutter, keymap, rectangularSelection, lineNumbers, hoverTooltip, placeholder, showPanel } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { getCM, Vim, vim } from '@replit/codemirror-vim'
 import { useEffect, useImperativeHandle, useRef, type ReactElement, type Ref } from 'react'
 import { commentAt } from '../../shared/assistant'
 import { nameAt, unknownNames } from '../../shared/names'
+import { renameAt } from '../../shared/rename'
 import { reviewSql } from '../../shared/review'
 import type { Engine } from '../../shared/types'
 import { sendCommand } from './commands'
@@ -22,7 +23,7 @@ import { redisLanguage } from './redisEditor'
 import { commandFor, pressed } from '../../shared/keys'
 import { keysText } from './shortcuts'
 import { snippetSource } from './snippets'
-import { getState, useApp } from './state'
+import { getState, toast, useApp } from './state'
 
 /** The line that shows the mode of Vim. The one that comes with it needs the editor to have been made with Vim. */
 const vimLine = showPanel.of((view) => {
@@ -42,6 +43,24 @@ Vim.defineEx('quit', 'q', () => sendCommand('close-tab'))
 Vim.defineEx('run', 'run', () => sendCommand('run'))
 Vim.defineEx('format', 'format', () => sendCommand('format'))
 
+/** A part in brackets that goes on over several lines can be folded, such as the query of a WITH. */
+function foldable(state: EditorState, start: number, end: number): { from: number; to: number } | null {
+  const line = state.sliceDoc(start, end)
+  for (let i = line.length - 1; i >= 0; i--) {
+    if (!'([{'.includes(line[i]!)) continue
+    const match = matchBrackets(state, start + i, 1)
+    if (match?.matched && match.end && match.end.from > end) return { from: start + i + 1, to: match.end.from }
+  }
+  return null
+}
+function foldMark(open: boolean): HTMLElement {
+  const mark = document.createElement('span')
+  mark.className = 'fold-mark'
+  mark.dataset['open'] = String(open)
+  mark.title = open ? 'Fold' : 'Unfold'
+  return mark
+}
+
 export interface EditorHandle {
   text(): string
   /** The selected text and where it starts, or null when nothing is selected. */
@@ -54,6 +73,8 @@ export interface EditorHandle {
   focus(): void
   /** Takes away the suggestions, also those that are still on their way. */
   quiet(): void
+  /** Selects every place of the name at the cursor, so that typing changes them all. */
+  rename(): void
 }
 
 const highlight = HighlightStyle.define([
@@ -165,6 +186,18 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
     return true
   }
 
+  const rename = useRef(() => {})
+  rename.current = () => {
+    const editor = view.current!
+    const at = editor.state.selection.main.head
+    const found = renameAt(editor.state.doc.toString(), at, engine, known.catalog)
+    if ('problem' in found) return toast(found.problem)
+    const here = found.places.findIndex((p) => p.from <= at && at <= p.to)
+    editor.focus()
+    editor.dispatch({ selection: EditorSelection.create(found.places.map((p) => EditorSelection.range(p.from, p.to)), here) })
+    toast(found.places.length === 1 ? `Type the new name of ${found.name}. It is used once.` : `Type the new name of ${found.name}. All ${found.places.length} places change.`)
+  }
+
   useEffect(() => {
     // The editor knows a source by its identity, so it must stay the same one.
     const snippets = [{ autocomplete: snippetSource(engine) }]
@@ -173,7 +206,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
       state: EditorState.create({
         doc: initial,
         extensions: [
-          EditorState.allowMultipleSelections.of(true), rectangularSelection(), crosshairCursor(), lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
+          EditorState.allowMultipleSelections.of(true), rectangularSelection(), crosshairCursor(), lineNumbers(), foldGutter({ markerDOM: foldMark }), codeFolding({ placeholderText: '…' }), foldService.of(foldable), highlightActiveLineGutter(), highlightActiveLine(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
           autocompletion({ activateOnTyping: true }), highlightSelectionMatches(), search({ top: true }), syntaxHighlighting(highlight), placeholder(engine === 'mongodb' ? 'Write a command here, such as db.orders.find({ status: "paid" })' : engine === 'firestore' ? 'Write a command here, such as db.collection("orders").where("status", "==", "paid").limit(20).get()' : engine === 'redis' ? 'Write a command on each line, such as HGETALL user:42' : engine === 'elastic' ? 'Write a request here, such as GET /orders/_search with its body below, or SQL' : engine === 'dynamo' ? `Write PartiQL here, such as SELECT * FROM "orders" WHERE "customer" = 'Asha', or an operation such as DescribeTable { "TableName": "orders" }` : engine === 'neo4j' ? 'Write Cypher here, such as MATCH (n) RETURN n LIMIT 25' : engine === 'qdrant' ? 'Write a request here, such as POST /collections/products/points/scroll with its body below' : engine === 'couch' ? 'Write a request here, such as POST /orders/_find with its body below' : engine === 'influx' ? 'Write InfluxQL here, such as SELECT mean(value) FROM temp WHERE time > now() - 1h GROUP BY time(5m)' : engine === 'cassandra' ? 'Write CQL here' : 'Write SQL here'),
           EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' }),
           Prec.highest(EditorView.domEventHandlers({
@@ -194,6 +227,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
           // These have to come before the usual keys.
           vimming.current.of(vimKeys ? vimMode : []),
           keymap.of([
+            { key: 'F2', run: () => { rename.current(); return true } }, ...foldKeymap,
             ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
           ]),
           EditorState.languageData.of(() => snippets),
@@ -253,6 +287,7 @@ export function Editor({ initial, engine, schema, known, fontSize, wrap, offers,
       view.current!.focus()
     },
     focus: () => view.current?.focus(),
+    rename: () => rename.current(),
     quiet: () => { if (view.current) closeCompletion(view.current) },
   }), [])
 
