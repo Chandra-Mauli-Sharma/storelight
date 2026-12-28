@@ -53,6 +53,7 @@ it('connects with a connection string, edits an item and queries it', async () =
   await page.keyboard.press('Enter')
   await panel().getByRole('button', { name: 'Review and save' }).click()
   const sure = page.getByRole('dialog')
+  await sure.getByText('These run one after the other').waitFor()
   await shot('save')
   await sure.getByRole('button', { name: /^Save/ }).click()
   await expect.poll(async () => (await server.database(DB).container('orders').item('1', 'Asha').read()).resource?.['total']).toBe(7)

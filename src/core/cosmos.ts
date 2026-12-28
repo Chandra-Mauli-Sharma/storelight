@@ -334,7 +334,7 @@ export class CosmosSession implements DbSession {
   }
 
   async serverInfo(): Promise<ServerInfo> {
-    return { version: '', flavor: 'Cosmos DB', encrypted: this.encrypted, database: this.database, databases: await this.databases().catch((error: unknown) => { throw readCosmosError(error) }), schemas: [] }
+    return { version: '', flavor: 'Cosmos DB', encrypted: this.encrypted, database: this.database, databases: await this.databases().catch((error: unknown) => { throw readCosmosError(error) }), schemas: [], atomic: false }
   }
 
   async listObjects(schema: string): Promise<DbObject[]> {
