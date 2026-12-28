@@ -42,3 +42,11 @@ it('ends with 2 for what it cannot read or does not know', () => {
   expect(run('--loud', folder).code).toBe(2)
   expect(run().code).toBe(2)
 })
+
+it('names the GitHub Action by the version that is being released', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const root = join(import.meta.dirname, '../..')
+  const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }
+  for (const file of ['README.md', 'docs/CHECK.md']) expect(readFileSync(join(root, file), 'utf8'), file).toContain(`uses: Chandra-Mauli-Sharma/storelight@v${version}\n`)
+})
