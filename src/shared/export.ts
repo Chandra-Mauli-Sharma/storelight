@@ -1,5 +1,6 @@
 import { rowCql } from './cassandra'
 import { cypherColumn, cypherRow, insertCypher, NODES } from './cypher'
+import { FIRE_TYPES, fireColumn, fireLine, insertFirestore } from './firestore'
 import { couchColumn, couchKind, couchLine, insertCouch } from './couch'
 import { influxColumn, rowLine } from './influx'
 import { rowDynamo } from './dynamo'
@@ -152,6 +153,29 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
         const names = columns.map((c) => c.name)
         let out = ''
         for (let i = 0; i < rows.length; i += 500) out += `${insertCypher(names, rows.slice(i, i + 500).map((r) => cypherRow(r.map(text), names, detail)), detail)};\n`
+        return out
+      },
+      close: () => '',
+    }
+  }
+  if (engine === 'firestore') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        // What comes from another database has types of its own.
+        const own = (c: ResultColumn): string => (FIRE_TYPES.includes(c.type) ? c.type : c.kind === 'number' ? 'number' : c.kind === 'boolean' ? 'boolean' : c.kind === 'json' ? 'map' : c.kind === 'temporal' ? 'timestamp' : c.kind === 'other' ? '' : 'string')
+        const names = columns.map((c) => c.name)
+        const place = { schema: '', name: table?.name ?? 'exported', kind: 'table' as const, indexes: [], foreignKeys: [], referencedBy: [], rowKey: [] }
+        const typed = { ...place, columns: columns.map((c) => fireColumn(c.name, own(c))) }
+        const plain = { ...place, columns: columns.map((c) => fireColumn(c.name, 'string')) }
+        let out = ''
+        for (let i = 0; i < rows.length; i += 100) {
+          out += `${insertFirestore(rows.slice(i, i + 100).map((r) => {
+            const cells = r.map(text)
+            // A value that Firestore has no such type for, such as a time without a day, stays a text.
+            try { return fireLine(cells, names, typed) } catch { return fireLine(cells, names, plain) }
+          }))};\n`
+        }
         return out
       },
       close: () => '',

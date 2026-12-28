@@ -179,7 +179,7 @@ export function DashboardTab({ tab, active }: { tab: Tab; active: boolean }): Re
     const engine = engineOf(card.connectionId)
     if (!engine) return
     const draft = { sql: card.sql }
-    if (!(await ask({ title: `Query of ${card.title}`, confirm: 'Save', width: 640, body: <QueryField draft={draft} named={engine !== 'mongodb'} /> }))) return
+    if (!(await ask({ title: `Query of ${card.title}`, confirm: 'Save', width: 640, body: <QueryField draft={draft} named={engine !== 'mongodb' && engine !== 'firestore'} /> }))) return
     const statements = splitStatements(draft.sql, engine)
     if (statements.length !== 1 || judge(statements[0]!.sql, engine).effect !== 'read') return toast('A card can only hold one query that reads, so it was not changed.', 'bad')
     await changeCard(card.id, { sql: statements[0]!.sql })

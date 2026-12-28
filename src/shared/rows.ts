@@ -1,5 +1,6 @@
 /** Builds the SQL for browsing and editing table rows. Used for both the preview and the real run. */
 import { browseCypher, changeCypher, countCypher, cypherRow, findCypher, insertCypher } from './cypher'
+import { browseFirestore, changeFirestore, countFirestore, findFirestore, fireLine, insertFirestore } from './firestore'
 import { browseCouch, changeCouch, couchLine, countCouch, findCouch, insertCouch } from './couch'
 import { browseInflux, changeInflux, countInflux, insertLines, rowLine } from './influx'
 import { browseCql, changeCql, countCql, rowCql } from './cassandra'
@@ -23,7 +24,7 @@ const escapeLike = (value: string): string => value.replace(/[!%_]/g, '!$&')
 
 /** Keys are read step by step, which no single command can say. */
 const NO_SQL = 'Redis keys are not read with a statement.'
-export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'influx' | 'couch' | 'neo4j'>
+export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'influx' | 'couch' | 'neo4j' | 'firestore'>
 
 /** A value as the text that people see. In Oracle, large text is cut, because it cannot be compared otherwise. */
 export const asText = (name: string, engine: SqlEngine, type = ''): string =>
@@ -107,6 +108,7 @@ export function browseSql(request: BrowseRequest, detail: TableDetail, engine: E
   if (engine === 'dynamo') return browseDynamo(request, detail)
   if (engine === 'neo4j') return browseCypher(request, detail, paged)
   if (engine === 'couch') return browseCouch(request, detail, paged)
+  if (engine === 'firestore') return browseFirestore(request, detail, paged)
   if (engine === 'influx') return browseInflux(request, detail, paged)
   if (engine === 'redis') throw new Error(NO_SQL)
   const order: string[] = []
@@ -131,6 +133,7 @@ export function countSql(request: BrowseRequest, detail: TableDetail, engine: En
   if (engine === 'dynamo') return countDynamo(request, detail)
   if (engine === 'neo4j') return countCypher(request, detail)
   if (engine === 'couch') return countCouch(request, detail)
+  if (engine === 'firestore') return countFirestore(request, detail)
   if (engine === 'influx') return countInflux(request, detail)
   if (engine === 'redis') throw new Error(NO_SQL)
   return `SELECT ${engine === 'mssql' ? 'COUNT_BIG' : 'COUNT'}(*) FROM ${qualified(detail.schema, detail.name, engine)}${whereSql(request, detail, engine)}`
@@ -144,6 +147,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
   if (engine === 'mongodb') return findMongo(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'neo4j') return findCypher(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'couch') return findCouch(detail, { text, exact }, FIND_LIMIT + 1)
+  if (engine === 'firestore') return findFirestore(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'elastic') return findElastic(detail, { text, exact }, FIND_LIMIT + 1)
   // Redis and Cassandra cannot look inside every value, and AWS charges for each item that DynamoDB looks at.
   if (engine === 'redis' || engine === 'cassandra' || engine === 'dynamo' || engine === 'influx') return null
@@ -212,6 +216,7 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   if (engine === 'dynamo') return changeDynamo(change, detail)
   if (engine === 'neo4j') return changeCypher(change, detail)
   if (engine === 'couch') return changeCouch(change, detail)
+  if (engine === 'firestore') return changeFirestore(change, detail)
   if (engine === 'influx') return changeInflux(change, detail)
   if (engine === 'redis') return changeRedis(change, detail)
   const table = qualified(detail.schema, detail.name, engine)
@@ -250,6 +255,7 @@ export function rowValues(row: (string | null)[], columns: string[], detail: Tab
   if (engine === 'dynamo') return rowDynamo(row, columns, detail)
   if (engine === 'neo4j') return cypherRow(row, columns, detail)
   if (engine === 'couch') return couchLine(row, columns, detail)
+  if (engine === 'firestore') return fireLine(row, columns, detail)
   if (engine === 'influx') return rowLine(row, columns, detail)
   return `(${columns.map((name, i) => {
     const col = column(detail, name)
@@ -266,6 +272,7 @@ export function insertSql(columns: string[], values: string[], detail: TableDeta
   if (engine === 'cassandra' || engine === 'dynamo') return values.map((v) => `${v};`).join('\n')
   if (engine === 'neo4j') return insertCypher(columns, values, detail)
   if (engine === 'couch') return insertCouch(values, detail)
+  if (engine === 'firestore') return insertFirestore(values)
   if (engine === 'influx') return insertLines(values)
   // Oracle takes a list of rows only since 23ai.
   if (engine === 'oracle' && values.length > 1) return `INSERT INTO ${qualified(detail.schema, detail.name, engine)} (${columns.map((n) => quoteIdent(n, engine)).join(', ')})\n${values.map((v) => `SELECT ${v.slice(1, -1)} FROM DUAL`).join(' UNION ALL\n')}`

@@ -2,6 +2,7 @@
 import { createCql } from './cassandra'
 import { createDynamo } from './dynamo'
 import { couchPath } from './couch'
+import { FIRE_TYPES } from './firestore'
 import { createElastic } from './elastic'
 import { oracleWord } from './oracle'
 import { literal, qualified, quoteIdent } from './sql'
@@ -60,6 +61,7 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
   oracle: ['number', 'number(10)', 'number(19)', 'number(10,2)', 'varchar2(255 char)', 'nvarchar2(255)', 'char(1)', 'clob', 'date', 'timestamp(6)', 'timestamp(6) with time zone', 'interval day to second', 'binary_double', 'raw(16)', 'blob', 'json', 'boolean', 'xmltype'],
   neo4j: ['string', 'integer', 'float', 'boolean', 'date', 'local datetime', 'zoned datetime', 'duration', 'point', 'list<string>'],
   couch: ['string', 'number', 'boolean', 'date', 'array', 'object'],
+  firestore: FIRE_TYPES,
   influx: ['float', 'integer', 'boolean', 'string', 'tag', 'time'],
   trino: ['bigint', 'integer', 'varchar', 'varchar(255)', 'boolean', 'decimal(12,2)', 'double', 'real', 'date', 'timestamp(3)', 'timestamp(3) with time zone', 'time(3)', 'uuid', 'varbinary', 'json', 'array(varchar)', 'map(varchar, varchar)', 'row(name varchar, amount decimal(12,2))'],
   bigquery: ['INT64', 'STRING', 'NUMERIC', 'BIGNUMERIC', 'FLOAT64', 'BOOL', 'DATE', 'DATETIME', 'TIME', 'TIMESTAMP', 'BYTES', 'JSON', 'ARRAY<STRING>', 'STRUCT<name STRING, amount NUMERIC>', 'GEOGRAPHY', 'INTERVAL', 'RANGE<DATE>'],
@@ -75,13 +77,13 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
 let next = 0
 export const draftId = (): string => `draft-${++next}`
 export const newColumn = (engine: Engine): ColumnDraft => ({
-  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'influx' || engine === 'couch' || engine === 'neo4j' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
+  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'influx' || engine === 'couch' || engine === 'neo4j' || engine === 'firestore' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
   keep: { charset: '', onUpdate: '', invisible: false },
 })
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', oracle: 'number(19)', bigquery: 'INT64', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', neo4j: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', oracle: 'number(19)', bigquery: 'INT64', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', neo4j: 'string', firestore: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
     newColumn(engine),
   ],
 })
@@ -326,8 +328,8 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
   if (engine === 'mongodb') return [`db.createCollection(${JSON.stringify(draft.name.trim())})`]
   if (engine === 'elastic') return [createElastic(draft.name.trim(), draft.columns.flatMap((c) => (c.name.trim() ? [{ name: c.name.trim(), type: c.type }] : [])))]
   if (engine === 'couch') return [`PUT ${couchPath(draft.name.trim())}`]
-  // A measurement is made by its first point, and a label by its first node.
-  if (engine === 'influx' || engine === 'neo4j') return []
+  // A measurement is made by its first point, a label by its first node, and a collection of Firestore by its first document.
+  if (engine === 'influx' || engine === 'neo4j' || engine === 'firestore') return []
   if (engine === 'redis') throw new Error('Redis has no tables. Add a key instead.')
   if (engine === 'cassandra') return [createCql(schema, draft.name.trim(), draft.columns.flatMap((c) => (c.name.trim() ? [{ name: c.name.trim(), type: c.type, primaryKey: c.primaryKey }] : [])))]
   if (engine === 'dynamo') return [createDynamo(draft.name.trim(), draft.columns.filter((c) => c.primaryKey).map((c) => ({ name: c.name.trim(), type: c.type })))]

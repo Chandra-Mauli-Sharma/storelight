@@ -78,7 +78,7 @@ function OpenTable({ tab, active }: { tab: Tab; active: boolean }): ReactElement
     <div className="tab-body">
       <div className="toolbar table-bar">
         <div className="segments" role="tablist">
-          {(['data', 'structure', 'definition'] as const).filter((v) => v !== 'definition' || !redis).map((v) => (
+          {(['data', 'structure', 'definition'] as const).filter((v) => v !== 'definition' || (!redis && engine !== 'firestore')).map((v) => (
             <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{v[0]!.toUpperCase() + v.slice(1)}</button>
           ))}
         </div>
@@ -211,6 +211,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     if (veil.covers(row, col)) return false
     // MongoDB and Elasticsearch never let the _id of a document change.
     if ((profile?.engine === 'mongodb' || profile?.engine === 'elastic' || profile?.engine === 'couch') && column?.name === '_id' && row < loaded.length) return false
+    if (profile?.engine === 'firestore' && column?.name === '__name__' && row < loaded.length) return false
     // Redis never changes the type of a key.
     if (redis && column?.name === 'type' && column.type === 'type' && row < loaded.length) return false
     if (!editable || !column || column.generated || deleted.has(row) || saving) return false
@@ -518,7 +519,7 @@ function FilterBar({ tab, detail, request, apply, engine }: { tab: Tab; engine: 
         </div>
       ))}
       <div>
-        <label className="raw"><span className="muted">{engine === 'redis' ? 'Keys like' : engine === 'mongodb' ? 'Filter' : engine === 'elastic' ? 'Query' : engine === 'couch' ? 'Selector' : 'WHERE'}</span><input aria-label={engine === 'redis' ? 'Key pattern' : engine === 'mongodb' ? 'MongoDB filter' : engine === 'elastic' ? 'Elasticsearch query' : engine === 'couch' ? 'Selector' : 'SQL condition'} ref={condition} value={raw} disabled={writing} placeholder={engine === 'redis' ? 'Optional pattern, such as user:4* or *session*' : engine === 'mongodb' ? 'Optional MongoDB filter, such as { "address.city": "Pune", total: { $gt: 100 } }' : engine === 'elastic' ? 'Optional, such as status:paid AND total:>100, or { "match": { "city": "Pune" } }' : engine === 'neo4j' ? `Optional condition, such as ${detail.schema === 'relationships' ? 'r.since > 2020' : 'n.age > 30'}` : engine === 'couch' ? 'Optional selector, such as { "total": { "$gt": 100 } }' : engine === 'influx' ? "Optional condition, such as room = 'kitchen' AND time > now() - 1h" : engine === 'cassandra' ? "Optional condition, such as total > 100 AND status = 'paid'" : engine === 'dynamo' ? `Optional condition, such as "customer" = 'Asha' AND "total" > 100` : "Optional SQL condition, such as total > 100 AND status <> 'paid'"} onChange={(e) => setRaw(e.target.value)} /></label>
+        <label className="raw"><span className="muted">{engine === 'redis' ? 'Keys like' : engine === 'mongodb' ? 'Filter' : engine === 'elastic' ? 'Query' : engine === 'couch' ? 'Selector' : engine === 'firestore' ? 'Condition' : 'WHERE'}</span><input aria-label={engine === 'redis' ? 'Key pattern' : engine === 'mongodb' ? 'MongoDB filter' : engine === 'elastic' ? 'Elasticsearch query' : engine === 'couch' ? 'Selector' : engine === 'firestore' ? 'Firestore condition' : 'SQL condition'} ref={condition} value={raw} disabled={writing} placeholder={engine === 'redis' ? 'Optional pattern, such as user:4* or *session*' : engine === 'mongodb' ? 'Optional MongoDB filter, such as { "address.city": "Pune", total: { $gt: 100 } }' : engine === 'elastic' ? 'Optional, such as status:paid AND total:>100, or { "match": { "city": "Pune" } }' : engine === 'neo4j' ? `Optional condition, such as ${detail.schema === 'relationships' ? 'r.since > 2020' : 'n.age > 30'}` : engine === 'firestore' ? 'Optional, such as where("total", ">", 100).where("status", "==", "paid")' : engine === 'couch' ? 'Optional selector, such as { "total": { "$gt": 100 } }' : engine === 'influx' ? "Optional condition, such as room = 'kitchen' AND time > now() - 1h" : engine === 'cassandra' ? "Optional condition, such as total > 100 AND status = 'paid'" : engine === 'dynamo' ? `Optional condition, such as "customer" = 'Asha' AND "total" > 100` : "Optional SQL condition, such as total > 100 AND status <> 'paid'"} onChange={(e) => setRaw(e.target.value)} /></label>
         {engine !== 'redis' && <button type="button" className="quiet" disabled={writing} title="Type what you want to see in plain words, and this turns it into a condition" onClick={() => void write()}>{writing ? <span className="spinner" /> : <Icon name="spark" />}Write with AI</button>}
       </div>
       <div>
@@ -540,6 +541,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
       {profile?.engine === 'redis' && <p className="muted">{isHashTable(detail) ? 'Every key looked at here is a hash, so each field has a column.' : 'These keys hold different kinds of values, or are not hashes, so each shows its whole value.'}</p>}
       {profile?.engine === 'elastic' && <p className="muted">These come from the mapping, and from the documents that were looked at. “text, keyword” is searched by its words, and sorted and grouped as a whole. A field can be added to a mapping, but its type cannot change.</p>}
       {profile?.engine === 'neo4j' && <p className="muted">{detail.schema === 'relationships' ? 'Relationships' : 'Nodes'} have no fixed properties. These were found in a sample of them. New ones can be set with a query, such as SET {detail.schema === 'relationships' ? 'r' : 'n'}.name = 'value'.</p>}
+      {profile?.engine === 'firestore' && <p className="muted">Documents have no fixed fields. These were found in a sample of them. A sort by a field leaves out the documents that do not have it.</p>}
       {profile?.engine === 'couch' && <p className="muted">Documents have no fixed fields. These were found in a sample of them. To sort by a field, it needs an index.</p>}
       {profile?.engine === 'influx' && <p className="muted">A point is known by its time and its tags. Tags are texts that points are found by, and fields hold what was measured. New ones appear when a point with them is written.</p>}
       {profile?.engine === 'dynamo' && <p className="muted">Only the key of a table is fixed. The other columns were found in a sample of its items, and each item can have its own.</p>}

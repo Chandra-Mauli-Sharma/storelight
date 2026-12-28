@@ -30,6 +30,7 @@ import { columnsFor, dynamoServer, DynamoSession } from './dynamo'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
 import { CassandraSession } from './cassandra'
 import { couchColumns, CouchSession } from './couch'
+import { fireColumns, fireRow, FirestoreSession } from './firestore'
 import { Neo4jSession } from './neo4j'
 import { cypherSource } from '../shared/cypher'
 import { InfluxSession } from './influx'
@@ -180,7 +181,7 @@ export class Workspace {
   private async open(database: string): Promise<DbSession> {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: TrinoSession, influx: InfluxSession, couch: CouchSession, neo4j: Neo4jSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: TrinoSession, influx: InfluxSession, couch: CouchSession, neo4j: Neo4jSession, firestore: FirestoreSession }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
@@ -280,7 +281,7 @@ export class Workspace {
     const detail = await this.catalog(database, (s) => s.describeTable(schema, table))
     if (this.profile.engine === 'redis') return this.withKnownFields(detail)
     if (this.profile.engine === 'dynamo') return this.withKnownColumns(detail)
-    if (this.profile.engine !== 'mongodb' && this.profile.engine !== 'elastic' && this.profile.engine !== 'couch') return detail
+    if (this.profile.engine !== 'mongodb' && this.profile.engine !== 'elastic' && this.profile.engine !== 'couch' && this.profile.engine !== 'firestore') return detail
     const place = JSON.stringify([schema, table])
     const now = new Map(detail.columns.map((c) => [c.name, c]))
     const known = (this.fields.get(place) ?? []).map((c) => (now.has(c.name) ? { ...now.get(c.name)!, ...(c.type === 'null' ? {} : { type: c.type, kind: c.kind }) } : c))
@@ -361,6 +362,16 @@ export class Workspace {
     this.fields.set(JSON.stringify([detail.schema, detail.name]), columns)
     const sql = browseSql(request, detail, 'couch')
     return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: documents.map((d) => columns.map((c) => clip(jsonText(d[c.name])))), durationMs }, hasMore, sql }
+  }
+
+  private async browseFirestore(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
+    const { documents, durationMs } = await this.use(key, database, (session) => (session as FirestoreSession).documents(browseSql({ ...request, limit: request.limit + 1 }, detail, 'firestore')))
+    const hasMore = documents.length > request.limit
+    documents.length = Math.min(documents.length, request.limit)
+    const columns = fireColumns(documents, detail.columns)
+    this.fields.set(JSON.stringify([detail.schema, detail.name]), columns)
+    const sql = browseSql(request, detail, 'firestore')
+    return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: documents.map((d) => fireRow(d, columns).map((v) => clip(v))), durationMs }, hasMore, sql }
   }
 
   run(key: string, script: string, options: RunOptions): Promise<RunReport> {
@@ -474,6 +485,7 @@ export class Workspace {
     // One extra row shows whether there is another page.
     const { engine } = this.profile
     if (engine === 'redis') return this.browseKeys(key, database, request, detail)
+    if (engine === 'firestore') return this.browseFirestore(key, database, request, detail)
     if (engine === 'couch') return this.browseCouch(key, database, request, detail)
     if (engine === 'elastic') return this.browseHits(key, database, request, detail)
     if (engine === 'mongodb') return this.browseDocuments(key, database, request, detail)
@@ -538,7 +550,7 @@ export class Workspace {
     if (this.profile.engine === 'redis' || this.profile.engine === 'cassandra' || this.profile.engine === 'influx') return Promise.resolve([])
     const search = request.text === '' ? null : findSql(detail, request, this.profile.engine)
     if (!search) return Promise.resolve([])
-    if (this.profile.engine === 'mongodb' || this.profile.engine === 'elastic') return this.findInDocuments(key, database, detail, request, search)
+    if (this.profile.engine === 'mongodb' || this.profile.engine === 'elastic' || this.profile.engine === 'firestore') return this.findInDocuments(key, database, detail, request, search)
     return this.use(key, database, async (session) => {
       const [result] = await session.execute(search.sql, { maxRows: FIND_LIMIT + 1 })
       if (result!.cancelled) throw new DbError('Stopped.', { code: 'CANCELLED' })
@@ -559,6 +571,7 @@ export class Workspace {
     const documents = await this.use(key, database, async (session): Promise<((name: string, type: string) => Cell)[]> =>
       session instanceof ElasticSession
         ? (await session.documents(search.sql)).hits.map((h) => (name) => (name === '_id' ? h.id : jsonText(h.fields[name])))
+        : session instanceof FirestoreSession ? (await session.documents(search.sql)).documents.map((d) => (name) => fireRow(d, [{ name }])[0]!)
         : (await (session as MongoSession).documents(search.sql, FIND_LIMIT + 1)).documents.map((d) => (name, type) => (Object.hasOwn(d, name) ? cellOf(d[name], type) : null)))
     const more = documents.length > FIND_LIMIT
     const wanted = text.toLowerCase()
@@ -576,7 +589,7 @@ export class Workspace {
   /** Finds out whether the rows of a query result can be edited, and through which table. */
   async resultSource(database: string, sql: string, columns: ResultColumn[]): Promise<ResultSource> {
     const { engine } = this.profile
-    if (engine === 'mongodb') return { why: 'Open the collection itself to edit its documents' }
+    if (engine === 'mongodb' || engine === 'firestore') return { why: 'Open the collection itself to edit its documents' }
     if (engine === 'redis') return { why: 'Open the group of keys to edit them' }
     if (engine === 'elastic') return { why: 'Open the index itself to edit its documents' }
     if (engine === 'clickhouse') return { why: 'ClickHouse has no unique keys, so change rows with ALTER TABLE … UPDATE' }
@@ -901,7 +914,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j'].includes(this.profile.engine)
+    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (together) await session.execute('BEGIN', { maxRows: 0 })
@@ -930,7 +943,7 @@ export class Workspace {
     const key = `import:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       let done = 0
-      const kept = (what: string): string => ((session.atomic === false || engine === 'dynamo') && done ? `${engine === 'elastic' || engine === 'cassandra' ? '' : 'The first '}${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
+      const kept = (what: string): string => ((session.atomic === false || engine === 'dynamo' || engine === 'firestore') && done ? `${engine === 'elastic' || engine === 'cassandra' ? '' : 'The first '}${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
       const stop = (): void => void session.cancel()
       signal.addEventListener('abort', stop, { once: true })
       const fail = (error: unknown, from: number, to: number): never => {
@@ -942,10 +955,10 @@ export class Workspace {
       }
       try {
         const click = engine === 'clickhouse'
-        const whole = !click && engine !== 'dynamo' && engine !== 'influx' && !isStateless(engine)
+        const whole = !click && engine !== 'dynamo' && engine !== 'firestore' && engine !== 'influx' && !isStateless(engine)
         if (whole) await session.execute('BEGIN', { maxRows: 0 })
         for await (const rows of click ? together(batches) : batches) {
-          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : isStateless(engine) || engine === 'influx' ? 5000 : undefined, engine === 'influx' ? 5_000_000 : undefined)) {
+          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : isStateless(engine) || engine === 'influx' ? 5000 : engine === 'firestore' ? 500 : undefined, engine === 'influx' || engine === 'firestore' ? 5_000_000 : undefined)) {
             if (signal.aborted) fail(null, 0, 0)
             const values: string[] = []
             for (const [i, row] of part.entries()) {

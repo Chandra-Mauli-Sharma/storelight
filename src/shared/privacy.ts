@@ -35,14 +35,15 @@ const stringText = (text: string): string => /^[eE]?(['"])([\s\S]*)\1$/.exec(tex
 export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): string | null {
   if (!hidesAnything(hidden)) return null
   const no = (name: string): string => `The user keeps ${name} private. Leave it out, and do not try another way to reach it.`
-  const names = [...hidden.tables, ...hidden.columns]
+  const names = [...hidden.tables.map((t) => (engine === 'firestore' ? t.replace(/^\*\//, '') : t)), ...hidden.columns]
   if (engine === 'redis') return null
-  if (engine === 'mongodb' || engine === 'elastic' || engine === 'couch') {
-    const plain = engine !== 'mongodb' ? `${sql}\n${decoded(sql)}` : sql
+  if (engine === 'mongodb' || engine === 'elastic' || engine === 'couch' || engine === 'firestore') {
+    const plain = engine === 'elastic' || engine === 'couch' ? `${sql}\n${decoded(sql)}` : sql
     const found = names.find((n) => new RegExp(`(?<![\\p{L}\\p{N}_])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu').test(plain))
     if (found) return no(found)
     if (engine === 'couch') return couchPrivacyObjection(sql)
     if (engine === 'elastic') return elasticPrivacyObjection(sql, hidden)
+    if (engine === 'firestore') return sql.includes('\\') ? 'A backslash is not accepted, because the user keeps some names private.' : null
     if (/\\[ux]/i.test(sql)) return 'Escapes in names are not accepted, because the user keeps some names private.'
     const whole = /\$\$(?:ROOT|CURRENT)|\$objectToArray|\$getField|\$function|\$accumulator|\$where/i.exec(sql)?.[0]
     return hidden.columns.length && whole ? `${whole} is not accepted, because the user keeps some fields private. Name the fields you need.` : null

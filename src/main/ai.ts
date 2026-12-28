@@ -440,6 +440,7 @@ export class AiAccessServer implements Gateway {
   async overview(connection: string, database: string, schema: string): Promise<{ schema: string; diagram: Diagram }> {
     const { profile } = this.find(connection)
     if (profile.engine === 'redis') throw new DbError('get_schema does not work for Redis. Use list_tables to see its groups of keys.')
+    if (profile.engine === 'firestore') throw new DbError('get_schema does not work for Firestore, whose collections have no links. Use list_tables and describe_table.')
     if (profile.engine === 'couch') throw new DbError('get_schema does not work for CouchDB, whose databases have no links. Use list_tables and describe_table.')
     if (profile.engine === 'elastic') throw new DbError('get_schema does not work for Elasticsearch, whose indices have no links. Use list_tables and describe_table.')
     const name = await this.schemaFor(profile, database, schema)
@@ -510,7 +511,7 @@ export class AiAccessServer implements Gateway {
     const { profile } = this.find(connection)
     const { cells } = fromMarkdown(markdown, profile.engine)
     const queries = cells.filter((c) => c.kind === 'query').length
-    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' ? 'js' : profile.engine === 'redis' ? 'redis' : profile.engine === 'elastic' ? 'es' : profile.engine === 'cassandra' ? 'cql' : profile.engine === 'neo4j' ? 'cypher' : profile.engine === 'couch' ? 'http' : profile.engine === 'influx' ? 'influxql' : profile.engine === 'dynamo' ? 'partiql' : 'sql'}.`)
+    if (!queries) throw new DbError(`There is no query in it. Put each one in a code block that starts with \`\`\`${profile.engine === 'mongodb' || profile.engine === 'firestore' ? 'js' : profile.engine === 'redis' ? 'redis' : profile.engine === 'elastic' ? 'es' : profile.engine === 'cassandra' ? 'cql' : profile.engine === 'neo4j' ? 'cypher' : profile.engine === 'couch' ? 'http' : profile.engine === 'influx' ? 'influxql' : profile.engine === 'dynamo' ? 'partiql' : 'sql'}.`)
     await this.host.addNotebook({ id: crypto.randomUUID(), name, connectionId: profile.id, database, cells })
     return { name, queries }
   }
@@ -564,6 +565,7 @@ export class AiAccessServer implements Gateway {
     const { engine } = profile
     if (engine === 'cassandra') throw new DbError('explain_query does not work for Cassandra. A query is fast when it names the whole partition key.')
     if (engine === 'dynamo') throw new DbError('explain_query does not work for DynamoDB. A query is fast and cheap when it names the partition key of the table or of an index.')
+    if (engine === 'firestore') throw new DbError('explain_query does not work for Firestore, where every query uses an index. It costs as much as the documents it returns.')
     if (engine === 'couch') throw new DbError('explain_query does not work for CouchDB. Use run_query with POST /database/_explain and the body of the _find.')
     if (engine === 'influx') throw new DbError('explain_query does not work for InfluxDB. Use run_query with EXPLAIN before the SELECT.')
     if (!isSql(engine) && engine !== 'neo4j') throw new DbError('explain_query is only for SQL databases. For MongoDB, add .explain() to the command and use run_query.')

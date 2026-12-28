@@ -135,7 +135,7 @@ const FOR_KEY = 'Choose the SSH key'
 // ---- DBeaver keeps one JSON file for each project.
 const DBEAVER: [RegExp, Engine][] = [
   [/mysql|maria/, 'mysql'], [/clickhouse/, 'clickhouse'], [/bigquery/, 'bigquery'], [/snowflake/, 'snowflake'], [/trino/, 'trino'], [/duckdb/, 'duckdb'], [/postgre|timescale|cockroach|redshift/, 'postgres'], [/mssql|sqlserver|sql_server|azure/, 'mssql'], [/oracle/, 'oracle'],
-  [/sqlite/, 'sqlite'], [/mongo/, 'mongodb'], [/redis|valkey/, 'redis'], [/elastic|opensearch/, 'elastic'], [/cassandra|scylla/, 'cassandra'], [/dynamo/, 'dynamo'], [/influx/, 'influx'], [/couch/, 'couch'], [/neo4j/, 'neo4j'],
+  [/sqlite/, 'sqlite'], [/mongo/, 'mongodb'], [/redis|valkey/, 'redis'], [/elastic|opensearch/, 'elastic'], [/cassandra|scylla/, 'cassandra'], [/dynamo/, 'dynamo'], [/influx/, 'influx'], [/couch/, 'couch'], [/firestore/, 'firestore'], [/neo4j/, 'neo4j'],
 ]
 const engineNamed = (...names: (string | undefined)[]): Engine | undefined => {
   for (const name of names) {

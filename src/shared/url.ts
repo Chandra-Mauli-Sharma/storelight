@@ -1,10 +1,11 @@
+import { FIRESTORE_HOST, firestoreOptions, writeFirestoreOptions } from './firestore'
 import { BIGQUERY_HOST, bigqueryOptions, writeBigqueryOptions } from './bigquery'
 import { mssqlOptions, signInOf, writeMssqlOptions } from './mssql'
 import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowflake'
 import { regionOf, writeDynamoOptions } from './dynamo'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, neo4j: 7474 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, neo4j: 7474, firestore: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -250,6 +251,20 @@ function influxUrl(url: string): ParsedUrl | null {
   return { engine: 'influx', host: host!.replace(/^\[|\]$/g, ''), port, database: decode(path ?? '') || (asked.get('db') ?? asked.get('bucket') ?? ''), user: user ? decode(user) : '', ...(password ? { password } : {}), tls: { mode: secure ? 'verify' : 'prefer' } }
 }
 
+/** firestore://project/database, firestore://127.0.0.1:8080/project for the emulator, or the address of the data in Google's own pages. */
+function firestoreUrl(url: string): ParsedUrl | null {
+  const page = /^https:\/\/console\.firebase\.google\.com\/(?:u\/\d+\/)?project\/([^/?#]+)\/firestore(?:\/databases\/([^/?#]+))?/i.exec(url)
+  const cloud = /^https:\/\/console\.cloud\.google\.com\/firestore(?:\/databases\/([^/?#]+))?[^#]*[?&]project=([^&#]+)/i.exec(url)
+  const [, host, port, project, database, query] = page || cloud ? [] : /^firestore:\/\/(?:(\[[^\]]+\]|[^\s/?#:@]+):(\d+)\/)?([^/?#:@]*)(?:\/([^/?#]*))?\/?(?:\?(.*))?$/i.exec(url) ?? []
+  const named = decode(page?.[1] ?? cloud?.[2] ?? project ?? '')
+  const options = writeFirestoreOptions({ project: named, key: new URLSearchParams(query ?? '').get('key') ?? '' })
+  try { firestoreOptions(options) } catch { return null }
+  if (!options || (port && (Number(port) < 1 || Number(port) > 65535))) return null
+  // Google's pages write the usual database as -default-.
+  const chosen = decode(page?.[2] ?? cloud?.[1] ?? database ?? '').replace(/^-default-$/, '(default)')
+  return { engine: 'firestore', host: host?.replace(/^\[|\]$/g, '') ?? FIRESTORE_HOST, port: port ? Number(port) : PORTS.firestore, database: chosen, user: '', options, tls: { mode: host ? 'disable' : 'verify' } }
+}
+
 /** The two usual ways to write a BigQuery connection: bigquery://project/dataset, and the one for JDBC. */
 function bigqueryUrl(url: string): ParsedUrl | null {
   const jdbc = /^jdbc:bigquery:\/\/[^;]*;(.*)$/i.exec(url)
@@ -344,7 +359,7 @@ function oracleUrl(text: string): ParsedUrl | null {
 }
 
 /**
- * Reads a BigQuery, Snowflake, Trino, Oracle, DynamoDB, Cassandra, DuckDB, Elasticsearch, OpenSearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
+ * Reads a BigQuery, Firestore, Snowflake, Trino, Oracle, DynamoDB, Cassandra, DuckDB, Elasticsearch, OpenSearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server or SQLite URL, or the path of a SQLite or DuckDB file, the way people copy them: from a .env line, with quotes,
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
@@ -354,6 +369,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^(?:jdbc:oracle:(?:thin|oci):|oracle(?:\+\w+)?:\/\/)|^(?:[^\s@]+@)?\(\s*DESCRIPTION\s*=|^[^\s/@:]+\/[^\s]*@(?:\/\/)?[^\s/@:]+:\d+\/[\w.$#]+$/i.test(bare)) return oracleUrl(bare)
   if (/^(?:jdbc:)?bigquery:\/\//i.test(bare)) return bigqueryUrl(bare)
   if (/^(?:jdbc:)?snowflake:\/\//i.test(bare)) return snowflakeUrl(bare)
+  if (/^firestore:\/\/|^https:\/\/console\.(?:firebase|cloud)\.google\.com\/(?:[^?#]*\/)?firestore(?:[/?]|$)/i.test(bare)) return firestoreUrl(bare)
   if (/^(?:neo4j|bolt)(?:\+s(?:sc)?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::747[34](?:[/?]|$)|\.databases\.neo4j\.io(?:[:/?]|$))/i.test(bare)) return neo4jUrl(bare)
   if (/^couchdbs?(?:\+https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*:(?:5984|6984)(?:[/?]|$)/i.test(bare)) return couchUrl(bare)
   if (/^influx(?:db)?(?:\+https?)?:\/\//i.test(bare)) return influxUrl(bare)

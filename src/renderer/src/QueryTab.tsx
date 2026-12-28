@@ -169,6 +169,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (engine === 'redis') return
     if (engine === 'elastic') return toast('Add "profile": true to the body of a search to see how the server runs it.')
     if (engine === 'dynamo') return toast('DynamoDB does not show how it runs a query. One is fast and cheap when it names the partition key of the table or of an index.')
+    if (engine === 'firestore') return toast('Every query of Firestore uses an index, and it costs and takes as much as the documents it returns.')
     if (engine === 'couch') return toast('Send the same body to _explain in place of _find to see which index CouchDB uses.')
     if (engine === 'influx') return toast('Write EXPLAIN before the query to see how InfluxDB runs it.')
     if (engine === 'cassandra') return toast('Cassandra does not show how it runs a query. One is fast when it names the whole partition key.')
@@ -274,7 +275,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (!profile) return toast('Choose a connection first.', 'bad')
     if (engine === 'redis') return toast('This does not work for Redis. Use Ask AI here.')
     const task = commentAt(at.text(), engine, at.cursor())
-    if (!task) return toast(`Write what you want in a comment first, such as: ${engine === 'mongodb' ? '//' : engine === 'elastic' ? '#' : '--'} unpaid orders by customer`)
+    if (!task) return toast(`Write what you want in a comment first, such as: ${engine === 'mongodb' || engine === 'firestore' ? '//' : engine === 'elastic' ? '#' : '--'} unpaid orders by customer`)
     const comment = at.text().slice(task.from, task.to)
     const id = crypto.randomUUID()
     try {

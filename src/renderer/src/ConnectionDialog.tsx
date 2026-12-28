@@ -1,4 +1,5 @@
 import { BIGQUERY_HOST, isGoogle, USUAL_LIMIT_GB, writeBigqueryOptions, type BigqueryOptions } from '../../shared/bigquery'
+import { FIRESTORE_HOST } from '../../shared/firestore'
 import { MSSQL_SIGN_INS, mssqlSignIn, signsInElsewhere, writeMssqlOptions, type MssqlOptions, type MssqlSignIn } from '../../shared/mssql'
 import { isSnowflake, snowflakeHost, writeSnowflakeOptions, type SnowflakeOptions } from '../../shared/snowflake'
 import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/dynamo'
@@ -22,10 +23,10 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a database file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '', snowflake: '', trino: 'admin', influx: '', couch: 'admin', neo4j: 'neo4j' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', neo4j: 'Neo4j' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '', snowflake: '', trino: 'admin', influx: '', couch: 'admin', neo4j: 'neo4j', firestore: '' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', neo4j: 'Neo4j', firestore: 'Firestore' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore']
 
 /** For a connection of a whole team, which lives on its server. */
 interface Shared { grants: TeamGrant[] | null; ai: boolean; done: (connection: TeamConnection) => void }
@@ -71,9 +72,10 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const oracle = p.engine === 'oracle'
   const trino = p.engine === 'trino'
   const big = p.engine === 'bigquery'
+  const fire = p.engine === 'firestore'
   /** Google's own address and certificate are known, so there is nothing to fill in for them. */
-  const google = big && isGoogle(p.host)
-  const cloud = new URLSearchParams(big ? p.options ?? '' : '')
+  const google = (big || fire) && isGoogle(p.host)
+  const cloud = new URLSearchParams(big || fire ? p.options ?? '' : '')
   // What is typed stays as it is, because the setting is only checked when it is saved.
   const setCloud = (name: keyof BigqueryOptions, value: string): void => set({ options: writeBigqueryOptions({ ...(Object.fromEntries(cloud) as BigqueryOptions), [name]: value }) })
   const snow = p.engine === 'snowflake'
@@ -98,8 +100,8 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const signin = mssqlSignIn(ms ? p.options : '')
   const setMs = (change: MssqlOptions): void => set({ options: writeMssqlOptions({ ...msOptions, ...change }) })
   const setEngine = (engine: Engine): void => set({
-    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: engine === 'bigquery' ? BIGQUERY_HOST : engine === 'snowflake' && !snow ? '' : (big || snow) && engine !== p.engine ? '127.0.0.1' : p.host || '127.0.0.1',
-    ...(engine !== p.engine && (big || snow || isStateless(engine)) ? { options: '', database: '' } : engine !== p.engine && (ms || engine === 'mssql') ? { options: '' } : {}),
+    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: engine === 'bigquery' ? BIGQUERY_HOST : engine === 'firestore' ? FIRESTORE_HOST : engine === 'snowflake' && !snow ? '' : (big || snow || fire) && engine !== p.engine ? '127.0.0.1' : p.host || '127.0.0.1',
+    ...(engine !== p.engine && (big || snow || fire || engine === 'firestore' || isStateless(engine)) ? { options: '', database: '' } : engine !== p.engine && (ms || engine === 'mssql') ? { options: '' } : {}),
     user: p.user === DEFAULT_USER[p.engine] ? DEFAULT_USER[engine] : p.user,
   })
   /** Fills in the form from a URL. The URL itself is not kept, because it usually shows the password. */
@@ -116,12 +118,12 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
     set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : DEFAULT_USER[engine]), tls: { ...p.tls, ...tls }, srv, options })
     if (password !== undefined) setSecrets((s) => ({ ...s, password }))
     setUrl('')
-    setUrlNote({ good: true, text: `Filled in ${NAMES[engine]} at ${host}${password === undefined ? (engine === 'dynamo' ? '.' : '. The URL has no password.') : ', with its password.'}` })
+    setUrlNote({ good: true, text: `Filled in ${NAMES[engine]} at ${host}${password === undefined ? (engine === 'dynamo' || engine === 'firestore' ? '.' : '. The URL has no password.') : ', with its password.'}` })
     return true
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Snowflake, Trino, InfluxDB, CouchDB, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const saved = (name: SecretName): string => (existing?.savedSecrets.includes(name) ? 'Saved. Type to replace it' : '')
 
@@ -205,7 +207,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
         <button onClick={() => void test()} disabled={busy !== null || urlNote?.good === false}>{busy === 'test' ? 'Testing' : 'Test'}</button>
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file : !p.host || (big && !cloud.get('project') && !cloud.get('key'))) || urlNote?.good === false}>{team ? 'Save' : 'Save and connect'}</button>
+        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file : !p.host || ((big || fire) && !cloud.get('project') && !cloud.get('key'))) || urlNote?.good === false}>{team ? 'Save' : 'Save and connect'}</button>
       </>
     }>
       <form className="connection-form" onSubmit={(e) => { e.preventDefault(); if (urlNote?.good !== false) void save() }}>
@@ -231,7 +233,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={onFile ? p.file?.split(/[\\/]/).at(-1) : big ? cloud.get('project') || 'BigQuery' : snow ? snowflakeHost(p.host).host.split('.')[0] : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label data-app-only className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
@@ -250,18 +252,18 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
           </>
         )}
         {!onFile && (<>
-        {big ? (<>
+        {big || fire ? (<>
           <div className="row">
             <label className="field wide"><span>Project ID</span><input value={cloud.get('project') ?? ''} placeholder={cloud.get('key') ? 'From the key file' : 'my-shop-123456'} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => setCloud('project', e.target.value)} /></label>
-            <label className="field"><span>Dataset</span><input value={p.database} placeholder="Optional" onChange={(e) => set({ database: e.target.value })} /></label>
+            <label className="field"><span>{big ? 'Dataset' : 'Database'}</span><input value={p.database} placeholder={big ? 'Optional' : '(default)'} onChange={(e) => set({ database: e.target.value })} /></label>
           </div>
           <div className="row">{file('Key file of a service account', cloud.get('key') ?? '', 'key', (path) => setCloud('key', path))}</div>
-          <p className="muted small">{cloud.get('key') ? 'The file stays where it is, and only its place is saved.' : 'Without a key file, this uses the Google sign-in of this computer, which you make in a terminal with: gcloud auth application-default login'}</p>
-          <div className="row">
+          <p className="muted small">{cloud.get('key') ? 'The file stays where it is, and only its place is saved.' : google || big ? 'Without a key file, this uses the Google sign-in of this computer, which you make in a terminal with: gcloud auth application-default login' : 'The emulator needs no key file.'}</p>
+          {big && <div className="row">
             <label className="field"><span>Most that a query may read, in GB</span><input inputMode="decimal" value={cloud.get('limit') ?? ''} placeholder={`${USUAL_LIMIT_GB}, or 0 for no limit`} title="Google charges by what a query reads. One that would read more than this is not run." onChange={(e) => setCloud('limit', e.target.value)} /></label>
             <label className="field"><span>Also show the projects</span><input value={cloud.get('also') ?? ''} placeholder="bigquery-public-data" title="Separate several with commas" onChange={(e) => setCloud('also', e.target.value)} /></label>
             <label className="field narrow"><span>Location</span><input value={cloud.get('location') ?? ''} placeholder="Automatic" title="Such as EU or asia-south1. Only needed when a query names no table." onChange={(e) => setCloud('location', e.target.value)} /></label>
-          </div>
+          </div>}
           <div className="row"><div className="field checks"><label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label></div></div>
           <details open={!google}>
             <summary>Another server, for testing</summary>

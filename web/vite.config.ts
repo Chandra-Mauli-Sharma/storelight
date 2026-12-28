@@ -5,7 +5,7 @@ import { defineConfig, type Plugin } from 'vite'
 
 const root = resolve(import.meta.dirname, '..')
 /** Other databases need a network connection of their own, which a browser does not give. */
-const LEFT_OUT = /src\/core\/(?:backup|backupMssql|backupOracle|dynamo|duckdb|cassandra|elastic|bigquery|snowflake|trino|influx|couch|neo4j|clickhouse|mongo|redis|mongoValues|mssql|mysql|pgTools|oracle|postgres|tunnel|proxy|aws)\.ts$/
+const LEFT_OUT = /src\/core\/(?:backup|backupMssql|backupOracle|dynamo|duckdb|cassandra|elastic|bigquery|snowflake|trino|influx|couch|neo4j|firestore|google|clickhouse|mongo|redis|mongoValues|mssql|mysql|pgTools|oracle|postgres|tunnel|proxy|aws)\.ts$/
 const leaveOut: Plugin = {
   name: 'leave-out', enforce: 'pre',
   load(id) {

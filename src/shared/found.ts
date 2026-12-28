@@ -117,6 +117,6 @@ export function serverOf(c: Container): { server: FoundServer; password?: string
 /** The connection that is made of it. */
 export const profileOf = (s: FoundServer, id: string): ConnectionProfile => ({
   id, name: s.name, engine: s.engine, host: s.host, port: s.port, user: s.user, database: s.database, environment: 'development', readOnly: false,
-  tls: { mode: ['clickhouse', 'elastic', 'cassandra', 'dynamo', 'trino', 'influx', 'couch', 'neo4j', 'redis', 'mongodb'].includes(s.engine) ? 'disable' : 'prefer', caPath: '', certPath: '', keyPath: '' },
+  tls: { mode: ['clickhouse', 'elastic', 'cassandra', 'dynamo', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'redis', 'mongodb'].includes(s.engine) ? 'disable' : 'prefer', caPath: '', certPath: '', keyPath: '' },
   ssh: { enabled: false, host: '', port: 22, user: '', auth: 'agent', keyPath: '' }, connectTimeoutMs: 10_000, statementTimeoutMs: 0,
 })

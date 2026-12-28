@@ -1,6 +1,7 @@
 import { DbError } from '../core/errors'
 import { mongoOptions } from '../core/mongo'
 import { bigqueryOptions, isGoogle, writeBigqueryOptions } from '../shared/bigquery'
+import { firestoreOptions, writeFirestoreOptions } from '../shared/firestore'
 import { isSnowflake, snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from '../shared/snowflake'
 import { dynamoOptions, writeDynamoOptions } from '../shared/dynamo'
 import { redisDatabase } from '../core/redis'
@@ -29,7 +30,7 @@ export function parseProfile(raw: unknown): ConnectionProfile {
   const profile: ConnectionProfile = {
     id: text(p.id, 100),
     name: text(p.name, 200).trim(),
-    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j']),
+    engine: oneOf(p.engine, ['mysql', 'postgres', 'sqlite', 'mssql', 'mongodb', 'redis', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'oracle', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore']),
     host: text(p.host).trim(),
     port: whole(p.port, 1, 65535, 'Port'),
     user: text(p.user),
@@ -118,6 +119,12 @@ export function parseProfile(raw: unknown): ConnectionProfile {
     if (!profile.options) delete profile.options
     profile.user = ''
     if (!profile.name && isGoogle(profile.host)) profile.name = bigqueryOptions(profile.options ?? '').project ?? 'BigQuery'
+  }
+  if (profile.engine === 'firestore') {
+    try { profile.options = writeFirestoreOptions(firestoreOptions(text(p.options ?? ''))) } catch (error) { throw new DbError((error as Error).message) }
+    if (!profile.options) delete profile.options
+    profile.user = ''
+    if (!profile.name) profile.name = firestoreOptions(profile.options ?? '').project ?? 'Firestore'
   }
   if (profile.engine === 'couch') {
     const only = new URLSearchParams(text(p.options ?? '')).get('only')?.trim()

@@ -32,9 +32,12 @@ const VALUES = new Set([
   'ObjectId', 'ISODate', 'Date', 'NumberInt', 'NumberLong', 'NumberDecimal', 'Int32', 'Long', 'Double', 'Decimal128', 'UUID', 'BinData', 'Timestamp', 'MinKey', 'MaxKey', 'String', 'Boolean', 'Object', 'Array', 'RegExp', 'Code', 'EJSON',
 ])
 
-class Reader {
+export class Reader {
   at = 0
   constructor(readonly text: string) {}
+
+  /** What a name in the place of a value stands for, in a language that knows more than the shell of MongoDB. */
+  protected known(_name: string, _at: number, _depth: number): MongoValue | null { return null }
 
   fail(message: string, at = this.at): never { throw new MongoSyntaxError(message, Math.min(at, this.text.length)) }
 
@@ -148,6 +151,8 @@ class Reader {
     if (name === 'null' || name === 'undefined') return { t: 'null' }
     if (name === 'new') name = this.word()
     if (!name) this.fail(c ? `${c} does not belong here.` : 'Something is missing here.', at)
+    const own = this.known(name, at, depth)
+    if (own) return own
     if (!VALUES.has(name)) this.fail(`${name} is not known here. Put text in quotes. Variables and functions are not supported.`, at)
     // MinKey and MaxKey can be written without brackets.
     if (this.peek() !== '(' && (name === 'MinKey' || name === 'MaxKey')) return { t: 'call', name, args: [], at }

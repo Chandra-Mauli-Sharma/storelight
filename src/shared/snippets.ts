@@ -62,8 +62,16 @@ const INFLUX: Snippet[] = [
   { short: 'ins', name: 'Write a point', text: 'INSERT ${table},${tag}=${name} ${field}=${value}' },
   { short: 'tags', name: 'Values of a tag', text: 'SHOW TAG VALUES FROM ${table} WITH KEY = ${tag};' },
 ]
+const FIRESTORE: Snippet[] = [
+  { short: 'find', name: 'Find documents', text: 'db.collection("${collection}")\n  .where("${field}", "==", ${value})\n  .limit(100)\n  .get()' },
+  { short: 'sort', name: 'The highest ones', text: 'db.collection("${collection}").orderBy("${field}", "desc").limit(10).get()' },
+  { short: 'cnt', name: 'Count documents', text: 'db.collection("${collection}").where("${field}", "==", ${value}).count().get()' },
+  { short: 'group', name: 'All collections with one name', text: 'db.collectionGroup("${collection}").limit(100).get()' },
+  { short: 'add', name: 'Add a document', text: 'db.collection("${collection}").add({ ${field}: ${value}, created: FieldValue.serverTimestamp() })' },
+  { short: 'upd', name: 'Change some fields', text: 'db.doc("${collection}/${id}").update({ ${field}: ${value} })' },
+]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'neo4j' ? CYPHER : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'firestore' ? FIRESTORE : engine === 'neo4j' ? CYPHER : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

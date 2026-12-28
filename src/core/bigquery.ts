@@ -1,30 +1,18 @@
-import { createSign } from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
-import { promisify } from 'node:util'
 import { bigqueryKind, bigqueryOptions, bigqueryText, bigqueryType, datasetParts, isGoogle, readCell, readSize, USUAL_LIMIT_GB, type BigqueryField, type BigqueryOptions } from '../shared/bigquery'
 import type { Diagram } from '../shared/diagram'
 import { qualified, quoteIdent, tokenize } from '../shared/sql'
 import type { Cell, DbObject, ObjectKind, ResultColumn, ResultSet, ServerInfo, ServerProcess, TableDetail } from '../shared/types'
 import { cellSize, clip, diagramOf, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
 import { DbError } from './errors'
+import { GoogleSignIn, readKey, type KeyFile } from './google'
 import { openDoor, send, type Door } from './http'
 
-const run = promisify(execFile)
 const GB = 1024 ** 3
 const SCOPE = 'https://www.googleapis.com/auth/bigquery'
 /** How many rows are asked for at a time. The server sends fewer when they are long. */
 const PAGE = 10_000
 
-/** What stands in the key file of a service account, and in what the gcloud tool keeps of a sign-in. */
-interface KeyFile {
-  type?: string; project_id?: string; quota_project_id?: string; private_key_id?: string; private_key?: string; client_email?: string; token_uri?: string
-  client_id?: string; client_secret?: string; refresh_token?: string
-}
-interface Token { value: string; until: number }
 interface JobReference { projectId: string; jobId: string; location?: string }
 interface Row { f: { v: unknown }[] }
 interface Answer {
@@ -67,54 +55,19 @@ export function readBigqueryError(status: number, answer: string, sql = ''): DbE
   return new DbError(message, { code: reason, ...(position <= sql.length ? { position } : {}) })
 }
 
-const cloudFolder = (): string => process.env['CLOUDSDK_CONFIG'] || (process.platform === 'win32' ? join(process.env['APPDATA'] ?? homedir(), 'gcloud') : join(homedir(), '.config', 'gcloud'))
-const NO_SIGN_IN = 'Choose the key file of a service account, or sign in on this computer with: gcloud auth application-default login'
-
-async function readKey(path: string | undefined): Promise<KeyFile> {
-  const at = path ? path.replace(/^~(?=[\\/])/, homedir()) : process.env['GOOGLE_APPLICATION_CREDENTIALS'] || join(cloudFolder(), 'application_default_credentials.json')
-  const text = await readFile(at, 'utf8').catch(() => null)
-  if (text === null) throw new DbError(path ? `The key file could not be read: ${path}` : `There is no Google sign-in on this computer. ${NO_SIGN_IN}`, { code: 'NO_SIGN_IN' })
-  const key = parse<KeyFile>(text)
-  if (!key || typeof key !== 'object' || !key.type) throw new DbError(`This is not a key file of Google Cloud: ${at}`, { code: 'NO_SIGN_IN' })
-  if (path && key.type !== 'service_account' && key.type !== 'authorized_user') throw new DbError(`A key file of the kind ${key.type} cannot be used here. ${NO_SIGN_IN}`, { code: 'NO_SIGN_IN' })
-  return key
-}
-
-const base64 = (value: object): string => Buffer.from(JSON.stringify(value)).toString('base64url')
-/** What a service account shows in place of a password: who it is, signed with its key, good for an hour. */
-export function signedClaim(key: KeyFile, audience: string, now = Math.floor(Date.now() / 1000)): string {
-  const head = `${base64({ alg: 'RS256', typ: 'JWT', ...(key.private_key_id ? { kid: key.private_key_id } : {}) })}.${base64({ iss: key.client_email, scope: SCOPE, aud: audience, iat: now, exp: now + 3600 })}`
-  try {
-    return `${head}.${createSign('RSA-SHA256').update(head).sign(key.private_key!, 'base64url')}`
-  } catch { throw new DbError('The private key in this key file cannot be read. Download the file again.', { code: 'NO_SIGN_IN' }) }
-}
-
-/** A sign-in that only the gcloud tool knows how to use, such as one through a company. */
-async function toolToken(): Promise<Token> {
-  // An app opened from the Finder does not get the PATH of the terminal.
-  const path = [process.env['PATH'] ?? '', ...(process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), 'google-cloud-sdk', 'bin')])].join(delimiter)
-  try {
-    const { stdout } = await run('gcloud', ['auth', 'application-default', 'print-access-token'], { env: { ...process.env, PATH: path }, timeout: 30_000, windowsHide: true, shell: process.platform === 'win32' })
-    return { value: stdout.trim(), until: Date.now() + 300_000 }
-  } catch (error) {
-    if ((error as { code?: string }).code === 'ENOENT') throw new DbError('This sign-in needs the gcloud command line tool, which was not found on this computer.', { code: 'NO_SIGN_IN' })
-    throw new DbError('The gcloud tool gave no access. Run this in a terminal, and connect again: gcloud auth application-default login', { code: 'EXPIRED' })
-  }
-}
-
 interface Running { job: JobReference | null; stop: AbortController; cancelled: boolean }
 
 /** A connection to the datasets of a project. The server keeps nothing between two requests. */
 export class BigquerySession implements DbSession {
   private closed = false
   private database: string
-  private token: Promise<Token> | null = null
-  private signDoor: Door | null = null
+  private readonly google: GoogleSignIn | null
   private running: Running | null = null
   private project = ''
 
-  private constructor(private readonly options: OpenOptions, private readonly settings: BigqueryOptions, private readonly door: Door, private readonly encrypted: boolean, private readonly key: KeyFile | null) {
+  private constructor(private readonly options: OpenOptions, private readonly settings: BigqueryOptions, private readonly door: Door, private readonly encrypted: boolean, key: KeyFile | null) {
     this.database = options.database
+    this.google = key ? new GoogleSignIn(options, key, SCOPE) : null
   }
 
   static async open(options: OpenOptions): Promise<BigquerySession> {
@@ -153,41 +106,6 @@ export class BigquerySession implements DbSession {
     return `/bigquery/v2/projects/${encodeURIComponent(projectId)}/datasets/${encodeURIComponent(datasetId)}`
   }
 
-  private async fetchToken(key: KeyFile): Promise<Token> {
-    const service = key.type === 'service_account'
-    if (!service && key.type !== 'authorized_user') return toolToken()
-    const url = new URL((service && key.token_uri) || 'https://oauth2.googleapis.com/token')
-    const plain = url.protocol === 'http:'
-    if (plain && !/^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(url.hostname)) throw new DbError('This key file asks to sign in without encryption, which is not safe.', { code: 'NO_SIGN_IN' })
-    const { profile } = this.options
-    const host = url.hostname.replace(/^\[|\]$/g, '')
-    const port = Number(url.port || (plain ? 80 : 443))
-    // A certificate that was given for the database is of no use here.
-    this.signDoor ??= (await openDoor({ ...this.options, profile: { ...profile, host, port, tls: { mode: plain ? 'disable' : 'verify', caPath: profile.tls.caPath, certPath: '', keyPath: '' } } }, '')).door
-    const form: Record<string, string> = service
-      ? { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: signedClaim(key, url.href) }
-      : { grant_type: 'refresh_token', client_id: key.client_id ?? '', client_secret: key.client_secret ?? '', refresh_token: key.refresh_token ?? '' }
-    const { status, answer } = await send(this.signDoor, { method: 'POST', host, port, path: url.pathname + url.search, headers: { host: url.host, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() }, AbortSignal.timeout(30_000))
-    const got = parse<{ access_token?: string; expires_in?: number; error?: string; error_description?: string }>(answer)
-    if (status === 200 && got?.access_token) return { value: got.access_token, until: Date.now() + (got.expires_in ?? 3600) * 1000 }
-    const said = got?.error_description ?? got?.error ?? `The answer was ${status}.`
-    if (got?.error === 'invalid_grant' && !service) throw new DbError('The Google sign-in on this computer has ended. Run this in a terminal, and connect again: gcloud auth application-default login', { code: 'EXPIRED', detail: said })
-    if (/iat|exp|time ?frame/i.test(said)) throw new DbError('The clock of this computer is wrong, so Google refused the sign-in.', { code: 'CLOCK', detail: said })
-    throw new DbError('Google did not accept this key file. The key may have been deleted.', { code: 'AUTHENTICATION_FAILED', detail: said })
-  }
-
-  private async signIn(): Promise<string | null> {
-    if (!this.key) return null
-    const now = await (this.token ??= this.renew())
-    if (now.until > Date.now() + 60_000) return now.value
-    return (await (this.token = this.renew())).value
-  }
-  private renew(): Promise<Token> {
-    const token = this.fetchToken(this.key!)
-    token.catch(() => { this.token = null })
-    return token
-  }
-
   /** Sends one request. Tries again when the server is busy, which it says before it has done anything. */
   private async ask<T>(method: string, path: string, query: Record<string, string> = {}, body?: object, sql = '', signal: AbortSignal = AbortSignal.timeout(120_000)): Promise<T> {
     if (this.closed) throw new DbError('This connection is closed.', { code: 'CLOSED' })
@@ -196,7 +114,7 @@ export class BigquerySession implements DbSession {
     const search = new URLSearchParams(query).toString()
     let renewed = false
     for (let attempt = 0; ; attempt++) {
-      const token = await this.signIn()
+      const token = (await this.google?.token()) ?? null
       const { status, answer } = await send(this.door, {
         method, host, port, path: search ? `${path}?${search}` : path,
         headers: { host: port === 443 ? name : `${name}:${port}`, ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
@@ -207,7 +125,7 @@ export class BigquerySession implements DbSession {
         return got
       }
       const error = readBigqueryError(status, answer, sql)
-      if (status === 401 && token && !renewed) { renewed = true; this.token = null; continue }
+      if (status === 401 && token && !renewed) { renewed = true; this.google!.forget(); continue }
       const busy = status === 503 || error.info.code === 'rateLimitExceeded' || error.info.code === 'jobRateLimitExceeded'
       if (!busy || attempt >= 4) throw error
       await wait(300 * 2 ** attempt, undefined, { signal })
@@ -421,7 +339,7 @@ export class BigquerySession implements DbSession {
     if (this.running?.job) await this.stopJob(this.running)
     this.closed = true
     this.door.destroy()
-    this.signDoor?.destroy()
+    this.google?.close()
   }
 
   async serverInfo(): Promise<ServerInfo> {

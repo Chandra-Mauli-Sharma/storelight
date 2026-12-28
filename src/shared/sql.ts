@@ -10,6 +10,7 @@ import { splitBlocks } from './blocks'
 import { trinoLiteral, trinoOutside, trinoTyped } from './trino'
 import { judgeSnowflake, snowflakeLiteral, snowflakeOutside, splitSnowflake } from './snowflake'
 import { cypherAiObjection, cypherLiteral, cypherName, judgeCypher, splitCypher } from './cypher'
+import { fireCollection, fireLiteral, judgeFirestore } from './firestore'
 import { couchAiObjection, couchLiteral, judgeCouch, splitCouch } from './couch'
 import { influxAiObjection, influxLiteral, influxName, judgeInflux, splitInflux } from './influx'
 import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
@@ -206,7 +207,7 @@ export interface Statement {
 
 /** Splits a script into statements. Understands the mysql client's DELIMITER command. */
 export function splitStatements(script: string, engine: Engine): Statement[] {
-  if (engine === 'mongodb') return splitMongo(script)
+  if (engine === 'mongodb' || engine === 'firestore') return splitMongo(script)
   if (engine === 'redis') return splitRedis(script)
   if (engine === 'elastic') return splitElastic(script)
   if (engine === 'cassandra') return splitCql(script)
@@ -464,6 +465,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'dynamo') return judgeDynamo(sql)
   if (engine === 'neo4j') return judgeCypher(sql)
   if (engine === 'couch') return judgeCouch(sql)
+  if (engine === 'firestore') return judgeFirestore(sql)
   if (engine === 'influx') return judgeInflux(sql)
   const special = engine === 'oracle' ? judgeOracle(sql) : engine === 'bigquery' ? judgeBigquery(sql) : engine === 'snowflake' ? judgeSnowflake(sql) : null
   if (special) return special
@@ -598,7 +600,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (engine === 'redis') return redisAiObjection(sql)
   if (engine === 'elastic') return elasticAiObjection(sql)
   if (engine === 'cassandra') return cqlAiObjection(sql)
-  if (engine === 'dynamo') return null
+  if (engine === 'dynamo' || engine === 'firestore') return null
   if (engine === 'neo4j') return cypherAiObjection(sql)
   if (engine === 'couch') return couchAiObjection(sql)
   if (engine === 'influx') return influxAiObjection(sql)
@@ -639,6 +641,7 @@ const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
 export function qualified(schema: string, name: string, engine: Engine): string {
   // DynamoDB has nothing around its tables, and what stands before a measurement of InfluxDB or a label of Neo4j is something else.
   if (engine === 'dynamo' || engine === 'influx' || engine === 'neo4j') return quoteIdent(name, engine)
+  if (engine === 'firestore') return fireCollection(name)
   if (engine === 'bigquery') {
     const { project, dataset } = datasetParts(schema)
     return [...(project ? [project] : []), dataset, name].map((part) => quoteIdent(part, engine)).join('.')
@@ -660,6 +663,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'dynamo') return dynamoLiteral(value, kind)
   if (engine === 'neo4j') return cypherLiteral(value, kind)
   if (engine === 'couch') return couchLiteral(value, kind)
+  if (engine === 'firestore') return fireLiteral(value, { number: 'number', text: 'string', temporal: 'timestamp', boolean: 'boolean', binary: 'bytes', json: 'map', other: '' }[kind])
   if (engine === 'influx') return influxLiteral(value, kind)
   if (engine === 'oracle') return oracleLiteral(value, kind, readable)
   if (engine === 'bigquery') return bigqueryLiteral(value, kind)
