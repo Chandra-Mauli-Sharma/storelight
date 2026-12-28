@@ -143,7 +143,7 @@ export class RedshiftSession extends PostgresSession {
   }
 
   async processes(): Promise<ServerProcess[]> {
-    const rows = await this.read(`SELECT session_id, username, database_name, status, DATEDIFF(second, start_time, SYSDATE), query_text, query_priority FROM sys_query_history WHERE status IN ('planning', 'queued', 'running', 'returning') AND session_id <> pg_backend_pid() ORDER BY start_time`)
+    const rows = await this.read(`SELECT session_id, username, database_name, status, DATEDIFF(second, start_time, GETDATE()), query_text, query_priority FROM sys_query_history WHERE status IN ('planning', 'queued', 'running', 'returning') AND session_id <> pg_backend_pid() ORDER BY start_time`)
     return rows.map(([id, user, database, status, seconds, sql, app]) => ({
       id: id!, user: user?.trim() ?? '', from: '', database: database?.trim() ?? '', app: app?.trim() ?? '', state: 'running', detail: status?.trim() === 'running' ? '' : (status?.trim() ?? ''), seconds: Math.max(0, Number(seconds ?? 0)), sql: sql?.trim() ?? '', blockedBy: [],
     }))
