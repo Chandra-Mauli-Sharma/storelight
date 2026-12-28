@@ -4,6 +4,7 @@ import { FIRE_TYPES, fireColumn, fireLine, insertFirestore } from './firestore'
 import { couchColumn, couchKind, couchLine, insertCouch } from './couch'
 import { insertQdrant, qdrantColumn, qdrantKind, qdrantLine } from './qdrant'
 import { influxColumn, rowLine } from './influx'
+import { cosmosColumn, cosmosKind, insertCosmos, rowCosmos } from './cosmos'
 import { rowDynamo } from './dynamo'
 import { elasticColumn, elasticLines, insertElastic } from './elastic'
 import { insertMongo, mongoKey, mongoLiteral } from './mongo'
@@ -201,6 +202,19 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
         const detail = { name: table?.name ?? 'exported', columns: columns.map((c) => couchColumn(c.name, c.type, { kind: couchKind(c.type) === 'text' ? c.kind : couchKind(c.type) })) }
         let out = ''
         for (let i = 0; i < rows.length; i += 500) out += `${insertCouch(rows.slice(i, i + 500).map((r) => couchLine(r.map(text), columns.map((c) => c.name), detail)), detail)}\n`
+        return out
+      },
+      close: () => '',
+    }
+  }
+  if (engine === 'cosmos') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        const own = (c: ResultColumn): string => (cosmosKind(c.type) !== 'other' || c.type === 'mixed' ? c.type : c.kind === 'number' ? 'number' : c.kind === 'boolean' ? 'boolean' : c.kind === 'json' ? 'object' : 'string')
+        const detail = { name: table?.name ?? 'exported', columns: columns.map((c) => cosmosColumn(c.name, own(c), { generated: c.name === '_ts' || c.name === '_etag' })) }
+        let out = ''
+        for (let i = 0; i < rows.length; i += 100) out += `${insertCosmos(rows.slice(i, i + 100).map((r) => rowCosmos(r.map(text), columns.map((c) => c.name), detail)), detail)};\n`
         return out
       },
       close: () => '',

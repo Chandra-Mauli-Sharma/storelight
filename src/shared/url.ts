@@ -4,13 +4,14 @@ import { SPANNER_HOST, spannerOptions, writeSpannerOptions } from './spanner'
 import { BIGQUERY_HOST, bigqueryOptions, writeBigqueryOptions } from './bigquery'
 import { mssqlOptions, signInOf, writeMssqlOptions } from './mssql'
 import { snowflakeHost, snowflakeOptions, writeSnowflakeOptions } from './snowflake'
+import { isCosmos } from './cosmos'
 import { regionOf, writeDynamoOptions } from './dynamo'
 import { athenaHost, checkAthena, writeAthena } from './athena'
 import { cleanMotherDuck, motherDuckToken } from './motherduck'
 import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439, databricks: 443 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439, databricks: 443, cosmos: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -197,6 +198,15 @@ function elasticUrl(url: string): ParsedUrl | null {
     engine: 'elastic', host: host!.replace(/^\[|\]$/g, ''), port, database: '', user, ...(secret ? { password: decode(secret) } : {}),
     tls: { mode: safe ? (options === 'require' ? 'require' : 'verify') : /^http$/i.test(scheme!) || options === 'disable' ? 'disable' : 'prefer' },
   }
+}
+
+/** AccountEndpoint=https://…:443/;AccountKey=…; as the Azure portal shows it, or only the address. */
+function cosmosUrl(text: string): ParsedUrl | null {
+  const settings = /AccountEndpoint\s*=/i.test(text) ? new Map(text.split(';').flatMap((p): [string, string][] => { const i = p.indexOf('='); return i > 0 ? [[p.slice(0, i).trim().toLowerCase(), p.slice(i + 1).trim()]] : [] })) : new Map([['accountendpoint', text]])
+  const [, scheme, host, port] = /^(https?):\/\/(\[[^\]]+\]|[^:/?#]+)(?::(\d+))?/i.exec(settings.get('accountendpoint') ?? '') ?? []
+  if (!host) return null
+  const password = settings.get('accountkey')
+  return { engine: 'cosmos', host: host.replace(/^\[|\]$/g, ''), port: Number(port ?? (scheme!.toLowerCase() === 'https' ? 443 : 80)), database: settings.get('database') ?? '', user: '', ...(password ? { password } : {}), tls: { mode: isCosmos(host) ? 'verify' : scheme!.toLowerCase() === 'https' ? 'require' : 'disable' } }
 }
 
 /** A region of AWS, or the address of DynamoDB on this computer. */
@@ -428,6 +438,8 @@ function oracleUrl(text: string): ParsedUrl | null {
  * as a JDBC URL, or with a driver name such as mysql+pymysql. Returns null when it is not one.
  */
 export function parseConnectionUrl(text: string): ParsedUrl | null {
+  const cosmos = /AccountEndpoint\s*=.*$/i.exec(text.trim())?.[0].replace(/["'`]$/, '')
+  if (cosmos) return cosmosUrl(cosmos)
   const settings = sqlServerSettings(text)
   if (settings) return settings
   const bare = text.trim().replace(/^(?:export\s+)?\w+\s*=\s*/, '').replace(/^(["'`])(.*)\1;?$/, '$2').trim()
@@ -446,6 +458,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^mongodb(?:\+srv)?:\/\//i.test(bare)) return mongoUrl(bare)
   if (/^(?:jdbc:)?(?:clickhouses?|ch|clickhouse\+\w+)(?::https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:8123|8443)(?:[/?]|$)|\.clickhouse\.cloud(?:[:/?]|$))/i.test(bare)) return clickhouseUrl(bare)
   if (/^(?:jdbc:)?(?:cassandra|scylla(?:db)?|cql):\/\//i.test(bare)) return cassandraUrl(bare)
+  if (/^https:\/\/[^/:?#]+\.documents\.azure\.(?:com|cn|us)(?:[:/?#]|$)/i.test(bare)) return cosmosUrl(bare)
   if (/^dynamo(?:db)?:\/\/|^arn:aws[\w-]*:dynamodb:|^(?:https?:\/\/)?dynamodb\.[a-z\d-]+\.amazonaws\.com/i.test(bare)) return dynamoUrl(bare)
   if (/^(?:elastic(?:search)?|opensearch|es)(?:\+https?|s)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::(?:9200|9243)(?:[/?]|$)|\.es\.[^/]+|\.(?:elastic-cloud\.com|elastic\.cloud|found\.io)(?:[:/?]|$))/i.test(bare)) return elasticUrl(bare)
   if (/^(?:redis|valkey)s?:\/\//i.test(bare)) return redisUrl(bare)

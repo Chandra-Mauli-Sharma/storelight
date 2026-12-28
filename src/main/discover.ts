@@ -86,6 +86,7 @@ export const LOOK: { engine: Engine; name: string; ports: number[]; user?: strin
   { engine: 'oracle', name: 'Oracle', ports: [1521], user: 'system', is: listens },
   { engine: 'cassandra', name: 'Cassandra', ports: [9042], is: async (p) => { const a = await greet(p, Buffer.from('040000000500000000', 'hex')); return a !== null && (a[0]! & 0x80) !== 0 && a[4] === 6 } },
   { engine: 'dynamo', name: 'DynamoDB', ports: [8000], user: 'local', is: web('/', (a) => 'x-amzn-requestid' in a.headers) },
+  { engine: 'cosmos', name: 'Azure Cosmos DB', ports: [8081], is: web('/', (a) => a.body.includes('"userConsistencyPolicy"')) },
   { engine: 'trino', name: 'Trino', ports: [8080], user: 'storelight', is: web('/v1/info', (a) => a.body.includes('"nodeVersion"')) },
   { engine: 'influx', name: 'InfluxDB', ports: [8086, 8181], is: web('/ping', (a) => 'x-influxdb-version' in a.headers || /"product_name"\s*:\s*"InfluxDB/.test(a.body)) },
   { engine: 'couch', name: 'CouchDB', ports: [5984], is: web('/', (a) => a.body.includes('"couchdb"')) },

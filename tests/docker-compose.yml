@@ -191,6 +191,13 @@ services:
       retries: 60
 
   # Google's own emulator, with the web on this port. Its instance and databases are made by the tests.
+  cosmos:
+    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview
+    command: ['--protocol', 'http', '--enable-explorer', 'false']
+    environment: { ENABLE_TELEMETRY: 'false' }
+    ports: ['127.0.0.1:18081:8081']
+    healthcheck: { test: ['CMD-SHELL', 'curl -fs http://127.0.0.1:8080/ready || exit 1'], interval: 3s, timeout: 5s, retries: 60 }
+
   spanner:
     image: gcr.io/cloud-spanner-emulator/emulator
     ports: ['127.0.0.1:19020:9020']

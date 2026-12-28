@@ -14,6 +14,9 @@ interface Credential { getToken(scope: string, options?: { abortSignal?: AbortSi
 export function cloudOf(host: string): { resource: string; authority: string } {
   if (/\.database\.chinacloudapi\.cn$/i.test(host)) return { resource: 'https://database.chinacloudapi.cn/', authority: 'https://login.chinacloudapi.cn' }
   if (/\.database\.usgovcloudapi\.net$/i.test(host)) return { resource: 'https://database.usgovcloudapi.net/', authority: 'https://login.microsoftonline.us' }
+  if (/\.documents\.azure\.cn$/i.test(host)) return { resource: 'https://cosmos.azure.com/', authority: 'https://login.chinacloudapi.cn' }
+  if (/\.documents\.azure\.us$/i.test(host)) return { resource: 'https://cosmos.azure.com/', authority: 'https://login.microsoftonline.us' }
+  if (/\.documents\.azure\.com$/i.test(host)) return { resource: 'https://cosmos.azure.com/', authority: 'https://login.microsoftonline.com' }
   return { resource: 'https://database.windows.net/', authority: 'https://login.microsoftonline.com' }
 }
 
@@ -77,11 +80,11 @@ export async function entraToken(profile: ConnectionProfile, secrets: Secrets): 
   const { resource, authority } = cloudOf(profile.host)
   const secret = signin === 'app' ? secrets.password ?? '' : ''
   if (signin === 'app' && !(tenant && profile.user && secret)) throw new DbError('Enter the directory, the ID of the application and its secret.', { code: 'NO_SIGN_IN' })
-  const key = JSON.stringify([signin, authority, tenant ?? '', profile.user.toLowerCase(), secret])
+  const key = JSON.stringify([signin, authority, resource, tenant ?? '', profile.user.toLowerCase(), secret])
   const kept = tokens.get(key)
   if (kept && kept.expiresOnTimestamp > Date.now() + 5 * 60_000) return kept.token
   const ask = async (): Promise<Token> => {
-    if (signin === 'cli') return makers.cli(resource, tenant)
+    if (signin === 'cli') return makers.cli(resource.includes('cosmos') ? resource.replace(/\/$/, '') : resource, tenant)
     const credential = credentials.get(key) ?? (signin === 'app' ? await makers.app(tenant!, profile.user, secret, authority) : await makers.browser(tenant, profile.user, authority))
     credentials.set(key, credential)
     let timer: NodeJS.Timeout | undefined

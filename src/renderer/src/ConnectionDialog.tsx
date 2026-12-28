@@ -1,5 +1,6 @@
 import { BIGQUERY_HOST, isGoogle, USUAL_LIMIT_GB, writeBigqueryOptions, type BigqueryOptions } from '../../shared/bigquery'
 import { FIRESTORE_HOST } from '../../shared/firestore'
+import { isCosmos } from '../../shared/cosmos'
 import { databricksHost, isDatabricks, writeDatabricksOptions } from '../../shared/databricks'
 import { SPANNER_HOST, writeSpannerOptions, type SpannerOptions } from '../../shared/spanner'
 import { MSSQL_SIGN_INS, mssqlSignIn, signsInElsewhere, writeMssqlOptions, type MssqlOptions, type MssqlSignIn } from '../../shared/mssql'
@@ -28,10 +29,10 @@ const blank = (): ConnectionProfile => ({
 })
 
 // Switching to a database file and back keeps the user that MySQL usually has.
-const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '', snowflake: '', trino: 'admin', influx: '', couch: 'admin', qdrant: '', neo4j: 'neo4j', firestore: '', spanner: '', redshift: 'awsuser', databricks: '' }
-const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', neo4j: 'Neo4j', firestore: 'Firestore', spanner: 'Spanner', redshift: 'Redshift', databricks: 'Databricks' }
+const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgres', mssql: 'sa', sqlite: 'root', mongodb: '', redis: '', clickhouse: 'default', duckdb: 'root', elastic: 'elastic', cassandra: 'cassandra', dynamo: '', oracle: 'system', bigquery: '', snowflake: '', trino: 'admin', influx: '', couch: 'admin', qdrant: '', neo4j: 'neo4j', firestore: '', spanner: '', redshift: 'awsuser', databricks: '', cosmos: '' }
+const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', neo4j: 'Neo4j', firestore: 'Firestore', spanner: 'Spanner', redshift: 'Redshift', databricks: 'Databricks', cosmos: 'Azure Cosmos DB' }
 
-const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'spanner', 'redshift', 'databricks', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'qdrant', 'neo4j', 'firestore']
+const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'spanner', 'redshift', 'databricks', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'qdrant', 'neo4j', 'firestore']
 
 /** For a connection of a whole team, which lives on its server. */
 interface Shared { grants: TeamGrant[] | null; ai: boolean; done: (connection: TeamConnection) => void }
@@ -85,6 +86,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const qdrant = p.engine === 'qdrant'
   const neo = p.engine === 'neo4j'
   const dynamo = p.engine === 'dynamo'
+  const cosmos = p.engine === 'cosmos'
   const oracle = p.engine === 'oracle'
   const trino = p.engine === 'trino'
   /** Amazon Athena is a Trino that is asked through AWS. */
@@ -106,7 +108,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const brick = new URLSearchParams(bricks ? p.options ?? '' : '')
   const setBrick = (name: 'warehouse' | 'schema', value: string): void => set({ options: writeDatabricksOptions({ ...Object.fromEntries(brick), [name]: value }) })
   /** Either of these has a known address and certificate. */
-  const hosted = google || (athena !== null && isAthena(p.host)) || (snow && (!p.host.trim() || isSnowflake(snowflakeHost(p.host).host))) || (bricks && (!p.host.trim() || isDatabricks(databricksHost(p.host))))
+  const hosted = google || (athena !== null && isAthena(p.host)) || (snow && (!p.host.trim() || isSnowflake(snowflakeHost(p.host).host))) || (bricks && (!p.host.trim() || isDatabricks(databricksHost(p.host)))) || (cosmos && (!p.host.trim() || isCosmos(p.host)))
   const flake = new URLSearchParams(snow ? p.options ?? '' : '')
   const setFlake = (name: keyof SnowflakeOptions, value: string): void => set({ options: writeSnowflakeOptions({ ...(Object.fromEntries(flake) as SnowflakeOptions), [name]: value }) })
   const rds = p.engine === 'mysql' || p.engine === 'postgres'
@@ -122,13 +124,13 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const setAws = (change: DynamoOptions): void => set({ options: writeDynamoOptions({ profile: aws.get('profile') ?? '', region: aws.get('region') ?? '', ...change }) })
   const folders = [...new Set(getState().profiles.flatMap((x) => x.folder ?? []))]
   const ms = p.engine === 'mssql'
-  const msOptions = Object.fromEntries(ms ? new URLSearchParams(p.options ?? '') : []) as MssqlOptions
-  const signin = mssqlSignIn(ms ? p.options : '')
+  const msOptions = Object.fromEntries(ms || cosmos ? new URLSearchParams(p.options ?? '') : []) as MssqlOptions
+  const signin = mssqlSignIn(ms || cosmos ? p.options : '')
   const setMs = (change: MssqlOptions): void => set({ options: writeMssqlOptions({ ...msOptions, ...change }) })
   const setEngine = (engine: Engine): void => set({
     ...(engine !== p.engine && (remoteOf(p.file) || motherDuckOf(p.file) !== null) ? { file: '' } : {}),
-    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: engine === 'bigquery' ? BIGQUERY_HOST : engine === 'firestore' ? FIRESTORE_HOST : engine === 'spanner' ? SPANNER_HOST : (engine === 'snowflake' && !snow) || (engine === 'databricks' && !bricks) ? '' : (big || snow || bricks || fire || span) && engine !== p.engine ? '127.0.0.1' : p.host || '127.0.0.1',
-    ...(engine !== p.engine && (big || snow || bricks || fire || span || engine === 'firestore' || engine === 'spanner' || isStateless(engine)) ? { options: '', database: '' } : engine !== p.engine && (ms || engine === 'mssql') ? { options: '' } : {}),
+    engine, port: p.port === PORTS[p.engine] ? PORTS[engine] : p.port, host: engine === 'bigquery' ? BIGQUERY_HOST : engine === 'firestore' ? FIRESTORE_HOST : engine === 'spanner' ? SPANNER_HOST : (engine === 'snowflake' && !snow) || (engine === 'databricks' && !bricks) || (engine === 'cosmos' && !cosmos) ? '' : (big || snow || bricks || cosmos || fire || span) && engine !== p.engine ? '127.0.0.1' : p.host || '127.0.0.1',
+    ...(engine !== p.engine && (big || snow || bricks || cosmos || fire || span || engine === 'firestore' || engine === 'spanner' || isStateless(engine)) ? { options: '', database: '' } : engine !== p.engine && (ms || engine === 'mssql') ? { options: '' } : {}),
     user: p.user === DEFAULT_USER[p.engine] ? DEFAULT_USER[engine] : p.user,
   })
   /** Fills in the form from a URL. The URL itself is not kept, because it usually shows the password. */
@@ -152,12 +154,12 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
     set({ engine, host, port, database, user: user ?? (engine === p.engine ? p.user : DEFAULT_USER[engine]), tls: { ...p.tls, ...tls }, srv, options })
     if (password !== undefined) setSecrets((s) => ({ ...s, password }))
     setUrl('')
-    setUrlNote({ good: true, text: `Filled in ${athenaOf({ engine, options }) ? 'Amazon Athena' : NAMES[engine]} at ${host}${password === undefined ? (athenaOf({ engine, options }) || engine === 'dynamo' || engine === 'firestore' || engine === 'spanner' ? '.' : '. The URL has no password.') : ', with its password.'}` })
+    setUrlNote({ good: true, text: `Filled in ${athenaOf({ engine, options }) ? 'Amazon Athena' : NAMES[engine]} at ${host}${password === undefined ? (athenaOf({ engine, options }) || engine === 'dynamo' || engine === 'cosmos' || engine === 'firestore' || engine === 'spanner' ? '.' : '. The URL has no password.') : ', with its password.'}` })
     return true
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Spanner, Redshift, Databricks, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Spanner, Redshift, Databricks, Cosmos DB, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
   }
   const trinoKinds = <div className="row"><label className="field"><span>Where it is</span>
     <select value={athena ? 'athena' : 'server'} onChange={(e) => set(e.target.value === 'athena'
@@ -273,7 +275,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
           </div>
         </div>
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={place !== 'file' ? (remoteOf(p.file) ? remoteName(remoteOf(p.file)!) : motherDuckOf(p.file) ?? '') : onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : bricks ? databricksHost(p.host).split('.')[0] : athena ? `Athena${athena.region && `, ${athena.region}`}` : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={place !== 'file' ? (remoteOf(p.file) ? remoteName(remoteOf(p.file)!) : motherDuckOf(p.file) ?? '') : onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : bricks ? databricksHost(p.host).split('.')[0] : cosmos ? p.host.replace(/\.documents\.azure\..*$/, '') : athena ? `Athena${athena.region && `, ${athena.region}`}` : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label data-app-only className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>
@@ -378,6 +380,30 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
               <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {flake.get('key') ? 'passphrase' : 'access token'} {SAVED_IN}</label></div>
             {!hosted && <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>}
           </div>
+        </>) : cosmos ? (<>
+          <div className="row">
+            <label className="field wide"><span>Account</span><input value={p.host} spellCheck={false} placeholder="my-account.documents.azure.com" title="The address of the account, which the Azure portal shows as its URI. A whole connection string can be pasted here too." onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) set({ host: e.target.value }) }} /></label>
+            {!hosted && <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>}
+          </div>
+          <div className="row">
+            <label className="field"><span>Sign in with</span><select value={signin} onChange={(e) => { setMs({ signin: e.target.value as MssqlSignIn }); set({ user: '' }) }}>
+              {Object.entries(MSSQL_SIGN_INS).filter(([way]) => way !== 'windows' && (!team || !signsInElsewhere(way as MssqlSignIn))).map(([way, name]) => <option key={way} value={way}>{way === 'sql' ? 'Key of the account' : name}</option>)}
+            </select></label>
+            {signin !== 'sql' && <label className="field"><span>Directory (tenant)</span><input value={msOptions.tenant ?? ''} placeholder={signin === 'app' ? 'Its ID, or a domain such as shop.example' : 'Optional'} onChange={(e) => setMs({ tenant: e.target.value })} /></label>}
+          </div>
+          <div className="row">
+            {(signin === 'app' || signin === 'browser') && <label className="field"><span>{signin === 'app' ? 'Application (client) ID' : 'Email'}</span><input value={p.user} placeholder={signin === 'app' ? '' : 'Optional'} onChange={(e) => set({ user: e.target.value })} /></label>}
+            {!signsInElsewhere(signin) && <label className="field"><span>{signin === 'app' ? 'Secret' : 'Key'}</span><span className="with-button">
+              <input type={visible ? 'text' : 'password'} value={secrets.password ?? ''} placeholder={p.before?.use === 'password' ? 'From the command before connecting' : saved('password') || (hosted ? 'Primary or read-only key' : 'Empty for the emulator')} onChange={(e) => setSecrets({ ...secrets, password: e.target.value })} />
+              {secrets.password && <button type="button" aria-pressed={visible} aria-label="Show what is typed" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>}
+            </span></label>}
+            <label className="field"><span>Database</span><input value={p.database} placeholder="Optional" onChange={(e) => set({ database: e.target.value })} /></label>
+          </div>
+          <div className="row">
+            <div className="field checks"><label className="check"><input type="checkbox" checked={p.readOnly} onChange={(e) => set({ readOnly: e.target.checked })} />Read-only, block every change</label>
+              {!signsInElsewhere(signin) && <label data-app-only className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save {signin === 'app' ? 'secret' : 'key'} {SAVED_IN}</label>}</div>
+          </div>
+          {signin !== 'sql' && <p className="muted small">The account needs a role for the data, such as Cosmos DB Built-in Data Reader. The roles of the Azure portal alone do not give one.</p>}
         </>) : bricks ? (<>
           <div className="row">
             <label className="field wide"><span>Workspace</span><input value={p.host} spellCheck={false} placeholder="adb-1234567890123456.7.azuredatabricks.net" title="The address of the workspace in the browser" onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (!fillFrom(e.target.value)) set({ host: e.target.value }) }} /></label>
@@ -537,7 +563,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
             </>
           )}
         </details>
-        <details open={(p.tls.mode === 'verify' && !region && !big && !snow && !bricks && !athena) || Boolean(existing?.startSql)}>
+        <details open={(p.tls.mode === 'verify' && !region && !big && !snow && !bricks && !cosmos && !athena) || Boolean(existing?.startSql)}>
           <summary>{hosted ? 'Timeouts' : isSql(p.engine) && !isStateless(p.engine) ? 'Encryption, timeouts and start-up SQL' : 'Encryption and timeouts'}</summary>
           {!hosted && <label className="field"><span>Encryption (TLS)</span>
             <select value={p.tls.mode} onChange={(e) => setTls({ mode: e.target.value as ConnectionProfile['tls']['mode'] })}>

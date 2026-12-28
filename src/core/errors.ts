@@ -23,7 +23,7 @@ const FRIENDLY: Record<string, string> = {
   ECONNRESET: 'The server closed the connection.',
 }
 
-const NAMES: Partial<Record<Engine, string>> = { mysql: 'MySQL', postgres: 'PostgreSQL', mssql: 'SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', neo4j: 'Neo4j' }
+const NAMES: Partial<Record<Engine, string>> = { mysql: 'MySQL', postgres: 'PostgreSQL', mssql: 'SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', cosmos: 'Azure Cosmos DB', oracle: 'Oracle', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', neo4j: 'Neo4j' }
 /** What the drivers say about an answer that is not in the language of their server. */
 const OTHER_LANGUAGE = /^HPE_|^ERR_SSL_WRONG_VERSION_NUMBER$|error establishing an SSL connection|unable to process incoming packet|received invalid response|^Parse Error: |^Input must be at least \d+ bytes/i
 const WRONG_SIGN_IN = new Set(['28P01', 'ER_ACCESS_DENIED_ERROR', 'ELOGIN'])

@@ -29,7 +29,7 @@ function places(sql: string, engine: Engine): Place[] {
     // ClickHouse writes the type of a part of JSON as a.:Int64.
     // DuckDB, Cassandra and DynamoDB write the parts of a value as {'name': value}.
     if (code.some((s) => t.start >= s.start && t.start < s.end)) return []
-    if ((engine === 'clickhouse' && before === '.') || ((engine === 'duckdb' || engine === 'cassandra' || engine === 'dynamo') && /['"]/.test(before)) || t.text !== ':' || word?.kind !== 'word' || word.start !== t.end || /[\p{L}\p{N}_:[\])]/u.test(before) || !/^[\p{L}_]/u.test(word.text)) return []
+    if ((engine === 'clickhouse' && before === '.') || ((engine === 'duckdb' || engine === 'cassandra' || engine === 'dynamo' || engine === 'cosmos') && /['"]/.test(before)) || t.text !== ':' || word?.kind !== 'word' || word.start !== t.end || /[\p{L}\p{N}_:[\])]/u.test(before) || !/^[\p{L}_]/u.test(word.text)) return []
     return [{ name: word.text, start: t.start, end: word.end, counts: /^(?:limit|offset|first|next)$/i.test(tokens[i - 1]?.text ?? '') }]
   })
 }

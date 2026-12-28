@@ -54,6 +54,7 @@ import { Assistant, type Tool } from './assistant'
 import { ToolServers } from './askTools'
 import { tidyMeanings, wordsIn, type Meaning, type Meanings } from '../shared/meanings'
 import { describeSchema, instructions, instructionsTogether, JOIN_ROWS, joinReads, likelyTables, MOST_TOGETHER, namesApart, question, RUN_QUERY, runQueryOn, SCHEMA_CHARS, type AssistantPiece, type AssistantTurn } from '../shared/assistant'
+import { cosmosColumn } from '../shared/cosmos'
 import { dynamoColumn } from '../shared/dynamo'
 import { couchColumn } from '../shared/couch'
 import { qdrantColumn } from '../shared/qdrant'
@@ -1170,6 +1171,7 @@ export class App {
         if (engine === 'couch' && fields) detail = { ...detail, columns: fields.map((f) => couchColumn(f.name, f.type)) }
         // An empty collection cannot say what its fields hold, so the file does.
         if (engine === 'mongodb' && fields) detail = { ...detail, columns: fields.map((f) => mongoColumn(f.name, f.type, '')) }
+        if (engine === 'cosmos' && fields) detail = { ...detail, columns: fields.map((f) => cosmosColumn(f.name, f.type, { primaryKey: f.primaryKey, autoIncrement: f.autoIncrement })) }
         if (engine === 'dynamo' && fields) detail = { ...detail, columns: fields.map((f) => dynamoColumn(f.name, f.type, { primaryKey: f.primaryKey, autoIncrement: f.autoIncrement })) }
         const rows = await workspace.importRows(database, detail, used.map((u) => u.name), batches(), job.signal, count)
         await remember(rows, `${create ? 'the new table ' : ''}${schema}.${table}`)

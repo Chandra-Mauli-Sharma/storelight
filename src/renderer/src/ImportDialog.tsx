@@ -29,7 +29,7 @@ export function ImportDialog({ schema, table: given, database, detail, profile, 
   const plainly = (name: string): string => (inCapitals(profile.engine) ? oracleWord(name) : name)
   const elastic = profile.engine === 'elastic'
   const cassandra = profile.engine === 'cassandra'
-  const dynamo = profile.engine === 'dynamo'
+  const dynamo = profile.engine === 'dynamo' || profile.engine === 'cosmos'
   const influx = profile.engine === 'influx'
   const couch = profile.engine === 'couch'
   const neo = profile.engine === 'neo4j'

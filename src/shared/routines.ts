@@ -1,4 +1,5 @@
 /** Scripts for the things in a database that are written in SQL: views, functions, procedures and triggers. */
+import { dropCosmos } from './cosmos'
 import { dropDynamo } from './dynamo'
 import { dropCypher } from './cypher'
 import { couchPath } from './couch'
@@ -35,6 +36,7 @@ export function dropSql(engine: Engine, schema: string, object: Named): string {
   if (engine === 'mongodb') return `${mongoCollection(object.name)}.drop()`
   if (engine === 'elastic') return dropElastic(object)
   if (engine === 'dynamo') return dropDynamo(object.name)
+  if (engine === 'cosmos') return dropCosmos(object.name)
   if (engine === 'neo4j') return dropCypher(schema, object.name)
   if (engine === 'couch') return `DELETE ${couchPath(object.name)}`
   if (engine === 'qdrant') return `DELETE ${qdrantPath(object.name)}`

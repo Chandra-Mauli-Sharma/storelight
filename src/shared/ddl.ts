@@ -2,6 +2,7 @@
 import { canRebuild, rebuildSql } from './sqliteRebuild'
 import { withoutBrackets } from './checks'
 import { createCql } from './cassandra'
+import { COSMOS_TYPES, createCosmos } from './cosmos'
 import { createDynamo } from './dynamo'
 import { couchPath } from './couch'
 import { createQdrant } from './qdrant'
@@ -87,6 +88,7 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
   redshift: ['integer', 'bigint', 'smallint', 'numeric(12,2)', 'double precision', 'real', 'boolean', 'varchar(255)', 'varchar(max)', 'char(1)', 'date', 'timestamp', 'timestamptz', 'time', 'super', 'varbyte', 'geometry', 'geography'],
   mongodb: [],
   redis: [],
+  cosmos: COSMOS_TYPES,
   dynamo: ['string', 'number', 'binary'],
   cassandra: ['uuid', 'timeuuid', 'text', 'int', 'bigint', 'smallint', 'boolean', 'decimal', 'double', 'float', 'varint', 'timestamp', 'date', 'time', 'duration', 'inet', 'blob', 'counter', 'list<text>', 'set<text>', 'map<text, text>', 'frozen<tuple<int, text>>', 'vector<float, 3>'],
   elastic: ['keyword', 'text', 'text, keyword', 'long', 'integer', 'double', 'scaled_float', 'boolean', 'date', 'date_nanos', 'ip', 'object', 'nested', 'geo_point', 'flattened', 'wildcard', 'completion'],
@@ -96,13 +98,13 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
 let next = 0
 export const draftId = (): string => `draft-${++next}`
 export const newColumn = (engine: Engine): ColumnDraft => ({
-  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'spanner' ? 'STRING(MAX)' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'influx' || engine === 'couch' || engine === 'qdrant' || engine === 'neo4j' || engine === 'firestore' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : engine === 'redshift' ? 'varchar(255)' : engine === 'databricks' ? 'string' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
+  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'spanner' ? 'STRING(MAX)' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'cosmos' || engine === 'influx' || engine === 'couch' || engine === 'qdrant' || engine === 'neo4j' || engine === 'firestore' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : engine === 'redshift' ? 'varchar(255)' : engine === 'databricks' ? 'string' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
   keep: { charset: '', onUpdate: '', invisible: false },
 })
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', oracle: 'number(19)', bigquery: 'INT64', spanner: 'INT64', redshift: 'bigint', databricks: 'bigint', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', qdrant: 'integer', neo4j: 'string', firestore: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', cosmos: 'string', oracle: 'number(19)', bigquery: 'INT64', spanner: 'INT64', redshift: 'bigint', databricks: 'bigint', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', qdrant: 'integer', neo4j: 'string', firestore: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
     newColumn(engine),
   ],
 })
@@ -382,6 +384,8 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
   if (engine === 'influx' || engine === 'neo4j' || engine === 'firestore') return []
   if (engine === 'redis') throw new Error('Redis has no tables. Add a key instead.')
   if (engine === 'cassandra') return [createCql(schema, draft.name.trim(), draft.columns.flatMap((c) => (c.name.trim() ? [{ name: c.name.trim(), type: c.type, primaryKey: c.primaryKey }] : [])))]
+  // Each item brings its own fields. What tells them apart also says where they are kept.
+  if (engine === 'cosmos') return [createCosmos({ name: draft.name.trim(), paths: draft.columns.filter((c) => c.primaryKey).slice(0, 3).map((c) => `/${c.name.trim()}`) })]
   if (engine === 'dynamo') return [createDynamo(draft.name.trim(), draft.columns.filter((c) => c.primaryKey).map((c) => ({ name: c.name.trim(), type: c.type })))]
   const table = qualified(schema, draft.name.trim(), engine)
   const columns = draft.columns.filter((c) => c.name.trim())

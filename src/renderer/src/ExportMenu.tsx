@@ -21,7 +21,7 @@ export function ExportMenu({ onPick, onCombine, disabled, engine }: { engine: En
       <button className="quiet" disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => { setPersonal(veil); setOpen(!open) }}><Icon name="download" />Export</button>
       {open && (
         <div className="menu" role="menu">
-          {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['jsonl', 'JSON Lines'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table'], ['html', 'HTML page'], ['xml', 'XML']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'influx').map(([format, label]) => (
+          {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['jsonl', 'JSON Lines'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table'], ['html', 'HTML page'], ['xml', 'XML']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'cosmos' || engine === 'influx').map(([format, label]) => (
             <button key={format} role="menuitem" onClick={() => { setOpen(false); onPick(format, personal) }}>{label}</button>
           ))}
           <hr /><label className="menu-check" title="Puts made-up names, email addresses and numbers in place of the real ones. The same person gets the same ones in every file."><input type="checkbox" checked={personal} onChange={(e) => setPersonal(e.target.checked)} />Replace personal data</label>

@@ -47,7 +47,7 @@ export async function connect(id: string, typed: Secrets = {}): Promise<boolean>
     /** Typed in place of a password that is locked in the keychain, so there is no use in saving it. */
     let typedOnly = false
     const askPassword = async (saves = true): Promise<boolean> => {
-      const what = profile!.engine === 'mssql' && mssqlSignIn(profile!.options) === 'app' ? 'Secret' : profile!.engine === 'databricks' ? (profile!.user ? 'Secret' : 'Access token') : profile!.engine === 'qdrant' ? 'API key' : profile!.engine === 'sqlite' && remoteOf(profile!.file) ? 'Token' : profile!.engine !== 'snowflake' ? 'Password' : new URLSearchParams(profile!.options ?? '').get('key') ? 'Passphrase of the key' : 'Access token'
+      const what = profile!.engine === 'mssql' && mssqlSignIn(profile!.options) === 'app' ? 'Secret' : profile!.engine === 'databricks' ? (profile!.user ? 'Secret' : 'Access token') : profile!.engine === 'cosmos' ? 'Key' : profile!.engine === 'qdrant' ? 'API key' : profile!.engine === 'sqlite' && remoteOf(profile!.file) ? 'Token' : profile!.engine !== 'snowflake' ? 'Password' : new URLSearchParams(profile!.options ?? '').get('key') ? 'Passphrase of the key' : 'Access token'
       const answer = await ask({
         title: `Connect to ${profile!.name}`, confirm: 'Connect',
         input: { label: `${what} for ${profile!.engine === 'sqlite' ? profile!.name : `${profile!.user && `${profile!.user}@`}${profile!.host}`}`, password: true, ...(saves ? { checkbox: `Save ${SAVED_IN}` } : {}) },
@@ -79,7 +79,7 @@ export async function connect(id: string, typed: Secrets = {}): Promise<boolean>
       } catch (error) {
         const info = errorInfo(error)
         // Some servers have no password, so it is asked for once the server wants one.
-        const wanted = info.code === 'NOAUTH' || ((['sqlite', 'duckdb', 'clickhouse', 'elastic', 'cassandra', 'dynamo', 'snowflake', 'databricks', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
+        const wanted = info.code === 'NOAUTH' || ((['sqlite', 'duckdb', 'clickhouse', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'snowflake', 'databricks', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
         if (wanted && secrets.password === undefined) {
           if (!(await askPassword())) return false
           continue
@@ -262,7 +262,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   const mongo = engine === 'mongodb'
   if (action === 'rename' && mongo && object.kind !== 'table') return toast('MongoDB cannot rename a view. Create it again with the new name.', 'bad')
   const elastic = engine === 'elastic'
-  const [table, row] = mongo || engine === 'firestore' ? ['collection', 'document'] : engine === 'qdrant' ? ['collection', 'point'] : elastic ? ['index', 'document'] : engine === 'neo4j' ? (schema === RELATIONSHIPS ? ['type', 'relationship'] : ['label', 'node']) : engine === 'couch' ? ['database', 'document'] : engine === 'influx' ? ['measurement', 'point'] : ['table', engine === 'dynamo' ? 'item' : 'row']
+  const [table, row] = mongo || engine === 'firestore' ? ['collection', 'document'] : engine === 'qdrant' ? ['collection', 'point'] : elastic ? ['index', 'document'] : engine === 'neo4j' ? (schema === RELATIONSHIPS ? ['type', 'relationship'] : ['label', 'node']) : engine === 'couch' ? ['database', 'document'] : engine === 'influx' ? ['measurement', 'point'] : engine === 'cosmos' ? ['container', 'item'] : ['table', engine === 'dynamo' ? 'item' : 'row']
   const said = object.kind === 'table' ? table : elastic ? 'alias' : object.kind
   let sql: string
   let next: string | null = object.name

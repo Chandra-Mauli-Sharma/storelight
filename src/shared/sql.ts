@@ -18,6 +18,7 @@ import { couchAiObjection, couchLiteral, judgeCouch, splitCouch } from './couch'
 import { judgeQdrant, qdrantAiObjection, qdrantLiteral, splitQdrant } from './qdrant'
 import { influxAiObjection, influxLiteral, influxName, judgeInflux, splitInflux } from './influx'
 import { cqlAiObjection, cqlLiteral, judgeCql, splitCql } from './cassandra'
+import { cosmosLiteral, cosmosName, judgeCosmos } from './cosmos'
 import { dynamoLiteral, judgeDynamo, splitDynamo } from './dynamo'
 import { elasticAiObjection, elasticLiteral, judgeElastic, redactElastic, splitElastic } from './elastic'
 import { judgeMongo, mongoAiObjection, mongoLiteral, splitMongo } from './mongo'
@@ -59,6 +60,7 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
   const neo = engine === 'neo4j'
   const red = engine === 'redshift'
   const bricks = engine === 'databricks'
+  const cosmos = engine === 'cosmos'
   const starts = oracle ? ORACLE_START : WORD_START
   const inside = oracle ? ORACLE_WORD : WORD
   let i = from
@@ -123,11 +125,11 @@ export function tokenize(sql: string, engine: Engine, from = 0): Token[] {
       continue
     }
     if (c === "'") {
-      push('string', i, quoted(i, "'", mysql || click || snow || influx || neo || red || bricks))
+      push('string', i, quoted(i, "'", mysql || click || snow || influx || neo || red || bricks || cosmos))
       continue
     }
     if (c === '"') {
-      push(mysql || neo || bricks ? 'string' : 'ident', i, quoted(i, '"', mysql || click || influx || neo || bricks))
+      push(mysql || neo || bricks || cosmos ? 'string' : 'ident', i, quoted(i, '"', mysql || click || influx || neo || bricks || cosmos))
       continue
     }
     if (c === '`' && !postgres && !mssql && !cql && !oracle && !snow && !trino && !influx && !red) {
@@ -473,6 +475,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'spanner' && /^\s*@\{/.test(sql)) return judge(sql.replace(/^\s*@\{[^}]*\}/, ''), engine)
   if (engine === 'cassandra') return judgeCql(sql)
   if (engine === 'dynamo') return judgeDynamo(sql)
+  if (engine === 'cosmos') return judgeCosmos(sql)
   if (engine === 'neo4j') return judgeCypher(sql)
   if (engine === 'couch') return judgeCouch(sql)
   if (engine === 'qdrant') return judgeQdrant(sql)
@@ -611,7 +614,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (engine === 'redis') return redisAiObjection(sql)
   if (engine === 'elastic') return elasticAiObjection(sql)
   if (engine === 'cassandra') return cqlAiObjection(sql)
-  if (engine === 'dynamo' || engine === 'firestore') return null
+  if (engine === 'dynamo' || engine === 'cosmos' || engine === 'firestore') return null
   if (engine === 'neo4j') return cypherAiObjection(sql)
   if (engine === 'couch') return couchAiObjection(sql)
   if (engine === 'qdrant') return qdrantAiObjection(sql)
@@ -644,6 +647,7 @@ export function quoteIdent(name: string, engine: Engine): string {
   if (engine === 'spanner') return spannerName(name)
   if (engine === 'influx') return influxName(name)
   if (engine === 'neo4j') return cypherName(name)
+  if (engine === 'cosmos') return cosmosName(name)
   const q = engine === 'mysql' || engine === 'databricks' ? '`' : '"'
   if (engine === 'mssql') return `[${name.replaceAll(']', ']]')}]`
   if (name.includes('\0')) throw new Error('A name cannot contain a NUL character.')
@@ -654,7 +658,7 @@ const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
 
 export function qualified(schema: string, name: string, engine: Engine): string {
   // A query of Spanner cannot reach another database, DynamoDB has nothing around its tables, and what stands before a measurement of InfluxDB or a label of Neo4j is something else.
-  if (engine === 'spanner' || engine === 'dynamo' || engine === 'influx' || engine === 'neo4j') return quoteIdent(name, engine)
+  if (engine === 'spanner' || engine === 'dynamo' || engine === 'cosmos' || engine === 'influx' || engine === 'neo4j') return quoteIdent(name, engine)
   if (engine === 'firestore') return fireCollection(name)
   if (engine === 'bigquery') {
     const { project, dataset } = datasetParts(schema)
@@ -675,6 +679,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'elastic') return elasticLiteral(value, kind)
   if (engine === 'cassandra') return cqlLiteral(value, kind)
   if (engine === 'dynamo') return dynamoLiteral(value, kind)
+  if (engine === 'cosmos') return cosmosLiteral(value, kind)
   if (engine === 'neo4j') return cypherLiteral(value, kind)
   if (engine === 'couch') return couchLiteral(value, kind)
   if (engine === 'qdrant') return qdrantLiteral(value, kind)

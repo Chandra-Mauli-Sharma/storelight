@@ -570,6 +570,7 @@ export class AiAccessServer implements Gateway {
     const { profile } = this.find(connection)
     const { engine } = profile
     if (engine === 'cassandra') throw new DbError('explain_query does not work for Cassandra. A query is fast when it names the whole partition key.')
+    if (engine === 'cosmos') throw new DbError('explain_query does not work for Azure Cosmos DB. A query is fast and cheap when it names the partition key.')
     if (engine === 'dynamo') throw new DbError('explain_query does not work for DynamoDB. A query is fast and cheap when it names the partition key of the table or of an index.')
     if (engine === 'firestore') throw new DbError('explain_query does not work for Firestore, where every query uses an index. It costs as much as the documents it returns.')
     if (engine === 'qdrant') throw new DbError('explain_query does not work for Qdrant. A filter is fast when each field in it has an index, which describe_table shows.')
@@ -592,6 +593,7 @@ export class AiAccessServer implements Gateway {
   async findValue(connection: string, database: string, schema: string, request: FindRequest, caller: Caller): Promise<ValueSearch> {
     const { profile } = this.find(connection)
     if (profile.engine === 'redis') throw new DbError('find_value does not work for Redis. Use run_query with SCAN.')
+    if (profile.engine === 'cosmos') throw new DbError('find_value does not work for Azure Cosmos DB, because every item it looks at costs money. Use run_query with the field you expect.')
     if (profile.engine === 'dynamo') throw new DbError('find_value does not work for DynamoDB, because AWS charges for every item it looks at. Use run_query with the column you expect.')
     if (profile.engine === 'cassandra') throw new DbError('find_value does not work for Cassandra, which cannot look inside every column. Use run_query with the column you expect, and ALLOW FILTERING if the table is small.')
     if (profile.engine === 'influx') throw new DbError('find_value does not work for InfluxDB. Use run_query with SHOW TAG VALUES, or a SELECT on the field you expect.')

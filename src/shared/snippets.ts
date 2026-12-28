@@ -19,6 +19,15 @@ const ELASTIC: Snippet[] = [
   { short: 'day', name: 'Count by day', text: 'GET /${index}/_search\n{\n  "size": 0,\n  "aggs": {\n    "day": { "date_histogram": { "field": "${date}", "calendar_interval": "day" } }\n  }\n}' },
   { short: 'upd', name: 'Change documents', text: 'POST /${index}/_update_by_query\n{\n  "query": { "term": { "${field}": "${value}" } },\n  "script": { "source": "ctx._source.${field} = params.value", "params": { "value": "${new}" } }\n}' },
 ]
+const COSMOS: Snippet[] = [
+  { short: 'sel', name: 'Items of a partition', text: 'SELECT *\nFROM ${table} c\nWHERE c.${key} = ${value};' },
+  { short: 'grp', name: 'Count by a field', text: 'SELECT c.${field}, COUNT(1) AS n\nFROM ${table} c\nGROUP BY c.${field};' },
+  { short: 'arr', name: 'Open a list inside of items', text: 'SELECT c.id, t AS ${tag}\nFROM ${table} c\nJOIN t IN c.${list};' },
+  { short: 'ins', name: 'Add an item', text: 'INSERT INTO ${table} {\n  "id": "${id}",\n  "${key}": ${value}\n};' },
+  { short: 'upd', name: 'Change items', text: 'UPDATE ${table} c\nSET c.${field} = ${value}\nWHERE c.id = "${id}";' },
+  { short: 'del', name: 'Delete items', text: 'DELETE FROM ${table} c\nWHERE c.id = "${id}";' },
+  { short: 'cnt', name: 'Count the items of a container', text: 'SELECT VALUE COUNT(1) FROM ${table} c;' },
+]
 const DYNAMO: Snippet[] = [
   { short: 'sel', name: 'Items of a partition', text: 'SELECT *\nFROM ${table}\nWHERE ${key} = ${value};' },
   { short: 'idx', name: 'Items through an index', text: 'SELECT *\nFROM ${table}.${index}\nWHERE ${key} = ${value};' },
@@ -78,7 +87,7 @@ const FIRESTORE: Snippet[] = [
   { short: 'upd', name: 'Change some fields', text: 'db.doc("${collection}/${id}").update({ ${field}: ${value} })' },
 ]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'qdrant' ? QDRANT : engine === 'firestore' ? FIRESTORE : engine === 'neo4j' ? CYPHER : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'cosmos' ? COSMOS : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'qdrant' ? QDRANT : engine === 'firestore' ? FIRESTORE : engine === 'neo4j' ? CYPHER : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {

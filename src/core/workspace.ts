@@ -1,3 +1,4 @@
+import { cosmosCell, cosmosColumn, cosmosKind } from '../shared/cosmos'
 import { cellText, dynamoColumn, dynamoKind, joinTypes } from '../shared/dynamo'
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import { PassThrough, type Duplex, type Readable, type Writable } from 'node:stream'
@@ -28,6 +29,7 @@ import { slowestQueries } from './slowest'
 import { costs } from './costs'
 import { bigqueryOptions } from '../shared/bigquery'
 import { rehearse, REHEARSAL_MS, type Rehearsed } from './rehearse'
+import { cosmosAt, cosmosColumns, CosmosSession } from './cosmos'
 import { columnsFor, dynamoServer, DynamoSession } from './dynamo'
 import { DuckdbSession, duckdbOrigins } from './duckdb'
 import { CassandraSession } from './cassandra'
@@ -217,7 +219,7 @@ export class Workspace {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
     if (this.profile.engine === 'mysql') options.makeRoom = (since) => this.makeRoom(since)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession, redshift: RedshiftSession, databricks: DatabricksSession }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, cosmos: CosmosSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession, redshift: RedshiftSession, databricks: DatabricksSession }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
@@ -365,7 +367,7 @@ export class Workspace {
   async describe(database: string, schema: string, table: string): Promise<TableDetail> {
     const detail = await this.catalog(database, (s) => s.describeTable(schema, table))
     if (this.profile.engine === 'redis') return this.withKnownFields(detail)
-    if (this.profile.engine === 'dynamo') return this.withKnownColumns(detail)
+    if (this.profile.engine === 'dynamo' || this.profile.engine === 'cosmos') return this.withKnownColumns(detail)
     if (this.profile.engine !== 'mongodb' && this.profile.engine !== 'elastic' && this.profile.engine !== 'couch' && this.profile.engine !== 'qdrant' && this.profile.engine !== 'firestore') return detail
     const place = JSON.stringify([schema, table])
     const now = new Map(detail.columns.map((c) => [c.name, c]))
@@ -383,9 +385,11 @@ export class Workspace {
       const other = now.get(c.name)
       now.delete(c.name)
       const type = other ? joinTypes(c.type, other.type) : c.type
-      return { ...(other ?? c), type, kind: dynamoKind(type) }
+      return { ...(other ?? c), type, kind: (this.profile.engine === 'cosmos' ? cosmosKind : dynamoKind)(type) }
     })
-    const columns = [...known, ...now.values()]
+    const all = [...known, ...now.values()]
+    // What the server of Cosmos DB adds to each item stays at the end.
+    const columns = this.profile.engine === 'cosmos' ? [...all.filter((c) => !/^_(?:ts|etag)$/.test(c.name)), ...all.filter((c) => /^_(?:ts|etag)$/.test(c.name))] : all
     this.fields.set(place, columns)
     return { ...detail, columns }
   }
@@ -395,6 +399,15 @@ export class Workspace {
     const { items, hasMore, durationMs } = await this.use(key, database, (session) => (session as DynamoSession).browse(sql, request.offset, request.limit))
     const { columns } = this.withKnownColumns({ ...detail, columns: columnsFor(items, []).map((c) => detail.columns.find((d) => d.name === c.name && d.type === c.type) ?? dynamoColumn(c.name, c.type, detail.columns.find((d) => d.name === c.name) ? { ...detail.columns.find((d) => d.name === c.name)!, type: c.type, kind: c.kind } : { comment: 'In few items' })) })
     return { result: { ...emptyResult(sql), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: items.map((item) => columns.map((c) => clip(cellText(item[c.name], c.type)))), durationMs }, hasMore, sql }
+  }
+
+  /** The same for Cosmos DB, which knows OFFSET. */
+  private async browseCosmosItems(key: string, database: string, request: BrowseRequest, detail: TableDetail): Promise<BrowsePage> {
+    const { items, durationMs } = await this.use(key, database, (session) => (session as CosmosSession).items(browseSql({ ...request, limit: request.limit + 1 }, detail, 'cosmos')))
+    const hasMore = items.length > request.limit
+    items.length = Math.min(items.length, request.limit)
+    const { columns } = this.withKnownColumns({ ...detail, columns: cosmosColumns(items).map(({ name, type }) => { const known = detail.columns.find((c) => c.name === name); return cosmosColumn(name, type, known ? { ...known, type, kind: cosmosKind(type) } : { comment: 'In few items' }) }) })
+    return { result: { ...emptyResult(''), columns: columns.map(({ name, type, kind }) => ({ name, type, kind })), rows: items.map((item) => columns.map((c) => clip(cosmosCell(cosmosAt(item, c.name), c.type)))), durationMs }, hasMore, sql: browseSql(request, detail, 'cosmos') }
   }
 
   /** Which hash fields a page shows depends on its keys, so a field that was seen keeps its column. */
@@ -587,6 +600,7 @@ export class Workspace {
     if (engine === 'elastic') return this.browseHits(key, database, request, detail)
     if (engine === 'mongodb') return this.browseDocuments(key, database, request, detail)
     if (engine === 'dynamo') return this.browseItems(key, database, request, detail)
+    if (engine === 'cosmos') return this.browseCosmosItems(key, database, request, detail)
     if (engine === 'cassandra') {
       const all = browseSql(request, detail, engine, false)
       return this.use(key, database, async (session) => ({ ...(await (session as CassandraSession).browse(all, request.offset, request.limit)), sql: browseSql(request, detail, engine) }))
@@ -706,6 +720,7 @@ export class Workspace {
     if (engine === 'influx') return { why: 'Open the measurement itself to edit its points' }
     if (engine === 'cassandra') return { why: 'Open the table itself to edit its rows' }
     if (engine === 'dynamo') return { why: 'Open the table itself to edit its items' }
+    if (engine === 'cosmos') return { why: 'Open the container itself to edit its items' }
     const table = singleTable(sql, engine)
     if (table === null) return { why: 'Only the rows of a plain query on one table can be edited' }
     if (engine === 'duckdb') return this.duckdbSource(database, sql, columns)
@@ -930,7 +945,7 @@ export class Workspace {
       await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
       const back = undo && isSql(engine) && session.atomic !== false && statements.length <= MAX_UNDO ? new Undo(session, detail, engine) : null
-      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : engine === 'cassandra' ? 'Cassandra' : engine === 'influx' ? 'InfluxDB' : engine === 'couch' ? 'CouchDB' : engine === 'qdrant' ? 'Qdrant' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
+      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : engine === 'cassandra' ? 'Cassandra' : engine === 'influx' ? 'InfluxDB' : engine === 'couch' ? 'CouchDB' : engine === 'qdrant' ? 'Qdrant' : engine === 'cosmos' ? 'Azure Cosmos DB' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
       try {
         for (const { change, sql } of statements) {
           await back?.before(change)
@@ -1025,7 +1040,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'oracle', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'databricks', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
+    const together = !['mysql', 'oracle', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'databricks', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (session instanceof SqliteSession && !session.atomic) {
@@ -1067,7 +1082,7 @@ export class Workspace {
     const key = `import:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       let done = 0
-      const kept = (what: string): string => ((session.atomic === false || engine === 'dynamo' || engine === 'firestore') && done ? `${engine === 'elastic' || engine === 'cassandra' ? '' : 'The first '}${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
+      const kept = (what: string): string => ((session.atomic === false || engine === 'dynamo' || engine === 'cosmos' || engine === 'firestore') && done ? `${engine === 'elastic' || engine === 'cassandra' ? '' : 'The first '}${done.toLocaleString('en')} ${rowNoun(engine)}s were ${what}.` : `Nothing was ${what}.`)
       const stop = (): void => void session.cancel()
       signal.addEventListener('abort', stop, { once: true })
       const fail = (error: unknown, from: number, to: number): never => {
@@ -1079,7 +1094,7 @@ export class Workspace {
       }
       try {
         const click = engine === 'clickhouse'
-        const whole = !click && !(engine === 'sqlite' && !session.atomic) && engine !== 'dynamo' && engine !== 'firestore' && engine !== 'influx' && !isStateless(engine)
+        const whole = !click && !(engine === 'sqlite' && !session.atomic) && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'firestore' && engine !== 'influx' && !isStateless(engine)
         if (whole) await session.execute('BEGIN', { maxRows: 0 })
         for await (const rows of click ? together(batches) : batches) {
           for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' ? 100 : isStateless(engine) || engine === 'influx' ? 5000 : engine === 'firestore' || engine === 'qdrant' ? 500 : undefined, engine === 'influx' || engine === 'firestore' || engine === 'qdrant' ? 5_000_000 : session.longest)) {

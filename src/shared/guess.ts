@@ -214,6 +214,7 @@ class Column {
         default: return 'varchar'
       }
     }
+    if (engine === 'cosmos') return ({ whole: 'number', decimal: 'number', float: 'number', bool: 'boolean', json: 'object' } as Record<string, string>)[this.kind ?? ''] ?? 'string'
     if (engine === 'dynamo') return ({ whole: 'number', decimal: 'number', float: 'number', bool: 'boolean', json: 'map' } as Record<string, string>)[this.kind ?? ''] ?? 'string'
     if (engine === 'neo4j') return ({ whole: 'integer', decimal: 'float', float: 'float', bool: 'boolean', day: 'date', moment: 'local datetime', zoned: 'zoned datetime' } as Record<string, string>)[this.kind ?? ''] ?? 'string'
     if (engine === 'couch') return ({ whole: 'number', decimal: 'number', float: 'number', bool: 'boolean', day: 'date', moment: 'date', zoned: 'date', json: 'object' } as Record<string, string>)[this.kind ?? ''] ?? 'string'
@@ -282,7 +283,7 @@ export class TableGuess {
   }
   /** Which columns hold true and false, that most databases store as 1 and 0. */
   get booleans(): boolean[] {
-    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner', 'redshift', 'databricks'].includes(this.engine))
+    return this.columns.map((c) => c.kind === 'bool' && !['postgres', 'mongodb', 'clickhouse', 'duckdb', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'bigquery', 'snowflake', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner', 'redshift', 'databricks'].includes(this.engine))
   }
   /** Rows can only be edited later when something identifies them, so the table always gets a key. */
   draft(name: string): TableDraft {
@@ -296,7 +297,7 @@ export class TableGuess {
       const taken = new Set(this.names.map((n) => n.toLowerCase()))
       let key = 'id'
       while (taken.has(key)) key = `row_${key}`
-      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : this.engine === 'cassandra' ? 'uuid' : this.engine === 'dynamo' ? 'string' : this.engine === 'oracle' ? 'number(19)' : this.engine === 'snowflake' ? 'NUMBER(38,0)' : this.engine === 'spanner' ? 'INT64' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
+      columns.unshift({ ...newColumn(this.engine), name: key, type: this.engine === 'sqlite' ? 'integer' : this.engine === 'cassandra' ? 'uuid' : this.engine === 'dynamo' || this.engine === 'cosmos' ? 'string' : this.engine === 'oracle' ? 'number(19)' : this.engine === 'snowflake' ? 'NUMBER(38,0)' : this.engine === 'spanner' ? 'INT64' : 'bigint', nullable: false, primaryKey: true, autoIncrement: true })
     }
     return { name, columns, indexes: [], keys: [] }
   }
