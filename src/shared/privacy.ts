@@ -13,13 +13,15 @@ import { coverCell, personalColumns } from './personal'
 import type { CheckReport } from './checkup'
 import type { Diagram } from './diagram'
 import { plainName } from './affected'
+import { HISTORY_TABLE } from './tableHistory'
 import { quoteIdent, splitStatements, tokenize } from './sql'
 import { isClipped, isSql, type Cell, type Engine, type Hidden, type ResultSet, type TableDetail } from './types'
 
 export const NOTHING_HIDDEN: Hidden = { tables: [], columns: [] }
 export const hidesAnything = (h: Hidden): boolean => h.tables.length + h.columns.length > 0
 const same = (list: string[], name: string): boolean => list.some((n) => n.toLowerCase() === name.toLowerCase())
-export const isHiddenTable = (h: Hidden, name: string): boolean => same(h.tables, name)
+/** The history of tables holds whole rows, so it is private as soon as anything is. */
+export const isHiddenTable = (h: Hidden, name: string): boolean => same(h.tables, name) || (hidesAnything(h) && name.toLowerCase() === HISTORY_TABLE)
 export const isHiddenColumn = (h: Hidden, name: string): boolean => same(h.columns, name)
 
 /** Names that a person typed, separated by commas or lines. */
@@ -35,7 +37,7 @@ const stringText = (text: string): string => /^[eE]?(['"])([\s\S]*)\1$/.exec(tex
 export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): string | null {
   if (!hidesAnything(hidden)) return null
   const no = (name: string): string => `The user keeps ${name} private. Leave it out, and do not try another way to reach it.`
-  const names = [...hidden.tables.map((t) => (engine === 'firestore' ? t.replace(/^\*\//, '') : t)), ...hidden.columns]
+  const names = [...[...hidden.tables, HISTORY_TABLE].map((t) => (engine === 'firestore' ? t.replace(/^\*\//, '') : t)), ...hidden.columns]
   if (engine === 'redis') return null
   if (engine === 'mongodb' || engine === 'elastic' || engine === 'couch' || engine === 'firestore') {
     const plain = engine === 'elastic' || engine === 'couch' ? `${sql}\n${decoded(sql)}` : sql

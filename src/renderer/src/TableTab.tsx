@@ -19,6 +19,8 @@ import { useUndo } from './undo'
 import { ColumnPanel } from './ColumnPanel'
 import { RepeatButton, useRepeat } from './Repeat'
 import { CleanDialog } from './CleanDialog'
+import { HistoryDialog } from './HistoryDialog'
+import { canKeepHistory, HISTORY_TABLE } from '../../shared/tableHistory'
 import { ReplaceDialog, type Found } from './ReplaceDialog'
 import { cleanable } from '../../shared/clean'
 import { replaceSql, type Replacing } from '../../shared/replace'
@@ -131,6 +133,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   /** What find and replace starts with. */
   const [replacing, setReplacing] = useState<string | null>(null)
   /** The column that cleaning up starts with. */
+  const [past, setPast] = useState<Record<string, string> | null>(null)
   const [cleaning, setCleaning] = useState<string | null>(null)
   const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const [summed, setSummed] = useState<string | null>(null)
@@ -328,6 +331,10 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         { label: deleted.has(at.row) ? `Keep ${noun}` : `Delete ${noun}`, danger: !deleted.has(at.row), run: removeSelected }, 'line',
       )
     }
+    if (canKeepHistory(profile?.engine) && detail.kind === 'table' && detail.rowKey.length > 0 && detail.name !== HISTORY_TABLE && loaded[at.row]) {
+      const key = detail.rowKey.map((name) => [name, loaded[at.row]![columns.findIndex((c) => c.name === name)]] as const)
+      if (key.every(([, v]) => typeof v === 'string')) items.push('line', { label: 'History of this row…', run: () => setPast(Object.fromEntries(key) as Record<string, string>) })
+    }
     return items
   }
   const filterBy = (op: FilterOp, column: string, value: string): Promise<void> => {
@@ -458,6 +465,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         </div>
       )}
       {replacing !== null && profile && <ReplaceDialog first={replacing} engine={profile.engine} detail={detail} rows={rows} canEdit={canEdit} filtered={filters > 0} total={total ?? (filters ? null : estimate ?? null)} onHere={replaceHere} onEverywhere={replaceEverywhere} onClean={cleanable(detail, profile.engine).length ? () => clean('') : undefined} onClose={() => setReplacing(null)} />}
+      {past && profile && <HistoryDialog profile={profile} database={tab.database} schema={tab.schema} table={tab.table} row={past} onClose={() => setPast(null)} />}
       {cleaning !== null && profile && <CleanDialog first={cleaning} connection={tab.connectionId} database={database} engine={profile.engine} detail={detail} request={request} onClose={() => setCleaning(null)}
         onRehearse={(sql) => { setCleaning(null); setState({ rehearsing: { connection: tab.connectionId, database, sql } }) }} />}
       {combining && <CombineDialog from={{ connectionId: tab.connectionId, database, source: { browse: request }, name: tab.table }} onClose={() => setCombining(false)} />}

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { plainStar, privacyObjection, readNames, withoutHidden } from '../../src/shared/privacy'
+import { isHiddenTable, plainStar, privacyObjection, readNames, withoutHidden } from '../../src/shared/privacy'
 import type { Engine, ResultSet } from '../../src/shared/types'
 
 const hidden = { tables: ['payroll'], columns: ['email', 'Phone Number'] }
@@ -17,6 +17,13 @@ it('lets ordinary reads through', () => {
   for (const sql of ['SELECT extract(month FROM created_at) AS m, count(*) FROM orders GROUP BY created_at', 'SELECT id FROM orders, customers c WHERE c.id = orders.customer_id', 'WITH x AS (SELECT id FROM customers) SELECT x.id FROM x', 'SELECT s.n FROM (SELECT count(id) AS n FROM customers) s', 'SELECT a.id FROM a WHERE a.b IS DISTINCT FROM a.c']) expect(privacyObjection(sql, 'postgres', hidden), sql).toBeNull()
   expect(privacyObjection('SELECT * FROM payroll', 'mysql', { tables: [], columns: [] })).toBeNull()
   expect(privacyObjection('SELECT * FROM customers', 'mysql', { tables: ['payroll'], columns: [] })).toBeNull()
+})
+
+it('keeps the history of tables private as soon as anything is', () => {
+  expect(refused('SELECT id, what FROM storelight_history')).toBe(true)
+  expect(isHiddenTable(hidden, 'Storelight_History')).toBe(true)
+  expect(privacyObjection('SELECT id, what FROM storelight_history', 'postgres', { tables: [], columns: [] })).toBeNull()
+  expect(isHiddenTable({ tables: [], columns: [] }, 'storelight_history')).toBe(false)
 })
 
 it('refuses private names, however they are written', () => {

@@ -4,6 +4,7 @@ Newest first. Small fixes are left out.
 
 ## 1.73 (28 December 2026)
 
+- History of a table: right-click it, choose *History of changes…* and press *Keep every change*. From then on you see who added, changed or deleted a row, when, and what was there before, also when another program did it, and you can put it back. For PostgreSQL, MySQL, MariaDB, SQL Server and SQLite
 - Your own words for AI: in Ask AI, choose *Teach it your own words…* and say once what “active customer” or “GMV” means in this database. Every answer follows it, and so do AI tools that use the connection through MCP
 - How a server did over days and weeks: open *Server activity*, choose *Over time* and press *Start watching*. Once a minute Storelight notes how fast it answers, its queries, connections, waits for locks, reads from memory and size, points out what stands out, and tells you when the server stops answering. For MySQL, MariaDB, PostgreSQL, SQL Server and Oracle
 - Clean up a column: Mumbai, "mumbai " and Bombay become one. Right-click a value and choose *Clean up*. Storelight finds what differs in capitals and spaces by itself, and AI finds typing mistakes, short forms and old names. You choose what changes, and a rehearsal shows every row before and after first

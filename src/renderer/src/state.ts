@@ -1,3 +1,4 @@
+import { canKeepHistory, historyState, lookSql, renewSql } from '../../shared/tableHistory'
 import type { Plugin } from '../../shared/plugins'
 import { useSyncExternalStore } from 'react'
 import { hasSchemas, isFile, type ColumnFilter, type DbObject, type ProfileSummary, type RowChange, type ServerInfo, type Settings } from '../../shared/types'
@@ -382,7 +383,27 @@ export async function tableChanged(connectionId: string, database: string, schem
       status: Object.fromEntries(Object.entries(s.status).filter(([id]) => !ids.has(id))),
     }))
   }
+  if (name !== null) await renewHistory(connectionId, database, schema, name, table)
   await attempt(() => loadObjects(connectionId, database, schema, true))
+}
+
+/** The triggers that keep the history of a table know its columns, so they are made again after a change. */
+async function renewHistory(connectionId: string, database: string, schema: string, table: string, former: string): Promise<void> {
+  const profile = profileOf(connectionId)
+  const engine = profile?.engine
+  if (!canKeepHistory(engine) || profile!.readOnly) return
+  const slot = `history-${crypto.randomUUID()}`
+  await attempt(async () => {
+    try {
+      const { outcomes } = await api.run(connectionId, { tab: slot, database, script: lookSql(schema, table, engine), maxRows: 20, manualCommit: false, repeated: true })
+      const found = (outcomes[0]?.results[0]?.rows ?? []).map((r) => r.map((c) => (typeof c === 'string' ? c : c && c.preview)))
+      if (!found.length) return
+      const detail = await api.table(connectionId, catalogDatabase(connectionId, database), schema, table)
+      if (historyState(found, detail, engine) === 'old') await api.applySchema(connectionId, database, renewSql(detail, engine, found.map((f) => f[0]!), former))
+    } finally {
+      void api.closeTab(connectionId, slot).catch(() => {})
+    }
+  })
 }
 
 /** Row edits that a change to this table would throw away. */

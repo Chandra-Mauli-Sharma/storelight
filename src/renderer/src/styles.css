@@ -1439,4 +1439,16 @@ code.plain { font: inherit; }
 .health-lines footer { display: flex; justify-content: space-between; font-size: 11px; }
 .meanings { display: grid; gap: 8px; max-height: 46vh; margin: 0; padding: 2px; overflow: auto; list-style: none; }
 .meanings li { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 2.4fr) auto; gap: 8px; align-items: start; }
-.meanings textarea { resize: vertical; }
+.meanings textarea { height: 52px; min-height: 52px; resize: vertical; }
+.past-filter { display: flex; align-items: center; gap: 8px; }
+.past-filter select { width: auto; }
+.past-old { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.past-old button { flex: none; }
+.past-list { display: grid; gap: 8px; max-height: 52vh; margin: 0; padding: 0; overflow: auto; list-style: none; user-select: text; }
+.past-list li { padding: 9px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.past-list header { display: flex; align-items: baseline; gap: 8px; }
+.past-list dl { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 5px 0 0; }
+.past-list dl > div { display: flex; gap: 6px; min-width: 0; max-width: 100%; }
+.past-list dt { flex: none; color: var(--ink-soft); }
+.past-list dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.past-list del { color: var(--ink-soft); }
