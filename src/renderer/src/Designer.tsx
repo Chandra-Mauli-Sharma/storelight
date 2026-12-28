@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { alterTableSql, blankTable, COMMON_TYPES, createTableSql, draftFrom, draftId, draftProblem, newColumn, referenceActions, type CheckDraft, type ColumnDraft, type TableDraft } from '../../shared/ddl'
+import { remoteOf } from '../../shared/remoteSqlite'
+import { alterTableSql, blankTable, canChangePrimary, COMMON_TYPES, createTableSql, draftFrom, draftId, draftProblem, newColumn, referenceActions, type CheckDraft, type ColumnDraft, type TableDraft } from '../../shared/ddl'
 import { hasChecks } from '../../shared/checks'
 import { oracleWord } from '../../shared/oracle'
 import { hasSchemas, type DbErrorInfo, type Engine, type ProfileSummary, type TableDetail } from '../../shared/types'
@@ -41,7 +42,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
     const catalog = catalogDatabase(profile.id, database)
     api.columns(profile.id, catalog, schema).then((all) => setTables({ ...all, ...drawing?.tables }), () => {}) // Only fills the lists of tables to point at.
     if (!detail) return
-    const source = engine === 'mysql' ? api.definition(profile.id, catalog, schema, { name: detail.name, kind: 'table' }) : Promise.resolve('')
+    const source = engine === 'mysql' || (sqlite && !remoteOf(profile.file)) ? api.definition(profile.id, catalog, schema, { name: detail.name, kind: 'table' }) : Promise.resolve('')
     source.then((sql) => {
       const read = draftFrom(detail, engine, sql)
       setBefore(read)
@@ -76,7 +77,12 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
 
   const save = async (): Promise<void> => {
     // An index that DuckDB has to make again after a change is not lost.
-    const remade = (sql: string): boolean => { const name = duck && /^DROP INDEX .*\.("(?:[^"]|"")*")$/.exec(sql)?.[1]; return !!name && statements.some((s) => /^CREATE (?:UNIQUE )?INDEX /.test(s) && s.includes(`INDEX ${name} ON`)) }
+    const remade = (sql: string): boolean => {
+      // SQLite makes a table again to change it, and its rows go along.
+      if (sqlite && /^DROP TABLE /.test(sql) && statements.some((s) => s.endsWith(` RENAME TO ${sql.slice('DROP TABLE '.length)}`))) return true
+      const name = duck && /^DROP INDEX .*\.("(?:[^"]|"")*")$/.exec(sql)?.[1]
+      return !!name && statements.some((s) => /^CREATE (?:UNIQUE )?INDEX /.test(s) && s.includes(`INDEX ${name} ON`))
+    }
     if (!draft || !statements.length || !(await confirmRun(statements.filter((s) => !remade(s)).map((s) => `${s};`).join('\n'), profile))) return
     setSaving(true)
     setError(null)
@@ -118,7 +124,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
               <div role="row" key={c.id} data-new={detail && !c.from ? '' : undefined} title={c.locked && `${c.locked} Only its name can be changed here.`}>
                 <input aria-label={`Name of column ${i + 1}`} value={c.name} placeholder="Name" onChange={(e) => setColumn(c, { name: e.target.value })} />
                 <input aria-label={`Type of column ${i + 1}`} className="mono" list="column-types" value={c.type} disabled={!!c.locked} onChange={(e) => setColumn(c, { type: e.target.value })} />
-                <input aria-label={`Column ${i + 1} is in the primary key`} type="checkbox" checked={c.primaryKey} disabled={!!detail || trino} title={trino ? 'Trino has no keys' : undefined} onChange={(e) => setColumn(c, { primaryKey: e.target.checked, ...(e.target.checked ? { nullable: false } : {}) })} />
+                <input aria-label={`Column ${i + 1} is in the primary key`} type="checkbox" checked={c.primaryKey} disabled={(!!before && !canChangePrimary(engine, before)) || (!!detail && (!!c.locked || click)) || trino} title={trino ? 'Trino has no keys' : duck && before?.primary ? 'DuckDB can only give a primary key to a table that has none' : undefined} onChange={(e) => setColumn(c, { primaryKey: e.target.checked, ...(e.target.checked ? { nullable: false } : {}) })} />
                 <input aria-label={`Column ${i + 1} can be empty`} type="checkbox" checked={c.nullable} disabled={!!c.locked || c.primaryKey || ((big || trino) && before?.columns.find((b) => b.from === c.from)?.nullable === true && !!c.from)} title={(big || trino) && c.from ? `${big ? 'BigQuery' : 'Trino'} cannot make a column required once the table exists` : undefined} onChange={(e) => setColumn(c, { nullable: e.target.checked })} />
                 <input aria-label={`Column ${i + 1} is numbered automatically`} type="checkbox" checked={c.autoIncrement} disabled={!!c.locked || click || big || trino || (hasSchemas(engine) && !!c.from) || (sqlite && (!!detail || !c.primaryKey))} onChange={(e) => setColumn(c, { autoIncrement: e.target.checked, ...(e.target.checked ? { default: '', nullable: false } : {}) })} />
                 <input aria-label={`Default of column ${i + 1}`} className="mono" value={c.default} placeholder="None" disabled={!!c.locked || (c.autoIncrement && !c.default)} onChange={(e) => setColumn(c, { default: e.target.value })} />
@@ -128,7 +134,7 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
             ))}
           </div>
           <button className="quiet add" onClick={() => change({ columns: [...draft.columns, newColumn(engine)] })}><Icon name="plus" size={13} />Add column</button>
-          {sqlite && detail && <p className="muted small">SQLite can add, rename and remove columns, but cannot change the type or default of one that exists.</p>}
+          {sqlite && detail && (before?.source === undefined ? <p className="muted small">SQLite can add, rename and remove columns, but cannot change the type or default of one that exists.</p> : statements.some((s) => s.startsWith('PRAGMA legacy')) && <p className="muted small">SQLite cannot change this in a table that exists, so the table is made again with all its rows, indexes and triggers. All of it happens, or nothing.</p>)}
           <p className="muted small">A default is written as SQL, so put quotes around text: 'new'.</p>
 
           {click && <p className="muted small">The key is the order that the rows are stored in. Searching by its first column is fast. It does not have to be unique, and stays as it is once the table exists.</p>}
@@ -185,11 +191,11 @@ export function Designer({ target, onDone, onClose }: { target: DesignTarget; on
                     {[...new Set([...referenceActions(engine), k.onDelete || 'NO ACTION'])].map((a) => <option key={a} value={a}>{a.toLowerCase().replace(/^./, (x) => x.toUpperCase()).replace('null', 'NULL')}</option>)}
                   </select>
                 </label>
-                <button className="icon-button" aria-label={`Remove foreign key ${i + 1}`} disabled={(sqlite || duck) && !!k.from} onClick={() => change({ keys: draft.keys.filter((y) => y.id !== k.id) })}><Icon name="trash" /></button>
+                <button className="icon-button" aria-label={`Remove foreign key ${i + 1}`} disabled={((sqlite && before?.source === undefined) || duck) && !!k.from} onClick={() => change({ keys: draft.keys.filter((y) => y.id !== k.id) })}><Icon name="trash" /></button>
               </div>
             )
           })}
-          <button className="quiet add" disabled={(sqlite || duck) && !!detail} title={(sqlite || duck) && detail ? 'This kind of database only takes foreign keys when a table is created' : undefined} onClick={() => change({ keys: [...draft.keys, { id: draftId(), from: null, name: '', columns: [], refSchema: schema, refTable: '', refColumns: [], onDelete: 'NO ACTION' }] })}><Icon name="plus" size={13} />Add foreign key</button></>}
+          <button className="quiet add" disabled={((sqlite && before?.source === undefined) || duck) && !!detail} title={((sqlite && before?.source === undefined) || duck) && detail ? 'This kind of database only takes foreign keys when a table is created' : undefined} onClick={() => change({ keys: [...draft.keys, { id: draftId(), from: null, name: '', columns: [], refSchema: schema, refTable: '', refColumns: [], onDelete: 'NO ACTION' }] })}><Icon name="plus" size={13} />Add foreign key</button></>}
 
           {hasChecks(engine) && <><h3>Check constraints</h3>
           {(draft.checks ?? []).map((c, i) => <CheckLine key={c.id} check={c} nr={i + 1} engine={engine}

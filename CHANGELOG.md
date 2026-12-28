@@ -2,6 +2,13 @@
 
 Newest first. Small fixes are left out.
 
+## 1.79 (29 December 2026)
+
+- Change the primary key of a table that exists, in *Change structure*: add or remove a column, or give a key to a table that has none. For MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, BigQuery and Snowflake, and in DuckDB for a table without a key
+- SQLite: change the type, the default and NOT NULL of a column that exists, and add or remove foreign keys. The table is made again with all its rows, indexes and triggers, or nothing is changed
+- Ask AI about a picture: paste a screenshot of an error or a chart next to your question, drop it, or choose a file. Up to four go along, and they are made smaller first
+- When a change to an Oracle table fails part of the way, the message says how many steps were already done
+
 ## 1.78 (29 December 2026)
 
 - Connect to Amazon Athena with an access key or an AWS profile. It is under Trino. Listing tables and columns costs nothing, and each result says how much Athena read. *Stop* stops the query in AWS too

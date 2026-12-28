@@ -1016,7 +1016,7 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(this.profile.engine)
+    const together = !['mysql', 'oracle', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'elastic', 'cassandra', 'dynamo', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (session instanceof SqliteSession && !session.atomic) {
@@ -1025,13 +1025,20 @@ export class Workspace {
           throw new DbError(message, { ...rest, detail: [rest.detail, 'Nothing was changed.'].filter(Boolean).join(' ') })
         })
       }
+      // SQLite makes a table again to change it. Its rows would take those that point at them along, unless this is said before the transaction.
+      const again = this.profile.engine === 'sqlite' && /^PRAGMA foreign_keys = OFF$/i.test(statements[0] ?? '')
+      const astray = async (): Promise<number> => (again ? Number((await session.execute('SELECT count(*) FROM pragma_foreign_key_check', { maxRows: 1 }))[0]!.rows[0]![0]) : 0)
+      if (again) await session.execute(statements[0]!, { maxRows: 0 })
       if (together) await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
       try {
-        for (const sql of statements) {
+        // Keys that were wrong before cannot be counted, and are not what is changed here.
+        const before = await astray().catch(() => null)
+        for (const sql of again ? statements.slice(1) : statements) {
           await session.execute(sql, { maxRows: 0 })
           done++
         }
+        if (before !== null && (await astray()) > before) throw new DbError('Some rows would point at rows that do not exist.', { code: 'SQLITE_CONSTRAINT_FOREIGNKEY' })
         if (together) await session.execute('COMMIT', { maxRows: 0 })
       } catch (error) {
         if (together && session.alive) await session.execute('ROLLBACK', { maxRows: 0 }).catch(() => session.close())
