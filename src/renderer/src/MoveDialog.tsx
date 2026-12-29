@@ -9,12 +9,12 @@ import { api, errorInfo } from './request'
 import { attempt, getState, setState, toast } from './state'
 
 const LAYOUTS = 'column-layouts'
-const NAMES: Record<MoveKind | 'connections', [string, string]> = {
-  connections: ['connection', 'connections'], queries: ['saved query', 'saved queries'], dashboards: ['dashboard', 'dashboards'], notebooks: ['notebook', 'notebooks'], schedules: ['schedule', 'schedules'],
-  checks: ['table with checks', 'tables with checks'], words: ['list of your words', 'lists of your words'], plugins: ['plugin', 'plugins'], places: ['place for alerts', 'places for alerts'],
+const NAMES: Record<MoveKind | 'connections', { label: string }> = {
+  connections: { label: 'Connections' }, queries: { label: 'Saved queries' }, dashboards: { label: 'Dashboards' }, notebooks: { label: 'Notebooks' }, schedules: { label: 'Schedules' },
+  checks: { label: 'Tables with checks' }, words: { label: 'Your words for the data' }, plugins: { label: 'Plugins' }, places: { label: 'Places for alerts' },
 }
-const said = (n: number, kind: MoveKind | 'connections'): string => `${formatCount(n)} ${NAMES[kind][n === 1 ? 0 : 1]}`
-const upper = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
+/** A name with how many there are behind it. */
+const said = (n: number, kind: MoveKind | 'connections'): ReactElement => <>{NAMES[kind].label} <span className="muted">{formatCount(n)}</span></>
 
 /** Writes everything that is kept here to one file that a password opens. */
 export function MoveOutDialog({ onClose }: { onClose: () => void }): ReactElement {
@@ -40,7 +40,7 @@ export function MoveOutDialog({ onClose }: { onClose: () => void }): ReactElemen
   return (
     <Modal title="Take everything to another computer" width={520} onClose={() => { if (!busy) onClose() }} footer={<><span className="grow" /><button disabled={busy} onClick={onClose}>Cancel</button><button className="primary" form="move-out" disabled={!ready || busy}>{busy ? 'Saving' : 'Save the file'}</button></>}>
       <p>One file takes along what Storelight keeps here. Nobody can read it without the password that you choose.</p>
-      <ul className="move-list">{all.map((k) => <li key={k}>{upper(said(counts![k], k))}</li>)}<li>Settings, shortcuts and how you arranged columns</li></ul>
+      <ul className="move-list">{all.map((k) => <li key={k}>{said(counts![k], k)}</li>)}<li>Settings, shortcuts and how you arranged columns</li></ul>
       <form id="move-out" onSubmit={(e) => void save(e)}>
         {!!counts?.passwords && <label className="check"><input type="checkbox" checked={secrets} onChange={(e) => setSecrets(e.target.checked)} /><span>{'Take the saved passwords along too'}</span></label>}
         <div className="row">
@@ -91,8 +91,9 @@ export function MoveInDialog({ onClose }: { onClose: () => void }): ReactElement
     const have = new Set(mine.map(([place]) => place))
     localStorage.setItem(LAYOUTS, JSON.stringify([...mine, ...readLayouts(done.layouts).filter(([place]) => !have.has(place))].slice(0, MOST_LAYOUTS)))
     setState({ profiles: await api.listProfiles(), ...(settings ? { settings: await api.getSettings() } : {}) })
-    const parts = (['connections', ...MOVE_KINDS] as const).filter((k) => done.counts[k] > 0).map((k) => said(done.counts[k], k))
-    toast(parts.length ? `Added ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')}.${done.counts.connections > done.counts.passwords ? ' Passwords that are missing are asked for when you connect.' : ''}` : 'Nothing was missing here.', 'good')
+    const others = MOVE_KINDS.reduce((n, k) => n + done.counts[k], 0)
+    if (done.counts.connections || others) toast(`Added. Connections: ${formatCount(done.counts.connections)}, everything else: ${formatCount(others)}.`, 'good')
+    else if (!done.failed.length) toast(settings ? 'Your settings are here now.' : 'Nothing was missing here.', 'good')
     if (done.unsaved) toast('This computer has no keychain that Storelight can use, so the passwords were not saved.', 'bad')
     if (done.failed.length) toast(`These could not be added: ${done.failed.join(', ')}`, 'bad')
     onClose()
@@ -136,7 +137,7 @@ export function MoveInDialog({ onClose }: { onClose: () => void }): ReactElement
           <div className="copy-tables">
             {offered.map((k) => (
               <div key={k}>
-                <label><input type="checkbox" checked={kinds.has(k)} disabled={busy || !found.fresh[k]} onChange={() => setKinds(flip(kinds, k))} /><span>{upper(said(found.fresh[k] || found.counts[k], k))}</span></label>
+                <label><input type="checkbox" checked={kinds.has(k)} disabled={busy || !found.fresh[k]} onChange={() => setKinds(flip(kinds, k))} /><span>{said(found.fresh[k] || found.counts[k], k)}</span></label>
                 <span className="small muted">{!found.fresh[k] ? 'Already here' : k === 'schedules' ? 'They arrive turned off' : ''}</span>
               </div>
             ))}

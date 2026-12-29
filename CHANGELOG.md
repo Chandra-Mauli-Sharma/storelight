@@ -2,6 +2,13 @@
 
 Newest first. Small fixes are left out.
 
+## 1.83 (30 December 2026)
+
+- Columns your way: drag a column to another place, or choose which ones to show, their order and which stay at the left from one list. Each table remembers it
+- Move to another computer: one file takes your connections, saved queries, notebooks, dashboards, schedules and settings along, locked with a password that you choose. On the other computer you see what is in it and pick what to add, and nothing that is there is replaced
+- Export a table or a result as Parquet, also on a schedule and in the terminal. Numbers, dates, JSON and bytes keep their types
+- Tables as code: TypeScript types, a model for Prisma or Drizzle, or DBML, for one table or a whole schema, with keys, relations, defaults and enums
+
 ## 1.82 (29 December 2026)
 
 - The main pages stand at the left with their names: Saved queries, Notebooks, Dashboards, Schedules, History, MCP and Settings. They stay in sight when the sidebar is hidden

@@ -51,7 +51,7 @@ export function CodeDialog({ profile, database, schema, table, first, onClose }:
           <label className="check"><span>Dates</span><select value={options.dates} onChange={(e) => set({ dates: e.target.value as CodeOptions['dates'] })}>{(['Date', 'string'] as const).map((d) => <option key={d} value={d}>{d}</option>)}</select></label>
         </>}
       </div>
-      {error ? <ErrorPanel error={error} /> : !tables ? <p className="muted">Reading the tables</p> : empty ? <p className="empty">There are no tables here yet.</p> : <div className="code-text"><Sql engine="mongodb" text={text} /></div>}
+      {error ? <ErrorPanel error={error} /> : !tables ? <p className="muted">Reading the tables</p> : empty ? <p className="empty">There are no tables here yet.</p> : <div className="code-text"><Sql engine={kind === 'dbml' ? undefined : 'mongodb'} text={text} /></div>}
       {tables !== null && tables.more > 0 && <p className="muted small">{`Only the first ${tables.tables.length} tables are here. ${tables.more} more were left out.`}</p>}
       {kind === 'prisma' && !empty && <p className="muted small">This goes into your schema.prisma, below the generator and the datasource.</p>}
     </Modal>

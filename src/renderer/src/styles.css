@@ -1638,4 +1638,4 @@ button.json-key { justify-content: flex-start; height: auto; padding: 0; gap: 3p
 .code-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
 .code-choices .check { margin: 0; white-space: nowrap; }
 .code-text { height: min(52vh, 480px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
-.code-text > code { margin: 0; border: 0; min-width: max-content; white-space: pre; overflow: visible; max-height: none; }
+.code-text > code { margin: 0; background: none; border: 0; min-width: max-content; white-space: pre; overflow: visible; max-height: none; }

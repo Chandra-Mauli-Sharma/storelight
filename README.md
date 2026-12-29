@@ -96,7 +96,8 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Find the databases that run on your computer or in Docker, and open one with a click
 - Back up, restore, and copy tables between kinds of database
 - Copy a small piece of production into a test database, with everything that belongs to it and personal data replaced
-- Import and export CSV, Excel and JSON, or query the files with SQL
+- Import CSV, Excel and JSON, or query the files with SQL. Export those, Parquet and more
+- Take all you keep in Storelight to another computer in one locked file
 - Send a result to Google Sheets, by hand or on a schedule
 - Bring the different spellings of a value together, with help from AI
 - Keep the history of a table: who changed a row, when, and what was there before, and put it back
@@ -105,6 +106,7 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Watch how a server does over days and weeks, and hear when it stops answering
 - See why a number went up or down, split by what changed it most
 - Draw new tables and foreign keys in the diagram, and create them all at once
+- Copy tables as TypeScript types, Prisma or Drizzle models, or DBML
 - Translate a query from one kind of database to another
 - Test which of two queries is faster, on one database or on two
 - Find and replace text in a table, and see every change before it is saved
@@ -150,7 +152,7 @@ The [guide for teams](docs/TEAMS.md) covers people, https and backups.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: Chandra-Mauli-Sharma/storelight@v1.82.0
+- uses: Chandra-Mauli-Sharma/storelight@v1.83.0
 ```
 
 The [guide to the check](docs/CHECK.md) lists what it finds and how to allow a change that is meant.
