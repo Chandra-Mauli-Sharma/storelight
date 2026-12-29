@@ -16,7 +16,7 @@ import { parseConnectionUrl, PORTS } from '../../shared/url'
 import { closeTabs, connect, forgetConnection } from './actions'
 import { ask, Modal, withKeychain } from './dialogs'
 import { api, errorInfo, SAVED_IN } from './request'
-import { EngineLogo } from './icons'
+import { EngineLogo, Icon } from './icons'
 import { attempt, getState, setState } from './state'
 import { teamApi } from './team'
 import type { TeamConnection, TeamGrant } from '../../shared/team'
@@ -33,6 +33,13 @@ const DEFAULT_USER: Record<Engine, string> = { mysql: 'root', postgres: 'postgre
 const NAMES: Record<Engine, string> = { mysql: 'MySQL or MariaDB', postgres: 'PostgreSQL', mssql: 'SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', duckdb: 'DuckDB', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', oracle: 'Oracle', bigquery: 'BigQuery', snowflake: 'Snowflake', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', neo4j: 'Neo4j', firestore: 'Firestore', spanner: 'Spanner', redshift: 'Redshift', databricks: 'Databricks', hana: 'SAP HANA', db2: 'IBM Db2', cosmos: 'Azure Cosmos DB' }
 
 const ENGINES: Engine[] = ['mysql', 'postgres', 'mssql', 'oracle', 'sqlite', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'spanner', 'redshift', 'databricks', 'hana', 'db2', 'mongodb', 'redis', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'qdrant', 'neo4j', 'firestore']
+
+const tileName = (e: Engine): string => (e === 'mysql' ? 'MySQL, MariaDB' : e === 'elastic' ? 'Elastic, OpenSearch' : e === 'cassandra' ? 'Cassandra, Scylla' : NAMES[e])
+/** Services and databases that a person may look for by their own name. */
+const ALSO: Partial<Record<Engine, string>> = {
+  mysql: 'planetscale tidb aurora percona', postgres: 'postgresql supabase neon aurora timescale cockroachdb yugabyte alloydb', mssql: 'microsoft azure sql', sqlite: 'turso libsql cloudflare d1', duckdb: 'motherduck parquet csv',
+  trino: 'presto starburst athena aws', bigquery: 'google', spanner: 'google', firestore: 'google firebase', redshift: 'amazon aws', dynamo: 'amazon aws', cosmos: 'microsoft azure', hana: 'sap', db2: 'ibm', redis: 'valkey', mongodb: 'atlas', cassandra: 'scylladb',
+}
 
 /** For a connection of a whole team, which lives on its server. */
 interface Shared { grants: TeamGrant[] | null; ai: boolean; done: (connection: TeamConnection) => void }
@@ -54,6 +61,9 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const [outcome, setOutcome] = useState<{ good: boolean; text: string } | null>(null)
   const [visible, setVisible] = useState(false)
   const [url, setUrl] = useState('')
+  const [choosing, setChoosing] = useState(false)
+  const [kind, setKind] = useState('')
+  const kinds = ENGINES.filter((e) => (!team || !isFile(e)) && `${tileName(e)} ${NAMES[e]} ${ALSO[e] ?? ''}`.toLowerCase().includes(kind.trim().toLowerCase()))
   const [urlNote, setUrlNote] = useState<{ good: boolean; text: string } | null>(null)
 
   const set = (change: Partial<ConnectionProfile>): void => { setP((v) => ({ ...v, ...change })); setOutcome(null) }
@@ -268,15 +278,22 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
             onKeyDown={(e) => { if (e.key === 'Enter' && url.trim()) { e.preventDefault(); readUrl(url) } }} />
           {urlNote && <span className={urlNote.good ? 'small good' : 'small bad'} role="status">{urlNote.text}</span>}
         </label>
-        <div className="row">
-          <div className="engines" role="radiogroup" aria-label="Database type">
-            {ENGINES.filter((e) => !team || !isFile(e)).map((e) => (
-              <button key={e} type="button" role="radio" aria-checked={p.engine === e} onClick={() => setEngine(e)}><EngineLogo engine={e} size={22} /><span>{e === 'mysql' ? 'MySQL, MariaDB' : e === 'elastic' ? 'Elastic, OpenSearch' : e === 'cassandra' ? 'Cassandra, Scylla' : NAMES[e]}</span></button>
-            ))}
+        {existing && !choosing ? (
+          <div className="engine-now"><EngineLogo engine={p.engine} size={22} /><strong>{NAMES[p.engine]}</strong><button type="button" className="link" onClick={() => setChoosing(true)}>Another kind of database</button></div>
+        ) : <>
+          <div className="engines-top"><h3>Kind of database</h3>
+            <div className="search"><Icon name="search" size={14} /><input aria-label="Find a kind of database" placeholder="Find, such as Supabase" value={kind} onChange={(e) => setKind(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (kind.trim() && kinds[0]) setEngine(kinds[0]) } else if (e.key === 'Escape' && kind) { e.preventDefault(); e.stopPropagation(); setKind('') } }} /></div>
           </div>
-        </div>
+          <div className="engines" role="radiogroup" aria-label="Database type">
+            {kinds.map((e) => (
+              <button key={e} type="button" role="radio" aria-checked={p.engine === e} onClick={() => setEngine(e)}><EngineLogo engine={e} size={22} /><span>{tileName(e)}</span></button>
+            ))}
+            {!kinds.length && <p className="muted">Nothing matches. Many databases speak the language of PostgreSQL or MySQL, so try one of those.</p>}
+          </div>
+        </>}
         <div className="row">
-          <label className="field wide"><span>Name</span><input autoFocus={existing !== null || copied !== undefined} value={p.name} placeholder={place !== 'file' ? (remoteOf(p.file) ? remoteName(remoteOf(p.file)!) : motherDuckOf(p.file) ?? '') : onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : bricks ? databricksHost(p.host).split('.')[0] : cosmos ? p.host.replace(/\.documents\.azure\..*$/, '') : athena ? `Athena${athena.region && `, ${athena.region}`}` : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
+          <label className="field wide"><span>Name</span><input data-first={existing || copied ? '' : undefined} value={p.name} placeholder={place !== 'file' ? (remoteOf(p.file) ? remoteName(remoteOf(p.file)!) : motherDuckOf(p.file) ?? '') : onFile ? p.file?.split(/[\\/]/).at(-1) : big || fire ? cloud.get('project') || NAMES[p.engine] : snow ? snowflakeHost(p.host).host.split('.')[0] : bricks ? databricksHost(p.host).split('.')[0] : cosmos ? p.host.replace(/\.documents\.azure\..*$/, '') : athena ? `Athena${athena.region && `, ${athena.region}`}` : p.host} onChange={(e) => set({ name: e.target.value })} /></label>
           <label data-app-only className="field"><span>Folder</span><input value={p.folder ?? ''} placeholder="Optional" list="folders" onChange={(e) => set({ folder: e.target.value })} /></label>
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
           <label className="field"><span>Environment</span>

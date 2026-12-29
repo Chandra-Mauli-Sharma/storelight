@@ -110,7 +110,6 @@ export function copyItems(from: Copyable, col: number | null, more: () => void, 
   return [
     { label: 'Copy', run: () => (now ? now(false) : void copyValues(from, 'plain')) },
     { label: 'Copy with column names', run: () => (now ? now(true) : void copyValues(from, 'names')) },
-    'line',
     ...(col !== null && columns[col] && engine !== 'redis' ? [{ label: isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'cosmos' || engine === 'influx' ? 'Copy as a list for IN (…)' : 'Copy as a list', run: () => void copyList(from, col) }] : []),
     as('Copy as CSV', 'csv'), as('Copy as JSON', 'json'),
     ...(engine === 'redis' ? [] : [as(insertsOf(engine), 'sql')]), ...(updates ? [as('Copy as SQL updates', 'updates')] : []),

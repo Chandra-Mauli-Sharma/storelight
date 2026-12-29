@@ -3,13 +3,13 @@ import { grouped } from '../../shared/dashboard'
 import { dueAt, EVERY_DAY, MINUTES, repeatText, scheduleProblem, tellText, WEEKDAYS, type Repeat, type SaveFormat, type Schedule, type Tell } from '../../shared/schedule'
 import { hasSchemas } from '../../shared/types'
 import { formatDuration } from './actions'
-import { ask, Modal } from './dialogs'
+import { ask, Modal, Nothing } from './dialogs'
 import { Icon } from './icons'
 import { SendTo } from './Places'
 import { api } from './request'
 import { keepSheet, lastSheet, SheetFields } from './SheetDialog'
 import { Sql } from './Sql'
-import { attempt, profileOf, setState, toast, useApp } from './state'
+import { attempt, newQuery, profileOf, setState, toast, useApp } from './state'
 
 type Listed = Schedule & { running: boolean }
 const DAY_LETTERS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']] as const
@@ -58,7 +58,7 @@ export function SchedulesDialog({ onClose }: { onClose: () => void }): ReactElem
   return (
     <Modal title="Schedules" width={720} onClose={onClose} footer={<><label className="check"><input type="checkbox" checked={settings.keepRunning} onChange={(e) => void keepRunning(e.target.checked)} />Keep running in the {window.bridge.platform === 'darwin' ? 'menu bar' : 'tray'} when the window is closed</label><span className="grow" /><button onClick={onClose}>Close</button></>}>
       <div className="saved-list schedules">
-        {all && !all.length && <p className="empty">Run a query every morning, save its rows to a file, or hear when a number is too high.<br />Run a query, then choose the alarm clock below its result.</p>}
+        {all && !all.length && <Nothing icon="schedule" action={<button className="primary" onClick={() => { onClose(); newQuery() }}><Icon name="plus" />New query</button>}><p>Run a query every morning, save its rows to a file, or hear when a number is too high.<br />Run a query, then choose the alarm clock below its result.</p></Nothing>}
         {all?.map((s) => (
           <div key={s.id} data-off={s.on ? undefined : ''}>
             <button aria-label={`Change ${s.name}`} onClick={() => setEditing(s)}>

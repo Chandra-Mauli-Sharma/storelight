@@ -9,7 +9,7 @@ import { setVeil } from './veil'
 import type { MenuCommand } from '../../shared/api'
 import { sendCommand } from './commands'
 import { keepLanguage } from './words'
-import { ask, Modal } from './dialogs'
+import { ask, Modal, Nothing } from './dialogs'
 import { Icon, type IconName } from './icons'
 import { api } from './request'
 import { Keys, type Shortcut, shortcutOf } from './shortcuts'
@@ -44,7 +44,7 @@ export function HistoryDialog({ onClose }: { onClose: () => void }): ReactElemen
     }>
       <div className="search"><Icon name="search" size={14} /><input autoFocus aria-label="Search history" placeholder="Search statements" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <div className="history-list">
-        {!entries.length && <p className="empty">{search ? 'No statement matches.' : 'Statements you run appear here.'}</p>}
+        {!entries.length && <Nothing icon="history"><p>{search ? 'No statement matches.' : 'Statements you run appear here.'}</p></Nothing>}
         {entries.map((e, i) => {
           const day = dayOf(e.at)
           return <Fragment key={e.id}>{(i === 0 || day !== dayOf(entries[i - 1]!.at)) && <h3>{day}</h3>}
@@ -100,7 +100,7 @@ export function SavedQueriesDialog({ onClose }: { onClose: () => void }): ReactE
     <Modal title="Saved queries" width={720} onClose={onClose} footer={<><SharedFooter changed={load} /><span className="grow" /></>}>
       <div className="search"><Icon name="search" size={14} /><input autoFocus aria-label="Search saved queries" placeholder="Search names and SQL" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <div className="saved-list">
-        {!shown.length && <p className="empty">{all.length ? 'No saved query matches.' : 'Choose Save query in a query tab to keep it here.'}</p>}
+        {!shown.length && <Nothing icon="saved" action={!all.length && <button className="primary" onClick={() => { onClose(); newQuery() }}><Icon name="plus" />New query</button>}><p>{all.length ? 'No saved query matches.' : 'Choose Save query in a query tab to keep it here.'}</p></Nothing>}
         {shown.map((q, i) => (<Fragment key={q.id}>
           {(i === 0 || place(q) !== place(shown[i - 1]!)) && <h3>{place(q)}</h3>}
           <div>
@@ -136,33 +136,50 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): ReactEleme
     }
   }
   return (
-    <Modal title="Settings" width={420} onClose={onClose} footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => void save()}>Save</button></>}>
-      <label className="field"><span>Language</span>
-        <select value={draft.language} onChange={(e) => setDraft({ ...draft, language: e.target.value as Settings['language'] })}>
-          {Object.entries(LANGUAGES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-      </label>
-      <label className="field"><span>Appearance</span>
-        <select value={draft.theme} onChange={(e) => setDraft({ ...draft, theme: e.target.value as Settings['theme'] })}>
-          <option value="system">Match the system</option><option value="light">Light</option><option value="dark">Dark</option>
-        </select>
-      </label>
-      <div className="field"><span>Color</span>
-        <div className="colors" role="radiogroup" aria-label="Color">
-          {Object.entries(COLORS).map(([id, name]) => <button key={id} type="button" role="radio" aria-checked={draft.color === id} aria-label={name} title={name} data-color={id} onClick={() => setDraft({ ...draft, color: id as Settings['color'] })} />)}
-        </div>
+    <Modal title="Settings" width={620} onClose={onClose} footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => void save()}>Save</button></>}>
+      <div className="settings">
+        <section>
+          <h3>How it looks</h3>
+          <label className="field"><span>Language</span>
+            <select data-first value={draft.language} onChange={(e) => setDraft({ ...draft, language: e.target.value as Settings['language'] })}>
+              {Object.entries(LANGUAGES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <label className="field"><span>Appearance</span>
+            <select value={draft.theme} onChange={(e) => setDraft({ ...draft, theme: e.target.value as Settings['theme'] })}>
+              <option value="system">Match the system</option><option value="light">Light</option><option value="dark">Dark</option>
+            </select>
+          </label>
+          <div className="field"><span>Color</span>
+            <div className="colors" role="radiogroup" aria-label="Color">
+              {Object.entries(COLORS).map(([id, name]) => <button key={id} type="button" role="radio" aria-checked={draft.color === id} aria-label={name} title={name} data-color={id} onClick={() => setDraft({ ...draft, color: id as Settings['color'] })} />)}
+            </div>
+          </div>
+          {number('Text size in the editor and grid', 'fontSize', 10, 24)}
+        </section>
+        <section>
+          <h3>Rows shown</h3>
+          {number('Most rows a query shows', 'maxRows', 1, 100_000)}
+          {number('Rows on each table page', 'pageSize', 10, 5000)}
+          <label className="check"><input type="checkbox" checked={draft.compactRows} onChange={(e) => setDraft({ ...draft, compactRows: e.target.checked })} />Lower rows, to fit more on the screen</label>
+        </section>
+        <section>
+          <h3>Query editor</h3>
+          <label className="check"><input type="checkbox" checked={draft.checkNames} onChange={(e) => setDraft({ ...draft, checkNames: e.target.checked })} />Mark likely mistakes in a query, and names that the database does not have</label>
+          <label className="check"><input type="checkbox" checked={draft.wrapLines} onChange={(e) => setDraft({ ...draft, wrapLines: e.target.checked })} />Wrap long lines in the editor</label>
+          <label className="check"><input type="checkbox" checked={draft.vim} onChange={(e) => setDraft({ ...draft, vim: e.target.checked })} />Use the keys of Vim in the editor</label>
+        </section>
+        <section>
+          <h3>Safety</h3>
+          <label className="check"><input type="checkbox" checked={draft.keepUndo} onChange={(e) => setDraft({ ...draft, keepUndo: e.target.checked })} />Offer to undo an INSERT, UPDATE or DELETE of up to 1,000 rows</label>
+          <label className="check"><input type="checkbox" checked={draft.veil} onChange={(e) => setDraft({ ...draft, veil: e.target.checked })} />Hide personal data, such as names, email addresses and phone numbers</label>
+        </section>
+        <section data-app-only>
+          <h3>This app</h3>
+          <label data-app-only className="check"><input type="checkbox" checked={draft.keepRunning} onChange={(e) => setDraft({ ...draft, keepRunning: e.target.checked })} />Keep running in the {window.bridge.platform === 'darwin' ? 'menu bar' : 'tray'} when the window is closed, for schedules and AI tools</label>
+          <label data-app-only className="check"><input type="checkbox" checked={draft.checkUpdates} onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })} />Tell me when a new version is out</label>
+        </section>
       </div>
-      {number('Most rows a query shows', 'maxRows', 1, 100_000)}
-      {number('Rows on each table page', 'pageSize', 10, 5000)}
-      {number('Text size in the editor and grid', 'fontSize', 10, 24)}
-      <label className="check"><input type="checkbox" checked={draft.compactRows} onChange={(e) => setDraft({ ...draft, compactRows: e.target.checked })} />Lower rows, to fit more on the screen</label>
-      <label className="check"><input type="checkbox" checked={draft.wrapLines} onChange={(e) => setDraft({ ...draft, wrapLines: e.target.checked })} />Wrap long lines in the editor</label>
-      <label data-app-only className="check"><input type="checkbox" checked={draft.checkUpdates} onChange={(e) => setDraft({ ...draft, checkUpdates: e.target.checked })} />Tell me when a new version is out</label>
-      <label data-app-only className="check"><input type="checkbox" checked={draft.keepRunning} onChange={(e) => setDraft({ ...draft, keepRunning: e.target.checked })} />Keep running in the {window.bridge.platform === 'darwin' ? 'menu bar' : 'tray'} when the window is closed, for schedules and AI tools</label>
-      <label className="check"><input type="checkbox" checked={draft.keepUndo} onChange={(e) => setDraft({ ...draft, keepUndo: e.target.checked })} />Offer to undo an INSERT, UPDATE or DELETE of up to 1,000 rows</label>
-      <label className="check"><input type="checkbox" checked={draft.checkNames} onChange={(e) => setDraft({ ...draft, checkNames: e.target.checked })} />Mark likely mistakes in a query, and names that the database does not have</label>
-      <label className="check"><input type="checkbox" checked={draft.veil} onChange={(e) => setDraft({ ...draft, veil: e.target.checked })} />Hide personal data, such as names, email addresses and phone numbers</label>
-      <label className="check"><input type="checkbox" checked={draft.vim} onChange={(e) => setDraft({ ...draft, vim: e.target.checked })} />Use the keys of Vim in the editor</label>
     </Modal>
   )
 }

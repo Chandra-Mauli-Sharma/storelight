@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { fromMarkdown, newCell, type Notebook } from '../../shared/notebook'
-import { ask, Modal } from './dialogs'
+import { ask, Modal, Nothing } from './dialogs'
 import { Icon } from './icons'
 import { api } from './request'
 import { SharedFooter, ShareButton } from './Sharing'
@@ -46,10 +46,12 @@ export function NotebooksDialog({ onClose }: { onClose: () => void }): ReactElem
     await attempt(() => api.removeNotebook(n.id))
     load()
   }
+  const addNew = <button autoFocus className="primary" onClick={() => void make()}><Icon name="plus" />New notebook</button>
+  const none = all?.length === 0
   return (
-    <Modal title="Notebooks" width={690} onClose={onClose} footer={<><SharedFooter changed={load} /><span className="grow" /><button onClick={() => void open()}>Open a Markdown file</button><button className="primary" onClick={() => void make()}><Icon name="plus" />New notebook</button></>}>
+    <Modal title="Notebooks" width={620} onClose={onClose} footer={<><SharedFooter changed={load} /><span className="grow" /><button onClick={() => void open()}>Open a Markdown file</button>{!none && addNew}</>}>
       <div className="saved-list">
-        {all && !all.length && <p className="empty">Write down what you look into: text, queries and their results on one page.<br />Run it again at any time, from top to bottom.</p>}
+        {none && <Nothing icon="notebooks" action={addNew}><p>Write down what you look into: text, queries and their results on one page.<br />Run it again at any time, from top to bottom.</p></Nothing>}
         {all?.map((n) => (
           <div key={n.id}>
             <button onClick={() => { openNotebook(n); onClose() }}><strong>{n.name}</strong><span className="muted">{countCells(n)}</span></button>

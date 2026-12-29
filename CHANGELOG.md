@@ -2,6 +2,15 @@
 
 Newest first. Small fixes are left out.
 
+## 1.82 (on its way)
+
+- The main pages stand at the left with their names: Saved queries, Notebooks, Dashboards, Schedules, History, MCP and Settings. They stay in sight when the sidebar is hidden
+- Long menus have headings, and a field at the top: type a few letters to find an action
+- New connection: search among the kinds of database, also by the name of a service such as Supabase, Neon or Turso. A connection that you edit shows its own kind only
+- Settings are grouped, with each switch at the right
+- Empty lists say what belongs there and have the button for the first one
+- The buttons above a query stand in groups, the filter of a table takes less room, and all of it fits smaller windows better
+
 ## 1.81 (29 December 2026)
 
 - A pivot table no longer covers the buttons below it in a small window

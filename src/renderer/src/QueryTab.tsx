@@ -520,12 +520,15 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
           ? <button className="stop" onClick={stop}><Icon name="stop" />Stop</button>
           : <button className="primary" onClick={() => void run(false)} title={tab.whole ? 'Run the selection, or every statement here' : 'Run the selection, or the statement at the cursor'}><Icon name="play" />{tab.whole ? 'Run all' : 'Run'}</button>}
         {!tab.whole && <button className="quiet" disabled={running} onClick={() => void run(true)}>Run all</button>}
+        {isSql(engine) && <span className="bar-line" />}
         {(isSql(engine) || engine === 'neo4j') && <button className="quiet" disabled={running} onClick={() => void explain()} title="Show how the server runs this statement">Explain</button>}
         {isSql(engine) && <button className="quiet" title="Look for mistakes and missing indexes before you run it" onClick={() => void review()}>Review</button>}
         {isRelational(engine) && <button className="quiet" disabled={running} title="Run a change, see every row before and after, and take it back" onClick={() => void rehearse()}>Rehearse</button>}
+        {isSql(engine) && <span className="bar-line" />}
         {isSql(engine) && <button className="quiet" onClick={tidy}>Format</button>}
         {isSql(engine) && <button className="quiet" title="Make a query by clicking" onClick={() => void build()}>Build</button>}
         <PluginMenu kind="editor" title="Change the selection, or the whole text, with a plugin" onPick={changeWith} />
+        <span className="bar-line" />
         <button className="quiet" aria-pressed={asking} title={titled('Get help with a query', 'ask-ai')} onClick={() => setAsking(!asking)}><Icon name="spark" />Ask AI</button>
         {writing && <button className="quiet" role="status" title="Stop" onClick={() => void api.stopAssistant(writing)}><span className="spinner" />Writing. Stop</button>}
         <button className="icon-button" aria-label="Save query" title={titled('Save query', 'save-query')} onClick={() => void saveForLater()}><Icon name="saved" /></button>

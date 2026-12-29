@@ -66,7 +66,7 @@ export function PivotView({ set: whole, config, engine, onChange, onMore }: { se
           </label>
         )}
         <span className="grow" />
-        <button className="quiet" onClick={() => void save()}><Icon name="download" />Save as Excel</button>
+        <button className="quiet" title="Save as Excel" onClick={() => void save()}><Icon name="download" />Save as Excel</button>
       </div>
       {(table.notes.length > 0 || set.truncated) && <p className="muted small pivot-note">{[...(set.truncated ? [`Made from the ${formatCount(set.rows.length)} rows shown. The query has more`] : []), ...table.notes].join('. ')}.{set.truncated && onMore && <> <button className="link" disabled={reading} onClick={() => { setReading(true); void onMore().finally(() => setReading(false)) }}>{reading ? 'Reading' : 'Read up to 100,000 rows'}</button></>}</p>}
       <Grid engine={engine} columns={table.columns} rows={rows} selection={selection} onSelect={setSelection} hidden={hidden} onHide={setHidden} editing={{ canEdit: () => false, isDirty: () => false, rowState: (r) => (r === rows.length - 1 ? 'total' : null), onEdit: () => {}, onPaste: () => {} }} sort={sort} setSort={(s) => { setSelection(null); setSort(s) }}

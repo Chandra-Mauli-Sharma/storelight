@@ -8,7 +8,7 @@ interface Node { type: string; start: number; end: number; [key: string]: unknow
 interface Edit { at: number; to: number; text: string }
 
 /** Properties and attributes that hold words for people. */
-const WORDS = new Set(['title', 'aria-label', 'placeholder', 'label', 'alt', 'body', 'confirm', 'dismiss', 'other', 'note', 'empty', 'hint', 'help', 'waits'])
+const WORDS = new Set(['title', 'heading', 'aria-label', 'placeholder', 'label', 'alt', 'body', 'confirm', 'dismiss', 'other', 'note', 'empty', 'hint', 'help', 'waits'])
 const LETTERS = /\p{L}{2}/u
 /** A sentence or a name with more than one word, and not a statement of SQL. */
 const PROSE = /^(?:(?!(?:[A-Z]{2,})\b)|(?:AI|MCP|CSV|JSON|NULL|PDF|SQL|SSH|URL|TLS|XML)\b)[A-Z][^\n;=]*\s\S/

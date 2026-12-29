@@ -64,7 +64,7 @@ export function ChartView({ set: whole, config, onChange, plain = false }: { /**
         )}
         {pick('Split by', config.split, columns.filter(([i]) => i !== config.x), 'Nothing', (split) => onChange({ ...config, split }))}
         <span className="grow" />
-        <button className="quiet" onClick={() => void copy()}><Icon name="copy" />Copy image</button>
+        <button className="quiet" title="Copy image" onClick={() => void copy()}><Icon name="copy" />Copy image</button>
       </div>}
       <div className="chart-head">
         <strong>{data.title}</strong> <span className="muted">by {set.columns[config.x]!.name}</span>

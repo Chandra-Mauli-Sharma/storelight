@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
-import { Icon } from './icons'
+import { Icon, type IconName } from './icons'
 import { errorInfo } from './request'
 
 export function Modal({ title, onClose, children, footer, width = 480, bare = false }: {
@@ -19,7 +19,7 @@ export function Modal({ title, onClose, children, footer, width = 480, bare = fa
     dialog.showModal()
     // The browser would pick the Close button, as the first one there is. Typing or Enter should do what the dialog is for.
     if (chosen instanceof HTMLElement && dialog.contains(chosen)) chosen.focus()
-    else if (document.activeElement?.matches('.modal > header button')) (dialog.querySelector<HTMLElement>('.modal-body input:not([type=checkbox], [type=radio], :disabled)') ?? dialog.querySelector<HTMLElement>('footer .primary:not(:disabled, [data-deliberate])') ?? dialog).focus()
+    else if (document.activeElement?.matches('.modal > header button')) (dialog.querySelector<HTMLElement>('[data-first]') ?? dialog.querySelector<HTMLElement>('.modal-body input:not([type=checkbox], [type=radio], :disabled)') ?? dialog.querySelector<HTMLElement>(':is(footer, .nothing) .primary:not(:disabled, [data-deliberate])') ?? dialog).focus()
   }, [])
   // Closed while it is still in the page, so that focus goes back to where it was.
   useLayoutEffect(() => {
@@ -38,6 +38,11 @@ export function Modal({ title, onClose, children, footer, width = 480, bare = fa
       {footer && <footer>{footer}</footer>}
     </dialog>
   )
+}
+
+/** What an empty list shows: what belongs here, and the button that puts the first one in it. */
+export function Nothing({ icon, children, action }: { icon: IconName; children: ReactNode; action?: ReactNode }): ReactElement {
+  return <div className="nothing"><span className="nothing-icon"><Icon name={icon} size={26} /></span>{children}{action}</div>
 }
 
 export interface Question {

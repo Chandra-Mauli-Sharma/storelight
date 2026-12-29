@@ -74,13 +74,14 @@ export function BringDialog({ onClose }: { onClose: () => void }): ReactElement 
   const total = (sources ?? []).reduce((n, s) => n + s.connections.length + (s.queries?.length ?? 0), 0)
   const wanted = (sources ?? []).reduce((n, s) => n + (scripts.has(s.path) ? (s.queries?.length ?? 0) : 0), 0)
 
+  const none = sources !== null && !total
   return (
     <Modal title="Bring over connections" width={640} onClose={() => { if (!busy) onClose() }} footer={
       <>
-        <button disabled={busy} onClick={() => void pick()}>Choose a file</button>
+        <button className={none ? 'primary' : undefined} disabled={busy} onClick={() => void pick()}>Choose a file</button>
         <span className="grow" />
         <button disabled={busy} onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={busy || (!chosen.size && !wanted)} onClick={() => void save()}>{busy ? 'Adding' : `Add ${[chosen.size || !wanted ? (chosen.size === 1 ? '1 connection' : `${formatCount(chosen.size)} connections`) : '', wanted ? (wanted === 1 ? '1 query' : `${formatCount(wanted)} queries`) : ''].filter(Boolean).join(' and ')}`}</button>
+        {!none && <button className="primary" disabled={busy || (!chosen.size && !wanted)} onClick={() => void save()}>{busy ? 'Adding' : `Add ${[chosen.size || !wanted ? (chosen.size === 1 ? '1 connection' : `${formatCount(chosen.size)} connections`) : '', wanted ? (wanted === 1 ? '1 query' : `${formatCount(wanted)} queries`) : ''].filter(Boolean).join(' and ')}`}</button>}
       </>
     }>
       {sources === null ? <p className="muted">Looking for other database programs on this computer</p>

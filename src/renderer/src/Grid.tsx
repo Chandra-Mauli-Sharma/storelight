@@ -452,8 +452,8 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
       {context && (
         <ContextMenu x={context.x} y={context.y} close={() => setContext(null)} items={[
           ...(menu?.(context.at) ?? []),
-          ...(onSummary ? [{ label: `Summarize ${columns[context.at.col]!.name}`, run: () => onSummary(context.at.col) }, 'line' as const] : []),
-          ...copyItems(copyable, context.at.col, () => setCopyingAs(true), copyNow),
+          ...(onSummary ? [{ label: `Summarize ${columns[context.at.col]!.name}`, run: () => onSummary(context.at.col) }] : []),
+          { heading: 'Copy' }, ...copyItems(copyable, context.at.col, () => setCopyingAs(true), copyNow),
         ]} />
       )}
       {headMenu && <ContextMenu x={headMenu.x} y={headMenu.y} close={() => setHeadMenu(null)} items={headItems(headMenu.col)} />}

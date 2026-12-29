@@ -263,8 +263,10 @@ export function App(): ReactElement {
     return () => watch.disconnect()
   }, [ready, activeTab])
 
+  /** The names of the pages at the left. A window with one tab of its own has room for that tab only. */
+  const rail = onPhone() || (ownWindow && hidden) ? 0 : 76
   const drag = (): void => {
-    const move = (e: PointerEvent): void => setSidebar(Math.max(200, Math.min(520, e.clientX)))
+    const move = (e: PointerEvent): void => setSidebar(Math.max(200, Math.min(520, e.clientX - rail)))
     const up = (): void => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
@@ -276,21 +278,22 @@ export function App(): ReactElement {
 
   if (!ready) return <div className="app" />
   return (
-    <div className="app" data-platform={window.bridge.platform} data-hidden={hidden ? '' : undefined} style={{ gridTemplateColumns: onPhone() ? (hidden ? '0 minmax(0, 1fr)' : 'minmax(0, 1fr) 52px') : hidden ? '8px minmax(0, 1fr)' : `${sidebar}px minmax(0, 1fr)` }}>
-      <div className="titlebar" hidden={hidden}>
+    <div className="app" data-platform={window.bridge.platform} data-hidden={hidden ? '' : undefined} style={{ gridTemplateColumns: onPhone() ? (hidden ? '0 0 minmax(0, 1fr)' : '0 minmax(0, 1fr) 52px') : `${rail}px ${hidden ? (rail ? 0 : 8) : sidebar}px minmax(0, 1fr)` }}>
+      {window.bridge.platform === 'darwin' && <div className="titlebar" style={{ width: rail + (hidden ? 0 : sidebar) }} />}
+      <nav className="rail" aria-label="Pages" hidden={onPhone() ? hidden : !rail}>
+        {inTeam && <RailButton title="Team" icon="team" hint={team?.waiting ? `Team. ${team.waiting === 1 ? 'One change waits' : `${team.waiting} changes wait`} for you` : undefined} current={current?.type === 'team'} waiting={team?.waiting} run={() => openTeam()} />}
+        <RailButton title="Saved queries" label="Queries" icon="saved" run={() => setDialog({ type: 'saved-queries' })} />
+        <RailButton title="Notebooks" icon="notebooks" current={current?.type === 'notebook'} run={() => setDialog({ type: 'notebooks' })} />
+        <RailButton title="Dashboards" icon="dashboards" current={current?.type === 'dashboard'} run={() => setDialog({ type: 'dashboards' })} />
+        <RailButton appOnly title="Schedules" icon="schedule" run={() => setDialog({ type: 'schedules' })} />
+        <RailButton title="History" icon="history" run={() => setDialog({ type: 'history' })} />
         <span className="grow" />
         {newer && <button className="newer" title={`Storelight ${newer} is out`} onClick={() => void explainUpdate(newer)}>Update</button>}
-        {inTeam && <button className="icon-button" aria-label="Team" title={team?.waiting ? `Team. ${team.waiting === 1 ? 'One change waits' : `${team.waiting} changes wait`} for you` : 'Team'} data-waiting={team?.waiting || undefined} onClick={() => openTeam()}><Icon name="team" /></button>}
-        <button data-app-only className="icon-button" aria-label="MCP" title={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'MCP is on') : 'MCP, for Claude and other AI tools'} data-on={ai?.enabled ? '' : undefined} data-live={ai?.clients.length ? '' : undefined} onClick={openMcp}><Icon name="mcp" /></button>
-        <button className="icon-button" aria-label="Dashboards" title="Dashboards" onClick={() => setDialog({ type: 'dashboards' })}><Icon name="dashboards" /></button>
-        <button className="icon-button" aria-label="Notebooks" title="Notebooks" onClick={() => setDialog({ type: 'notebooks' })}><Icon name="notebooks" /></button>
-        <button data-app-only className="icon-button" aria-label="Schedules" title="Schedules" onClick={() => setDialog({ type: 'schedules' })}><Icon name="schedule" /></button>
-        <button className="icon-button" aria-label="Saved queries" title="Saved queries" onClick={() => setDialog({ type: 'saved-queries' })}><Icon name="saved" /></button>
-        <button className="icon-button" aria-label="History" title="History" onClick={() => setDialog({ type: 'history' })}><Icon name="history" /></button>
-        <button className="icon-button" aria-label="Settings" title="Settings" onClick={() => setDialog({ type: 'settings' })}><Icon name="settings" /></button>
-      </div>
+        <RailButton appOnly title="MCP" icon="mcp" hint={ai?.enabled ? (ai.clients.length ? `Connected: ${ai.clients.join(', ')}` : 'MCP is on') : 'MCP, for Claude and other AI tools'} current={current?.type === 'mcp'} on={ai?.enabled} live={Boolean(ai?.clients.length)} run={openMcp} />
+        <RailButton title="Settings" icon="settings" run={() => setDialog({ type: 'settings' })} />
+      </nav>
       <Sidebar hidden={hidden} onNew={newConnection} onEdit={(p) => setDialog({ type: 'connection', profile: p })} onCopy={(copied) => setDialog({ type: 'connection', profile: null, copied })} />
-      <div className="sidebar-grip" hidden={hidden} style={{ left: sidebar - 6 }} onPointerDown={drag} />
+      <div className="sidebar-grip" hidden={hidden} style={{ left: rail + sidebar - 6 }} onPointerDown={drag} />
       {onPhone() && !hidden && <button className="scrim" aria-label="Close the sidebar" onClick={() => setHidden(true)} />}
       <main data-env={profile?.environment}>
         <div className="tabs" data-crowded={tabs.length > 5 ? '' : undefined}>
@@ -363,12 +366,21 @@ export function App(): ReactElement {
       {dialog?.type === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {tabMenu && <ContextMenu {...tabMenu} close={() => setTabMenu(null)} />}
       <Questions />
-      <div className="toasts" aria-live="polite" style={{ width: hidden ? 300 : Math.max(240, sidebar - 24) }}>
+      <div className="toasts" aria-live="polite" style={{ left: rail + 12, width: hidden ? 300 : Math.max(240, sidebar - 24) }}>
         {toasts.map((t) => t.action ? (
           <div key={t.id} className="with-action" data-tone={t.tone}><Icon name="check" /><span>{t.text}</span><button onClick={() => { dismissToast(t.id); t.action!.run() }}>{t.action.label}</button></div>
         ) : <button key={t.id} data-tone={t.tone} title="Dismiss" onClick={() => dismissToast(t.id)}>{t.tone !== 'info' && <Icon name={t.tone === 'good' ? 'check' : 'warning'} />}<span>{t.text}</span></button>)}
       </div>
     </div>
+  )
+}
+
+/** A page of the app, with its name below the picture. */
+function RailButton({ title, label, icon, hint, current, waiting, on, live, appOnly, run }: { title: string; /** A shorter name, for the little room there is. */ label?: string; icon: IconName; hint?: string | undefined; current?: boolean; waiting?: number | undefined; on?: boolean | undefined; live?: boolean; appOnly?: boolean; run: () => void }): ReactElement {
+  return (
+    <button data-app-only={appOnly ? '' : undefined} aria-label={title} title={hint ?? (label ? title : undefined)} aria-current={current ? 'page' : undefined} data-waiting={waiting || undefined} data-on={on ? '' : undefined} data-live={live ? '' : undefined} onClick={run}>
+      <Icon name={icon} size={19} /><span>{label ?? title}</span>
+    </button>
   )
 }
 

@@ -1,5 +1,5 @@
 import type { TeamCall, TeamCalls, TeamRequest, TeamStatus } from '../../shared/team'
-import type { MenuItem } from './menu'
+import { isAction, type MenuItem } from './menu'
 import { api } from './request'
 import { attempt, getState, setState, toast, type TeamTab } from './state'
 
@@ -45,7 +45,7 @@ export async function loadTeam(): Promise<TeamStatus | undefined> {
 /** What the server of a team offers in the menus of the sidebar. Anything else would only end in an error. */
 const OFFERED = new Set(['Connect', 'Disconnect', 'New query', 'Open', 'Run…', 'Edit…', 'Unpin', 'Pin to the top', 'Copy name', 'Show definition', 'Rename…', 'Empty…', 'Drop…', 'Find…', 'Show diagram', 'Check up…', 'Compare with…', 'Refresh', 'New table…', 'Where it is used…'])
 export const offered = (items: MenuItem[]): MenuItem[] => (inTeam
-  ? items.filter((i) => i === 'line' || OFFERED.has(i.label) || /^New (?:view|function|procedure|trigger|event)…$/.test(i.label)).filter((i, n, all) => i !== 'line' || (n > 0 && n < all.length - 1 && all[n - 1] !== 'line'))
+  ? items.filter((i) => !isAction(i) || OFFERED.has(i.label) || /^New (?:view|function|procedure|trigger|event)…$/.test(i.label))
   : items)
 /** Actions of the app that a page cannot do, by their command. */
 export const APP_ONLY = new Set<string>(['own-window', 'find-servers', 'bring-connections', 'open-file', 'query-files', 'schedules', 'phone', 'ai-access', 'ask-ai', 'write-query', 'sample'])

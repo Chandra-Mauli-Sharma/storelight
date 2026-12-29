@@ -3,7 +3,7 @@ import { checkProblem, CHECKS, checksSql, checkText, MAX_CHECKS, suggestChecks, 
 import type { SqlEngine } from '../../shared/rows'
 import { isClipped, type Cell, type DbErrorInfo, type ProfileSummary, type ResultSet, type TableColumn, type TableDetail } from '../../shared/types'
 import { formatCount } from './actions'
-import { Modal } from './dialogs'
+import { Modal, Nothing } from './dialogs'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
@@ -120,7 +120,7 @@ export function ChecksDialog({ profile, database, schema, table, onClose }: { pr
     </>}>
       {!detail ? !error && <p className="muted">Reading the table</p> : (
         <div className="data-checks">
-          {!checks.length && !editing && !ideas && <p className="empty">Say what should always be true of this table, such as that every order has a customer.<br />Storelight counts the rows that break it, now or on a schedule.</p>}
+          {!checks.length && !editing && !ideas && <Nothing icon="check"><p>Say what should always be true of this table, such as that every order has a customer.<br />Storelight counts the rows that break it, now or on a schedule.</p></Nothing>}
           {checks.length > 0 && <ul aria-label="Checks">
             {checks.map((c) => {
               const f = found[c.id]

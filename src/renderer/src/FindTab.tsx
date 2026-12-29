@@ -124,11 +124,11 @@ export function FindTab({ tab, active }: { tab: Tab; active: boolean }): ReactEl
           <button type="button" aria-pressed={place === 'code'} disabled={progress !== null} onClick={() => setPlace('code')}>Names and code</button>
         </div>
         <input ref={input} aria-label="Value to find" placeholder={place === 'rows' ? 'An email, an order number, a name' : 'A table, a column, any words in a view'} value={text} disabled={progress !== null} onChange={(e) => setText(e.target.value)} />
+        {progress ? <button type="button" className="stop" onClick={stop}>Stop</button> : <button className="primary" disabled={!text}>Find</button>}
         <label className="check"><input type="checkbox" checked={exact} disabled={progress !== null} onChange={(e) => setExact(e.target.checked)} />{place === 'rows' ? 'Whole value only' : 'Whole words only'}</label>
         {place === 'rows' && <label className="chart-pick"><span className="muted">Tables up to</span>
           <select value={largest} disabled={progress !== null} onChange={(e) => setLargest(e.target.value)}>{SIZES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select>
         </label>}
-        {progress ? <button type="button" className="stop" onClick={stop}>Stop</button> : <button className="primary" disabled={!text}>Find</button>}
         {progress && <span className="muted" role="status">{formatCount(progress.done)} of {counted(progress.total, place === 'rows' ? 'table' : 'object')}, now {progress.table}</span>}
       </form>
       {!hits.length && !mentions.length && !searched && !progress && (

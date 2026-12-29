@@ -318,31 +318,33 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
       const filters = keyFilters(at.row, key.refColumns, key.columns)
       if (filters) items.push({ label: `Show ${key.table} with this ${key.columns.join(', ')}`, run: () => openTable(tab.connectionId, databaseOf(key.schema), key.schema, key.table, filters) })
     }
-    if (items.length) items.push('line')
+    if (items.length) items.unshift({ heading: 'Linked rows' })
     if (cell !== undefined && !isClipped(cell)) {
+      items.push({ heading: 'This value' })
       const add = (op: FilterOp): void => void filterBy(op, column.name, cell ?? '')
       if (editable && cell && column.kind === 'text') items.push({ label: 'Replace this text…', run: () => setReplacing(cell) })
       if (editable && profile && cleanable(detail, profile.engine).some((c) => c.name === column.name)) items.push({ label: `Clean up ${column.name}…`, run: () => clean(column.name) })
       items.push(
         { label: 'Filter by this value', run: () => add(cell === null ? 'is null' : '=') },
-        { label: 'Leave out this value', run: () => add(cell === null ? 'is not null' : '!=') }, 'line',
+        { label: 'Leave out this value', run: () => add(cell === null ? 'is not null' : '!=') },
       )
     }
     if (editable) {
       const box = selection && [selection.anchor, selection.focus]
       const inside = (r: number, c: number): boolean => !box || (r >= Math.min(...box.map((b) => b.row)) && r <= Math.max(...box.map((b) => b.row)) && c >= Math.min(...box.map((b) => b.col)) && c <= Math.max(...box.map((b) => b.col)))
       items.push(
+        { heading: 'Make changes' },
         { label: 'Set to NULL', disabled: !detail.columns[at.col]?.nullable || !canEdit(at.row, at.col), run: () => {
           for (let r = 0; r < rows.length; r++) for (let c = 0; c < columns.length; c++) if (inside(r, c) && canEdit(r, c) && detail.columns[c]!.nullable) edit(r, c, null)
         } },
         { label: `Duplicate ${noun}`, run: () => duplicate(at.row) },
-        { label: deleted.has(at.row) ? `Keep ${noun}` : `Delete ${noun}`, danger: !deleted.has(at.row), run: removeSelected }, 'line',
+        { label: deleted.has(at.row) ? `Keep ${noun}` : `Delete ${noun}`, danger: !deleted.has(at.row), run: removeSelected },
       )
     }
     if ((vectors || (canKeepHistory(profile?.engine) && detail.kind === 'table' && detail.name !== HISTORY_TABLE)) && detail.rowKey.length > 0 && loaded[at.row]) {
       const key = detail.rowKey.map((name) => [name, loaded[at.row]![columns.findIndex((c) => c.name === name)]] as const)
       const row = Object.fromEntries(key) as Record<string, string>
-      if (key.every(([, v]) => typeof v === 'string')) items.push('line',
+      if (key.every(([, v]) => typeof v === 'string')) items.push({ heading: 'Look into it' },
         ...(vectors ? [{ label: 'Rows that mean the same…', run: () => setNear({ row }) }] : []),
         ...(canKeepHistory(profile?.engine) && detail.kind === 'table' && detail.name !== HISTORY_TABLE ? [{ label: 'History of this row…', run: () => setPast(row) }] : []))
     }
@@ -577,8 +579,8 @@ function FilterBar({ tab, detail, request, apply, engine }: { tab: Tab; engine: 
       </div>
       <div>
         <button type="submit" className="primary">Apply</button>
-        <button type="button" onClick={() => setFilters([...filters, blank()])}>Add condition</button>
-        <button type="button" onClick={() => { setFilters([blank()]); setRaw(''); apply([], '') }}>Clear</button>
+        <button type="button" className="quiet" onClick={() => setFilters([...filters, blank()])}><Icon name="plus" size={13} />Add condition</button>
+        <button type="button" className="quiet" onClick={() => { setFilters([blank()]); setRaw(''); apply([], '') }}>Clear</button>
       </div>
     </form>
   )

@@ -30,7 +30,7 @@ export function Tips(): ReactElement {
       tip.style.top = `${below + height > innerHeight - 6 ? button.top - height - 6 : below}px`
     }
     const over = (e: PointerEvent): void => {
-      const button = e.pointerType === 'mouse' && e.target instanceof Element ? e.target.closest<HTMLElement>('.icon-button') : null
+      const button = e.pointerType === 'mouse' && e.target instanceof Element ? e.target.closest<HTMLElement>('.icon-button, .rail > button') : null
       if (button === at?.button) return
       // From one button to the next, the words follow at once.
       const follows = tip.matches(':popover-open')

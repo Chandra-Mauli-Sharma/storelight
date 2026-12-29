@@ -3,7 +3,7 @@ import { filterFrom, MAX_CARDS, suggestShow, widthFor, type CardShow, type Dashb
 import type { ChartConfig } from '../../shared/chart'
 import type { ParamValue } from '../../shared/params'
 import type { Engine, ResultSet } from '../../shared/types'
-import { ask, Modal } from './dialogs'
+import { ask, Modal, Nothing } from './dialogs'
 import { Icon } from './icons'
 import { lastValues } from './params'
 import { api } from './request'
@@ -33,10 +33,12 @@ export function DashboardsDialog({ onClose }: { onClose: () => void }): ReactEle
     await attempt(() => api.removeDashboard(d.id))
     load()
   }
+  const add = <button autoFocus className="primary" onClick={() => void make()}><Icon name="plus" />New dashboard</button>
+  const none = all?.length === 0
   return (
-    <Modal title="Dashboards" width={560} onClose={onClose} footer={<><SharedFooter changed={load} /><span className="grow" /><button className="primary" onClick={() => void make()}><Icon name="plus" />New dashboard</button></>}>
+    <Modal title="Dashboards" width={560} onClose={onClose} footer={<><SharedFooter changed={load} /><span className="grow" />{!none && add}</>}>
       <div className="saved-list">
-        {all && !all.length && <p className="empty">Put numbers, charts and tables from any of your databases on one page.<br />Make a dashboard, or choose Pin below the result of a query.</p>}
+        {none && <Nothing icon="dashboards" action={add}><p>Put numbers, charts and tables from any of your databases on one page.<br />Make a dashboard, or choose Pin below the result of a query.</p></Nothing>}
         {all?.map((d) => (
           <div key={d.id}>
             <button onClick={() => { openDashboard(d); onClose() }}><strong>{d.name}</strong><span className="muted">{countCards(d)}</span></button>
