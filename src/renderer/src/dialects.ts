@@ -56,6 +56,10 @@ const InfluxQL = SQLDialect.define({
   doubleQuotedStrings: false, identifierQuotes: '"', caseInsensitiveIdentifiers: false, backslashEscapes: true,
 })
 
+const Kafka = SQLDialect.define({
+  keywords: 'all alter and asc between brokers by config create delete desc drop earliest from group groups in insert into is latest like limit move not null offset or order partition partitions replication reset select set show to topic topics values where with',
+  types: 'true false', builtin: 'count', doubleQuotedStrings: false, identifierQuotes: '"', caseInsensitiveIdentifiers: false,
+})
 const CosmosDB = SQLDialect.define({
   keywords: 'and array as asc between by container create database delete desc distinct drop escape exists from group in insert into is join like limit not null offset on or order partition key remove select set throughput top update upsert value where',
   types: 'undefined',
@@ -103,7 +107,7 @@ const Redshift = SQLDialect.define({
   doubleQuotedStrings: false, identifierQuotes: '"', operatorChars: '*+-%<>!=~&|/^:', backslashEscapes: true, doubleDollarQuotedStrings: true, caseInsensitiveIdentifiers: true,
 })
 
-export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'couch' | 'qdrant' | 'neo4j' | 'firestore'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, cosmos: CosmosDB, oracle: Oracle, bigquery: BigQuery, spanner: Spanner, redshift: Redshift, databricks: Databricks, hana: Hana, db2: Db2, snowflake: Snowflake, trino: Trino, influx: InfluxQL }
+export const DIALECTS: Record<Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'couch' | 'qdrant' | 'neo4j' | 'firestore'>, SQLDialect> = { mysql: MySQL, postgres: PostgreSQL, sqlite: SQLite, mssql: MSSQL, clickhouse: ClickHouse, duckdb: DuckDB, cassandra: Cassandra, dynamo: DynamoDB, cosmos: CosmosDB, oracle: Oracle, bigquery: BigQuery, spanner: Spanner, redshift: Redshift, databricks: Databricks, hana: Hana, db2: Db2, snowflake: Snowflake, trino: Trino, influx: InfluxQL, kafka: Kafka }
 
 // The dialects know every reserved word of the server, and hundreds of those are never written by hand. They keep their colour, but only these are suggested.
 const COMMON = new Set(`add after all alter analyze and any array as asc autoincrement auto_increment begin between bigint binary blob boolean bool by cascade case cast char check coalesce collate column comment commit concat conflict constraint
@@ -127,7 +131,7 @@ export function sqlLanguage(engine: keyof typeof DIALECTS, { catalog, keys, load
   const every = keywordCompletionSource(dialect, true)
   const common: CompletionSource = async (context) => {
     const found = await every(context)
-    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'spanner' && engine !== 'redshift' && engine !== 'databricks' && engine !== 'hana' && engine !== 'db2' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'influx' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
+    return found && engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'spanner' && engine !== 'redshift' && engine !== 'databricks' && engine !== 'hana' && engine !== 'db2' && engine !== 'snowflake' && engine !== 'trino' && engine !== 'duckdb' && engine !== 'cassandra' && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'influx' && engine !== 'kafka' ? { ...found, options: found.options.filter((o) => COMMON.has(o.label.toLowerCase())) } : found
   }
   // A statement is rarely longer than this, and reading all of a large script on every key would be slow.
   const near = (context: CompletionContext): { text: string; start: number } => {

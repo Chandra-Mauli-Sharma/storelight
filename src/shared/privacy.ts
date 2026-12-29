@@ -4,6 +4,7 @@
  * It goes by names: a statement may not mention a private name, and may not ask for columns without
  * naming them. That is stricter than it has to be, so that a rename or a subquery cannot get around it.
  */
+import { kafkaPrivacyObjection } from './kafka'
 import { dynamoPrivacyObjection } from './dynamo'
 import { couchPrivacyObjection } from './couch'
 import { qdrantPrivacyObjection } from './qdrant'
@@ -62,6 +63,10 @@ export function privacyObjection(sql: string, engine: Engine, hidden: Hidden): s
   }
   if (engine === 'influx') {
     const objection = influxPrivacyObjection(sql)
+    if (objection) return objection
+  }
+  if (engine === 'kafka') {
+    const objection = kafkaPrivacyObjection(sql, hidden.columns)
     if (objection) return objection
   }
   const tokens = tokenize(splitStatements(sql, engine)[0]?.sql ?? sql, engine).filter((t) => t.kind !== 'comment')

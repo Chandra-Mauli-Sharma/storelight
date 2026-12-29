@@ -1,4 +1,5 @@
 /** Builds the SQL for browsing and editing table rows. Used for both the preview and the real run. */
+import { browseKafka, changeKafka, countKafka, findKafka, insertKafka, kafkaLine } from './kafka'
 import { databricksAsText } from './databricks'
 import { db2Text, isDb2Large } from './db2'
 import { hanaText, isHanaLarge } from './hana'
@@ -30,7 +31,7 @@ const escapeLike = (value: string): string => value.replace(/[!%_]/g, '!$&')
 
 /** Keys are read step by step, which no single command can say. */
 const NO_SQL = 'Redis keys are not read with a statement.'
-export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'cosmos' | 'influx' | 'couch' | 'neo4j' | 'firestore' | 'qdrant'>
+export type SqlEngine = Exclude<Engine, 'mongodb' | 'redis' | 'elastic' | 'cassandra' | 'dynamo' | 'cosmos' | 'influx' | 'couch' | 'neo4j' | 'firestore' | 'qdrant' | 'kafka'>
 
 /** A value as the text that people see. In Oracle, large text is cut, because it cannot be compared otherwise. */
 export const asText = (name: string, engine: SqlEngine, type = ''): string =>
@@ -126,6 +127,7 @@ export function browseSql(request: BrowseRequest, detail: TableDetail, engine: E
   if (engine === 'cosmos') return browseCosmos(request, detail, paged)
   if (engine === 'neo4j') return browseCypher(request, detail, paged)
   if (engine === 'couch') return browseCouch(request, detail, paged)
+  if (engine === 'kafka') return browseKafka(request, detail, paged)
   if (engine === 'qdrant') return browseQdrant(request, detail, paged)
   if (engine === 'firestore') return browseFirestore(request, detail, paged)
   if (engine === 'influx') return browseInflux(request, detail, paged)
@@ -153,6 +155,7 @@ export function countSql(request: BrowseRequest, detail: TableDetail, engine: En
   if (engine === 'cosmos') return countCosmos(request, detail)
   if (engine === 'neo4j') return countCypher(request, detail)
   if (engine === 'couch') return countCouch(request, detail)
+  if (engine === 'kafka') return countKafka(request, detail)
   if (engine === 'qdrant') return countQdrant(request, detail)
   if (engine === 'firestore') return countFirestore(request, detail)
   if (engine === 'influx') return countInflux(request, detail)
@@ -168,6 +171,7 @@ export function findSql(detail: TableDetail, { text, exact }: FindRequest, engin
   if (engine === 'mongodb') return findMongo(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'neo4j') return findCypher(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'couch') return findCouch(detail, { text, exact }, FIND_LIMIT + 1)
+  if (engine === 'kafka') return findKafka(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'qdrant') return findQdrant(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'firestore') return findFirestore(detail, { text, exact }, FIND_LIMIT + 1)
   if (engine === 'elastic') return findElastic(detail, { text, exact }, FIND_LIMIT + 1)
@@ -242,6 +246,7 @@ export function changeSql(change: RowChange, detail: TableDetail, engine: Engine
   if (engine === 'cosmos') return changeCosmos(change, detail)
   if (engine === 'neo4j') return changeCypher(change, detail)
   if (engine === 'couch') return changeCouch(change, detail)
+  if (engine === 'kafka') return changeKafka(change, detail)
   if (engine === 'qdrant') return changeQdrant(change, detail)
   if (engine === 'firestore') return changeFirestore(change, detail)
   if (engine === 'influx') return changeInflux(change, detail)
@@ -290,6 +295,7 @@ export function rowValues(row: (string | null)[], columns: string[], detail: Tab
   if (engine === 'cosmos') return rowCosmos(row, columns, detail)
   if (engine === 'neo4j') return cypherRow(row, columns, detail)
   if (engine === 'couch') return couchLine(row, columns, detail)
+  if (engine === 'kafka') return kafkaLine(row, columns, (name) => detail.columns.find((c) => c.name === name)?.kind ?? 'text')
   if (engine === 'qdrant') return qdrantLine(row, columns, detail)
   if (engine === 'firestore') return fireLine(row, columns, detail)
   if (engine === 'influx') return rowLine(row, columns, detail)
@@ -309,6 +315,7 @@ export function insertSql(columns: string[], values: string[], detail: TableDeta
   if (engine === 'cosmos') return insertCosmos(values, detail)
   if (engine === 'neo4j') return insertCypher(columns, values, detail)
   if (engine === 'couch') return insertCouch(values, detail)
+  if (engine === 'kafka') return insertKafka(values, columns, detail)
   if (engine === 'qdrant') return insertQdrant(values, detail)
   if (engine === 'firestore') return insertFirestore(values)
   if (engine === 'influx') return insertLines(values)

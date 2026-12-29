@@ -1304,6 +1304,7 @@ export class App {
         }
         let detail: TableDetail = (engine === 'influx' || engine === 'neo4j') && fields ? { schema, name: table, kind: 'table', indexes: [], foreignKeys: [], referencedBy: [], rowKey: [], columns: engine === 'influx' ? influxFields({ columns: fields }) : cypherFields({ columns: fields }) } : await this.describe(id, database, schema, table)
         if (engine === 'firestore' && fields) detail = { ...detail, columns: fields.map((f) => fireColumn(f.name, f.type)) }
+        if (engine === 'kafka' && fields) detail = { ...detail, columns: fields.map((f) => ({ ...detail.columns[0]!, name: f.name, type: f.type, kind: (['number', 'boolean', 'json'] as const).find((k) => k === f.type) ?? 'text' })) }
         if (engine === 'qdrant' && fields) detail = { ...detail, columns: fields.map((f) => qdrantColumn(f.name, f.type)) }
         if (engine === 'couch' && fields) detail = { ...detail, columns: fields.map((f) => couchColumn(f.name, f.type)) }
         // An empty collection cannot say what its fields hold, so the file does.

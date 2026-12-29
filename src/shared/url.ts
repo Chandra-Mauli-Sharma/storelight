@@ -11,7 +11,7 @@ import { cleanMotherDuck, motherDuckToken } from './motherduck'
 import { cleanRemote, tokenIn } from './remoteSqlite'
 import type { ConnectionProfile, Engine, TlsMode } from './types'
 
-export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439, databricks: 443, hana: 30015, db2: 50000, cosmos: 443 }
+export const PORTS: Record<Engine, number> = { mysql: 3306, postgres: 5432, sqlite: 1, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, duckdb: 1, elastic: 9200, cassandra: 9042, dynamo: 8000, oracle: 1521, bigquery: 443, snowflake: 443, trino: 8080, influx: 8086, couch: 5984, qdrant: 6333, kafka: 9092, neo4j: 7474, firestore: 443, spanner: 443, redshift: 5439, databricks: 443, hana: 30015, db2: 50000, cosmos: 443 }
 
 export interface ParsedUrl {
   engine: Engine
@@ -266,6 +266,16 @@ function couchUrl(url: string): ParsedUrl | null {
   return { engine: 'couch', host: host!.replace(/^\[|\]$/g, ''), port, database: '', user: user ? decode(user) : '', ...(secret ? { password: decode(secret) } : {}), ...(only && !only.startsWith('_') ? { options: new URLSearchParams({ only }).toString() } : {}), tls: { mode: secure ? 'verify' : 'prefer' } }
 }
 
+/** kafka://user:password@host:port, or what stands in bootstrap.servers after it. The other servers are told by the first. */
+function kafkaUrl(url: string): ParsedUrl | null {
+  const parts = /^(kafkas?|sasl_ssl|sasl_plaintext|ssl|plaintext):\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@,]+)(?::(\d+))?(?:,[^/?#]*)?\/?(?:[?#].*)?$/i.exec(url)
+  if (!parts) return null
+  const [, scheme, user, password, host, given] = parts
+  const port = Number(given ?? PORTS.kafka)
+  if (port < 1 || port > 65535) return null
+  return { engine: 'kafka', host: host!.replace(/^\[|\]$/g, ''), port, database: '', user: user ? decode(user) : '', ...(password ? { password: decode(password) } : {}), tls: { mode: /^(?:kafkas|sasl_ssl|ssl)$/i.test(scheme!) ? 'verify' : 'prefer' } }
+}
+
 /** influxdb://user:password@host:port/database, and without a user the password is a token. */
 function influxUrl(url: string): ParsedUrl | null {
   const parts = /^influx(?:db)?(?:\+(https?))?:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?(\[[^\]]+\]|[^\s/?#:@]+)(?::(\d+))?(?:\/([^/?#]*))?\/?(?:\?(.*))?$/i.exec(url)
@@ -483,6 +493,7 @@ export function parseConnectionUrl(text: string): ParsedUrl | null {
   if (/^firestore:\/\/|^https:\/\/console\.(?:firebase|cloud)\.google\.com\/(?:[^?#]*\/)?firestore(?:[/?]|$)/i.test(bare)) return firestoreUrl(bare)
   if (/^(?:neo4j|bolt)(?:\+s(?:sc)?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::747[34](?:[/?]|$)|\.databases\.neo4j\.io(?:[:/?]|$))/i.test(bare)) return neo4jUrl(bare)
   if (/^couchdbs?(?:\+https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*:(?:5984|6984)(?:[/?]|$)/i.test(bare)) return couchUrl(bare)
+  if (/^(?:kafkas?|sasl_ssl|sasl_plaintext|plaintext):\/\//i.test(bare)) return kafkaUrl(bare)
   if (/^qdrants?(?:\+https?)?:\/\//i.test(bare) || /^https?:\/\/[^/]*(?::633[34](?:[/?]|$)|\.qdrant\.io(?:[:/?]|$))/i.test(bare)) return qdrantUrl(bare)
   if (/^influx(?:db)?(?:\+https?)?:\/\//i.test(bare)) return influxUrl(bare)
   if (/^(?:jdbc:)?(?:aws)?athena(?:\+\w+)?:\/\//i.test(bare)) return athenaUrl(bare)

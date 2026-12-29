@@ -215,6 +215,7 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     if (engine === 'cosmos') return toast('Azure Cosmos DB does not show how it runs a query. One is fast and cheap when it names the partition key of the container.')
     if (engine === 'dynamo') return toast('DynamoDB does not show how it runs a query. One is fast and cheap when it names the partition key of the table or of an index.')
     if (engine === 'firestore') return toast('Every query of Firestore uses an index, and it costs and takes as much as the documents it returns.')
+    if (engine === 'kafka') return toast('A query is fast when it names a time, a partition or offsets, because Kafka reads every message in between.')
     if (engine === 'qdrant') return toast('The time of a request says how fast it is. A filter is fast when each field in it has an index.')
     if (engine === 'couch') return toast('Send the same body to _explain in place of _find to see which index CouchDB uses.')
     if (engine === 'influx') return toast('Write EXPLAIN before the query to see how InfluxDB runs it.')

@@ -22,7 +22,7 @@ const common = { version, private: true, type: 'module', engines: { node: '>=20.
 // What people type when they look for a tool like this. Only what it does.
 const keywords = [
   'database', 'database-client', 'database-gui', 'database-management', 'db-client', 'sql', 'sql-client', 'sql-editor', 'gui', 'desktop', 'electron',
-  'mysql', 'mysql-client', 'mariadb', 'postgresql', 'postgres', 'postgres-client', 'sql-server', 'mssql', 'oracle', 'oracle-client', 'plsql', 'sqlite', 'sqlite-browser', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'influxdb', 'couchdb', 'qdrant', 'neo4j', 'cypher', 'mongodb', 'mongodb-gui', 'cassandra', 'scylladb', 'dynamodb', 'dynamodb-gui', 'elasticsearch', 'opensearch', 'redis', 'redis-gui',
+  'mysql', 'mysql-client', 'mariadb', 'postgresql', 'postgres', 'postgres-client', 'sql-server', 'mssql', 'oracle', 'oracle-client', 'plsql', 'sqlite', 'sqlite-browser', 'duckdb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'influxdb', 'couchdb', 'qdrant', 'kafka', 'neo4j', 'cypher', 'mongodb', 'mongodb-gui', 'cassandra', 'scylladb', 'dynamodb', 'dynamodb-gui', 'elasticsearch', 'opensearch', 'redis', 'redis-gui',
   'csv', 'excel', 'json', 'er-diagram', 'query-plan', 'ai', 'text-to-sql', 'claude', 'openai', 'ollama', 'mcp', 'mcp-server', 'model-context-protocol',
 ]
 

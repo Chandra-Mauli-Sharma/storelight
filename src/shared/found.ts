@@ -83,6 +83,7 @@ const KINDS: Kind[] = [
     return token ? { password: token, database: first(e, 'DOCKER_INFLUXDB_INIT_BUCKET') } : { user: first(e, 'INFLUXDB_ADMIN_USER'), password: first(e, 'INFLUXDB_ADMIN_PASSWORD'), database: first(e, 'INFLUXDB_DB') }
   } },
   { engine: 'couch', image: /couchdb/, sign: /^COUCHDB_PASSWORD=/, port: 5984, read: (e) => ({ user: first(e, 'COUCHDB_USER'), password: first(e, 'COUCHDB_PASSWORD') }) },
+  { engine: 'kafka', image: /kafka(?!-(?:ui|connect|exporter|rest))|redpanda(?!-?console)/, port: 9092, read: () => ({}) },
   { engine: 'qdrant', image: /qdrant/, sign: /^QDRANT__/, port: 6333, read: (e) => ({ password: first(e, 'QDRANT__SERVICE__API_KEY') }) },
   { engine: 'neo4j', image: /neo4j/, sign: /^NEO4J_AUTH=/, port: 7474, read: (e) => {
     const [user, ...rest] = (first(e, 'NEO4J_AUTH') ?? 'neo4j').split('/')
@@ -121,6 +122,6 @@ export function serverOf(c: Container): { server: FoundServer; password?: string
 /** The connection that is made of it. */
 export const profileOf = (s: FoundServer, id: string): ConnectionProfile => ({
   id, name: s.name, engine: s.engine, host: s.host, port: s.port, user: s.user, database: s.database, environment: 'development', readOnly: false,
-  tls: { mode: ['clickhouse', 'elastic', 'cassandra', 'dynamo', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'redis', 'mongodb'].includes(s.engine) ? 'disable' : 'prefer', caPath: '', certPath: '', keyPath: '' },
+  tls: { mode: ['clickhouse', 'elastic', 'cassandra', 'dynamo', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'kafka', 'redis', 'mongodb'].includes(s.engine) ? 'disable' : 'prefer', caPath: '', certPath: '', keyPath: '' },
   ssh: { enabled: false, host: '', port: 22, user: '', auth: 'agent', keyPath: '' }, connectTimeoutMs: 10_000, statementTimeoutMs: 0,
 })

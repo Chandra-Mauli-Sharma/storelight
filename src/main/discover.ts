@@ -90,6 +90,8 @@ export const LOOK: { engine: Engine; name: string; ports: number[]; user?: strin
   { engine: 'trino', name: 'Trino', ports: [8080], user: 'storelight', is: web('/v1/info', (a) => a.body.includes('"nodeVersion"')) },
   { engine: 'influx', name: 'InfluxDB', ports: [8086, 8181], is: web('/ping', (a) => 'x-influxdb-version' in a.headers || /"product_name"\s*:\s*"InfluxDB/.test(a.body)) },
   { engine: 'couch', name: 'CouchDB', ports: [5984], is: web('/', (a) => a.body.includes('"couchdb"')) },
+  // It is asked which versions it knows, which needs no user.
+  { engine: 'kafka', name: 'Kafka', ports: [9092, 19092, 29092], is: async (p) => { const a = await greet(p, Buffer.from('0000000e00120000000000070004' + '74657374', 'hex')); return a !== null && a.length >= 10 && a.readInt32BE(4) === 7 && a.readInt16BE(8) === 0 } },
   { engine: 'qdrant', name: 'Qdrant', ports: [6333], is: web('/', (a) => /"title"\s*:\s*"qdrant/.test(a.body)) },
   { engine: 'neo4j', name: 'Neo4j', ports: [7474], user: 'neo4j', is: web('/', (a) => a.body.includes('"neo4j_version"')) },
 ]

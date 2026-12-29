@@ -1,4 +1,5 @@
 /** Turns what a person edits in the table designer into the statements that make it so. */
+import { quoteTopic } from './kafka'
 import { canRebuild, rebuildSql } from './sqliteRebuild'
 import { withoutBrackets } from './checks'
 import { createCql } from './cassandra'
@@ -78,6 +79,7 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
   db2: ['INTEGER', 'BIGINT', 'SMALLINT', 'DECIMAL(10,2)', 'DECFLOAT(34)', 'DOUBLE', 'BOOLEAN', 'VARCHAR(255)', 'VARCHAR(100 CODEUNITS32)', 'CHAR(10)', 'CLOB(1M)', 'DATE', 'TIME', 'TIMESTAMP', 'VARBINARY(16)', 'BLOB(1M)', 'XML'],
   hana: ['INTEGER', 'BIGINT', 'SMALLINT', 'DECIMAL(10,2)', 'DOUBLE', 'BOOLEAN', 'NVARCHAR(255)', 'NVARCHAR(5000)', 'NCLOB', 'DATE', 'TIME', 'SECONDDATE', 'TIMESTAMP', 'VARBINARY(16)', 'BLOB', 'ST_GEOMETRY(4326)', 'ST_POINT(4326)'],
   neo4j: ['string', 'integer', 'float', 'boolean', 'date', 'local datetime', 'zoned datetime', 'duration', 'point', 'list<string>'],
+  kafka: ['text', 'number', 'boolean', 'json'],
   qdrant: ['string', 'integer', 'float', 'boolean', 'date', 'array', 'object', 'vector(768)'],
   couch: ['string', 'number', 'boolean', 'date', 'array', 'object'],
   firestore: FIRE_TYPES,
@@ -100,13 +102,13 @@ export const COMMON_TYPES: Record<Engine, string[]> = {
 let next = 0
 export const draftId = (): string => `draft-${++next}`
 export const newColumn = (engine: Engine): ColumnDraft => ({
-  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'spanner' ? 'STRING(MAX)' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'cosmos' || engine === 'influx' || engine === 'couch' || engine === 'qdrant' || engine === 'neo4j' || engine === 'firestore' ? 'string' : engine === 'oracle' ? 'varchar2(255 char)' : engine === 'redshift' ? 'varchar(255)' : engine === 'databricks' ? 'string' : engine === 'db2' ? 'VARCHAR(255)' : engine === 'hana' ? 'NVARCHAR(255)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
+  id: draftId(), from: null, name: '', type: engine === 'clickhouse' ? 'String' : engine === 'bigquery' ? 'STRING' : engine === 'spanner' ? 'STRING(MAX)' : engine === 'snowflake' ? 'VARCHAR' : engine === 'mysql' ? 'varchar(255)' : engine === 'mssql' ? 'nvarchar(255)' : engine === 'duckdb' || engine === 'trino' ? 'varchar' : engine === 'dynamo' || engine === 'cosmos' || engine === 'influx' || engine === 'couch' || engine === 'qdrant' || engine === 'neo4j' || engine === 'firestore' ? 'string' : engine === 'kafka' ? 'text' : engine === 'oracle' ? 'varchar2(255 char)' : engine === 'redshift' ? 'varchar(255)' : engine === 'databricks' ? 'string' : engine === 'db2' ? 'VARCHAR(255)' : engine === 'hana' ? 'NVARCHAR(255)' : 'text', nullable: engine !== 'clickhouse', default: '', primaryKey: false, autoIncrement: false, comment: '',
   keep: { charset: '', onUpdate: '', invisible: false },
 })
 export const blankTable = (engine: Engine): TableDraft => ({
   name: '', indexes: [], keys: [],
   columns: [
-    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', cosmos: 'string', oracle: 'number(19)', bigquery: 'INT64', spanner: 'INT64', redshift: 'bigint', databricks: 'bigint', hana: 'BIGINT', db2: 'BIGINT', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', qdrant: 'integer', neo4j: 'string', firestore: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
+    { ...newColumn(engine), name: 'id', type: { mysql: 'bigint unsigned', postgres: 'bigint', sqlite: 'integer', mssql: 'bigint', mongodb: 'objectId', redis: 'text', clickhouse: 'UInt64', duckdb: 'bigint', elastic: '_id', cassandra: 'uuid', dynamo: 'string', cosmos: 'string', oracle: 'number(19)', bigquery: 'INT64', spanner: 'INT64', redshift: 'bigint', databricks: 'bigint', hana: 'BIGINT', db2: 'BIGINT', snowflake: 'NUMBER(38,0)', trino: 'bigint', influx: 'tag', couch: 'string', qdrant: 'integer', kafka: 'text', neo4j: 'string', firestore: 'string' }[engine], nullable: false, primaryKey: engine !== 'bigquery' && engine !== 'trino', autoIncrement: engine !== 'clickhouse' && engine !== 'bigquery' && engine !== 'trino' },
     newColumn(engine),
   ],
 })
@@ -386,6 +388,7 @@ export function createTableSql(schema: string, given: TableDraft, engine: Engine
   if (engine === 'mongodb') return [`db.createCollection(${JSON.stringify(draft.name.trim())})`]
   if (engine === 'elastic') return [createElastic(draft.name.trim(), draft.columns.flatMap((c) => (c.name.trim() ? [{ name: c.name.trim(), type: c.type }] : [])))]
   if (engine === 'couch') return [`PUT ${couchPath(draft.name.trim())}`]
+  if (engine === 'kafka') return [`CREATE TOPIC ${quoteTopic(draft.name.trim())}`]
   if (engine === 'qdrant') return [createQdrant(draft.name.trim(), draft.columns.map((c) => ({ name: c.name.trim(), type: c.type })))]
   // A measurement is made by its first point, a label by its first node, and a collection of Firestore by its first document.
   if (engine === 'influx' || engine === 'neo4j' || engine === 'firestore') return []

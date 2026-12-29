@@ -76,7 +76,7 @@ export function readNotebook(content: string, file: { path: string; name: string
   const first = /^<!-- storelight: (\{.*\}) -->\n?/.exec(lines)
   const head = first ? parseObject(first[1]!) : {}
   const connectionId = fromPlace(head, places)
-  const engine = places.find((p) => p.id === connectionId)?.engine ?? (['mongodb', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'] as const).find((e) => e === head['engine'])
+  const engine = places.find((p) => p.id === connectionId)?.engine ?? (['mongodb', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'kafka'] as const).find((e) => e === head['engine'])
   const { name, cells } = fromMarkdown(lines.slice(first?.[0].length ?? 0), engine)
   const charts = isObject(head['charts']) ? head['charts'] : {}
   let n = 0

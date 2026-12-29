@@ -1,3 +1,4 @@
+import { KafkaSession } from './kafka'
 import { cosmosCell, cosmosColumn, cosmosKind } from '../shared/cosmos'
 import { cellText, dynamoColumn, dynamoKind, joinTypes } from '../shared/dynamo'
 import { createServer, type AddressInfo, type Server } from 'node:net'
@@ -223,7 +224,7 @@ export class Workspace {
     const options: OpenOptions = { ...(await this.signIn()), database }
     if (this.around) options.dial = (to) => this.dial(to)
     if (this.profile.engine === 'mysql') options.makeRoom = (since) => this.makeRoom(since)
-    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, cosmos: CosmosSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession, redshift: RedshiftSession, databricks: DatabricksSession, hana: HanaSession, db2: Db2Session }[this.profile.engine]
+    const session = { mysql: MysqlSession, postgres: PostgresSession, sqlite: SqliteSession, mssql: MssqlSession, mongodb: MongoSession, redis: RedisSession, clickhouse: ClickhouseSession, duckdb: DuckdbSession, elastic: ElasticSession, cassandra: CassandraSession, dynamo: DynamoSession, cosmos: CosmosSession, oracle: OracleSession, bigquery: BigquerySession, snowflake: SnowflakeSession, trino: athenaOf(this.profile) ? AthenaSession : TrinoSession, influx: InfluxSession, couch: CouchSession, qdrant: QdrantSession, kafka: KafkaSession, neo4j: Neo4jSession, firestore: FirestoreSession, spanner: SpannerSession, redshift: RedshiftSession, databricks: DatabricksSession, hana: HanaSession, db2: Db2Session }[this.profile.engine]
     const opened: DbSession = await session.open(options).catch(async (error: unknown) => {
       // Such passwords may be good for a few minutes only, so an older one is asked for anew.
       if (this.profile.before?.use !== 'password' || !this.before || Date.now() - this.before.at < 60_000) throw error
@@ -719,6 +720,7 @@ export class Workspace {
       // What is only in these rows can be edited as well.
       return { detail: { ...detail, columns: [...detail.columns, ...columns.filter((c) => !detail.columns.some((d) => d.name === c.name)).map((c) => ({ ...c, nullable: true, default: null, primaryKey: false, generated: false, autoIncrement: false, comment: '' }))] }, columns: names }
     }
+    if (engine === 'kafka') return { why: 'Messages in Kafka stay as they are' }
     if (engine === 'qdrant') return { why: 'Open the collection itself to edit its points' }
     if (engine === 'couch') return { why: 'Open the database itself to edit its documents' }
     if (engine === 'influx') return { why: 'Open the measurement itself to edit its points' }
@@ -949,7 +951,7 @@ export class Workspace {
       await session.execute('BEGIN', { maxRows: 0 })
       let done = 0
       const back = undo && isSql(engine) && session.atomic !== false && statements.length <= MAX_UNDO ? new Undo(session, detail, engine) : null
-      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : engine === 'cassandra' ? 'Cassandra' : engine === 'influx' ? 'InfluxDB' : engine === 'couch' ? 'CouchDB' : engine === 'qdrant' ? 'Qdrant' : engine === 'cosmos' ? 'Azure Cosmos DB' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
+      const kept = (): string => (session.atomic === false && done ? `The first ${done === 1 ? 'change was' : `${done} changes were`} saved already, because ${engine === 'elastic' ? 'Elasticsearch' : engine === 'cassandra' ? 'Cassandra' : engine === 'influx' ? 'InfluxDB' : engine === 'couch' ? 'CouchDB' : engine === 'qdrant' ? 'Qdrant' : engine === 'kafka' ? 'Kafka' : engine === 'cosmos' ? 'Azure Cosmos DB' : 'a MongoDB server without a replica set'} cannot undo them. Refresh to see what is left.` : 'Nothing was saved.')
       try {
         for (const { change, sql } of statements) {
           await back?.before(change)
@@ -1046,7 +1048,7 @@ export class Workspace {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
     // PostgreSQL connects to the other server for these, which it refuses inside a transaction.
     const alone = this.profile.engine === 'postgres' && statements.length === 1 && /^\s*(?:(?:CREATE|DROP)\s+SUBSCRIPTION\b|ALTER\s+SUBSCRIPTION\b.*\bREFRESH\s+PUBLICATION\b)/is.test(statements[0]!)
-    const together = !alone && !['mysql', 'oracle', 'hana', 'db2', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'databricks', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
+    const together = !alone && !['mysql', 'oracle', 'hana', 'db2', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'databricks', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'kafka', 'spanner'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (session instanceof SqliteSession && !session.atomic) {
@@ -1100,10 +1102,10 @@ export class Workspace {
       }
       try {
         const click = engine === 'clickhouse'
-        const whole = !click && !(engine === 'sqlite' && !session.atomic) && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'firestore' && engine !== 'influx' && !isStateless(engine)
+        const whole = !click && !(engine === 'sqlite' && !session.atomic) && engine !== 'dynamo' && engine !== 'cosmos' && engine !== 'firestore' && engine !== 'influx' && engine !== 'kafka' && !isStateless(engine)
         if (whole) await session.execute('BEGIN', { maxRows: 0 })
         for await (const rows of click ? together(batches) : batches) {
-          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' || engine === 'hana' ? 100 : isStateless(engine) || engine === 'influx' ? 5000 : engine === 'firestore' || engine === 'qdrant' ? 500 : undefined, engine === 'influx' || engine === 'firestore' || engine === 'qdrant' ? 5_000_000 : session.longest)) {
+          for (const part of click ? chunkRows(rows, 50_000, 20_000_000) : chunkRows(rows, engine === 'oracle' || engine === 'hana' ? 100 : isStateless(engine) || engine === 'influx' ? 5000 : engine === 'firestore' || engine === 'qdrant' || engine === 'kafka' ? 500 : undefined, engine === 'influx' || engine === 'firestore' || engine === 'qdrant' ? 5_000_000 : engine === 'kafka' ? 500_000 : session.longest)) {
             if (signal.aborted) fail(null, 0, 0)
             const values: string[] = []
             for (const [i, row] of part.entries()) {

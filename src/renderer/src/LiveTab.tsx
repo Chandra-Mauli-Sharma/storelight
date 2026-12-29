@@ -6,6 +6,7 @@ import { confirmRun, connect, formatCount } from './actions'
 import { Icon } from './icons'
 import { ErrorPanel } from './QueryTab'
 import { api, errorInfo } from './request'
+import { kafkaText, quoteTopic } from '../../shared/kafka'
 import { attempt, setState, toast, useApp, type LiveTab as Tab } from './state'
 
 const KEPT = 5000
@@ -26,6 +27,7 @@ export function LiveTab({ tab }: { tab: Tab }): ReactElement {
   const info = useApp((s) => s.connected[tab.connectionId])
   const engine = profile?.engine ?? 'redis'
   const mongo = engine === 'mongodb'
+  const kafka = engine === 'kafka'
   const [names, setNames] = useState(tab.channels ?? (engine === 'postgres' ? '' : '*'))
   const [state, setLive] = useState<'off' | 'starting' | 'on'>('off')
   const [messages, setMessages] = useState<Heard[]>([])
@@ -33,7 +35,7 @@ export function LiveTab({ tab }: { tab: Tab }): ReactElement {
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const [find, setFind] = useState('')
   const [picked, setPicked] = useState<number | null>(null)
-  const [to, setTo] = useState('')
+  const [to, setTo] = useState(tab.channels && !tab.channels.includes('*') ? tab.channels : '')
   const [text, setText] = useState('')
   const count = useRef(0)
   const turn = useRef(0)
@@ -48,7 +50,7 @@ export function LiveTab({ tab }: { tab: Tab }): ReactElement {
 
   const start = async (): Promise<void> => {
     const channels = names.split(',').map((c) => c.trim()).filter(Boolean)
-    if (!channels.length) return toast(mongo ? 'Name a collection, or * for all of them.' : 'Name a channel first.')
+    if (!channels.length) return toast(mongo ? 'Name a collection, or * for all of them.' : kafka ? 'Name a topic first.' : 'Name a channel first.')
     if (mongo && !tab.database) return toast('Choose a database first.')
     if (!(await connect(tab.connectionId))) return
     const mine = ++turn.current
@@ -64,8 +66,8 @@ export function LiveTab({ tab }: { tab: Tab }): ReactElement {
   }
   const stop = (): void => void attempt(() => api.stopListening(tab.id))
   const send = async (): Promise<void> => {
-    if (!profile || !to.trim()) return toast('Name the channel to send to.')
-    const script = engine === 'redis' ? `PUBLISH ${redisWord(to.trim())} ${redisWord(text)}` : `SELECT pg_notify(${literal(to.trim(), 'text', 'postgres')}, ${literal(text, 'text', 'postgres')})`
+    if (!profile || !to.trim()) return toast(kafka ? 'Name the topic to send to.' : 'Name the channel to send to.')
+    const script = kafka ? `INSERT INTO ${quoteTopic(to.trim())} (value) VALUES (${kafkaText(text)})` : engine === 'redis' ? `PUBLISH ${redisWord(to.trim())} ${redisWord(text)}` : `SELECT pg_notify(${literal(to.trim(), 'text', 'postgres')}, ${literal(text, 'text', 'postgres')})`
     if (!(await connect(profile.id)) || !(await confirmRun(script, profile, tab.database))) return
     const report = await attempt(() => api.run(profile.id, { tab: `${tab.id}:send`, database: tab.database, script, maxRows: 10, manualCommit: false }))
     const failed = report?.outcomes.find((o) => o.error)?.error
@@ -80,12 +82,12 @@ export function LiveTab({ tab }: { tab: Tab }): ReactElement {
   const needle = find.trim().toLowerCase()
   const shown = useMemo(() => (needle ? messages.filter((m) => m.channel.toLowerCase().includes(needle) || m.text.toLowerCase().includes(needle)) : messages), [messages, needle])
   const current = shown.find((m) => m.n === picked)
-  const label = mongo ? 'Collections' : 'Channels'
+  const label = mongo ? 'Collections' : kafka ? 'Topics' : 'Channels'
   const off = state === 'off'
   return (
     <div className="tab-body">
       <form className="toolbar" onSubmit={(e) => { e.preventDefault(); if (off) void start(); else stop() }}>
-        {engine !== 'redis' && (info?.databases.length ?? 0) > 0 && (
+        {engine !== 'redis' && !kafka && (info?.databases.length ?? 0) > 0 && (
           <select aria-label="Database" value={tab.database} disabled={!off} onChange={(e) => setState((s) => ({ tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, database: e.target.value } as Tab : t)) }))}>
             {!tab.database && <option value="">Choose a database</option>}
             {info!.databases.map((d) => <option key={d}>{d}</option>)}
@@ -104,11 +106,11 @@ export function LiveTab({ tab }: { tab: Tab }): ReactElement {
         {!shown.length ? !error && (
           <div className="empty">
             {needle && messages.length ? <p>Nothing matches.</p> : state === 'on' ? <p>Nothing yet. New {mongo ? 'changes' : 'messages'} appear here as they come in.</p>
-              : <p>{mongo ? 'See each change to the documents of a database as it is made. Name collections, or * for all of them.' : engine === 'redis' ? 'See messages as programs send them with PUBLISH. Names may hold a wildcard, such as orders:*.' : 'See messages as programs send them with NOTIFY. Name the channels, separated by commas.'}</p>}
+              : <p>{mongo ? 'See each change to the documents of a database as it is made. Name collections, or * for all of them.' : kafka ? 'See each message as it arrives. Name topics, separated by commas, or * for all of them. Nothing is marked as read.' : engine === 'redis' ? 'See messages as programs send them with PUBLISH. Names may hold a wildcard, such as orders:*.' : 'See messages as programs send them with NOTIFY. Name the channels, separated by commas.'}</p>}
           </div>
         ) : (
           <table>
-            <thead><tr><th>Time</th><th>{mongo ? 'Change' : 'Channel'}</th><th>{mongo ? 'Document' : 'Message'}</th></tr></thead>
+            <thead><tr><th>Time</th><th>{mongo ? 'Change' : kafka ? 'Topic' : 'Channel'}</th><th>{mongo ? 'Document' : 'Message'}</th></tr></thead>
             <tbody>
               {shown.slice(0, SHOWN).map((m) => (
                 <tr key={m.n} tabIndex={0} aria-selected={m.n === picked} onClick={() => setPicked(m.n)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPicked(m.n) } }}>
@@ -135,7 +137,7 @@ export function LiveTab({ tab }: { tab: Tab }): ReactElement {
         <span className="grow" />
         {!mongo && !profile?.readOnly && (
           <form className="live-send" onSubmit={(e) => { e.preventDefault(); void send() }}>
-            <input aria-label="Channel to send to" placeholder="Channel" value={to} spellCheck={false} onChange={(e) => setTo(e.target.value)} />
+            <input aria-label={kafka ? 'Topic to send to' : 'Channel to send to'} placeholder={kafka ? 'Topic' : 'Channel'} value={to} spellCheck={false} onChange={(e) => setTo(e.target.value)} />
             <input aria-label="Message to send" placeholder="Message" value={text} onChange={(e) => setText(e.target.value)} />
             <button>Send</button>
           </form>

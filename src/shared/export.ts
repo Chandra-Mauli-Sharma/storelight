@@ -1,3 +1,4 @@
+import { insertKafka, KAFKA_COLUMNS, kafkaLine } from './kafka'
 import { rowCql } from './cassandra'
 import { cypherColumn, cypherRow, insertCypher, NODES } from './cypher'
 import { FIRE_TYPES, fireColumn, fireLine, insertFirestore } from './firestore'
@@ -178,6 +179,21 @@ export function formatter(format: TextFormat, engine: Engine, table: { schema: s
             try { return fireLine(cells, names, typed) } catch { return fireLine(cells, names, plain) }
           }))};\n`
         }
+        return out
+      },
+      close: () => '',
+    }
+  }
+  if (engine === 'kafka') {
+    return {
+      open: (c) => { columns = c; return '' },
+      rows: (rows) => {
+        const names = columns.map((c) => c.name)
+        // Where a message is comes from the server it goes to.
+        const kept = names.every((n) => KAFKA_COLUMNS.includes(n)) && names.includes('value') ? names.filter((n) => n !== 'offset' && n !== 'partition') : names
+        const at = kept.map((n) => names.indexOf(n))
+        let out = ''
+        for (let i = 0; i < rows.length; i += 100) out += `${insertKafka(rows.slice(i, i + 100).map((r) => kafkaLine(at.map((x) => text(r[x]!)), kept, (n) => columns.find((c) => c.name === n)!.kind)), kept, { name: table?.name ?? 'exported' })};\n`
         return out
       },
       close: () => '',

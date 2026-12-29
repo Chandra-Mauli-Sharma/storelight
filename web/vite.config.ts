@@ -6,7 +6,7 @@ import { words } from '../i18n/mark'
 
 const root = resolve(import.meta.dirname, '..')
 /** Other databases need a network connection of their own, which a browser does not give. */
-const LEFT_OUT = /src\/core\/(?:backup|backupMssql|backupOracle|dynamo|duckdb|cassandra|elastic|bigquery|snowflake|trino|athena|influx|couch|qdrant|neo4j|firestore|spanner|redshift|databricks|hana|db2|cosmos|entra|google|clickhouse|mongo|redis|mongoValues|mssql|mysql|pgTools|oracle|postgres|tunnel|proxy|aws|sqliteRemote)\.ts$/
+const LEFT_OUT = /src\/core\/(?:backup|backupMssql|backupOracle|dynamo|duckdb|cassandra|elastic|bigquery|snowflake|trino|athena|influx|couch|qdrant|kafka|kafkaWire|neo4j|firestore|spanner|redshift|databricks|hana|db2|cosmos|entra|google|clickhouse|mongo|redis|mongoValues|mssql|mysql|pgTools|oracle|postgres|tunnel|proxy|aws|sqliteRemote)\.ts$/
 const leaveOut: Plugin = {
   name: 'leave-out', enforce: 'pre',
   load(id) {

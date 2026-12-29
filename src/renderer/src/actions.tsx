@@ -79,7 +79,7 @@ export async function connect(id: string, typed: Secrets = {}): Promise<boolean>
       } catch (error) {
         const info = errorInfo(error)
         // Some servers have no password, so it is asked for once the server wants one.
-        const wanted = info.code === 'NOAUTH' || ((['sqlite', 'duckdb', 'clickhouse', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'snowflake', 'databricks', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
+        const wanted = info.code === 'NOAUTH' || ((['sqlite', 'duckdb', 'clickhouse', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'snowflake', 'databricks', 'trino', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'kafka'].includes(profile.engine)) && ['AUTHENTICATION_FAILED', 'REQUIRED_PASSWORD'].includes(info.code ?? '') && !profile.savedSecrets.includes('password'))
         if (wanted && secrets.password === undefined) {
           if (!(await askPassword())) return false
           continue
@@ -262,7 +262,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
   const mongo = engine === 'mongodb'
   if (action === 'rename' && mongo && object.kind !== 'table') return toast('MongoDB cannot rename a view. Create it again with the new name.', 'bad')
   const elastic = engine === 'elastic'
-  const [table, row] = mongo || engine === 'firestore' ? ['collection', 'document'] : engine === 'qdrant' ? ['collection', 'point'] : elastic ? ['index', 'document'] : engine === 'neo4j' ? (schema === RELATIONSHIPS ? ['type', 'relationship'] : ['label', 'node']) : engine === 'couch' ? ['database', 'document'] : engine === 'influx' ? ['measurement', 'point'] : engine === 'cosmos' ? ['container', 'item'] : ['table', engine === 'dynamo' ? 'item' : 'row']
+  const [table, row] = mongo || engine === 'firestore' ? ['collection', 'document'] : engine === 'kafka' ? ['topic', 'message'] : engine === 'qdrant' ? ['collection', 'point'] : elastic ? ['index', 'document'] : engine === 'neo4j' ? (schema === RELATIONSHIPS ? ['type', 'relationship'] : ['label', 'node']) : engine === 'couch' ? ['database', 'document'] : engine === 'influx' ? ['measurement', 'point'] : engine === 'cosmos' ? ['container', 'item'] : ['table', engine === 'dynamo' ? 'item' : 'row']
   const said = object.kind === 'table' ? table : elastic ? 'alias' : object.kind
   let sql: string
   let next: string | null = object.name
@@ -281,7 +281,7 @@ export async function changeObject(action: 'rename' | 'empty' | 'drop', profile:
       body: <p>{drop ? (object.kind === 'table' ? engine === 'neo4j' ? `This deletes every ${row} with this ${table}${row === 'node' ? ', and the relationships of those nodes' : ''}.` : `This deletes the ${table} and every ${row} in it.` : `This deletes the ${said}. ${relation ? `The ${elastic ? 'indices behind it' : `${table}s it reads`} are` : 'Tables and rows are'} not touched.`) : `This deletes every ${row} and keeps the ${table}.`} It runs on <strong>{profile.name}</strong>{production && ', which is marked as production'}, and cannot be undone.</p>,
     })
     if (!yes) return
-    sql = drop ? dropSql(engine, schema, object) : mongo ? `${mongoCollection(object.name)}.deleteMany({})` : elastic ? `POST ${definitionPath(object.name)}/_delete_by_query?refresh=true&conflicts=proceed\n{ "query": { "match_all": {} } }` : engine === 'qdrant' ? `POST ${qdrantPath(object.name)}/points/delete?wait=true\n{ "filter": {} }` : engine === 'sqlite' || engine === 'influx' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
+    sql = drop ? dropSql(engine, schema, object) : mongo ? `${mongoCollection(object.name)}.deleteMany({})` : elastic ? `POST ${definitionPath(object.name)}/_delete_by_query?refresh=true&conflicts=proceed\n{ "query": { "match_all": {} } }` : engine === 'qdrant' ? `POST ${qdrantPath(object.name)}/points/delete?wait=true\n{ "filter": {} }` : engine === 'sqlite' || engine === 'influx' || engine === 'kafka' ? `DELETE FROM ${name}` : `TRUNCATE TABLE ${name}`
     if (drop) next = null
   }
   const done = await attempt(async () => { await api.applySchema(profile.id, database, [sql]); return true })

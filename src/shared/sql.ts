@@ -5,6 +5,7 @@
  * It does not validate SQL. It only has to be right about where strings, comments
  * and statements begin and end.
  */
+import { judgeKafka, kafkaAiObjection, kafkaLiteral, quoteTopic } from './kafka'
 import { databricksLiteral, databricksOutside, databricksTyped, splitDatabricks } from './databricks'
 import { db2Literal, db2Typed, splitDb2 } from './db2'
 import { hanaLiteral, hanaTyped, splitHana } from './hana'
@@ -486,6 +487,7 @@ export function judge(sql: string, engine: Engine): Judgement {
   if (engine === 'cosmos') return judgeCosmos(sql)
   if (engine === 'neo4j') return judgeCypher(sql)
   if (engine === 'couch') return judgeCouch(sql)
+  if (engine === 'kafka') return judgeKafka(sql)
   if (engine === 'qdrant') return judgeQdrant(sql)
   if (engine === 'firestore') return judgeFirestore(sql)
   if (engine === 'influx') return judgeInflux(sql)
@@ -632,6 +634,7 @@ export function aiReadObjection(sql: string, engine: Engine): string | null {
   if (engine === 'dynamo' || engine === 'cosmos' || engine === 'firestore') return null
   if (engine === 'neo4j') return cypherAiObjection(sql)
   if (engine === 'couch') return couchAiObjection(sql)
+  if (engine === 'kafka') return kafkaAiObjection(sql)
   if (engine === 'qdrant') return qdrantAiObjection(sql)
   if (engine === 'influx') return influxAiObjection(sql)
   return outsideObjection(sql, engine)
@@ -663,6 +666,7 @@ export function quoteIdent(name: string, engine: Engine): string {
   if (engine === 'influx') return influxName(name)
   if (engine === 'neo4j') return cypherName(name)
   if (engine === 'cosmos') return cosmosName(name)
+  if (engine === 'kafka') return quoteTopic(name)
   const q = engine === 'mysql' || engine === 'databricks' ? '`' : '"'
   if (engine === 'mssql') return `[${name.replaceAll(']', ']]')}]`
   if (name.includes('\0')) throw new Error('A name cannot contain a NUL character.')
@@ -673,7 +677,7 @@ const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
 
 export function qualified(schema: string, name: string, engine: Engine): string {
   // A query of Spanner cannot reach another database, DynamoDB has nothing around its tables, and what stands before a measurement of InfluxDB or a label of Neo4j is something else.
-  if (engine === 'spanner' || engine === 'dynamo' || engine === 'cosmos' || engine === 'influx' || engine === 'neo4j') return quoteIdent(name, engine)
+  if (engine === 'spanner' || engine === 'dynamo' || engine === 'cosmos' || engine === 'influx' || engine === 'neo4j' || engine === 'kafka') return quoteIdent(name, engine)
   if (engine === 'firestore') return fireCollection(name)
   if (engine === 'bigquery') {
     const { project, dataset } = datasetParts(schema)
@@ -697,6 +701,7 @@ export function literal(value: string | null, kind: ColumnKind, engine: Engine, 
   if (engine === 'cosmos') return cosmosLiteral(value, kind)
   if (engine === 'neo4j') return cypherLiteral(value, kind)
   if (engine === 'couch') return couchLiteral(value, kind)
+  if (engine === 'kafka') return kafkaLiteral(value, kind)
   if (engine === 'qdrant') return qdrantLiteral(value, kind)
   if (engine === 'firestore') return fireLiteral(value, { number: 'number', text: 'string', temporal: 'timestamp', boolean: 'boolean', binary: 'bytes', json: 'map', other: '' }[kind])
   if (engine === 'influx') return influxLiteral(value, kind)

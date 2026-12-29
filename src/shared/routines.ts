@@ -1,4 +1,5 @@
 /** Scripts for the things in a database that are written in SQL: views, functions, procedures and triggers. */
+import { quoteTopic } from './kafka'
 import { dropCosmos } from './cosmos'
 import { dropDynamo } from './dynamo'
 import { dropCypher } from './cypher'
@@ -39,6 +40,7 @@ export function dropSql(engine: Engine, schema: string, object: Named): string {
   if (engine === 'cosmos') return dropCosmos(object.name)
   if (engine === 'neo4j') return dropCypher(schema, object.name)
   if (engine === 'couch') return `DELETE ${couchPath(object.name)}`
+  if (engine === 'kafka') return `DROP TOPIC ${quoteTopic(object.name)}`
   if (engine === 'qdrant') return `DELETE ${qdrantPath(object.name)}`
   if (engine === 'influx') return `DROP MEASUREMENT ${quoteIdent(object.name, engine)}`
   const name = object.kind === 'trigger' && engine === 'postgres' ? quoteIdent(object.name, engine) : routineName(engine, schema, object)

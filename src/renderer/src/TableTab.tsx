@@ -166,7 +166,9 @@ function DataView({ tab, database, detail: given, bar, active, reloadDetail }: {
   const noun = rowNoun(profile?.engine)
   const redis = profile?.engine === 'redis'
   const editable = detail.kind === 'table' && detail.rowKey.length > 0 && !profile?.readOnly
-  const why = profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? (profile?.engine === 'elastic' ? 'Open the index behind this alias to edit its documents' : 'Views cannot be edited here') : profile?.engine === 'elastic' ? 'A data stream only takes new documents' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : profile?.engine === 'clickhouse' ? 'ClickHouse has no unique keys, so change rows with a query' : isStateless(profile?.engine) || profile?.engine === 'redshift' ? 'This server does not check its keys, so change rows with a query' : profile?.engine === 'cassandra' ? 'Counters and tables of the server cannot be edited here' : profile?.engine === 'dynamo' ? 'This table has no key that can be used here' : 'No primary key, so rows cannot be edited safely'
+  // A message stays as it is, and new ones can be added.
+  const growing = profile?.engine === 'kafka' && !profile.readOnly
+  const why = growing ? 'Messages stay as they are' : profile?.readOnly ? 'Read-only connection' : detail.kind !== 'table' ? (profile?.engine === 'elastic' ? 'Open the index behind this alias to edit its documents' : 'Views cannot be edited here') : profile?.engine === 'elastic' ? 'A data stream only takes new documents' : profile?.engine === 'mongodb' ? 'Time series cannot be edited here' : profile?.engine === 'clickhouse' ? 'ClickHouse has no unique keys, so change rows with a query' : isStateless(profile?.engine) || profile?.engine === 'redshift' ? 'This server does not check its keys, so change rows with a query' : profile?.engine === 'cassandra' ? 'Counters and tables of the server cannot be edited here' : profile?.engine === 'dynamo' ? 'This table has no key that can be used here' : 'No primary key, so rows cannot be edited safely'
 
   useEffect(() => setStatus(tab.id, { edits: pending }), [pending, tab.id])
 
@@ -246,7 +248,8 @@ function DataView({ tab, database, detail: given, bar, active, reloadDetail }: {
     if (profile?.engine === 'firestore' && column?.name === '__name__' && row < loaded.length) return false
     // Redis never changes the type of a key.
     if (redis && column?.name === 'type' && column.type === 'type' && row < loaded.length) return false
-    if (!editable || !column || column.generated || deleted.has(row) || saving) return false
+    if (growing ? row < loaded.length || column?.name === 'offset' : !editable) return false
+    if (!column || column.generated || deleted.has(row) || saving) return false
     if (/^(?:geometry|point|linestring|polygon|multi|geomcollection)/i.test(column.type) && profile?.engine === 'mysql') return false
     return !isClipped(loaded[row]?.[col])
   }
@@ -300,7 +303,7 @@ function DataView({ tab, database, detail: given, bar, active, reloadDetail }: {
     const copy: Draft = {}
     for (const [i, c] of detail.columns.entries()) {
       const cell = rows[row]![i]
-      if (!c.autoIncrement && !c.generated && cell !== undefined) copy[c.name] = cell as string | null
+      if (!c.autoIncrement && !c.generated && cell !== undefined && !(growing && /^(?:partition|offset|time)$/.test(c.name))) copy[c.name] = cell as string | null
     }
     setAdded((all) => [...all, copy])
     setSelection({ anchor: { row: rows.length, col: 0 }, focus: { row: rows.length, col: 0 } })
@@ -340,6 +343,7 @@ function DataView({ tab, database, detail: given, bar, active, reloadDetail }: {
         { label: 'Leave out this value', run: () => add(cell === null ? 'is not null' : '!=') },
       )
     }
+    if (growing) items.push({ heading: 'Make changes' }, { label: at.row < loaded.length ? 'Send it again…' : 'Leave it out', run: () => (at.row < loaded.length ? duplicate(at.row) : removeSelected()) })
     if (editable) {
       const box = selection && [selection.anchor, selection.focus]
       const inside = (r: number, c: number): boolean => !box || (r >= Math.min(...box.map((b) => b.row)) && r <= Math.max(...box.map((b) => b.row)) && c >= Math.min(...box.map((b) => b.col)) && c <= Math.max(...box.map((b) => b.col)))
@@ -442,12 +446,14 @@ function DataView({ tab, database, detail: given, bar, active, reloadDetail }: {
         <button className="quiet" aria-pressed={filterOpen || filters > 0} onClick={() => setFilterOpen(!filterOpen)}><Icon name="filter" />Filter{filters > 0 ? ` (${filters})` : ''}</button>
         <button className="quiet" onClick={() => void go({})} disabled={loading}><Icon name="refresh" />Refresh</button>
         <span className="divider" />
-        {editable ? (
-          <>
+        {(editable || growing) && (
             <button className="quiet" onClick={() => {
               setAdded([...added, {}])
               setSelection({ anchor: { row: rows.length, col: 0 }, focus: { row: rows.length, col: 0 } })
             }}><Icon name="plus" />Add {noun}</button>
+        )}
+        {editable ? (
+          <>
             <button className="quiet" disabled={!selection} onClick={removeSelected}><Icon name="trash" />{selection && deleted.has(selection.focus.row) ? `Keep ${noun}` : `Delete ${noun}`}</button>
             <button className="quiet" disabled={!page} title="Find and replace" onClick={() => setReplacing('')}><Icon name="find" />Replace</button>
             {saves > 0 && <button className="quiet" disabled={pending > 0 || saving} title="Put back what you last saved in this table" onClick={() => void putBack()}><Icon name="undo" />Undo save</button>}
@@ -610,6 +616,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
       {profile?.engine === 'elastic' && <p className="muted">These come from the mapping, and from the documents that were looked at. “text, keyword” is searched by its words, and sorted and grouped as a whole. A field can be added to a mapping, but its type cannot change.</p>}
       {profile?.engine === 'neo4j' && <p className="muted">{detail.schema === 'relationships' ? 'Relationships' : 'Nodes'} have no fixed properties. These were found in a sample of them. New ones can be set with a query, such as SET {detail.schema === 'relationships' ? 'r' : 'n'}.name = 'value'.</p>}
       {profile?.engine === 'firestore' && <p className="muted">Documents have no fixed fields. These were found in a sample of them. A sort by a field leaves out the documents that do not have it.</p>}
+      {profile?.engine === 'kafka' && <p className="muted">Every message has these columns. What is inside a JSON value is written as value.total in a query. A message can be added, but never changed.</p>}
       {profile?.engine === 'qdrant' && <p className="muted">Points have no fixed fields. These were found in a sample of them. To sort by a field, it needs an index. “Contains” finds whole words.</p>}
       {profile?.engine === 'couch' && <p className="muted">Documents have no fixed fields. These were found in a sample of them. To sort by a field, it needs an index.</p>}
       {profile?.engine === 'influx' && <p className="muted">A point is known by its time and its tags. Tags are texts that points are found by, and fields hold what was measured. New ones appear when a point with them is written.</p>}
@@ -623,7 +630,7 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
         <Designer target={{ profile, database: tab.database, schema: tab.schema, detail }} onClose={() => setChanging(false)}
           onDone={(name) => { setChanging(false); void tableChanged(tab.connectionId, tab.database, tab.schema, tab.table, name, 'structure') }} />
       )}
-      <h3>{sql || profile?.engine === 'cassandra' || profile?.engine === 'dynamo' || profile?.engine === 'cosmos' || profile?.engine === 'influx' ? 'Columns' : profile?.engine === 'neo4j' ? 'Properties' : 'Fields'}</h3>
+      <h3>{sql || profile?.engine === 'cassandra' || profile?.engine === 'dynamo' || profile?.engine === 'cosmos' || profile?.engine === 'influx' || profile?.engine === 'kafka' ? 'Columns' : profile?.engine === 'neo4j' ? 'Properties' : 'Fields'}</h3>
       <table>
         <thead><tr><th>Name</th><th>Type</th><th>Null</th><th>Default</th><th>Notes</th></tr></thead>
         <tbody>
@@ -638,8 +645,8 @@ function Structure({ tab, detail }: { tab: Tab; detail: TableDetail }): ReactEle
           ))}
         </tbody>
       </table>
-      {profile?.engine !== 'redis' && profile?.engine !== 'elastic' && profile?.engine !== 'influx' && <h3>{profile?.engine === 'cassandra' || profile?.engine === 'dynamo' || profile?.engine === 'cosmos' ? 'Keys and indexes' : 'Indexes'}</h3>}
-      {profile?.engine === 'redis' || profile?.engine === 'elastic' || profile?.engine === 'influx' ? null : detail.indexes.length ? (
+      {profile?.engine !== 'redis' && profile?.engine !== 'elastic' && profile?.engine !== 'influx' && profile?.engine !== 'kafka' && <h3>{profile?.engine === 'cassandra' || profile?.engine === 'dynamo' || profile?.engine === 'cosmos' ? 'Keys and indexes' : 'Indexes'}</h3>}
+      {profile?.engine === 'redis' || profile?.engine === 'elastic' || profile?.engine === 'influx' || profile?.engine === 'kafka' ? null : detail.indexes.length ? (
         <table>
           <thead><tr><th>Name</th><th>Columns</th><th>Unique</th><th>Method</th></tr></thead>
           <tbody>{detail.indexes.map((i) => <tr key={i.name}><td>{i.name}</td><td className="mono">{i.columns.join(', ')}</td><td>{i.unique ? 'Yes' : 'No'}</td><td>{i.method}</td></tr>)}</tbody>

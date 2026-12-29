@@ -86,8 +86,16 @@ const FIRESTORE: Snippet[] = [
   { short: 'add', name: 'Add a document', text: 'db.collection("${collection}").add({ ${field}: ${value}, created: FieldValue.serverTimestamp() })' },
   { short: 'upd', name: 'Change some fields', text: 'db.doc("${collection}/${id}").update({ ${field}: ${value} })' },
 ]
+const KAFKA: Snippet[] = [
+  { short: 'sel', name: 'Newest messages', text: 'SELECT *\nFROM ${topic}\nLIMIT 100;' },
+  { short: 'find', name: 'Messages with a value inside', text: "SELECT *\nFROM ${topic}\nWHERE value.${field} = '${value}'\nLIMIT 100;" },
+  { short: 'time', name: 'Messages of a span of time', text: "SELECT *\nFROM ${topic}\nWHERE time BETWEEN '${from}' AND '${to}'\nORDER BY time;" },
+  { short: 'ins', name: 'Send a message', text: "INSERT INTO ${topic} (key, value)\nVALUES ('${key}', '${value}');" },
+  { short: 'lag', name: 'Who reads a topic, and how far behind', text: 'SHOW GROUPS FROM ${topic};' },
+  { short: 'move', name: 'Let a group read again from a time', text: "ALTER GROUP ${group} MOVE TO '${time}' IN ${topic};" },
+]
 export const builtIn = (engine: Engine): Snippet[] =>
-  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'cosmos' ? COSMOS : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'qdrant' ? QDRANT : engine === 'firestore' ? FIRESTORE : engine === 'neo4j' ? CYPHER : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
+  engine === 'oracle' ? ORACLE : engine === 'elastic' ? ELASTIC : engine === 'cassandra' ? CASSANDRA : engine === 'dynamo' ? DYNAMO : engine === 'cosmos' ? COSMOS : engine === 'influx' ? INFLUX : engine === 'couch' ? COUCH : engine === 'kafka' ? KAFKA : engine === 'qdrant' ? QDRANT : engine === 'firestore' ? FIRESTORE : engine === 'neo4j' ? CYPHER : engine === 'mongodb' || engine === 'redis' ? [] : engine === 'mssql' ? SQL.map((s) => (s.short === 'sel' ? { ...s, text: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${condition};' } : s)) : SQL.filter((s) => engine !== 'clickhouse' || s.short !== 'upd')
 
 /** Why a short name does not work, or null. */
 export function shortProblem(short: string, others: string[]): string | null {
