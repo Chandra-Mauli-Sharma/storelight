@@ -2,6 +2,14 @@
 
 Newest first. Small fixes are left out.
 
+## 1.84 (30 December 2026)
+
+- Connect to Kafka: look at the messages of a topic, newest first, search inside their JSON, listen to new ones, send one, import and export, and see which consumer groups read a topic and how far behind they are
+- MongoDB: back up a database into one file and restore it, compare two databases or the documents of two collections, fill a collection with test data, and draw which collections point at each other
+- ClickHouse: back up and restore, compare structures and rows, manage users and roles, fill tables with test data, and draw the tables
+- PostgreSQL publications and subscriptions: see what a database sends and takes, make, change, pause and remove them, and find replication slots that nobody uses before they fill the disk
+- The team server lets people sign in with Google, Microsoft, Okta or any other service that speaks OpenID Connect. Passwords go on working beside it, or can be turned off
+
 ## 1.83 (30 December 2026)
 
 - Columns your way: drag a column to another place, or choose which ones to show, their order and which stay at the left from one list. Each table remembers it

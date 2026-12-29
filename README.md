@@ -6,7 +6,7 @@
 
 **A fast, careful desktop client for your databases.**
 
-MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite · Turso · Cloudflare D1 · DuckDB · MotherDuck · ClickHouse · BigQuery · Google Spanner · Snowflake · Amazon Redshift · Databricks · SAP HANA · IBM Db2 · Trino · Amazon Athena · InfluxDB · MongoDB · Firestore · CouchDB · Qdrant · Neo4j · Cassandra · ScyllaDB · DynamoDB · Azure Cosmos DB · Elasticsearch · OpenSearch · Redis<br>
+MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite · Turso · Cloudflare D1 · DuckDB · MotherDuck · ClickHouse · BigQuery · Google Spanner · Snowflake · Amazon Redshift · Databricks · SAP HANA · IBM Db2 · Trino · Amazon Athena · InfluxDB · MongoDB · Kafka · Firestore · CouchDB · Qdrant · Neo4j · Cassandra · ScyllaDB · DynamoDB · Azure Cosmos DB · Elasticsearch · OpenSearch · Redis<br>
 macOS · Windows · Linux
 
 [![Newest version](https://img.shields.io/npm/v/storelight?label=version&color=0d6f66)](CHANGELOG.md) [![Tests](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml/badge.svg)](https://github.com/Chandra-Mauli-Sharma/storelight/actions/workflows/check.yml) [![MIT License](https://img.shields.io/badge/license-MIT-0d6f66)](LICENSE) [![Storelight MCP on mcprush](https://mcprush.com/badge/chandra-mauli-sharma-storelight-mcp/score.svg)](https://mcprush.com/to/chandra-mauli-sharma-storelight-mcp?ref=badge) [![M8ven Score](https://m8ven.ai/badge/mcp/chandra-mauli-sharma/storelight)](https://m8ven.ai/mcp/chandra-mauli-sharma/storelight?s=readme)
@@ -87,6 +87,8 @@ Draw its tables and how they are linked, follow foreign keys in both directions,
 - Create and change tables, views, routines and triggers
 - Compare two databases, and get the SQL that makes them alike
 - See what changed in a database, and save it as a migration
+- Look into Kafka topics, search inside messages, and see who is behind
+- Set up PostgreSQL publications and subscriptions, and find slots that fill the disk
 - See dashboards, run saved queries and answer AI tools from your phone, on the same Wi-Fi
 - Use the everyday screens in Chinese, French, German, Hindi, Portuguese or Spanish
 - Add your own ways to copy, show and change things with plugins in JavaScript, which cannot reach the network or your databases
@@ -152,7 +154,7 @@ The [guide for teams](docs/TEAMS.md) covers people, https and backups.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: Chandra-Mauli-Sharma/storelight@v1.83.0
+- uses: Chandra-Mauli-Sharma/storelight@v1.84.0
 ```
 
 The [guide to the check](docs/CHECK.md) lists what it finds and how to allow a change that is meant.

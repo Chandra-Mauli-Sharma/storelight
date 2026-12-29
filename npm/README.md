@@ -4,7 +4,7 @@
 
 # Storelight, a universal database client
 
-**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Spanner, Snowflake, Redshift, Databricks, SAP HANA, Db2, Trino, InfluxDB, MongoDB, CouchDB, Qdrant, Neo4j, Cassandra, DynamoDB, Cosmos DB, Elasticsearch and Redis.**<br>
+**One desktop app for MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB, ClickHouse, BigQuery, Spanner, Snowflake, Redshift, Databricks, SAP HANA, Db2, Trino, InfluxDB, Kafka, MongoDB, CouchDB, Qdrant, Neo4j, Cassandra, DynamoDB, Cosmos DB, Elasticsearch and Redis.**<br>
 SQL editor, data browser, charts, AI help and a built-in MCP server. For macOS, Windows and Linux.
 
 [Website](https://chandra-mauli-sharma.github.io/storelight/) · [Install](#install) · [Features](#features) · [AI and MCP](#ai-and-mcp) · [Questions](#questions) · [Compare](https://chandra-mauli-sharma.github.io/storelight/compare/) · [What is new](https://chandra-mauli-sharma.github.io/storelight/news/)
@@ -34,7 +34,7 @@ No database at hand? [Try it in your browser](https://chandra-mauli-sharma.githu
 | **SQLite** | Query, edit, design tables, views and triggers, back up |
 | **Turso, libSQL and Cloudflare D1** | Query, edit, design tables, views and triggers, back up |
 | **DuckDB** | Query, edit, design tables, macros, query plans, back up |
-| **ClickHouse** | Query, browse, chart, explain, import and export |
+| **ClickHouse** | Query, browse, chart, explain, import and export, back up, compare, manage users |
 | **BigQuery** | The same, with a limit on what a query may read and cost (new) |
 | **Google Spanner** | Query, edit, transactions, design tables, interleaved tables in the diagram (new) |
 | **Snowflake** | The same, with an access token or a private key (new) |
@@ -47,7 +47,8 @@ No database at hand? [Try it in your browser](https://chandra-mauli-sharma.githu
 | **MotherDuck** | Everything that works with a DuckDB file (new) |
 | **Trino** | Every catalog, schema, table, view and function, and queries that join several databases (new) |
 | **InfluxDB** | Versions 1, 2 and 3: measurements as tables with the newest points first, InfluxQL, Flux and SQL, charts, imports and writing points (new) |
-| **MongoDB** | Browse and edit documents, and run commands such as `db.orders.find({ status: "paid" })` |
+| **MongoDB** | Browse and edit documents, and run commands such as `db.orders.find({ status: "paid" })`, back up and compare |
+| **Kafka** | Topics as tables, search inside messages, listen, send, and see how far behind each reader is (new) |
 | **Qdrant** | Collections as tables, points you can edit, filters, search by meaning and imports (new) |
 | **CouchDB** | Databases as tables, documents you can edit, `_find` with filters, views, indexes and imports (new) |
 | **Neo4j** | Nodes and relationships as tables you can edit, Cypher with suggestions, and results drawn as a graph (new) |
