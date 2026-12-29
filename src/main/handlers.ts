@@ -27,6 +27,7 @@ import { createTableSql, draftProblem, type ColumnDraft } from '../shared/ddl'
 import { TableGuess } from '../shared/guess'
 import { standInRows, type PersonalNames } from '../shared/personal'
 import { extensionOf } from '../shared/export'
+import { readCodeTables } from '../core/codeTables'
 import { SheetWriter } from '../core/xlsxWrite'
 import { browseSql, type SqlEngine } from '../shared/rows'
 import { changeRedis, rowToKey } from '../shared/redis'
@@ -715,6 +716,7 @@ export class App {
     definition: (id, database, schema, object) => this.workspace(id).catalog(database, (s) => s.definition(schema, object)),
 
     definitions: (id, database, schema) => this.workspace(id).catalog(database, (s) => readDefinitions(s, schema)),
+    codeTables: (id, database, schema, table) => readCodeTables(this.workspace(id), database, schema, table),
     resultSource: (id, database, sql, columns) => this.workspace(id).resultSource(database, sql, columns),
     run: async (id, request) => {
       const workspace = this.workspace(id)

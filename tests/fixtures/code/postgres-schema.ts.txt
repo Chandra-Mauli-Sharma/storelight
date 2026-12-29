@@ -1,0 +1,61 @@
+import { sql } from 'drizzle-orm'
+import { type AnyPgColumn, bigint, bigserial, boolean, char, customType, date, foreignKey, index, integer, jsonb, numeric, pgSchema, primaryKey, real, smallint, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core'
+
+export const codeSchema = pgSchema('code')
+
+export const orderState = codeSchema.enum('order_state', ['new', 'sent out', "it's gone"])
+
+/** For the types that Drizzle has no function for. */
+const own = customType<{ data: string; config: { type: string }; configRequired: true }>({ dataType: (c) => c.type })
+
+export const customers = codeSchema.table('customers', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  email: varchar('email', { length: 200 }).notNull().unique('customers_email_key'),
+  born: date('born', { mode: 'date' }),
+  tags: text('tags').array().default(sql`'{}'::text[]`).notNull(),
+  extra: jsonb('extra'),
+  active: boolean('active').default(true).notNull(),
+  token: uuid('token').defaultRandom(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+  parentId: bigint('parent_id', { mode: 'number' }).references((): AnyPgColumn => customers.id, { onDelete: 'set null' }),
+})
+
+export const itemNotes = codeSchema.table('item_notes', {
+  id: integer('id').primaryKey(),
+  orderId: integer('order_id'),
+  line: smallint('line'),
+  words: text('words'),
+}, (t) => [
+  foreignKey({ columns: [t.orderId, t.line], foreignColumns: [orderItems.orderId, orderItems.line] }).onDelete('cascade'),
+])
+
+export const logs = codeSchema.table('logs', {
+  at: timestamp('at', { withTimezone: true, mode: 'date' }),
+  words: text('words'),
+})
+
+export const orderItems = codeSchema.table('order_items', {
+  orderId: integer('order_id').notNull().references(() => orders.id),
+  line: smallint('line').notNull(),
+  sku: char('sku', { length: 8 }).notNull(),
+  amount: integer('amount').default(1).notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.orderId, t.line] }),
+])
+
+export const orders = codeSchema.table('orders', {
+  id: integer('id').generatedAlwaysAsIdentity().primaryKey(),
+  customerId: bigint('customer_id', { mode: 'number' }).notNull().references(() => customers.id, { onDelete: 'cascade' }),
+  paidBy: bigint('paid_by', { mode: 'number' }).references(() => customers.id),
+  state: orderState('state').default('new').notNull(),
+  /** With tax, it's all in */
+  total: numeric('total', { precision: 10, scale: 2 }).default('0').notNull(),
+  weight: real('weight'),
+  note: text('note').default("it's"),
+  raw: own('raw', { type: 'bytea' }),
+  at: timestamp('at', { precision: 3, mode: 'date' }),
+  search: own('search', { type: 'tsvector' }),
+  oddName: integer('odd name'),
+}, (t) => [
+  index('orders_by_customer').on(t.customerId, t.state),
+])

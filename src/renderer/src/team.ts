@@ -43,7 +43,7 @@ export async function loadTeam(): Promise<TeamStatus | undefined> {
 }
 
 /** What the server of a team offers in the menus of the sidebar. Anything else would only end in an error. */
-const OFFERED = new Set(['Connect', 'Disconnect', 'New query', 'Open', 'Run…', 'Edit…', 'Unpin', 'Pin to the top', 'Copy name', 'Show definition', 'Rename…', 'Empty…', 'Drop…', 'Find…', 'Show diagram', 'Check up…', 'Compare with…', 'Refresh', 'New table…', 'Where it is used…'])
+const OFFERED = new Set(['Connect', 'Disconnect', 'New query', 'Open', 'Run…', 'Edit…', 'Unpin', 'Pin to the top', 'Copy name', 'Show definition', 'Rename…', 'Empty…', 'Drop…', 'Find…', 'Show diagram', 'Check up…', 'Compare with…', 'Refresh', 'New table…', 'Where it is used…', 'Copy as code…', 'Tables as code…'])
 export const offered = (items: MenuItem[]): MenuItem[] => (inTeam
   ? items.filter((i) => !isAction(i) || OFFERED.has(i.label) || /^New (?:view|function|procedure|trigger|event)…$/.test(i.label))
   : items)

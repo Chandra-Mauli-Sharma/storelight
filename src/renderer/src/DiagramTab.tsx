@@ -5,6 +5,8 @@ import type { TableDraft } from '../../shared/ddl'
 import type { DbErrorInfo } from '../../shared/types'
 import { confirmRun, formatCount } from './actions'
 import { useCommands } from './commands'
+import { codeKinds } from '../../shared/codeFrom'
+import { CodeDialog } from './CodeDialog'
 import { Designer } from './Designer'
 import { ask, Modal } from './dialogs'
 import { Icon } from './icons'
@@ -23,6 +25,7 @@ export function DiagramTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const [view, setView] = useState<View>({ x: 30, y: 30, zoom: 1 })
   const [focus, setFocus] = useState<string | null>(null)
   const [find, setFind] = useState('')
+  const [coding, setCoding] = useState(false)
   const pane = useRef<HTMLDivElement>(null)
 
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
@@ -215,6 +218,8 @@ export function DiagramTab({ tab, active }: { tab: Tab; active: boolean }): Reac
         {moved && <button className="quiet" title="Put every table back in its first place" onClick={tidy}>Tidy up</button>}
         <button className="quiet" onClick={() => void attempt(async () => { await api.copyImage(picture(pane.current!, diagram, at, lines)); toast('Copied the diagram as an image', 'good') })}><Icon name="copy" />Copy image</button>
         <button className="quiet" onClick={() => { void api.copy(mermaid(diagram)); toast('Copied. Paste it into a Markdown file or a wiki that draws Mermaid.') }}><Icon name="copy" />Copy as Mermaid</button>
+        {profile && codeKinds(profile.engine).includes('dbml') && <button className="quiet" title="DBML, or a model for Prisma or Drizzle" onClick={() => setCoding(true)}><Icon name="code" />As code…</button>}
+        {coding && profile && <CodeDialog profile={profile} database={tab.database} schema={tab.schema} first="dbml" onClose={() => setCoding(false)} />}
         <button className="quiet" onClick={() => zoomBy(1 / 1.25)} aria-label="Zoom out">−</button>
         <span className="zoom">{Math.round(view.zoom * 100)}%</span>
         <button className="quiet" onClick={() => zoomBy(1.25)} aria-label="Zoom in">+</button>

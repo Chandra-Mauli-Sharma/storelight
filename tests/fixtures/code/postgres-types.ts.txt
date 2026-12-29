@@ -1,0 +1,73 @@
+export type OrderState = 'new' | 'sent out' | "it's gone"
+
+/** A row of big. */
+export interface Big {
+  id: number | null
+  total: string | null
+}
+
+/** A row of customers. */
+export interface Customer {
+  id: string
+  email: string
+  born: Date | null
+  tags: string[]
+  extra: unknown
+  active: boolean
+  token: string | null
+  created_at: Date
+  parent_id: string | null
+}
+
+/** A row of customers that is not saved yet. */
+export type NewCustomer = Omit<Customer, 'id' | 'born' | 'tags' | 'extra' | 'active' | 'token' | 'created_at' | 'parent_id'> & Partial<Pick<Customer, 'id' | 'born' | 'tags' | 'extra' | 'active' | 'token' | 'created_at' | 'parent_id'>>
+
+/** A row of item_notes. */
+export interface ItemNote {
+  id: number
+  order_id: number | null
+  line: number | null
+  words: string | null
+}
+
+/** A row of item_notes that is not saved yet. */
+export type NewItemNote = Omit<ItemNote, 'order_id' | 'line' | 'words'> & Partial<Pick<ItemNote, 'order_id' | 'line' | 'words'>>
+
+/** A row of logs. */
+export interface Log {
+  at: Date | null
+  words: string | null
+}
+
+/** A row of logs that is not saved yet. */
+export type NewLog = Omit<Log, 'at' | 'words'> & Partial<Pick<Log, 'at' | 'words'>>
+
+/** A row of order_items. */
+export interface OrderItem {
+  order_id: number
+  line: number
+  sku: string
+  amount: number
+}
+
+/** A row of order_items that is not saved yet. */
+export type NewOrderItem = Omit<OrderItem, 'amount'> & Partial<Pick<OrderItem, 'amount'>>
+
+/** A row of orders. */
+export interface Order {
+  id: number
+  customer_id: string
+  paid_by: string | null
+  state: OrderState
+  /** With tax, it's all in */
+  total: string
+  weight: number | null
+  note: string | null
+  raw: Uint8Array | null
+  at: Date | null
+  search: string | null
+  'odd name': number | null
+}
+
+/** A row of orders that is not saved yet. */
+export type NewOrder = Omit<Order, 'id' | 'paid_by' | 'state' | 'total' | 'weight' | 'note' | 'raw' | 'at' | 'search' | 'odd name'> & Partial<Pick<Order, 'paid_by' | 'state' | 'total' | 'weight' | 'note' | 'raw' | 'at' | 'search' | 'odd name'>>

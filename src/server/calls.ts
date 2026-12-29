@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { checkUp } from '../core/checkup'
 import { readDefinitions } from '../core/definitions'
 import type { StreamSink } from '../core/driver'
+import { readCodeTables } from '../core/codeTables'
 import { DbError, toErrorInfo } from '../core/errors'
 import { Rehearsals } from '../core/rehearse'
 import type { Workspace, RowsBack } from '../core/workspace'
@@ -225,6 +226,7 @@ export class Server {
       },
       definition: (id, database, schema, object) => { whole(id); return reading(id).catalog(database, (s) => s.definition(schema, object)) },
       definitions: (id, database, schema) => { whole(id); return reading(id).catalog(database, (s) => readDefinitions(s, schema)) },
+      codeTables: (id, database, schema, table) => { whole(id); return readCodeTables(reading(id), database, schema, table) },
       diagram: (id, database, schema) => { whole(id); return reading(id).catalog(database, (s) => s.diagram(schema)) },
       shape: (id, database, schema) => { whole(id); return reading(id).shape(database, schema) },
       checkUp: (id, database, schema) => { whole(id); return reading(id).catalog(database, (s) => checkUp(s, right(id).profile.engine, schema)) },

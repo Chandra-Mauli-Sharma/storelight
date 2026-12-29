@@ -1,0 +1,44 @@
+Enum "customers_size" {
+  "small"
+  "extra large"
+}
+
+Table "customers" {
+  "id" "bigint unsigned" [pk, increment]
+  "email" varchar(200) [not null, unique]
+  "active" tinyint(1) [not null, default: 1]
+  "size" "customers_size" [not null, default: 'small']
+  "about" json
+  "picture" mediumblob
+  "created_at" timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  "born" date
+  "seen" datetime(3)
+  "since" year
+}
+
+Table "order_items" {
+  "order_id" int [not null]
+  "line" smallint [not null]
+  "sku" char(8) [not null]
+
+  indexes {
+    ("order_id", "line") [pk]
+  }
+}
+
+Table "orders" {
+  "id" int [pk, increment]
+  "customer_id" "bigint unsigned" [not null]
+  "total" decimal(10,2) [not null, default: 0]
+  "weight" double
+  "note" varchar(50) [default: 'none']
+  "place" point
+  "words" longtext
+
+  indexes {
+    ("customer_id") [name: 'by_customer']
+  }
+}
+
+Ref: "order_items"."order_id" > "orders"."id"
+Ref: "orders"."customer_id" > "customers"."id" [delete: cascade]

@@ -1,0 +1,64 @@
+Enum "code"."order_state" {
+  "new"
+  "sent out"
+  "it's gone"
+}
+
+Table "code"."customers" {
+  "id" bigint [pk, increment]
+  "email" varchar(200) [not null, unique]
+  "born" date
+  "tags" "text[]" [not null, default: `'{}'::text[]`]
+  "extra" jsonb
+  "active" boolean [not null, default: true]
+  "token" uuid [default: `gen_random_uuid()`]
+  "created_at" timestamptz [not null, default: `now()`]
+  "parent_id" bigint
+}
+
+Table "code"."item_notes" {
+  "id" integer [pk]
+  "order_id" integer
+  "line" smallint
+  "words" text
+}
+
+Table "code"."logs" {
+  "at" timestamptz
+  "words" text
+}
+
+Table "code"."order_items" {
+  "order_id" integer [not null]
+  "line" smallint [not null]
+  "sku" char(8) [not null]
+  "amount" integer [not null, default: 1]
+
+  indexes {
+    ("order_id", "line") [pk]
+  }
+}
+
+Table "code"."orders" {
+  "id" integer [pk, increment]
+  "customer_id" bigint [not null]
+  "paid_by" bigint
+  "state" "code"."order_state" [not null, default: 'new']
+  "total" numeric(10,2) [not null, default: 0, note: 'With tax, it\'s all in']
+  "weight" real
+  "note" text [default: 'it\'s']
+  "raw" bytea
+  "at" timestamp(3)
+  "search" tsvector
+  "odd name" integer
+
+  indexes {
+    ("customer_id", "state") [name: 'orders_by_customer']
+  }
+}
+
+Ref: "code"."customers"."parent_id" > "code"."customers"."id" [delete: set null]
+Ref: "code"."item_notes".("order_id", "line") > "code"."order_items".("order_id", "line") [delete: cascade]
+Ref: "code"."order_items"."order_id" > "code"."orders"."id"
+Ref: "code"."orders"."customer_id" > "code"."customers"."id" [delete: cascade]
+Ref: "code"."orders"."paid_by" > "code"."customers"."id"

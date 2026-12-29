@@ -1,0 +1,20 @@
+Table "customers" {
+  "id" int [pk, increment]
+  "email" nvarchar(200) [not null, unique]
+  "active" bit [not null, default: true]
+  "words" nvarchar(max)
+  "guid" uniqueidentifier [not null, default: `(newid())`]
+  "created" datetime2(7) [not null, default: `(sysdatetime())`]
+  "version" timestamp [not null]
+}
+
+Table "orders" {
+  "id" bigint [pk]
+  "customer_id" int [not null]
+  "total" decimal(12,3) [not null, default: 0]
+  "state" varchar(20) [default: 'new']
+  "at" datetime
+  "raw" varbinary(max)
+}
+
+Ref: "orders"."customer_id" > "customers"."id" [delete: cascade]

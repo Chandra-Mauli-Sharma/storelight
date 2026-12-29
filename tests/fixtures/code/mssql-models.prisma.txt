@@ -1,0 +1,24 @@
+model Customer {
+  id      Int                      @id @default(autoincrement())
+  email   String                   @unique @db.NVarChar(200)
+  active  Boolean                  @default(true)
+  words   String?                  @db.NVarChar(Max)
+  guid    String                   @default(dbgenerated("(newid())")) @db.UniqueIdentifier
+  created DateTime                 @default(now())
+  version Unsupported("timestamp")
+  orders  Order[]
+
+  @@map("customers")
+}
+
+model Order {
+  id         BigInt    @id
+  customerId Int       @map("customer_id")
+  total      Decimal   @default(0) @db.Decimal(12, 3)
+  state      String?   @default("new") @db.VarChar(20)
+  at         DateTime? @db.DateTime
+  raw        Bytes?    @db.VarBinary(Max)
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("orders")
+}

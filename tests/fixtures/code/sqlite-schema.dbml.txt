@@ -1,0 +1,22 @@
+Table "customers" {
+  "id" integer [pk, increment]
+  "email" text [not null, unique]
+  "active" boolean [not null, default: 1]
+  "created_at" text [default: `CURRENT_TIMESTAMP`]
+  "mood" text [default: 'fine']
+  "size" real
+  "price" decimal(10,2)
+  "picture" blob
+}
+
+Table "orders" {
+  "id" integer [pk, increment]
+  "customer_id" integer [not null]
+  "total" real [default: 0]
+
+  indexes {
+    ("customer_id") [name: 'by_customer']
+  }
+}
+
+Ref: "orders"."customer_id" > "customers"."id" [delete: cascade]

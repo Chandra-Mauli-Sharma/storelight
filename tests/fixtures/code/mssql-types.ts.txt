@@ -1,0 +1,26 @@
+/** A row of customers. */
+export interface Customer {
+  id: number
+  email: string
+  active: number
+  words: string | null
+  guid: string
+  created: Date
+  version: Uint8Array
+}
+
+/** A row of customers that is not saved yet. */
+export type NewCustomer = Omit<Customer, 'version' | 'id' | 'active' | 'words' | 'guid' | 'created'> & Partial<Pick<Customer, 'id' | 'active' | 'words' | 'guid' | 'created'>>
+
+/** A row of orders. */
+export interface Order {
+  id: number
+  customer_id: number
+  total: string
+  state: string | null
+  at: Date | null
+  raw: Uint8Array | null
+}
+
+/** A row of orders that is not saved yet. */
+export type NewOrder = Omit<Order, 'total' | 'state' | 'at' | 'raw'> & Partial<Pick<Order, 'total' | 'state' | 'at' | 'raw'>>

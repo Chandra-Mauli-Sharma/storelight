@@ -27,6 +27,8 @@ import { api } from './request'
 import { inTeam, offered } from './team'
 import { keepStructure } from './CompareTab'
 import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openPeople, openDescribe, openCompare, openMigrations, openSince, openDebug, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { codeKinds } from '../../shared/codeFrom'
+import { CodeDialog } from './CodeDialog'
 import { canTrace, LineageDialog } from './LineageDialog'
 import { ChecksDialog } from './ChecksDialog'
 import { HistoryDialog } from './HistoryDialog'
@@ -99,6 +101,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
   const loadBranches = (): void => void api.branches().then(setBranches, () => {})
   useEffect(loadBranches, [profiles])
   const branchOf = (id: string, database: string): Branch | undefined => branches.find((b) => b.connectionId === id && b.database === database)
+  const [coding, setCoding] = useState<{ profile: ProfileSummary; database: string; schema: string; table?: string } | null>(null)
   const [tracing, setTracing] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [looking, setLooking] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [checking, setChecking] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
@@ -354,6 +357,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         { label: 'Copy name', run: () => void api.copy(object.name) },
         ...(owner.engine === 'redis' || owner.engine === 'firestore' ? [] : [{ label: 'Show definition', run: () => void attempt(async () => newQuery({ title: object.name, connectionId: id, database, sql: await api.definition(id, catalogDatabase(id, database), schema, object) })) }]),
         { heading: 'Copy and compare' },
+        ...(relation && codeKinds(owner.engine).length ? [{ label: 'Copy as code…', run: () => setCoding({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(relation ? [{ label: 'Combine with other data…', run: () => setCombining({ connectionId: id, database: catalogDatabase(id, database), name: object.name === ALL_KEYS ? 'keys' : object.name, source: { browse: { schema, table: object.name, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 } } }) }] : []),
         ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Copy some rows with what belongs to them…', run: () => setCopying({ profile: owner, database, schema, table: object.name, piece: true }) }, ...(branchOf(id, database) ? [{ label: `Compare rows with ${branchOf(id, database)!.origin}`, run: () => { const { origin } = branchOf(id, database)!; openCompare(id, database, schema, object.name, { database: origin, schema: hasSchemas(owner.engine) ? schema : origin }) } }] : []), { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
         { heading: 'Look into it' },
@@ -416,6 +420,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(isRelational(owner.engine) ? [{ label: 'Check up…', run: () => openCheckup(id, database, schema) }, ...(system ? [] : [{ label: 'Personal data…', run: () => openPeople(id, database, schema) }])] : []),
         ...(owner.engine === 'redis' || system || athenaOf(owner) ? [] : [{ label: owner.engine === 'mongodb' || owner.engine === 'firestore' || owner.engine === 'qdrant' ? 'Describe collections…' : owner.engine === 'cosmos' ? 'Describe containers…' : owner.engine === 'elastic' ? 'Describe indices…' : 'Describe tables…', run: () => openDescribe(id, database, schema) }]),
         { heading: 'Copy and compare' },
+        ...(system || !codeKinds(owner.engine).length ? [] : [{ label: 'Tables as code…', run: () => setCoding({ profile: owner, database, schema }) }]),
         ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Move to another database…', run: () => setCopying({ profile: owner, database, schema, whole: true }) }, { label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }, { label: 'Copy a small piece to…', run: () => setCopying({ profile: owner, database, schema, piece: true }) }]),
         ...(!isRelational(owner.engine) || system ? [] : [...(hasSchemas(owner.engine) && branchOf(id, database) ? [{ label: `Compare with ${branchOf(id, database)!.origin}`, run: () => openCompare(id, database, schema, undefined, { database: branchOf(id, database)!.origin, schema }) }] : []), { label: 'Compare with…', run: () => openCompare(id, database, schema) }, { label: 'Migrations…', run: () => openMigrations(id, database, schema) }, { label: 'Keep this structure…', run: () => void keepStructure({ connectionId: id, database, schema }) }, { label: 'See what changed…', run: () => openSince(id, database, schema) }]),
         ...(owner.engine === 'oracle' ? (system ? [] : backups(id, database, schema)) : hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),
@@ -467,6 +472,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
       {branching && <BranchDialog target={branching} onDone={loadBranches} onClose={() => setBranching(null)} />}
       {combining && <CombineDialog from={combining} onClose={() => setCombining(null)} />}
       {copying && <CopyDialog source={copying} onClose={() => setCopying(null)} />}
+      {coding && <CodeDialog {...coding} onClose={() => setCoding(null)} />}
       {tracing && <LineageDialog profile={tracing.profile} database={tracing.database} about={{ schema: tracing.schema, table: tracing.table }} onClose={() => setTracing(null)} />}
       {looking && <HistoryDialog {...looking} onClose={() => setLooking(null)} />}
       {checking && <ChecksDialog {...checking} onClose={() => setChecking(null)} />}

@@ -1,0 +1,23 @@
+model Customer {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  active    Boolean  @default(true)
+  createdAt String?  @default(dbgenerated("CURRENT_TIMESTAMP")) @map("created_at")
+  mood      String?  @default("fine")
+  size      Float?
+  price     Decimal?
+  picture   Bytes?
+  orders    Order[]
+
+  @@map("customers")
+}
+
+model Order {
+  id         Int      @id @default(autoincrement())
+  customerId Int      @map("customer_id")
+  total      Float?   @default(0)
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([customerId], map: "by_customer")
+  @@map("orders")
+}

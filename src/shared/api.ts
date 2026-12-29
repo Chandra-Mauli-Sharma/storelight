@@ -1,6 +1,7 @@
 import type { Health } from './health'
 import type { SlowReport } from './whySlow'
 import type { Brought } from './bring'
+import type { CodeTables } from './codeFrom'
 import type { MoveChoice, MoveCounts, MovePreview, MoveResult } from './moving'
 import type { Discovered } from './found'
 import type { Meaning } from './meanings'
@@ -95,6 +96,8 @@ export interface Requests {
 
   /** The text of the views, routines and triggers of a schema, and how many could not be read. */
   definitions(id: string, database: string, schema: string): { all: Definition[]; left: number }
+  /** One table, or all of a schema, with what is needed to write them as code. */
+  codeTables(id: string, database: string, schema: string, table: string | null): CodeTables
   resultSource(id: string, database: string, sql: string, columns: ResultColumn[]): ResultSource
   run(id: string, request: RunRequest): RunReport
   /** The rows that an UPDATE or DELETE would change now, or null when that cannot be told. */

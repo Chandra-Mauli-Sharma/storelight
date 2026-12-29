@@ -1,0 +1,45 @@
+model Customer {
+  id        BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  email     String        @unique @db.VarChar(200)
+  active    Boolean       @default(true)
+  size      CustomersSize @default(small)
+  about     Json?
+  picture   Bytes?        @db.MediumBlob
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamp(0)
+  born      DateTime?     @db.Date
+  seen      DateTime?
+  since     Int?          @db.Year
+  orders    Order[]
+
+  @@map("customers")
+}
+
+model OrderItem {
+  orderId Int    @map("order_id")
+  line    Int    @db.SmallInt
+  sku     String @db.Char(8)
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([orderId, line])
+  @@map("order_items")
+}
+
+model Order {
+  id         Int                   @id @default(autoincrement())
+  customerId BigInt                @map("customer_id") @db.UnsignedBigInt
+  total      Decimal               @default(0) @db.Decimal(10, 2)
+  weight     Float?
+  note       String?               @default("none") @db.VarChar(50)
+  place      Unsupported("point")?
+  words      String?               @db.LongText
+  customer   Customer              @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  orderItems OrderItem[]
+
+  @@index([customerId], map: "by_customer")
+  @@map("orders")
+}
+
+enum CustomersSize {
+  small
+  extra_large @map("extra large")
+}
