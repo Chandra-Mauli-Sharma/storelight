@@ -345,7 +345,10 @@ describe('AI tools of a person', () => {
     expect(await readFile(join(folder, 'tools.json'), 'utf8')).not.toContain(token)
     expect(tool).not.toHaveProperty('digest')
     const client = await connect(token)
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(['run_query', 'list_forms', 'run_form']))
+    const tools = (await client.listTools()).tools
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['run_query', 'list_forms', 'run_form']))
+    // An AI tool decides from these four whether it may run a tool without asking.
+    for (const t of tools) expect(Object.keys(t.annotations ?? {}), t.name).toEqual(expect.arrayContaining(['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']))
     expect((await client.listTools()).tools.map((t) => t.name)).not.toEqual(expect.arrayContaining(['execute_statement']))
     await ravi.call('removeTool', tool.id)
     expect(await asha.call('teamTools')).toHaveLength(1)

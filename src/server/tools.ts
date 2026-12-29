@@ -350,12 +350,12 @@ function serverFor(gateway: ToolGateway, version: string, tool: KeptTool): Retur
     }
   }
   const said = (done: Awaited<ReturnType<ToolGateway['runForm']>>): unknown => (Array.isArray(done) ? { saved: true, rows_changed: done[0]?.affected ?? null } : done)
-  server.registerTool('list_forms', { title: 'List forms', annotations: { readOnlyHint: true, openWorldHint: false }, inputSchema: z.object({}), description: 'List the forms of the team: queries that are ready to use, with the values each one needs. Look here first, because a form counts and changes things the way the team wants.' }, () => reply(() => ({ forms: gateway.listForms() })))
+  server.registerTool('list_forms', { title: 'List forms', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, inputSchema: z.object({}), description: 'List the forms of the team: queries that are ready to use, with the values each one needs. Look here first, because a form counts and changes things the way the team wants.' }, () => reply(() => ({ forms: gateway.listForms() })))
   server.registerTool('run_form', {
-    title: 'Fill in a form', annotations: { readOnlyHint: !tool.changes, destructiveHint: tool.changes, openWorldHint: false },
+    title: 'Fill in a form', annotations: { readOnlyHint: !tool.changes, destructiveHint: tool.changes, idempotentHint: !tool.changes, openWorldHint: false },
     inputSchema: z.object({ form: z.string().describe('The name from list_forms'), values: z.record(z.string(), z.string()).describe('A value for each name of the form'), reason: z.string().max(500).optional().describe('Why, in plain words. Needed when it changes data') }),
     description: `Run a form with its values.${tool.changes ? ' One that changes data waits until a person says yes in Storelight.' : ''}`,
   }, (a, ctx) => reply(async () => said(await gateway.runForm(a.form, a.values, a.reason ?? '', ctx.mcpReq.signal))))
-  if (tool.changes) server.registerTool('request_status', { title: 'Ask about a change', annotations: { readOnlyHint: true, openWorldHint: false }, inputSchema: z.object({ request: z.string() }), description: 'Learn whether a person has said yes to a change that was waiting. Waits up to 45 seconds for the answer.' }, (a, ctx) => reply(async () => said(await gateway.status(a.request, ctx.mcpReq.signal))))
+  if (tool.changes) server.registerTool('request_status', { title: 'Ask about a change', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, inputSchema: z.object({ request: z.string() }), description: 'Learn whether a person has said yes to a change that was waiting. Waits up to 45 seconds for the answer.' }, (a, ctx) => reply(async () => said(await gateway.status(a.request, ctx.mcpReq.signal))))
   return server
 }
