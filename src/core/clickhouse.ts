@@ -4,6 +4,7 @@ import type { Diagram } from '../shared/diagram'
 import { judge, literal, qualified, quoteIdent, tokenize } from '../shared/sql'
 import type { Cell, ColumnKind, DbObject, ObjectKind, ResultColumn, ResultSet, ServerInfo, ServerProcess, TableDetail } from '../shared/types'
 import { cellSize, clip, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOptions, type OpenOptions, type StreamSink } from './driver'
+import { clickhouseDiagram } from './clickhouseWhole'
 import { DbError } from './errors'
 import { openDoor, type Door } from './http'
 
@@ -304,6 +305,26 @@ export class ClickhouseSession implements DbSession {
     }
   }
 
+  /** Hands over what a query with a format of its own gives, line by line. */
+  async raw(sql: string, onLines: (lines: string[]) => Promise<void>, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    this.begin()
+    const abort = (): void => void this.cancel()
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      await this.lines(sql, false, () => {}, onLines)
+      signal.throwIfAborted()
+    } catch (error) {
+      if (this.current) void this.kill()
+      signal.throwIfAborted()
+      throw error
+    } finally {
+      signal.removeEventListener('abort', abort)
+      await this.killing
+      this.finish()
+    }
+  }
+
   async cancel(): Promise<void> {
     if (!this.current) return
     this.cancelRequested = true
@@ -416,9 +437,7 @@ export class ClickhouseSession implements DbSession {
     return detail
   }
 
-  diagram(): Promise<Diagram> {
-    return Promise.reject(new DbError('ClickHouse tables have no foreign keys to draw.'))
-  }
+  diagram(schema: string): Promise<Diagram> { return clickhouseDiagram(this, schema) }
 
   async columnNames(schema: string): Promise<Record<string, string[]>> {
     const rows = await this.read(`SELECT table, name FROM system.columns WHERE database = ${literal(schema, 'text', 'clickhouse')} AND NOT startsWith(table, '.inner') ORDER BY table, position`)

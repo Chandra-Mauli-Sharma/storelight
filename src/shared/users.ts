@@ -87,6 +87,9 @@ export const GRANT_OPTION = 'GRANT OPTION'
 const MS_DATABASE = ['CONNECT', ...DATA, 'EXECUTE', 'REFERENCES', 'ALTER', 'CREATE TABLE', 'CREATE VIEW', 'CREATE PROCEDURE', 'CREATE FUNCTION', 'VIEW DEFINITION']
 const MS_SCHEMA = [...DATA, 'EXECUTE', 'REFERENCES', 'ALTER', 'VIEW DEFINITION']
 const ORA_SERVER = ['CREATE SESSION', 'CREATE TABLE', 'CREATE VIEW', 'CREATE MATERIALIZED VIEW', 'CREATE SEQUENCE', 'CREATE PROCEDURE', 'CREATE TRIGGER', 'CREATE TYPE', 'CREATE SYNONYM', 'CREATE JOB', 'UNLIMITED TABLESPACE', ...DATA.map((r) => `${r} ANY TABLE`), 'EXECUTE ANY PROCEDURE', 'CREATE USER', 'ALTER USER', 'DROP USER']
+const CH_TABLE = ['SELECT', 'INSERT', 'ALTER', 'CREATE TABLE', 'DROP TABLE', 'TRUNCATE', 'OPTIMIZE']
+const CH_DATABASE = [...CH_TABLE, 'CREATE VIEW', 'DROP VIEW', 'CREATE DICTIONARY', 'DROP DICTIONARY', 'dictGet', 'SHOW']
+const CH_SERVER = [...CH_DATABASE, 'CREATE DATABASE', 'DROP DATABASE', 'CREATE TEMPORARY TABLE', 'KILL QUERY', 'BACKUP', 'SYSTEM', 'ACCESS MANAGEMENT', 'CLUSTER']
 const ORA_TABLE = [...DATA, 'ALTER', 'INDEX', 'REFERENCES']
 
 /** The name that a new account gets on the server. */
@@ -97,6 +100,7 @@ export function rightsFor(kind: ScopeKind, d: Dialect): string[] {
   if (d.engine === 'postgres') return kind === 'database' ? ['CONNECT', 'CREATE', 'TEMPORARY'] : ['USAGE', 'CREATE', ...PG_TABLE, SEQUENCES]
   if (d.engine === 'mssql') return kind === 'database' ? MS_DATABASE : MS_SCHEMA
   if (d.engine === 'oracle') return kind === 'server' ? ORA_SERVER : ORA_TABLE
+  if (d.engine === 'clickhouse') return kind === 'server' ? CH_SERVER : kind === 'database' ? CH_DATABASE : CH_TABLE
   if (kind === 'server') return [...new Set([...MY_DATABASE, ...d.serverRights])]
   return [...(kind === 'table' ? MY_TABLE : MY_DATABASE), ...(d.flavor === 'MariaDB' ? ['DELETE HISTORY'] : [])]
 }
@@ -108,6 +112,8 @@ export function presetRights(preset: Preset, kind: ScopeKind, d: Dialect): strin
   if (d.engine === 'postgres') return preset === 'read' ? ['USAGE', 'SELECT'] : ['USAGE', ...DATA, SEQUENCES]
   if (d.engine === 'mssql') return [...(kind === 'database' ? ['CONNECT'] : []), ...(preset === 'read' ? ['SELECT'] : [...DATA, 'EXECUTE'])]
   if (d.engine === 'oracle') return kind === 'table' ? (preset === 'read' ? ['SELECT'] : DATA) : ['CREATE SESSION', ...(preset === 'read' ? ['SELECT'] : DATA).map((r) => `${r} ANY TABLE`)]
+  // ClickHouse has no right to change rows as such, only two of the ways to alter a table.
+  if (d.engine === 'clickhouse') return preset === 'read' ? ['SELECT', ...(kind === 'table' ? [] : ['dictGet'])] : ['SELECT', 'INSERT', 'ALTER UPDATE', 'ALTER DELETE', ...(kind === 'table' ? [] : ['dictGet'])]
   const view = kind === 'table' ? [] : ['SHOW VIEW']
   return preset === 'read' ? ['SELECT', ...view] : [...DATA, ...view, ...(kind === 'table' ? [] : ['EXECUTE'])]
 }
@@ -180,7 +186,7 @@ function textSql(value: string, d: Dialect): string {
   if (value.includes('\0')) throw new Error('This cannot contain a NUL character.')
   return `'${(d.literalBackslash ? value : value.replaceAll('\\', '\\\\')).replaceAll("'", "''")}'`
 }
-export const accountSql = (a: Account, d: Dialect): string => (d.engine === 'oracle' ? quoteIdent(a.name, 'oracle') : d.engine === 'postgres' || d.engine === 'mssql' ? quoteIdent(a.name, d.engine) : a.host ? `${textSql(a.name, d)}@${textSql(a.host, d)}` : quoteIdent(a.name, 'mysql'))
+export const accountSql = (a: Account, d: Dialect): string => (d.engine === 'oracle' ? quoteIdent(a.name, 'oracle') : d.engine === 'postgres' || d.engine === 'mssql' || d.engine === 'clickhouse' ? quoteIdent(a.name, d.engine) : a.host ? `${textSql(a.name, d)}@${textSql(a.host, d)}` : quoteIdent(a.name, 'mysql'))
 
 function scopeSql(before: Scope | undefined, after: Scope, account: string, d: Dialect): string[] {
   const had = before?.rights ?? {}
@@ -196,6 +202,17 @@ function scopeSql(before: Scope | undefined, after: Scope, account: string, d: D
       const all = plain.length > 1 && !Object.keys(had).length && rightsFor(after.kind, d).every((r) => plain.includes(r))
       out.push(`GRANT ${all ? 'ALL PRIVILEGES' : plain.join(', ') || 'USAGE'} ON ${on} TO ${account}${add.includes(GRANT_OPTION) ? ' WITH GRANT OPTION' : ''}`)
     }
+    return out
+  }
+  if (d.engine === 'clickhouse') {
+    const on = after.kind === 'server' ? '*.*' : `${quoteIdent(after.database, 'clickhouse')}.${after.kind === 'table' ? quoteIdent(after.name, 'clickhouse') : '*'}`
+    const plain = (list: string[]): string[] => list.filter((r) => r !== GRANT_OPTION)
+    const kept = plain(Object.keys(after.rights))
+    if (plain(remove).length) out.push(`REVOKE ${plain(remove).join(', ')} ON ${on} FROM ${account}`)
+    // Passing on belongs to each right, and not to the account.
+    if (remove.includes(GRANT_OPTION) && kept.length) out.push(`REVOKE GRANT OPTION FOR ${kept.join(', ')} ON ${on} FROM ${account}`)
+    const give = add.includes(GRANT_OPTION) ? kept : plain(add)
+    if (give.length) out.push(`GRANT ${give.join(', ')} ON ${on} TO ${account}${after.rights[GRANT_OPTION] ? ' WITH GRANT OPTION' : ''}`)
     return out
   }
   if (d.engine === 'oracle') {

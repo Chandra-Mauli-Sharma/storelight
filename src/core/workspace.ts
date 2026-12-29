@@ -51,6 +51,7 @@ import { RedshiftSession } from './redshift'
 import { SpannerSession } from './spanner'
 import { TrinoSession } from './trino'
 import { ClickhouseSession } from './clickhouse'
+import { backupClickhouse, clickhouseShape } from './clickhouseWhole'
 import { MongoSession, mongoColumn } from './mongo'
 import { backupMongo, mongoShape, restoreMongo } from './mongoWhole'
 import { RedisSession } from './redis'
@@ -1189,7 +1190,7 @@ export class Workspace {
 
   shape(database: string, schema: string): Promise<SchemaShape> {
     const key = `shape:${crypto.randomUUID()}`
-    return this.use(key, database, (session) => (session instanceof MongoSession ? mongoShape(session, schema) : readShape(session, this.profile.engine, schema, true))).finally(() => this.closeSlot(key))
+    return this.use(key, database, (session) => (session instanceof MongoSession ? mongoShape(session, schema) : session instanceof ClickhouseSession ? clickhouseShape(session, schema) : readShape(session, this.profile.engine, schema, true))).finally(() => this.closeSlot(key))
   }
 
   processes(key: string): Promise<ServerProcess[]> {
@@ -1266,7 +1267,7 @@ export class Workspace {
 
   /** Writes a script that builds a MySQL or SQL Server database, or an Oracle schema, again. Returns how many rows it holds. */
   backupScript(database: string, sink: BackupSink, signal: AbortSignal, schema = ''): Promise<number> {
-    return this.apart(database, signal, (session) => (session instanceof MongoSession ? backupMongo(session, database, sink, signal) : this.profile.engine === 'oracle' ? backupOracle(session, schema, sink, signal) : (this.profile.engine === 'mssql' ? backupMssql : backupMysql)(session, database, sink, signal)))
+    return this.apart(database, signal, (session) => (session instanceof MongoSession ? backupMongo(session, database, sink, signal) : session instanceof ClickhouseSession ? backupClickhouse(session, database, sink, signal) : this.profile.engine === 'oracle' ? backupOracle(session, schema, sink, signal) : (this.profile.engine === 'mssql' ? backupMssql : backupMysql)(session, database, sink, signal)))
   }
 
   /** Copies a SQLite file as it is at this moment, also while something is writing to it. */
@@ -1461,7 +1462,7 @@ export class Workspace {
     // These two save each change to a table at once.
     return this.apart(database, signal, async (session) => {
       if (session instanceof MongoSession) return restoreMongo(session, database, text, signal, progress)
-      const together = engine !== 'mysql' && engine !== 'oracle' && !(sqlite && !session.atomic)
+      const together = engine !== 'mysql' && engine !== 'oracle' && engine !== 'clickhouse' && !(sqlite && !session.atomic)
       if (engine === 'oracle') await session.execute(`ALTER SESSION SET CURRENT_SCHEMA = ${quoteIdent(schema, engine)}`, { maxRows: 0 })
       const reader = new ScriptReader(engine)
       let done = 0
@@ -1490,7 +1491,7 @@ export class Workspace {
       for await (const piece of text) for (const sql of reader.push(piece)) await run(sql)
       for (const sql of reader.end()) await run(sql)
       signal.throwIfAborted()
-      if (begun || (!together && !sqlite && done)) await session.execute('COMMIT', { maxRows: 0 })
+      if (begun || (!together && !sqlite && engine !== 'clickhouse' && done)) await session.execute('COMMIT', { maxRows: 0 })
       return done
     })
   }

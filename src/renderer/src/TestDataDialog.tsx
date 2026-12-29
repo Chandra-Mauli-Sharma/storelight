@@ -98,7 +98,7 @@ export function TestDataDialog({ profile, database, schema, table, onDone, onClo
               </tbody>
             </table>
           </div>
-          <p className="muted small">Everything is made up, and email addresses use example.com. {profile.engine === 'mongodb' ? 'The fields are those of the documents that are there now.' : 'Either all rows are added or none.'}</p>
+          <p className="muted small">Everything is made up, and email addresses use example.com. {profile.engine === 'mongodb' ? 'The fields are those of the documents that are there now.' : profile.engine === 'clickhouse' ? 'If something fails, what was added before stays.' : 'Either all rows are added or none.'}</p>
           {production && <label className="field"><span>This writes to production. Type <strong>{profile.name}</strong> to continue</span><input value={typed} disabled={busy} onChange={(e) => setTyped(e.target.value)} /></label>}
         </div>
       )}

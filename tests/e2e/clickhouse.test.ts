@@ -144,6 +144,46 @@ it('runs a query and shows its plan', async () => {
   await shot('plan')
 })
 
+it('backs up, compares and draws a database, and changes who may use it', async () => {
+  const file = join(folder, 'web.sql')
+  await app.evaluate(({ dialog: d }, filePath) => { d.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath })) as never }, file)
+  const menu = async (item: string): Promise<void> => {
+    await page.getByRole('treeitem', { name: 'web', exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: item, exact: true }).click()
+  }
+  await menu('Back up…')
+  await dialog('Back up web').getByRole('button', { name: 'Choose where to save' }).click()
+  await page.getByText('Backed up to web.sql').waitFor()
+  expect(await readFile(file, 'utf8')).toContain('INSERT INTO `visits`')
+
+  await server('CREATE TABLE web.countries (id FixedString(2), name String) ENGINE = MergeTree ORDER BY id')
+  await server('CREATE TABLE web.totals (country_id FixedString(2), n UInt64) ENGINE = MergeTree ORDER BY country_id')
+  await menu('Show diagram')
+  await panel().getByText('guessed from names').waitFor()
+  await shot('diagram')
+  await server('DROP TABLE web.countries')
+  await server('DROP TABLE web.totals')
+
+  await menu('Compare with…')
+  await panel().getByRole('button', { name: 'Compare', exact: true }).waitFor()
+
+  await page.getByRole('treeitem', { name: 'Events', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Users and rights' }).click()
+  await panel().getByRole('button', { name: 'New user' }).click()
+  await panel().getByLabel('Name', { exact: true }).fill('e2e_reader')
+  await panel().getByRole('button', { name: 'Generate' }).click()
+  await panel().getByLabel('Give rights on').selectOption('web')
+  await panel().getByRole('button', { name: 'Add the whole database' }).click()
+  await shot('users')
+  await panel().getByRole('button', { name: 'Review and create' }).click()
+  await dialog('Create this user?').getByText('GRANT SELECT, dictGet ON `web`.*').waitFor()
+  await dialog('Create this user?').getByRole('button', { name: 'Create' }).click()
+  await page.getByText('User created').waitFor()
+  await server('DROP USER e2e_reader')
+  for (const title of ['web diagram', 'Compare web']) await page.getByRole('tab', { name: title }).click().then(() => page.keyboard.press('ControlOrMeta+w'))
+  await page.getByRole('tab', { name: /Query 1/ }).click()
+})
+
 it('sets up the assistant, and says when a key does not work', async () => {
   await panel().locator('.cm-content').press('ControlOrMeta+i')
   await ask().getByLabel('API key').fill('wrong-key')

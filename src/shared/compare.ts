@@ -2,6 +2,7 @@
 import { compareCode, type CodeKind, type CodeShape } from './compareCode'
 import { duckdbDiff, type SequenceShape } from './compareDuckdb'
 import { oracleDiff } from './compareOracle'
+import { clickhouseDiff } from './compareClickhouse'
 import { mongoDiff } from './compareMongo'
 import { sqliteDiff, sqliteScript } from './compareSqlite'
 import { unitOf } from './oracle'
@@ -43,6 +44,8 @@ export interface TableShape {
   partition: string
   /** MongoDB: each option on its own, as the shell writes it. */
   mongo?: Record<string, string>
+  /** ClickHouse: what comes after the columns, by its word. */
+  click?: Record<string, string>
 }
 export interface SchemaShape {
   flavor: ServerInfo['flavor']
@@ -559,6 +562,7 @@ function mssqlDiff(source: SchemaShape, target: SchemaShape): TableDiff[] {
 /** What has to change in `target` to make it like `source`. */
 export function compareSchemas(source: SchemaShape, target: SchemaShape): TableDiff[] {
   if (source.flavor === 'SQLite') return sqliteDiff(source, target)
+  if (source.flavor === 'ClickHouse') return clickhouseDiff(source, target)
   if (source.flavor === 'MongoDB') return mongoDiff(source, target)
   const tables = source.flavor === 'DuckDB' ? duckdbDiff(source, target) : source.flavor === 'Oracle' ? oracleDiff(source, target) : source.flavor === 'SQL Server' ? mssqlDiff(source, target) : source.flavor === 'PostgreSQL' ? postgresDiff(source, target) : mysqlDiff(source, target)
   return [...tables, ...compareCode(source, target, tables)]

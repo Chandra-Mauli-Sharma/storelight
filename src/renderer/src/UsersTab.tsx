@@ -175,6 +175,7 @@ function AccountForm({ draft, isNew, self, info, dialect: d, change }: { draft: 
   const postgres = d.engine === 'postgres'
   const mssql = d.engine === 'mssql'
   const oracle = d.engine === 'oracle'
+  const click = d.engine === 'clickhouse'
   const generate = (): void => {
     change({ password: generatePassword() })
     setVisible(true)
@@ -186,7 +187,7 @@ function AccountForm({ draft, isNew, self, info, dialect: d, change }: { draft: 
       {isNew && (
         <div className="user-line">
           <label className="field"><span>Name</span><input autoFocus value={draft.name} onChange={(e) => change({ name: e.target.value })} /></label>
-          {!postgres && !mssql && !oracle && !(draft.role && d.flavor === 'MariaDB') && <label className="field"><span>Can connect from</span><input value={draft.host} title="A host name or address. % means anywhere." onChange={(e) => change({ host: e.target.value })} /></label>}
+          {!postgres && !mssql && !oracle && !click && !(draft.role && d.flavor === 'MariaDB') && <label className="field"><span>Can connect from</span><input value={draft.host} title="A host name or address. % means anywhere." onChange={(e) => change({ host: e.target.value })} /></label>}
           {d.roles && <label className="check"><input type="checkbox" checked={draft.role} onChange={(e) => change({ role: e.target.checked, password: '', ...(mssql ? { host: e.target.checked ? (d.database ?? '') : '', superuser: false, createDb: false } : {}) })} />A role that others can join, without signing in</label>}
         </div>
       )}
@@ -200,7 +201,7 @@ function AccountForm({ draft, isNew, self, info, dialect: d, change }: { draft: 
       )}
       <div className="user-line checks">
         {postgres && !isNew && <label className="check"><input type="checkbox" checked={!draft.role} disabled={self} onChange={(e) => change({ role: !e.target.checked })} />Can sign in</label>}
-        {!postgres && !isNew && !draft.role && !(mssql && draft.host) && <label className="check"><input type="checkbox" checked={draft.locked} disabled={self} onChange={(e) => change({ locked: e.target.checked })} />Locked, cannot sign in</label>}
+        {!postgres && !click && !isNew && !draft.role && !(mssql && draft.host) && <label className="check"><input type="checkbox" checked={draft.locked} disabled={self} onChange={(e) => change({ locked: e.target.checked })} />Locked, cannot sign in</label>}
         {mssql && !draft.role && !draft.host && (
           <>
             <label className="check"><input type="checkbox" checked={draft.createDb} onChange={(e) => change({ createDb: e.target.checked })} />Can create databases</label>

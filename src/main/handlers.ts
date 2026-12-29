@@ -18,6 +18,8 @@ import { Debugging, readRoutine } from '../core/debugger'
 import { Rehearsals } from '../core/rehearse'
 import { writeSheet } from '../core/sheets'
 import { pickSubset } from '../core/subset'
+import { ClickhouseSession } from '../core/clickhouse'
+import { clickhouseHighest, clickhouseTestContext } from '../core/clickhouseWhole'
 import { mongoColumn, MongoSession } from '../core/mongo'
 import { mongoTestContext, mongoTestRows } from '../core/mongoWhole'
 import { readRights, readUsers } from '../core/users'
@@ -877,7 +879,7 @@ export class App {
       } catch (error) {
         const stopped = job.signal.aborted
         await remember(stopped ? 'Stopped' : toErrorInfo(error).message)
-        if (stopped) throw new DbError(engine === 'mysql' || engine === 'oracle' || engine === 'mongodb' ? 'Stopped. What ran before that stays in the database.' : 'Stopped. Nothing was changed.', { code: 'STOPPED' })
+        if (stopped) throw new DbError(engine === 'mysql' || engine === 'oracle' || engine === 'mongodb' || engine === 'clickhouse' ? 'Stopped. What ran before that stays in the database.' : 'Stopped. Nothing was changed.', { code: 'STOPPED' })
         throw error
       } finally {
         this.exports.delete(jobId)
@@ -1319,7 +1321,11 @@ export class App {
     },
     testData: async (id, database, schema, table) => {
       const workspace = this.workspace(id)
-      return workspace.catalog(database, async (s) => (s instanceof MongoSession ? mongoTestContext(s, schema, table, false) : testDataContext(s, workspace.profile.engine, await s.describeTable(schema, table), false)))
+      return workspace.catalog(database, async (s) => {
+        if (!(s instanceof ClickhouseSession)) return s instanceof MongoSession ? mongoTestContext(s, schema, table, false) : testDataContext(s, workspace.profile.engine, await s.describeTable(schema, table), false)
+        const detail = await s.describeTable(schema, table)
+        return clickhouseTestContext(detail, await clickhouseHighest(s, detail))
+      })
     },
     fillTable: async (id, database, schema, table, { jobId, plan, count }) => {
       const workspace = this.workspace(id)
@@ -1331,8 +1337,9 @@ export class App {
       const at = Date.now()
       let reported = 0
       try {
-        const context = await workspace.catalog(database, async (s) => (s instanceof MongoSession ? mongoTestContext(s, schema, table, true) : testDataContext(s, engine, await s.describeTable(schema, table), true)))
-        const { columns, batches, detail } = engine === 'mongodb' ? mongoTestRows(context, plan, count, Math.random) : { ...testRows(context, plan, engine, count, Math.random), detail: context.detail }
+        const real = engine === 'clickhouse' ? await this.describe(id, database, schema, table) : null
+        const context = await workspace.catalog(database, async (s) => (s instanceof ClickhouseSession ? clickhouseTestContext(real!, await clickhouseHighest(s, real!)) : s instanceof MongoSession ? mongoTestContext(s, schema, table, true) : testDataContext(s, engine, await s.describeTable(schema, table), true)))
+        const { columns, batches, detail } = engine === 'mongodb' ? mongoTestRows(context, plan, count, Math.random) : { ...testRows(context, plan, engine, count, Math.random), detail: real ?? context.detail }
         const rows = await workspace.importRows(database, detail, columns, batches, job.signal, (n) => {
           if (Date.now() - reported < 200) return
           reported = Date.now()

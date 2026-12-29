@@ -32,6 +32,7 @@ export function DiagramTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const engine = profile?.engine
   const graph = engine === 'neo4j'
   const mongo = engine === 'mongodb'
+  const click = engine === 'clickhouse'
   const place = `diagram/${JSON.stringify([tab.connectionId, tab.database, tab.schema])}`
   // What is drawn and not made yet is kept, like the places of the tables.
   const [plan, setPlan] = useState(() => revive(localStorage.getItem(`${place}/plan`)))
@@ -213,7 +214,7 @@ export function DiagramTab({ tab, active }: { tab: Tab; active: boolean }): Reac
     <div className="tab-body">
       <div className="toolbar">
         <div className="search"><Icon name="search" size={14} /><input aria-label="Find a table" placeholder="Find a table" value={find} onChange={(e) => setFind(e.target.value)} /></div>
-        <span className="muted">{plural(diagram.tables.length, graph ? 'label' : mongo ? 'collection' : 'table')}, {plural(diagram.keys.length, graph ? 'connection' : mongo ? 'link' : 'foreign key')}</span>
+        <span className="muted">{plural(diagram.tables.length, graph ? 'label' : mongo ? 'collection' : 'table')}, {plural(diagram.keys.length, graph ? 'connection' : mongo || click ? 'link' : 'foreign key')}{(mongo || click) && diagram.keys.length > 0 && <span className="small" title={mongo ? 'A line is drawn where values of one collection are the _id of documents in another, in a sample of both.' : 'ClickHouse has no foreign keys. A line is drawn where a name such as customer_id belongs to a table.'}>{mongo ? ' found in a sample' : ' guessed from names'}</span>}</span>
         {drawing && <button className="quiet" onClick={() => setDesigning({ draft: null })}><Icon name="plus" size={13} />Draw a table</button>}
         <span className="grow" />
         {moved && <button className="quiet" title="Put every table back in its first place" onClick={tidy}>Tidy up</button>}

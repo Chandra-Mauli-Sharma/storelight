@@ -1,5 +1,5 @@
 import { isFile, type Engine } from '../shared/types'
-import { accountSql, parseMysqlGrants, SEQUENCES, type Account, type DbUser, type Dialect, type Scope, type UserRights, type UsersInfo } from '../shared/users'
+import { accountSql, GRANT_OPTION, parseMysqlGrants, SEQUENCES, type Account, type DbUser, type Dialect, type Scope, type UserRights, type UsersInfo } from '../shared/users'
 import { literal, quoteIdent } from '../shared/sql'
 import type { DbSession } from './driver'
 import { DbError } from './errors'
@@ -19,6 +19,7 @@ export async function readUsers(session: DbSession, engine: Engine): Promise<Use
   if (isFile(engine)) throw new DbError('A database file has no users.')
   if (engine === 'mssql') return mssqlUsers(session)
   if (engine === 'oracle') return oracleUsers(session)
+  if (engine === 'clickhouse') return clickhouseUsers(session)
   const read = reader(session)
   const { flavor } = await session.serverInfo()
   if (engine === 'postgres') {
@@ -71,6 +72,7 @@ export async function readUsers(session: DbSession, engine: Engine): Promise<Use
 export async function readRights(session: DbSession, engine: Engine, account: Account, dialect: Dialect): Promise<UserRights> {
   if (engine === 'mssql') return mssqlRights(session, account, dialect)
   if (engine === 'oracle') return oracleRights(session, account)
+  if (engine === 'clickhouse') return clickhouseRights(session, account)
   const read = reader(session)
   if (engine === 'mysql') {
     const lines = (await read(`SHOW GRANTS FOR ${accountSql(account, dialect)}`)).map((r) => r[0]!)
@@ -163,6 +165,61 @@ async function oracleRights(session: DbSession, account: Account): Promise<UserR
   for (const [owner, name, column, right] of await asDba(read(`SELECT owner, table_name, column_name, privilege FROM dba_col_privs WHERE grantee = ${who} ORDER BY 1, 2, 3, 4`))) other.push(`${right} on ${owner}.${name} (${column})`)
   return { scopes: [...scopes.values()], other }
 }
+
+const asManager = <T>(work: Promise<T>): Promise<T> => work.catch((error: unknown) => {
+  if (error instanceof DbError && error.info.code === 'ACCESS_DENIED') throw new DbError('This user may not see the accounts of the server.', { code: 'NOT_ALLOWED', hint: 'Connect as a user with access_management, or ask for GRANT ACCESS MANAGEMENT ON *.*.' })
+  throw error
+})
+
+async function clickhouseUsers(session: DbSession): Promise<UsersInfo> {
+  const read = reader(session)
+  const users = await asManager(read('SELECT name, storage, toString(auth_type) FROM system.users ORDER BY name'))
+  const roles = await asManager(read('SELECT name, storage FROM system.roles ORDER BY name'))
+  const members = await asManager(read('SELECT ifNull(user_name, role_name), granted_role_name, isNull(user_name) FROM system.role_grants ORDER BY 2'))
+  const [self] = await read('SELECT currentUser()')
+  const plain = { host: '', locked: false, superuser: false, createDb: false, createRole: false }
+  const memberOf = (name: string, role: boolean): Account[] => members.filter((m) => m[0] === name && (m[2] === '1') === role).map((m) => ({ name: m[1]!, host: '' }))
+  // What is written in a file on the server cannot be changed from here.
+  const fixed = (storage: string | null | undefined): boolean => /^(?:users_xml|ldap|config)/i.test(storage ?? '')
+  return {
+    self: { name: self![0]!, host: '' },
+    dialect: { engine: 'clickhouse', flavor: 'ClickHouse', roles: true, literalBackslash: false, literalNames: true, serverRights: [] },
+    users: [
+      ...users.map(([name, storage, how]): DbUser => ({ ...plain, name: name!, role: false, memberOf: memberOf(name!, false), system: fixed(storage), noPassword: !/password/.test(how ?? '') })),
+      ...roles.map(([name, storage]): DbUser => ({ ...plain, name: name!, role: true, memberOf: memberOf(name!, true), system: fixed(storage) })),
+    ].sort((a, b) => Number(a.system) - Number(b.system)),
+  }
+}
+
+async function clickhouseRights(session: DbSession, account: Account): Promise<UserRights> {
+  const who = literal(account.name, 'text', 'clickhouse')
+  const scopes = new Map<string, Scope>()
+  const other: string[] = []
+  for (const [right, database, table, column, partly, passes, object] of await asManager(reader(session)(
+    `SELECT access_type, database, table, column, is_partial_revoke, grant_option, ${await hasObject(session) ? 'access_object' : "''"} FROM system.grants WHERE ifNull(user_name, role_name) = ${who} ORDER BY database, table, access_type`,
+  ))) {
+    if (column !== null || partly === '1' || object) {
+      other.push(`${partly === '1' ? 'NOT ' : ''}${right}${column === null ? '' : ` (${column})`} on ${object || (database === null ? '*.*' : `${database}.${table ?? '*'}`)}`)
+      continue
+    }
+    const key = JSON.stringify([database, table])
+    const scope = scopes.get(key) ?? { kind: database === null ? 'server' : table === null ? 'database' : 'table', database: database ?? '', name: table ?? '', rights: {}, everyone: [] }
+    scope.rights[right!] = 'all'
+    if (passes === '1') scope.rights[GRANT_OPTION] = 'all'
+    scopes.set(key, scope)
+  }
+  // The server takes some rights apart into many. All of them together are still the one that was given.
+  const server = scopes.get(JSON.stringify([null, null]))
+  if (server && !server.rights['ACCESS MANAGEMENT']) {
+    const parts = (await reader(session)("SELECT privilege FROM system.privileges WHERE parent_group = 'ACCESS MANAGEMENT'")).map((r) => r[0]!)
+    if (parts.length && parts.every((p) => server.rights[p])) {
+      for (const p of parts) delete server.rights[p]
+      server.rights['ACCESS MANAGEMENT'] = 'all'
+    }
+  }
+  return { scopes: [...scopes.values()], other }
+}
+const hasObject = async (session: DbSession): Promise<boolean> => (await reader(session)("SELECT count() FROM system.columns WHERE database = 'system' AND table = 'grants' AND name = 'access_object'"))[0]?.[0] === '1'
 
 async function mssqlUsers(session: DbSession): Promise<UsersInfo> {
   const read = reader(session)

@@ -60,6 +60,11 @@ export function restoreObjection(sql: string, database: string, engine: Engine):
     const [, what] = /^(?:alter\s+session\s+set\s+(current_schema)|(?:create|alter|drop)\s+(user|pluggable\s+database)|(conn(?:ect)?)\b)/i.exec(sql.replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, ''))?.filter(Boolean) ?? []
     return what ? 'This file makes accounts or goes to a schema of its own choice, so it is not for one schema. Remove that part, or run it in a query tab.' : null
   }
+  if (engine === 'clickhouse') {
+    const bare = sql.replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, '')
+    if (/^(?:use\b|(?:create|drop|attach|detach|rename)\s+database\b)/i.test(bare)) return 'This file makes, changes or goes to a database of its own choice. Remove that part, and restore it into a database that exists.'
+    return /^(?:create|alter|drop)\s+(?:user|role|quota|row\s+policy|settings\s+profile)\b|^(?:grant|revoke|system)\b/i.test(bare) ? 'This file changes accounts or the server itself, which a file for one database should not do.' : null
+  }
   if (engine !== 'mysql') return null
   // mysqldump hides some commands in comments that MySQL runs.
   const bare = sql.replace(/^\/\*M?!\d*\s*/, '').replace(/\/\*[\s\S]*?\*\//g, ' ')

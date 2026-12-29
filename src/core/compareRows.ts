@@ -45,7 +45,9 @@ export async function compareRows(source: TablePlace, target: TablePlace, ignore
   return source.workspace.apart(source.database, signal, (from) => target.workspace.apart(target.database, signal, async (to) => {
     const [a, b] = from instanceof MongoSession && to instanceof MongoSession ? await mongoDetails(from, source, to, target, signal)
       : await Promise.all([from.describeTable(source.schema, source.table), to.describeTable(target.schema, target.table)])
+    const whole = engine === 'clickhouse' && !(await clickhouseKey([[from, a], [to, b]]))
     const { pairs, notes } = matchColumns(a, b, ignore)
+    if (whole) notes.push('No columns tell the rows apart, so whole rows are compared, and rows that are there more than once count as one')
     const columns = pairs.map((p) => p.to)
     const keys = b.rowKey.length
     const read = (session: DbSession, detail: TableDetail, names: string[], note: string, each: (row: Row, key: string) => void): Promise<void> => {
@@ -56,7 +58,7 @@ export async function compareRows(source: TablePlace, target: TablePlace, ignore
           progress(note, count += rows.length)
         }, signal)
       }
-      return session.stream(`SELECT ${names.map((n) => quoteIdent(n, engine)).join(', ')} FROM ${qualified(detail.schema, detail.name, engine)}`, {
+      return session.stream(`SELECT ${whole ? 'DISTINCT ' : ''}${names.map((n) => quoteIdent(n, engine)).join(', ')} FROM ${qualified(detail.schema, detail.name, engine)}`, {
         columns: () => {},
         rows: async (rows) => {
           for (const row of rows as Row[]) each(row, digest(row.slice(0, keys)))
@@ -64,7 +66,7 @@ export async function compareRows(source: TablePlace, target: TablePlace, ignore
         },
       }, signal)
     }
-    if (engine !== 'mongodb') await Promise.all([begin(from, engine), begin(to, engine)])
+    if (engine !== 'mongodb' && engine !== 'clickhouse') await Promise.all([begin(from, engine), begin(to, engine)])
 
     const wanted = new Map<string, string>()
     await read(from, a, pairs.map((p) => p.from), `Reading ${source.table}`, (row, key) => {
@@ -112,6 +114,21 @@ export async function compareRows(source: TablePlace, target: TablePlace, ignore
     rows.push(...extra.map((have): RowDiff => ({ status: 'extra', want: null, have })))
     return { detail: b, columns, counts, rows: listed ? rows : null, notes }
   }))
+}
+
+/** ClickHouse has no unique keys, so the columns that a table is sorted by are only its key when no two rows share them. Returns whether they are. */
+async function clickhouseKey(sides: [DbSession, TableDetail][]): Promise<boolean> {
+  const orders = sides.map(([, t]) => (t.pageOrder ?? []).filter((n) => t.columns.some((c) => c.name === n && !c.generated)))
+  let unique = orders[0]!.length > 0 && orders[0]!.length === (sides[0]![1].pageOrder ?? []).length && orders[0]!.join('\n') === orders[1]!.join('\n')
+  for (const [session, t] of sides) {
+    if (!unique) break
+    const list = orders[0]!.map((n) => quoteIdent(n, 'clickhouse')).join(', ')
+    const [set] = await session.execute(`SELECT count() = uniqExact(${list}) FROM ${qualified(t.schema, t.name, 'clickhouse')}`, { maxRows: 1 })
+    unique = /^(?:1|true)$/.test(String(set!.rows[0]?.[0]))
+  }
+  const shared = sides[1]![1].columns.filter((c) => !c.generated && sides[0]![1].columns.some((x) => x.name === c.name)).map((c) => c.name)
+  for (const [, t] of sides) t.rowKey = unique ? orders[0]! : shared
+  return unique
 }
 
 /** The fields of both collections, so that each value is written alike on both sides. */

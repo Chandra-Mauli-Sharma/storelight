@@ -1,7 +1,7 @@
 /** Writes the SQL that makes the rows of one table like those of another. */
 import { changeSql, chunkRows, insertSql, rowValues } from './rows'
 import { changeMongo } from './mongo'
-import { literal, qualified, quoteIdent } from './sql'
+import { literal, qualified, quoteIdent, typedLiteral } from './sql'
 import type { Engine, RowChange, TableDetail } from './types'
 
 export type RowStatus = 'missing' | 'different' | 'extra'
@@ -40,6 +40,19 @@ export function rowsScript(report: RowsReport, statuses: Set<RowStatus>, engine:
     ? { ...report.detail, columns: report.detail.columns.map((c) => (c.kind === 'other' && shapes.has(c.name) ? { ...c, kind: 'binary' } : c)) } : report.detail
   const kept = new Set(report.detail.columns.filter((c, i) => c.kind === detail.columns[i]!.kind).map((c) => c.name))
   const key = (row: (string | null)[]): Record<string, string> => Object.fromEntries(detail.rowKey.map((name) => [name, row[columns.indexOf(name)]!]))
+  if (engine === 'clickhouse') {
+    // A change of a row is a heavy thing here, so it is taken out and put in again.
+    const gone = rows.filter((r) => r.have).map((r) => `(${detail.rowKey.map((name) => {
+      const c = detail.columns.find((x) => x.name === name)!
+      const [col, value] = [quoteIdent(name, engine), r.have![columns.indexOf(name)]!]
+      return value === null ? `isNull(${col})` : /^[+-]?nan$/i.test(value) && c.kind === 'number' ? `isNaN(${col})` : /^JSON|^Object/.test(c.type) ? `toString(${col}) = ${literal(value, 'text', engine)}` : `${col} = ${typedLiteral(value, c, engine)}`
+    }).join(' AND ')})`)
+    const table = qualified(detail.schema, detail.name, engine)
+    const out: string[] = []
+    for (let i = 0; i < gone.length; i += 200) out.push(`DELETE FROM ${table} WHERE ${gone.slice(i, i + 200).join('\n  OR ')}`)
+    for (const part of chunkRows(rows.filter((r) => r.want).map((r) => r.want!))) out.push(insertSql(columns, part.map((r) => rowValues(r, columns, detail, engine)), detail, engine))
+    return `${out.join(';\n')};\n`
+  }
   const change = (c: RowChange): string => changeSql(c, detail, engine)
   const of = (status: RowStatus): RowDiff[] => rows.filter((r) => r.status === status)
   const time = engine === 'mysql' && detail.columns.some((c) => c.type.startsWith('timestamp'))

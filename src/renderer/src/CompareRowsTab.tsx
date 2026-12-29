@@ -102,7 +102,7 @@ export function CompareRowsTab({ tab, table, active }: { tab: Tab; table: string
         </div>
       )}
       {found?.notes.map((n) => <p key={n} className="muted small" style={{ margin: '6px 14px 0' }}>{n}.</p>)}
-      {!found || !counts ? !error && <p className="empty">{busy ? 'Reading both tables' : self ? 'This is the same table. Choose another one.' : 'Choose the table that should become like this one. Rows are matched by their primary key. Nothing changes until you run the SQL.'}</p>
+      {!found || !counts ? !error && <p className="empty">{busy ? 'Reading both tables' : self ? 'This is the same table. Choose another one.' : engine === 'mongodb' ? 'Choose the collection that should become like this one. Documents are matched by their _id. Nothing changes until you run the commands.' : engine === 'clickhouse' ? 'Choose the table that should become like this one. Rows are matched by the columns that the table is sorted by, or whole when those repeat. Nothing changes until you run the SQL.' : 'Choose the table that should become like this one. Rows are matched by their primary key. Nothing changes until you run the SQL.'}</p>
         : !total ? <p className="empty">The rows are the same. {formatCount(counts.same)} compared.</p> : (
           <>
             <div className="row-choices">
