@@ -7,7 +7,7 @@ import { profileOf } from '../../src/shared/found'
 /** The ports of the test servers, in place of the usual ones. */
 const PORTS: Record<string, number[]> = {
   mysql: [33061, 33062], postgres: [54321], mssql: [14331], mongodb: [27018], redis: [63791, 63792], clickhouse: [18123], elastic: [19200, 19201], oracle: [11521], cassandra: [19042], dynamo: [18000], trino: [18081],
-  influx: [18086, 18087, 18088], couch: [15984], qdrant: [16333], neo4j: [17474], cosmos: [18181],
+  influx: [18086, 18087, 18088], couch: [15984], qdrant: [16333], neo4j: [17474], cosmos: [18181], kafka: [19092],
 }
 const inDocker = (await discover('/nowhere', [])).servers
 

@@ -46,7 +46,8 @@ jobs:
       - run: npm ci
       - run: npm run build && npm run build:web && npm run build:server
       - name: Start the test databases
-        run: npm run db:up
+        # InfluxDB now and then stops halfway through setting itself up, and starting it again helps.
+        run: npm run db:up || (docker compose -f tests/docker-compose.yml restart influx2; npm run db:up)
       # The tests of the app use the tables that these leave behind.
       - run: npm run test:integration
       - name: Test the app, with a real keychain
