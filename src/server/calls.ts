@@ -74,7 +74,7 @@ export class Server {
   /** Files that wait to be fetched, each once. */
   private readonly files = new Map<string, { person: string; path: string; name: string; until: number }>()
 
-  constructor(private readonly folder: string, readonly team: Team, private readonly forms: Forms, private readonly tools: Tools, private readonly version: string) {
+  constructor(private readonly folder: string, readonly team: Team, private readonly forms: Forms, private readonly tools: Tools, private readonly version: string, private readonly company: { name: string; only: boolean } | null = null) {
     const may = (person: TeamPerson, id: string | null): boolean => { if (!id) return true; try { team.right(person, id); return true } catch { return false } }
     this.queries = new Shelf(join(folder, 'queries.json'), (p, q) => may(p, q.connectionId))
     this.boards = new Shelf(join(folder, 'dashboards.json'), (p, d) => (d.cards ?? []).every((c) => may(p, c.connectionId)))
@@ -179,7 +179,7 @@ export class Server {
     return {
       // The team
       teamStatus: () => ({
-        me: person, version: this.version, waiting: team.waiting(person), forms: this.forms.all(person).length,
+        me: person, version: this.version, company: this.company && { name: this.company.name, only: this.company.only }, waiting: team.waiting(person), forms: this.forms.all(person).length,
         access: Object.fromEntries(team.rights(person).map((r) => [r.profile.id, { access: r.access, approves: r.approves, limited: r.limited, ai: r.ai }])),
       }),
       askTeam: (id, database, sql, reason) => team.ask(person, id, database, sql, reason),

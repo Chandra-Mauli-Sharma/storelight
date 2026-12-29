@@ -2,15 +2,20 @@ import { join } from 'node:path'
 import { DbError } from '../core/errors'
 import { JsonFile } from '../main/store'
 import type { TeamPerson } from '../shared/team'
+import { CompanyError, type Identity } from './company'
 import { digest, hashPassword, isPassword, newToken } from './vault'
 
-interface Account extends TeamPerson { password?: string; invite?: { digest: string; until: number } }
-interface Visit { digest: string; person: string; from: number; seen: number }
+interface Account extends Omit<TeamPerson, 'password'> { password?: string; /** Who this is at the company. */ company?: string; invite?: { digest: string; until: number } }
+interface Visit { digest: string; person: string; from: number; seen: number; /** Came with an account of the company. */ company?: true }
 
 const HOUR = 3_600_000
 const INVITED = 7 * 24 * HOUR
 const IDLE = 12 * HOUR
 const LONGEST = 7 * 24 * HOUR
+/** The company may have closed the account in the meantime, so it is asked again every day. */
+const LONGEST_COMPANY = 24 * HOUR
+/** The one who starts the server. Keeps a password, for when the accounts of the company cannot be reached. */
+export const FIRST = 'admin@localhost'
 const TRIES = 10
 const TRIES_IN = HOUR / 4
 const MOST = 1000
@@ -26,7 +31,7 @@ const named = (raw: string): string => {
   if (!text) throw new DbError('Enter a name.')
   return text
 }
-const publicOf = ({ id, name, email: address, admin, state }: Account): TeamPerson => ({ id, name, email: address, admin, state })
+const publicOf = ({ id, name, email: address, admin, state, password }: Account): TeamPerson => ({ id, name, email: address, admin, state, password: password !== undefined })
 
 /** Who belongs to the team, and who is signed in. */
 export class People {
@@ -34,7 +39,7 @@ export class People {
   private readonly visits: JsonFile<Visit[]>
   private readonly failures = new Map<string, number[]>()
 
-  constructor(folder: string) {
+  constructor(folder: string, private readonly onlyCompany = false) {
     this.file = new JsonFile(join(folder, 'people.json'), [], list<Account>)
     this.visits = new JsonFile(join(folder, 'visits.json'), [], list<Visit>)
   }
@@ -77,6 +82,7 @@ export class People {
     return found ? publicOf(found) : null
   }
   private async setPassword(account: Account, password: string): Promise<void> {
+    this.mayUsePassword(account.email)
     const text = String(password)
     if (text.length < 10 || text.length > 500) throw new DbError('Choose a password of at least 10 characters.')
     const { invite: _used, ...rest } = account
@@ -101,7 +107,7 @@ export class People {
   async change(id: string, { name, admin, off }: { name?: string; admin?: boolean; off?: boolean }): Promise<TeamPerson> {
     const account = this.account(id)
     if ((admin === false && account.admin) || off === true) this.keepsAdmin(id)
-    const next: Account = { ...account, ...(name === undefined ? {} : { name: named(name) }), ...(admin === undefined ? {} : { admin: admin === true }), ...(off === undefined ? {} : { state: off ? 'off' : account.password ? 'active' : 'invited' }) }
+    const next: Account = { ...account, ...(name === undefined ? {} : { name: named(name) }), ...(admin === undefined ? {} : { admin: admin === true }), ...(off === undefined ? {} : { state: off ? 'off' : account.password || account.company ? 'active' : 'invited' }) }
     await this.put(next)
     if (off) await this.signOutAll(id)
     return publicOf(next)
@@ -127,8 +133,34 @@ export class People {
     for (const w of who) this.failures.set(w, [...(this.failures.get(w) ?? []), Date.now()])
     if (this.failures.size > 10_000) this.failures.delete(this.failures.keys().next().value!)
   }
+  private mayUsePassword(address: string): void {
+    if (this.onlyCompany && address !== FIRST) throw new DbError('This server takes no passwords. Sign in with the account of your company.', { code: 'NOT_SIGNED_IN' })
+  }
+  /** Lets in someone whom the company knows. */
+  async known(who: Identity): Promise<string> {
+    const all = this.file.get()
+    let account = all.find((p) => p.company === who.subject)
+    if (!account) {
+      account = all.find((p) => p.email === who.email)
+      // The address was given to someone else, who must not get what the one before had.
+      if (account?.company) throw new CompanyError('taken', `${who.email} belongs to another account here.`)
+    }
+    if (account?.state === 'off') throw new CompanyError('off', `${account.name} may not sign in.`)
+    if (!account) {
+      if (!who.joins) throw new CompanyError('unknown', `${who.email} is not in the team.`)
+      if (all.length >= MOST) throw new DbError(`A team can have up to ${MOST} people.`)
+      account = { id: crypto.randomUUID(), name: who.name, email: who.email, admin: false, state: 'active', company: who.subject }
+      await this.put(account)
+    } else if (account.company !== who.subject || account.state !== 'active') {
+      const { invite: _used, ...rest } = account
+      account = { ...rest, state: 'active', company: who.subject }
+      await this.put(account)
+    }
+    return this.begin(account.id, true)
+  }
   async signIn(address: string, password: string, from: string): Promise<string> {
     const at = String(address).trim().toLowerCase().slice(0, 200)
+    this.mayUsePassword(at)
     const who = [`email ${at}`, `from ${from}`]
     this.guard(...who)
     // Counted before the answer is known, so that many guesses at once do not get around it.
@@ -140,13 +172,13 @@ export class People {
     for (const w of who) this.failures.delete(w)
     return this.begin(account.id)
   }
-  private async begin(person: string): Promise<string> {
+  private async begin(person: string, company = false): Promise<string> {
     const token = newToken()
     const now = Date.now()
-    await this.visits.set([...this.visits.get().filter((v) => this.lives(v)), { digest: digest(token), person, from: now, seen: now }])
+    await this.visits.set([...this.visits.get().filter((v) => this.lives(v)), { digest: digest(token), person, from: now, seen: now, ...(company ? { company: true as const } : {}) }])
     return token
   }
-  private lives(v: Visit): boolean { return v.seen > Date.now() - IDLE && v.from > Date.now() - LONGEST }
+  private lives(v: Visit): boolean { return v.seen > Date.now() - IDLE && v.from > Date.now() - (v.company ? LONGEST_COMPANY : LONGEST) }
   /** Who comes with this cookie. */
   visitor(token: string): TeamPerson | null {
     const mark = digest(token)

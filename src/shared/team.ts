@@ -12,6 +12,8 @@ export interface TeamPerson {
   /** May manage people and connections, and sees the whole record. */
   admin: boolean
   state: 'invited' | 'active' | 'off'
+  /** Has a password here. Someone who only comes with an account of the company has none. */
+  password: boolean
 }
 export interface TeamGrant {
   person: string
@@ -126,6 +128,8 @@ export interface TeamTool {
 
 export interface TeamStatus {
   me: TeamPerson
+  /** The accounts of the company, when people may sign in with them. `only` when nobody uses a password. */
+  company: { name: string; only: boolean } | null
   version: string
   /** Requests that wait for this person. */
   waiting: number

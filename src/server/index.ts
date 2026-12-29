@@ -6,8 +6,10 @@ import { DbError, toErrorInfo } from '../core/errors'
 import { startLog } from '../main/log'
 import type { TeamPerson } from '../shared/team'
 import { Server, type CallName } from './calls'
+import { Company, CompanyError, type CompanyOptions } from './company'
 import { Forms } from './forms'
-import { People } from './people'
+import { log } from '../main/log'
+import { FIRST, People } from './people'
 import { Team } from './team'
 import { Tools } from './tools'
 import { Vault } from './vault'
@@ -24,6 +26,8 @@ export interface ServerOptions {
   version: string
   /** The email address of someone who gets a new link at the start, such as an administrator without a password. */
   reset?: string
+  /** The accounts of a company to sign in with. */
+  company?: CompanyOptions | null
   /** Where the link for the first administrator is shown. */
   tell: (text: string) => void
 }
@@ -43,11 +47,12 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
   const { folder } = options
   const vault = new Vault(folder, options.key)
   startLog(folder)
-  const people = new People(folder)
+  const company = options.company ? new Company(options.company, vault) : null
+  const people = new People(folder, company?.only)
   const team = new Team(folder, vault, people)
   const forms = new Forms(folder, team)
   const tools = new Tools(folder, team, forms, options.version)
-  const server = new Server(folder, team, forms, tools, options.version)
+  const server = new Server(folder, team, forms, tools, options.version, company)
   tools.shelves = server
   await rm(join(folder, 'files'), { recursive: true, force: true })
   const listening = new Set<{ person: string; response: ServerResponse }>()
@@ -57,7 +62,12 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
   const secure = /^https:/i.test(options.url)
   const cookie = secure ? '__Host-storelight' : 'storelight'
   const setCookie = (token: string): string => `${cookie}=${token}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}${token ? '' : '; Max-Age=0'}`
-  const tokenOf = (request: IncomingMessage): string => (request.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(`${cookie}=`))?.slice(cookie.length + 1) ?? ''
+  /** Kept while someone is away at their company. It has to come along when they are sent back from there, so it is not strict. */
+  const away = secure ? '__Host-storelight-away' : 'storelight-away'
+  const setAway = (kept: string): string => `${away}=${kept}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}; Max-Age=${kept ? 600 : 0}`
+  const cookieOf = (request: IncomingMessage, name: string): string => (request.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1) ?? ''
+  const go = (response: ServerResponse, to: string, cookies: string[]): void => void response.writeHead(302, { ...HEADERS, 'cache-control': 'no-store', location: to, 'set-cookie': cookies }).end()
+  const tokenOf = (request: IncomingMessage): string => cookieOf(request, cookie)
 
   const say = (response: ServerResponse, status: number, value: unknown, more: Record<string, string> = {}): void => {
     response.writeHead(status, { ...HEADERS, 'content-type': 'application/json', 'cache-control': 'no-store', ...more })
@@ -98,16 +108,27 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
   }
 
   const answer = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    const { pathname } = new URL(request.url ?? '/', 'http://server')
+    const { pathname, searchParams } = new URL(request.url ?? '/', 'http://server')
     if (pathname === '/health') return say(response, 200, { ok: true })
     if (pathname === '/mcp') return tools.answer(request, response, sender(request), HEADERS)
     if (pathname === '/v1/forms' || pathname.startsWith('/v1/forms/')) return tools.api(request, response, sender(request), HEADERS)
+    if (company && request.method === 'GET' && (pathname === '/auth/start' || pathname === '/auth/callback')) {
+      const back = `${url}/auth/callback`
+      try {
+        if (pathname === '/auth/start') { const { to, kept } = await company.start(back); return go(response, to, [setAway(kept)]) }
+        const token = await people.known(await company.finish(back, searchParams, cookieOf(request, away)))
+        return go(response, '/', [setAway(''), setCookie(token)])
+      } catch (error) {
+        if (!(error instanceof CompanyError)) log('error', `sign-in: ${error instanceof Error ? error.message : String(error)}`)
+        return go(response, `/#sign-in=${error instanceof CompanyError ? error.problem : 'failed'}`, [setAway('')])
+      }
+    }
     if (!pathname.startsWith('/api/')) return request.method === 'GET' || request.method === 'HEAD' ? page(response, decodeURIComponent(pathname)) : say(response, 405, {})
     const token = tokenOf(request)
     const person: TeamPerson | null = token ? people.visitor(token) : null
 
     if (request.method === 'GET') {
-      if (pathname === '/api/me') return say(response, 200, { me: person })
+      if (pathname === '/api/me') return say(response, 200, { me: person, company: company && { name: company.name, only: company.only } })
       if (!person) return say(response, 401, {})
       if (pathname === '/api/events') {
         response.writeHead(200, { ...HEADERS, 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
@@ -149,6 +170,7 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
     }
   }
 
+  let url = options.url.replace(/\/$/, '')
   const http = createServer((request, response) => { void answer(request, response).catch(() => { if (response.headersSent) response.destroy(); else say(response, 500, {}) }) })
   // An answer can take as long as the query does, but a request has to arrive soon.
   http.requestTimeout = 60_000
@@ -156,15 +178,19 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
   const at = http.address()
   const port = typeof at === 'object' && at ? at.port : options.port
 
-  const url = (options.url || `http://${['0.0.0.0', '::'].includes(options.host) ? 'localhost' : options.host}:${port}`).replace(/\/$/, '')
+  url = (options.url || `http://${['0.0.0.0', '::'].includes(options.host) ? 'localhost' : options.host}:${port}`).replace(/\/$/, '')
   options.tell(`Storelight for teams ${options.version} is ready at ${url}`)
   if (!people.all().some((p) => p.admin && p.state === 'active')) {
     const waiting = people.all().find((p) => p.admin && p.state === 'invited')
-    const first = waiting ? await people.renew(waiting.id) : (await people.invite('Administrator', 'admin@localhost', true)).token
-    options.tell(`Open this link to choose the first password. It works once, within 7 days:\n${url}/#invite=${first}\nAfter that, sign in as ${waiting?.email ?? 'admin@localhost'}.`)
+    const first = waiting ? await people.renew(waiting.id) : (await people.invite('Administrator', FIRST, true)).token
+    options.tell(`Open this link to choose the first password. It works once, within 7 days:\n${url}/#invite=${first}\nAfter that, sign in as ${waiting?.email ?? FIRST}.`)
   } else if (options.reset) {
     const who = people.all().find((p) => p.email === options.reset!.trim().toLowerCase())
     options.tell(who ? `Open this link to choose a new password for ${who.email}. It works once, within 7 days:\n${url}/#invite=${await people.renew(who.id)}` : `Nobody here has the email address ${options.reset}.`)
+  }
+  if (company) {
+    options.tell(`People can sign in with ${company.name}. Give it this address to send them back to: ${url}/auth/callback`)
+    await company.check().catch((e: unknown) => options.tell(`${company.name} cannot be used now: ${e instanceof Error ? e.message : String(e)}`))
   }
   return {
     port, http,
@@ -186,7 +212,12 @@ export async function main(): Promise<void> {
   if (!existsSync(join(pages, 'index.html'))) throw new Error(`The page is missing in ${pages}. Build it with: npm run build:server`)
   const running = await startServer({
     folder: env['STORELIGHT_DATA'] || join(process.cwd(), 'storelight-data'), host: env['STORELIGHT_HOST'] || '127.0.0.1', port: Number(env['STORELIGHT_PORT'] || 8420),
-    url: env['STORELIGHT_URL'] ?? '', key: env['STORELIGHT_KEY'] ?? '', reset: env['STORELIGHT_RESET'] ?? '', pages, version: (JSON.parse(readFileSync(join(here, '../../package.json'), 'utf8')) as { version: string }).version,
+    url: env['STORELIGHT_URL'] ?? '', key: env['STORELIGHT_KEY'] ?? '', reset: env['STORELIGHT_RESET'] ?? '',
+    company: env['STORELIGHT_SIGN_IN'] ? {
+      issuer: env['STORELIGHT_SIGN_IN'], client: env['STORELIGHT_SIGN_IN_CLIENT'] ?? '', secret: env['STORELIGHT_SIGN_IN_SECRET'] ?? '', name: env['STORELIGHT_SIGN_IN_NAME'] ?? '',
+      domains: (env['STORELIGHT_SIGN_IN_DOMAINS'] ?? '').split(','), only: /^(?:1|true|yes)$/i.test(env['STORELIGHT_SIGN_IN_ONLY'] ?? ''),
+    } : null,
+    pages, version: (JSON.parse(readFileSync(join(here, '../../package.json'), 'utf8')) as { version: string }).version,
     tell: (text) => process.stdout.write(`${text}\n`),
   })
   const stop = (): void => { void running.stop().finally(() => process.exit(0)); setTimeout(() => process.exit(0), 8000).unref() }

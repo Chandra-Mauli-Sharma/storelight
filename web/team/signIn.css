@@ -3,3 +3,8 @@
 .sign-in h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
 .sign-in .field, .sign-in .field input { width: 100%; }
 .sign-in button { height: 34px; }
+.sign-in a.button { display: grid; place-items: center; height: 36px; color: var(--accent-ink); font-weight: 550; text-decoration: none; background: var(--accent); border-radius: 8px; }
+.sign-in a.button:hover { filter: brightness(1.08); }
+.sign-in .or { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--ink-soft); font-size: 12px; }
+.sign-in .or::before, .sign-in .or::after { flex: 1; height: 1px; background: var(--line); content: ''; }
+.sign-in button.link { justify-self: center; height: auto; }

@@ -104,12 +104,44 @@ db.example.com {
 }
 ```
 
+## Sign in with Google, Microsoft or Okta
+
+People can use the account of their company, so nobody keeps one more password. This works with every service that speaks OpenID Connect, such as Google Workspace, Microsoft Entra, Okta, Auth0, Keycloak and Authentik.
+
+1. Make an app for the web at the service. The address that it sends people back to is `https://db.example.com/auth/callback`, with your own address. The log shows it at the start.
+2. Start the server with what the service gave you:
+
+```
+docker run -d -e STORELIGHT_URL=https://db.example.com \
+  -e STORELIGHT_SIGN_IN=google \
+  -e STORELIGHT_SIGN_IN_CLIENT=… -e STORELIGHT_SIGN_IN_SECRET=… …
+```
+
+| Service | `STORELIGHT_SIGN_IN` |
+| --- | --- |
+| Google | `google` |
+| Microsoft Entra | `https://login.microsoftonline.com/<directory id>/v2.0` |
+| Okta | `https://<your company>.okta.com` |
+| Another one | The address of its issuer |
+
+3. Invite people with the email address of that account, and tell them the address of the server. They need no link.
+
+- `STORELIGHT_SIGN_IN_DOMAINS=example.com` lets everyone with an address there in without an invitation. They see nothing until you share something with them. At Google, only accounts that the company manages count.
+- `STORELIGHT_SIGN_IN_ONLY=1` turns passwords off. `admin@localhost` keeps one, for the day when the service cannot be reached.
+- Someone signs in again every day, so an account that the company closed is out by the next day. Their AI tools keep their keys until you turn the person off under *People*.
+- When it does not work, the reason is in `main.log` in the data folder.
+
 ## Settings
 
 | Variable | What it does |
 | --- | --- |
 | `STORELIGHT_URL` | The address that people type. Needed behind a proxy |
 | `STORELIGHT_KEY` | Encrypts the passwords. Without it, a key is made and kept in the data folder, next to what it protects |
+| `STORELIGHT_SIGN_IN` | The company accounts to sign in with, see above |
+| `STORELIGHT_SIGN_IN_CLIENT`, `STORELIGHT_SIGN_IN_SECRET` | What the service calls the client ID and the client secret |
+| `STORELIGHT_SIGN_IN_NAME` | What the button says, when it is not Google, Microsoft or Okta |
+| `STORELIGHT_SIGN_IN_DOMAINS` | Domains whose people join by themselves, with commas between them |
+| `STORELIGHT_SIGN_IN_ONLY` | `1` turns passwords off |
 | `STORELIGHT_RESET` | An email address. A new link for that person is shown in the log at the start, for an administrator who forgot the password. Remove it afterwards |
 | `STORELIGHT_DATA` | The folder for everything it keeps. `/data` in the image |
 | `STORELIGHT_HOST`, `STORELIGHT_PORT` | Where it listens |

@@ -12,7 +12,7 @@ import { Icon } from './icons'
 import { Rehearsed } from './Rehearse'
 import { api, errorInfo } from './request'
 import { Sql } from './Sql'
-import { attempt, newQuery, profileOf, setState, toast, useApp, type TeamTab as Tab } from './state'
+import { attempt, getState, newQuery, profileOf, setState, toast, useApp, type TeamTab as Tab } from './state'
 import { openTeam, teamApi } from './team'
 
 const when = (at: number): string => {
@@ -173,12 +173,18 @@ function Connections({ turn }: { turn: number }): ReactElement {
 
 const inviteLink = (token: string): string => `${location.origin}/#invite=${token}`
 async function showLink(name: string, token: string): Promise<void> {
+  const company = getState().team?.company
+  if (company?.only) {
+    if (await ask({ title: `${name} can sign in`, confirm: 'Copy address', dismiss: 'Close', width: 520, body: <><p>Tell {name} to open this address and sign in with {company.name}. It needs no link and no password.</p><code className="block">{location.origin}</code></> }) && await attempt(async () => { await api.copy(location.origin); return true })) toast('Copied', 'good')
+    return
+  }
   const link = inviteLink(token)
-  if (await ask({ title: `A link for ${name}`, confirm: 'Copy link', dismiss: 'Close', width: 520, body: <><p>Send this to {name} yourself. It opens once, within 7 days, and lets whoever has it choose the password.</p><code className="block">{link}</code></> }) && await attempt(async () => { await api.copy(link); return true })) toast('Copied', 'good')
+  if (await ask({ title: `A link for ${name}`, confirm: 'Copy link', dismiss: 'Close', width: 520, body: <><p>Send this to {name} yourself. It opens once, within 7 days, and lets whoever has it choose the password.{company && ` Or they sign in with ${company.name} at ${location.origin}, without the link.`}</p><code className="block">{link}</code></> }) && await attempt(async () => { await api.copy(link); return true })) toast('Copied', 'good')
 }
 
 function People({ turn, me }: { turn: number; me: TeamPerson }): ReactElement {
   const [all, setAll] = useState<TeamPerson[] | null>(null)
+  const company = useApp((s) => s.team?.company)
   const load = (): void => void attempt(() => teamApi.teamPeople()).then((p) => p && setAll(p))
   useEffect(load, [turn])
   const change = async (p: TeamPerson, next: Parameters<typeof teamApi.changePerson>[1]): Promise<void> => { await attempt(() => teamApi.changePerson(p.id, next)); load() }
@@ -193,7 +199,7 @@ function People({ turn, me }: { turn: number; me: TeamPerson }): ReactElement {
         <span className="muted">{p.email}{p.state === 'invited' ? '. Has not signed in yet' : p.state === 'off' ? '. May not sign in' : ''}</span>
         <span className="actions">
           <label className="check" title="Manages people and connections, and sees the whole record"><input type="checkbox" checked={p.admin} onChange={(e) => void change(p, { admin: e.target.checked })} />Administrator</label>
-          {p.state !== 'off' && <button className="quiet" title="For a first visit, or a forgotten password" onClick={() => void attempt(() => teamApi.renewInvite(p.id)).then((token) => { if (token) void showLink(p.name, token) })}>New link</button>}
+          {p.state !== 'off' && !(company?.only && !p.email.endsWith('@localhost')) && <button className="quiet" title="For a first visit, or a forgotten password" onClick={() => void attempt(() => teamApi.renewInvite(p.id)).then((token) => { if (token) void showLink(p.name, token) })}>New link</button>}
           {p.id !== me.id && <><button className="quiet" onClick={() => void change(p, { off: p.state !== 'off' })}>{p.state === 'off' ? 'Allow again' : 'Turn off'}</button>
             <button className="icon-button" aria-label={`Remove ${p.name}`} title="Remove" onClick={() => void remove(p)}><Icon name="trash" /></button></>}
         </span>
@@ -205,6 +211,7 @@ function People({ turn, me }: { turn: number; me: TeamPerson }): ReactElement {
 function You({ me, turn }: { me: TeamPerson; turn: number }): ReactElement {
   const [old, setOld] = useState('')
   const [next, setNext] = useState('')
+  const company = useApp((s) => s.team?.company)
   const change = async (e: FormEvent): Promise<void> => {
     e.preventDefault()
     if (await attempt(async () => { await teamApi.changePassword(old, next); return true })) window.bridge.leaveTeam?.()
@@ -213,13 +220,13 @@ function You({ me, turn }: { me: TeamPerson; turn: number }): ReactElement {
     <section aria-label="You">
       <header><h3>{me.name}</h3><span className="grow" /><button onClick={() => window.bridge.leaveTeam?.()}>Sign out</button></header>
       <p className="muted">{me.email}{me.admin ? ', an administrator' : ''}</p>
-      <form className="team-password" onSubmit={(e) => void change(e)}>
+      {!me.password || (company?.only && !me.email.endsWith('@localhost')) ? <p className="muted">{company ? `You sign in with ${company.name}, so there is no password to change here.` : 'You have no password here. An administrator can give you a link to choose one.'}</p> : <form className="team-password" onSubmit={(e) => void change(e)}>
         <input type="text" autoComplete="username" value={me.email} readOnly hidden />
         <label className="field"><span>Old password</span><input type="password" autoComplete="current-password" value={old} onChange={(e) => setOld(e.target.value)} /></label>
         <label className="field"><span>New password, at least 10 characters</span><input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></label>
         <button disabled={!old || next.length < 10}>Change password</button>
         <p className="muted small">You are signed out everywhere, and sign in with the new one.</p>
-      </form>
+      </form>}
     </section>
     <AiTools turn={turn} />
   </>)
@@ -297,6 +304,7 @@ function InviteDialog({ onClose }: { onClose: () => void }): ReactElement {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [admin, setAdmin] = useState(false)
+  const company = useApp((s) => s.team?.company)
   const [problem, setProblem] = useState('')
   const invite = async (): Promise<void> => {
     try {
@@ -308,14 +316,14 @@ function InviteDialog({ onClose }: { onClose: () => void }): ReactElement {
     } catch (error) { setProblem(errorInfo(error).message) }
   }
   return (
-    <Modal title="Invite someone" onClose={onClose} footer={<><button onClick={onClose}>Cancel</button><button className="primary" disabled={!name.trim() || !email.trim()} onClick={() => void invite()}>Make a link</button></>}>
+    <Modal title="Invite someone" onClose={onClose} footer={<><button onClick={onClose}>Cancel</button><button className="primary" disabled={!name.trim() || !email.trim()} onClick={() => void invite()}>{company?.only ? 'Invite' : 'Make a link'}</button></>}>
       <form onSubmit={(e) => { e.preventDefault(); void invite() }}>
         <label className="field"><span>Name</span><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label className="field"><span>Email address, to sign in with</span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label className="check"><input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} />Administrator, who manages people and connections</label>
         <button type="submit" hidden />
       </form>
-      <p className="muted small">Nothing is sent. You get a link to pass on.</p>
+      <p className="muted small">{company ? `They sign in with the ${company.name} account that has this address. Nothing is sent.` : 'Nothing is sent. You get a link to pass on.'}</p>
       {problem && <p className="bad" role="alert">{problem}</p>}
     </Modal>
   )
