@@ -2,7 +2,7 @@
 
 Newest first. Small fixes are left out.
 
-## 1.81 (on its way)
+## 1.81 (29 December 2026)
 
 - A pivot table no longer covers the buttons below it in a small window
 - The version to try in a browser fills tables with test data again
