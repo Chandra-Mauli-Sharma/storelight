@@ -23,7 +23,7 @@ beforeAll(async () => {
 afterAll(async () => {
   app?.process().kill()
   await server.stop()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('asks for a token of MotherDuck', async () => {

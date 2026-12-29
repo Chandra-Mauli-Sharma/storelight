@@ -24,7 +24,7 @@ afterAll(async () => {
   // A failed test can leave a change that is not saved, and closing asks about it.
   app?.process().kill()
   await server?.close()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('connects to Cloudflare D1, and asks for a token when it is wrong', async () => {

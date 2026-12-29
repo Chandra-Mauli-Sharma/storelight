@@ -51,7 +51,7 @@ afterAll(async () => {
   await app?.close().catch(() => {})
   await clear()
   for (const ws of servers) await ws.close()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 const open = async (name: string) => {

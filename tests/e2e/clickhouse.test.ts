@@ -99,7 +99,7 @@ afterAll(async () => {
   service?.closeAllConnections()
   service?.close()
   await server('DROP DATABASE IF EXISTS web')
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 afterEach(async ({ task }) => { if (task.result?.state === 'fail') await shot(`failed-${task.name.slice(0, 20)}`) })
 

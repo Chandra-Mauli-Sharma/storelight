@@ -52,7 +52,7 @@ afterAll(async () => {
   await client?.close().catch(() => {})
   await app?.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1 }).catch(() => {})
   await app?.close().catch(() => {})
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('is off until the person turns it on', async () => {

@@ -24,7 +24,7 @@ const team = async (only: boolean) => {
   const folder = await mkdtemp(join(tmpdir(), 'storelight-company-page-'))
   let told = ''
   const running = await startServer({ folder, host: '127.0.0.1', port: 0, url: '', key: '', pages: resolve('out/team'), version: '9.9.9', company: { issuer: company.issuer, client: CLIENT, secret: SECRET, name: 'Google', only }, tell: (t) => { told += `${t}\n` } })
-  return { at: `http://127.0.0.1:${running.port}`, link: () => /http\S+#invite=[\w-]+/.exec(told)![0], stop: async () => { await running.stop(); await rm(folder, { recursive: true, force: true }) } }
+  return { at: `http://127.0.0.1:${running.port}`, link: () => /http\S+#invite=[\w-]+/.exec(told)![0], stop: async () => { await running.stop(); await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } }
 }
 
 beforeAll(async () => {

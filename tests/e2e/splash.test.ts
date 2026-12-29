@@ -23,6 +23,6 @@ it('shows the splash screen first, then only the main window', async () => {
     await page.getByRole('heading', { name: 'Connect to a database' }).waitFor()
   } finally {
     await app.close()
-    await rm(folder, { recursive: true, force: true })
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })

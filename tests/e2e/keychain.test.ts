@@ -34,7 +34,7 @@ it.skipIf(linux && !process.env['KEYRING'])('saves a password encrypted and reus
     await page.getByRole('treeitem', { name: /^items/ }).waitFor({ timeout: 10_000 })
     await app.close()
   } finally {
-    await rm(folder, { recursive: true, force: true })
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })
 
@@ -90,7 +90,7 @@ it.skipIf(linux && !process.env['KEYRING'])('asks the keychain again after a per
     await app.close()
   } finally {
     await app.close().catch(() => {})
-    await rm(folder, { recursive: true, force: true })
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 }, 90_000)
 
@@ -119,6 +119,6 @@ it('finds a database in Docker and opens it with one click', async () => {
     await page.getByRole('main').locator('.cm-content').waitFor()
   } finally {
     await app.close().catch(() => {})
-    await rm(folder, { recursive: true, force: true })
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 }, 60_000)

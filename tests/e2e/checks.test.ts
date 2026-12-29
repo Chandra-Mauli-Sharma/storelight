@@ -45,7 +45,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
   await app?.close().catch(() => {})
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('suggests checks from the first rows, and finds the rows further on that break them', async () => {

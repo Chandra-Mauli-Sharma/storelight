@@ -31,7 +31,7 @@ beforeAll(async () => {
 afterAll(async () => {
   app?.process().kill()
   await server?.close()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('sends a result to a tab of a spreadsheet, and opens it', async () => {

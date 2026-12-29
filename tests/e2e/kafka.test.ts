@@ -34,7 +34,7 @@ afterAll(async () => {
   await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
   await app?.close().catch(() => {})
   await kafka(`./kafka-topics.sh $B --delete --if-exists --topic '${T}|shop.new'`).catch(() => {})
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 afterEach(async ({ task }) => { if (task.result?.state === 'fail') await shot(`failed-${task.name.slice(0, 20)}`) })
 

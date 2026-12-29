@@ -83,7 +83,7 @@ afterAll(async () => {
   box?.close()
   await onServer('DROP DATABASE IF EXISTS faster WITH (FORCE)', 'postgres')
   await server.close()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 afterEach(async ({ task }) => { if (task.result?.state === 'fail') await shot(`failed-${task.name.slice(0, 20)}`) })
 

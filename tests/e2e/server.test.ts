@@ -56,7 +56,7 @@ afterAll(async () => {
   await running?.stop()
   await mysql?.query('DROP DATABASE IF EXISTS storefront')
   await mysql?.end()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 afterEach(async ({ task }) => { if (SHOTS && task.result?.state === 'fail') for (const [name, page] of Object.entries({ admin, asha })) if (page) { await shot(page, `failed-${name}`); console.log(name, await page.locator('.toasts').allInnerTexts(), problems) } })

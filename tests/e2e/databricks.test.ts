@@ -26,7 +26,7 @@ beforeAll(async () => {
 afterAll(async () => {
   app?.process().kill()
   await server.stop()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('connects with an address, shows a table and queries it', async () => {

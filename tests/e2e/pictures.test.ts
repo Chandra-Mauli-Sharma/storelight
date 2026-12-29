@@ -59,7 +59,7 @@ afterAll(async () => {
   app?.process().kill()
   service?.closeAllConnections()
   service?.close()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('gives a SQLite table a primary key and another type, with its rows and its index', async () => {

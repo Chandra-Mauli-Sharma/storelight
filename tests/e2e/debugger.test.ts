@@ -62,7 +62,7 @@ afterAll(async () => {
   await app?.evaluate(({ dialog: d }) => { d.showMessageBoxSync = () => 1 }).catch(() => {})
   await app?.close().catch(() => {})
   await ask('postgres', `DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`)
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('goes through a function line by line', async () => {

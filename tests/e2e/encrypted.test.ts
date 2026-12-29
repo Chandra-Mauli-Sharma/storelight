@@ -20,7 +20,7 @@ beforeAll(async () => {
 })
 afterAll(async () => {
   app?.process().kill()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 const form = async () => {
   await page.getByRole('navigation').getByRole('button', { name: 'New connection' }).click()

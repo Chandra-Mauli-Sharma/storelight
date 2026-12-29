@@ -57,7 +57,7 @@ afterAll(async () => {
   service?.close()
   await server.run('t', 'DROP TABLE IF EXISTS wares', { database: 'postgres', maxRows: 5, manualCommit: false }).catch(() => {})
   await server.close()
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 afterEach(async ({ task }) => { if (task.result?.state === 'fail') await shot(`failed-${task.name.slice(0, 20)}`) })
 const titles = (d: ReturnType<typeof dialog>): Promise<string[]> => d.getByRole('gridcell').allInnerTexts().then((all) => all.filter((t) => ITEMS.includes(t)))

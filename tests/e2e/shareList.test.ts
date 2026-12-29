@@ -26,7 +26,7 @@ beforeAll(async () => {
 })
 afterAll(async () => {
   await app?.close().catch(() => {})
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('shows every connection on the MCP page, with none cut off inside the list', async () => {

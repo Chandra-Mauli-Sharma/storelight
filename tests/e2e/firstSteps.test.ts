@@ -18,7 +18,7 @@ beforeAll(async () => {
 })
 afterAll(async () => {
   await app?.close().catch(() => {})
-  await rm(folder, { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 it('shows the rows of the first sample query at once', async () => {
