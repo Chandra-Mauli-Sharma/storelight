@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEv
 import { pictureIn, pictureUrl } from '../../shared/picture'
 import { isClipped, type Cell, type Engine, type ResultColumn, type TableDetail } from '../../shared/types'
 import { BLOCK_TYPE, htmlTable, packBlock, plainText, unpackBlock } from '../../shared/copy'
+import { columnIds } from '../../shared/columnLayout'
 import { readCsv } from '../../shared/csv'
 import { readingsOf } from '../../shared/readings'
 import { summarise } from '../../shared/summary'
@@ -60,6 +61,13 @@ interface Props {
   trace?: { label: string; run: (col: number) => void } | undefined
   /** A column that stays at the left from the start. */
   keep?: number
+  /** Columns that stay at the left, by columnKey. Without this the grid remembers them itself. */
+  kept?: ReadonlySet<string>
+  onKeep?: (kept: ReadonlySet<string>) => void
+  /** Moves a column to the place of another. */
+  onMove?: ((from: number, to: number) => void) | undefined
+  /** Opens the list of all columns. */
+  onColumns?: () => void
   /** Shows several lines of a long value. */
   tall?: boolean
   /** What each column holds about people, while that is hidden. */
@@ -101,7 +109,7 @@ function initialWidth(column: ResultColumn, index: number, rows: Cell[][], fontS
   return clamp(Math.round(Math.max(longest * fontSize * 0.61 + 22, head)), 72, 380)
 }
 
-export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, trace, engine, table, whole, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed, tall = false, keep, personal }: Props): ReactElement {
+export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort, onSort, setSort, editing, trace, engine, table, whole, menu, follow, selection, onSelect, hidden, onHide, onSummary, changed, tall = false, keep, kept: keptOutside, onKeep, onMove, onColumns, personal }: Props): ReactElement {
   const fontSize = useApp((s) => s.settings.fontSize)
   const compactRows = useApp((s) => s.settings.compactRows)
   const rowHeight = tall ? Math.round(fontSize * 1.45) * 4 + 10 : fontSize + (compactRows ? 8 : 14)
@@ -109,9 +117,15 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   const headHeight = typed ? fontSize + 29 : fontSize + (compactRows ? 12 : 18)
   const scroller = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
+  /** A column on its way to another place, and the one it is over. */
+  const [dragged, setDragged] = useState<number | null>(null)
+  const [over, setOver] = useState<number | null>(null)
+  const sizing = useRef(false)
   const [editor, setEditor] = useState<(CellRef & { value: string }) | null>(null)
   const [context, setContext] = useState<{ x: number; y: number; at: CellRef } | null>(null)
+  /** Widths that were chosen. They go along when a column moves. */
   const [resized, setResized] = useState<Record<string, number>>({})
+  const ids = useMemo(() => columnIds(columns), [columns])
 
   const signature = columns.map((c) => c.name).join('\0')
   // Widths come from the first page of a result and then stay put.
@@ -126,10 +140,12 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     return grown.current.widths
   }, [signature, fontSize, rows])
   const isHidden = (i: number): boolean => hidden.has(columnKey(columns[i]!, i))
-  const widths = base.map((w, i) => (columns[i] && isHidden(i) ? 0 : resized[`${i}:${columns[i]?.name}`] ?? w))
+  const widths = base.map((w, i) => (columns[i] && isHidden(i) ? 0 : resized[ids[i]!] ?? w))
 
   /** Columns that stay at the left while the others scroll, by columnKey. */
-  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set(keep !== undefined && columns[keep] ? [columnKey(columns[keep], keep)] : []))
+  const [ownKept, setOwnKept] = useState<ReadonlySet<string>>(() => new Set(keep !== undefined && columns[keep] ? [columnKey(columns[keep], keep)] : []))
+  const kept = keptOutside ?? ownKept
+  const setKept = onKeep ?? setOwnKept
   const keptCols: { index: number; start: number; size: number }[] = []
   let gutter = GUTTER
   for (const [i, c] of columns.entries()) if (kept.has(columnKey(c, i)) && !isHidden(i)) { keptCols.push({ index: i, start: gutter - GUTTER, size: widths[i]! }); gutter += widths[i]! }
@@ -309,11 +325,13 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   const resize = (e: PointerEvent, index: number): void => {
     e.preventDefault()
     e.stopPropagation()
+    sizing.current = true
     const startX = e.clientX
     const startWidth = widths[index]!
-    const key = `${index}:${columns[index]!.name}`
+    const key = ids[index]!
     const move = (m: globalThis.PointerEvent): void => setResized((r) => ({ ...r, [key]: clamp(startWidth + m.clientX - startX, 48, 1200) }))
     const up = (): void => {
+      sizing.current = false
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
     }
@@ -327,7 +345,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
   }, [])
 
   const cols = colsV.getVirtualItems().filter((v) => columns[v.index] && !isHidden(v.index) && !isKept(v.index))
-  const fit = (index: number): void => setResized((r) => ({ ...r, [columnKey(columns[index]!, index)]: initialWidth(columns[index]!, index, rows, fontSize, keyColumns.includes(columns[index]!.name)) }))
+  const fit = (index: number): void => setResized((r) => ({ ...r, [ids[index]!]: initialWidth(columns[index]!, index, rows, fontSize, keyColumns.includes(columns[index]!.name)) }))
   const headItems = (index: number): MenuItem[] => {
     const { name } = columns[index]!
     const now = sort?.column === name ? sort : null
@@ -347,6 +365,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
       { label: isKept(index) ? 'Let it scroll with the others' : 'Keep in sight at the left', run: () => { const next = new Set(kept); if (!next.delete(columnKey(columns[index]!, index))) next.add(columnKey(columns[index]!, index)); setKept(next) } },
       { label: 'Hide column', disabled: hidden.size >= columns.length - 1, run: () => { onSelect(null); onHide(new Set([...hidden, columnKey(columns[index]!, index)])) } },
       ...(hidden.size ? [{ label: `Show ${hidden.size} hidden ${hidden.size === 1 ? 'column' : 'columns'}`, run: () => onHide(new Set()) }] : []),
+      ...(onColumns ? [{ label: 'Choose columns…', run: onColumns }] : []),
     ]
   }
   const headOf = (v: { index: number; start: number; size: number }): ReactElement => {
@@ -354,6 +373,15 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     const sorted = sort?.column === column.name
     return (
       <div key={v.index} className="grid-th" role="columnheader" aria-label={column.name} data-kind={column.kind} aria-sort={sorted ? (sort.descending ? 'descending' : 'ascending') : undefined}
+        draggable={onMove ? true : undefined} data-dragged={dragged === v.index ? '' : undefined} data-over={dragged !== null && over === v.index && dragged !== v.index ? (dragged < v.index ? 'after' : 'before') : undefined}
+        onDragStart={(e) => {
+          // The edge of a column changes its width.
+          if (sizing.current) return e.preventDefault()
+          e.dataTransfer.effectAllowed = 'move'
+          e.dataTransfer.setData('text/plain', column.name)
+          setDragged(v.index)
+        }} onDragEnd={() => { setDragged(null); setOver(null) }} onDragOver={(e) => { if (dragged !== null) { e.preventDefault(); setOver(v.index) } }}
+        onDrop={(e) => { e.preventDefault(); if (dragged !== null && dragged !== v.index) onMove?.(dragged, v.index) }}
         style={{ left: v.start, width: v.size }} title={`${column.name}${column.type ? `  ${column.type}` : ''}${personal?.[v.index] ? `. ${veilTitle(personal[v.index]!)}` : ''}`} onClick={() => onSort?.(column.name)} onContextMenu={(e) => { e.preventDefault(); setHeadMenu({ x: e.clientX, y: e.clientY, col: v.index }) }} data-sortable={onSort ? '' : undefined}>
         {keyColumns.includes(column.name) && <Icon name="key" size={12} />}
         <span className="name">{column.name}{column.type && <small>{column.type}</small>}</span>

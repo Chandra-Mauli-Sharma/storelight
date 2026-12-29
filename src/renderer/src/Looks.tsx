@@ -26,13 +26,14 @@ interface Rows {
 }
 
 /** Chooses how the rows are shown, below them. */
-export function LookButton({ look, onLook, tall, onTall, disabled = false }: { look: Look; onLook: (look: Look) => void; tall: boolean; onTall: (tall: boolean) => void; disabled?: boolean }): ReactElement {
+export function LookButton({ look, onLook, tall, onTall, onColumns, disabled = false }: { onColumns?: () => void; look: Look; onLook: (look: Look) => void; tall: boolean; onTall: (tall: boolean) => void; disabled?: boolean }): ReactElement {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const veil = useApp((s) => s.settings.veil)
   const items: MenuItem[] = [
     ...(Object.keys(LOOKS) as Look[]).map((l) => ({ label: LOOKS[l], checked: look === l, run: () => onLook(l) })), 'line',
     { label: 'Hide personal data', checked: veil, run: () => void setVeil(!veil) },
     { label: tall ? 'Rows of one line' : 'Taller rows', disabled: look !== 'table', run: () => onTall(!tall) },
+    ...(onColumns ? [{ label: 'Choose columns…', run: onColumns }] : []),
   ]
   return (
     <>

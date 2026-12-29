@@ -32,6 +32,8 @@ import { summariseRows } from '../../shared/columnSummary'
 import { changedCells } from '../../shared/watch'
 import { commentAt, queryFrom, writingQuestion } from '../../shared/assistant'
 import { optionsOf } from '../../shared/options'
+import { arrange, moved } from '../../shared/columnLayout'
+import { ColumnsDialog, useColumns } from './columns'
 import { columnsOfTables, unknownNames } from '../../shared/names'
 import { fromLog } from '../../shared/fromLog'
 import { KeysFor, titled } from './shortcuts'
@@ -681,16 +683,21 @@ interface ResultProps {
 interface ChartMemory { columns: string; config: ChartConfig | null; pivot?: PivotConfig; map?: MapConfig; graph?: true }
 const columnsOf = (set: ResultSet): string => JSON.stringify(set.columns.map((c) => c.name))
 
-function ResultView({ set, sql, written, undo, tab, engine, profile, locked, chart, setChart, others, drafts, setDrafts, reload }: ResultProps): ReactElement {
-  const kept = chart?.columns === columnsOf(set) && set.rows.length > 0 ? chart : null
+function ResultView({ set: came, sql, written, undo, tab, engine, profile, locked, chart, setChart, others, drafts, setDrafts, reload }: ResultProps): ReactElement {
+  const layout = useColumns(came.columns, null)
+  const { hidden: hiddenColumns, setHidden: setHiddenColumns } = layout
+  /** The result with its columns in the order chosen. Charts, pivots and comparisons go by it as it came. */
+  const set = useMemo<ResultSet>(() => (layout.from ? { ...came, columns: layout.columns, rows: came.rows.map((row) => arrange(row, layout.from)) } : came), [came, layout.from])
+  const [columnsOpen, setColumnsOpen] = useState(false)
+  const kept = chart?.columns === columnsOf(came) && came.rows.length > 0 ? chart : null
   const [explaining, setExplaining] = useState(false)
   const [against, setAgainst] = useState<OtherResult | null>(null)
   const [choosing, setChoosing] = useState<{ x: number; y: number } | null>(null)
   const pivoted = against ? null : kept?.pivot ?? null
   const mapped = against || pivoted ? null : kept?.map ?? null
-  const places = useMemo(() => suggestMap(set.columns, set.rows), [set])
-  const seen = useVeiledSet(set)
-  const graph = useMemo(() => (engine === 'neo4j' ? readGraph(set.columns, seen.rows) : null), [set, seen, engine])
+  const places = useMemo(() => suggestMap(came.columns, came.rows), [came])
+  const seen = useVeiledSet(came)
+  const graph = useMemo(() => (engine === 'neo4j' ? readGraph(came.columns, seen.rows) : null), [came, seen, engine])
   const netted = against || pivoted || mapped || !kept?.graph ? null : graph
   const drawn = against || pivoted || mapped || netted ? null : kept?.config ?? null
   /** The rows as they came, which can be edited. */
@@ -700,7 +707,6 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const [look, setLook] = useState<Look>('table')
   const [tall, setTall] = useTall()
   const [sort, setSort] = useState<{ index: number; descending: boolean } | null>(null)
-  const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const exporter = useExport()
   const [sheeting, setSheeting] = useState<{ personal?: true } | null>(null)
 
@@ -715,6 +721,19 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   const place = JSON.stringify([tab.connectionId, tab.database, sql])
   useEffect(() => { setEvery(null); setSummed(null); before.current = null }, [place])
   const [source, setSource] = useState<ResultSource | null>(null)
+  const moveColumn = (from: number, to: number): void => {
+    if (pending) return toast('Save or discard your changes first')
+    const places = moved(set.columns.map((_, i) => i), from, to)
+    rearranged(places, () => layout.move(from, to))
+  }
+  /** What is remembered by its place goes along: `places` says where each column was before. */
+  const rearranged = (places: number[], run: () => void): void => {
+    setSelection(null)
+    setSummed(null)
+    before.current = null
+    setSort((s) => s && { ...s, index: places.indexOf(s.index) })
+    run()
+  }
   const undoIn = catalogDatabase(tab.connectionId ?? '', tab.database)
   const canUndo = useCanUndo(tab.connectionId ?? '', undoIn, undo)
   const [saving, setSaving] = useState(false)
@@ -726,9 +745,9 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
     setSelection(null)
     if (!set.columns.length || !profile || profile.readOnly) return
     // Without this the rows can only be read, which needs no message.
-    api.resultSource(profile.id, catalogDatabase(profile.id, tab.database), sql, set.columns).then((s) => { if (current) setSource(s) }, () => {})
+    api.resultSource(profile.id, catalogDatabase(profile.id, tab.database), sql, came.columns).then((s) => { if (current) setSource(s) }, () => {})
     return () => { current = false }
-  }, [set])
+  }, [came])
 
   /** The rows in the order shown, by their place in the result. */
   const order = useMemo(() => {
@@ -748,7 +767,8 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   }, [set, sort])
   const rows = useMemo<Cell[][]>(() => order.map((i) => (drafts.edits[i] ? set.rows[i]!.map((cell, c) => { const d = drafts.edits[i]![c]; return d === undefined ? cell : d }) : set.rows[i]!)).concat(drafts.added.map((draft) => set.columns.map((_, c) => draft[c] as Cell))), [order, set, drafts])
 
-  const from = source && 'detail' in source ? source : null
+  // The server says for each column, as they came, which one of the table it is.
+  const from = useMemo(() => (source && 'detail' in source ? { ...source, columns: arrange(source.columns, layout.from) } : null), [source, layout.from])
   const why = profile?.readOnly ? 'This connection is read-only' : locked ? 'Commit first. Rows are not edited beside an open transaction' : source && 'why' in source ? source.why : null
   const pending = countDrafts(drafts)
   const history = useUndo(drafts, set, setDrafts)
@@ -891,7 +911,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
   }
   return (
     <>
-      {against ? <ResultCompare key={against.label} set={set} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={set} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(set), config: null, pivot })} /> : netted ? <GraphView key={sql} graph={netted} connectionId={profile?.id ?? null} database={catalogDatabase(profile?.id ?? '', tab.database)} /> : mapped ? <MapView set={set} config={mapped} onChange={(map) => setChart({ columns: columnsOf(set), config: null, map })} /> : drawn ? <ChartView set={set} config={drawn} onChange={(config) => setChart({ columns: columnsOf(set), config })} /> : <div className="with-inspector">
+      {against ? <ResultCompare key={against.label} set={came} other={against} engine={engine} onClose={() => setAgainst(null)} /> : pivoted ? <PivotView set={came} config={pivoted} engine={engine} onMore={!locked && set.rows.length < MOST_ROWS && judge(sql, engine).effect === 'read' ? () => reload(false, MOST_ROWS) : undefined} onChange={(pivot) => setChart({ columns: columnsOf(came), config: null, pivot })} /> : netted ? <GraphView key={sql} graph={netted} connectionId={profile?.id ?? null} database={catalogDatabase(profile?.id ?? '', tab.database)} /> : mapped ? <MapView set={came} config={mapped} onChange={(map) => setChart({ columns: columnsOf(came), config: null, map })} /> : drawn ? <ChartView set={came} config={drawn} onChange={(config) => setChart({ columns: columnsOf(came), config })} /> : <div className="with-inspector">
         {look !== 'table' ? <OtherLook {...{ look, selection, engine }} columns={veil.columns} rows={veil.rows} onSelect={setSelection} hidden={hiddenColumns} /> : <Grid engine={engine} columns={veil.columns} rows={veil.rows} personal={veil.kinds} selection={selection} onSelect={setSelection} tall={tall}
           {...(from ? { table: { schema: from.detail.schema, name: from.detail.name } } : {})} whole={veil.whole(whole)}
           editing={{
@@ -901,6 +921,7 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
             { label: 'Set to NULL', disabled: !canEdit(at.row, at.col) || !from.detail.columns.find((c) => c.name === from.columns[at.col])?.nullable, run: () => edit(at.row, at.col, null) },
             { label: newAt(at.row) >= 0 ? 'Remove new row' : drafts.deleted.has(order[at.row]!) ? 'Keep row' : 'Delete row', danger: !drafts.deleted.has(order[at.row]!), run: () => remove(at) }, 'line',
           ])}
+          kept={layout.kept} onKeep={layout.setKept} onMove={moveColumn} onColumns={() => setColumnsOpen(true)}
           hidden={hiddenColumns} onHide={setHiddenColumns} onSummary={setSummed} trace={profile && canTrace(engine) ? { label: 'Where it comes from…', run: setTracing } : undefined} changed={changed}
           setSort={(next) => { setSelection(null); setSort(next && { index: set.columns.findIndex((c) => c.name === next.column), descending: next.descending }) }}
           sort={sort ? { column: set.columns[sort.index]!.name, descending: sort.descending } : null}
@@ -915,12 +936,13 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
           load={veil.whole(whole)?.(focus.row)} />}
       </div>}
       {choosing && <ContextMenu x={choosing.x} y={choosing.y} close={() => setChoosing(null)} items={others.map((o) => ({ label: o.label, checked: against?.set === o.set, run: () => setAgainst(o) }))} />}
+      {columnsOpen && <ColumnsDialog of={{ ...layout, move: moveColumn, reset: () => { if (pending && layout.from) return toast('Save or discard your changes first'); rearranged(came.columns.map((_, i) => layout.from?.indexOf(i) ?? i), layout.reset) } }} onClose={() => setColumnsOpen(false)} />}
       {tracing !== null && profile && <LineageDialog profile={profile} database={tab.database || getState().connected[profile.id]?.database || ''} about={{ sql, column: tracing, name: set.columns[tracing]!.name }} onClose={() => setTracing(null)} />}
       {scheduling && profile && <ScheduleDialog schedule={newSchedule({ name: /^Query \d+$/.test(tab.title) ? '' : tab.title, connectionId: profile.id, database: tab.database, sql })} onClose={() => setScheduling(false)} />}
       {sheeting && <SheetDialog name={from?.detail.name ?? 'result'} onSend={(place, replace) => void toSheet(place, replace)} onCopy={() => copyValues({ columns: set.columns, rows: sheeting.personal ? madeUp(set.columns, rows, from?.detail.name) : rows, hidden: new Set(), selection: null, engine: engine ?? 'mysql' }, 'names')} onClose={() => setSheeting(null)} />}
       {combining && profile && <CombineDialog from={{ connectionId: profile.id, database: catalogDatabase(profile.id, tab.database) || tab.database, source: { sql }, name: from?.detail.name ?? (/^Query \d+$/.test(tab.title) ? 'result' : tab.title) }} onClose={() => setCombining(false)} />}
-      {explaining && profile && <WhyChange about={{ connection: profile.id, database: tab.database, sql, set }} onClose={() => setExplaining(false)} />}
-      {pinning && profile && <PinDialog set={set} sql={sql} written={written} engine={engine} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}
+      {explaining && profile && <WhyChange about={{ connection: profile.id, database: tab.database, sql, set: came }} onClose={() => setExplaining(false)} />}
+      {pinning && profile && <PinDialog set={came} sql={sql} written={written} engine={engine} connectionId={profile.id} database={tab.database} title={/^Query \d+$/.test(tab.title) ? '' : tab.title} chart={drawn} onClose={() => setPinning(false)} />}
       {pending > 0 && (
         <div className="savebar" role="status">
           <span>{pending} unsaved</span>
@@ -942,17 +964,17 @@ function ResultView({ set, sql, written, undo, tab, engine, profile, locked, cha
         {undoButton}
         {repeats && !locked && <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Run this query again every few seconds, and mark what changed" />}
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
-        {plain && <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} disabled={!set.columns.length} />}
+        {plain && <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} onColumns={() => setColumnsOpen(true)} disabled={!set.columns.length} />}
         {plain && <CopyMenu columns={veil.columns} rows={veil.rows} selection={selection} whole={veil.whole(whole)} hidden={hiddenColumns} engine={engine} table={from ? { schema: from.detail.schema, name: from.detail.name } : undefined} />}
         <ExportMenu engine={engine} onPick={(f, personal) => void exportAs(f, personal)} onSheet={(personal) => setSheeting(personal ? { personal } : {})} onCombine={repeats && !locked && profile ? () => setCombining(true) : undefined} disabled={exporter.running !== null} />
         {repeats && !locked && profile && <button className="quiet" title="Put this on a dashboard" onClick={() => setPinning(true)}><Icon name="dashboards" />Pin</button>}
         {repeats && !locked && profile && <button className="icon-button" aria-label="Run on a schedule" title="Run this on a schedule" onClick={() => setScheduling(true)}><Icon name="schedule" /></button>}
         {repeats && !locked && profile && isSql(engine) && !pending && pointsOf(set.columns, set.rows) && <button className="quiet" title="See which parts of the data made a number go up or down" onClick={() => setExplaining(true)}><Icon name="spark" />Why?</button>}
         {others.length > 0 && <button className="quiet" aria-pressed={against !== null} aria-haspopup="menu" disabled={pending > 0} title={pending ? 'Save or discard your changes first' : 'See what is different from an earlier run, or from another result'} onClick={(e) => { const box = e.currentTarget.getBoundingClientRect(); setChoosing({ x: box.left, y: box.top - 40 - others.length * 30 }) }}><Icon name="compare" />Compare</button>}
-        <button className="quiet" aria-pressed={pivoted !== null} disabled={!set.rows.length || pending > 0} title="Group the rows, with the values of a column across the top" onClick={() => { setAgainst(null); setChart(pivoted ? null : { columns: columnsOf(set), config: null, pivot: suggestPivot(set.columns, set.rows) }) }}><Icon name="table" />Pivot</button>
-        <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => { setAgainst(null); setChart(drawn ? null : { columns: columnsOf(set), config: suggestChart(set.columns, set.rows) }) }}><Icon name="chart" />Chart</button>
-        {(places || mapped) && <button className="quiet" aria-pressed={mapped !== null} title="Show the places in this result on a map" onClick={() => { setAgainst(null); setChart(mapped ? null : { columns: columnsOf(set), config: null, map: places! }) }}><Icon name="map" />Map</button>}
-        {(graph || netted) && <button className="quiet" aria-pressed={netted !== null} title="Draw the nodes and how they are connected" onClick={() => { setAgainst(null); setChart(netted ? null : { columns: columnsOf(set), config: null, graph: true }) }}><Icon name="graph" />Graph</button>}
+        <button className="quiet" aria-pressed={pivoted !== null} disabled={!set.rows.length || pending > 0} title="Group the rows, with the values of a column across the top" onClick={() => { setAgainst(null); setChart(pivoted ? null : { columns: columnsOf(came), config: null, pivot: suggestPivot(came.columns, came.rows) }) }}><Icon name="table" />Pivot</button>
+        <button className="quiet" aria-pressed={drawn !== null} disabled={!set.rows.length} onClick={() => { setAgainst(null); setChart(drawn ? null : { columns: columnsOf(came), config: suggestChart(came.columns, came.rows) }) }}><Icon name="chart" />Chart</button>
+        {(places || mapped) && <button className="quiet" aria-pressed={mapped !== null} title="Show the places in this result on a map" onClick={() => { setAgainst(null); setChart(mapped ? null : { columns: columnsOf(came), config: null, map: places! }) }}><Icon name="map" />Map</button>}
+        {(graph || netted) && <button className="quiet" aria-pressed={netted !== null} title="Draw the nodes and how they are connected" onClick={() => { setAgainst(null); setChart(netted ? null : { columns: columnsOf(came), config: null, graph: true }) }}><Icon name="graph" />Graph</button>}
         {plain && <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>}
       </div>
     </>

@@ -6,6 +6,8 @@ import { filterFrom, filterQuestion } from '../../shared/assistant'
 import { isHashTable } from '../../shared/redis'
 import { hasSchemas, isClipped, isRelational, isSql, isStateless, rowNoun, type Engine } from '../../shared/types'
 import { connect, formatCount, formatDuration, keepEditsFirst } from './actions'
+import { arrange } from '../../shared/columnLayout'
+import { ColumnsDialog, useColumns } from './columns'
 import { useCommands } from './commands'
 import { Designer } from './Designer'
 import { ask } from './dialogs'
@@ -106,7 +108,7 @@ function OpenTable({ tab, active }: { tab: Tab; active: boolean }): ReactElement
   )
 }
 
-function DataView({ tab, database, detail, bar, active, reloadDetail }: {
+function DataView({ tab, database, detail: given, bar, active, reloadDetail }: {
   tab: Tab
   database: string
   detail: TableDetail
@@ -116,9 +118,17 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   reloadDetail: () => Promise<void>
 }): ReactElement {
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
+  const givenColumns = useMemo(() => given.columns.map((c) => ({ name: c.name, type: c.type, kind: c.kind })), [given])
+  const layout = useColumns(givenColumns, JSON.stringify([tab.connectionId, database, tab.schema, tab.table]))
+  const { hidden: hiddenColumns, setHidden: setHiddenColumns } = layout
+  // From here on everything counts the columns in the order they are shown.
+  const detail = useMemo<TableDetail>(() => ({ ...given, columns: arrange(given.columns, layout.from) }), [given, layout.from])
+  const [choosing, setChoosing] = useState(false)
   const pageSize = useApp((s) => s.settings.pageSize)
   const [request, setRequest] = useState<BrowseRequest>({ schema: tab.schema, table: tab.table, filters: tab.filters ?? [], rawWhere: '', sort: null, limit: pageSize, offset: 0 })
   const [page, setPage] = useState<BrowsePage | null>(null)
+  const places = useRef(layout.from)
+  places.current = layout.from
   const [error, setError] = useState<DbErrorInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [counted, setTotal] = useState<string | null>(null)
@@ -141,7 +151,6 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
   const vectors = vectorColumns(detail.columns, profile?.engine).length > 0
   const [past, setPast] = useState<Record<string, string> | null>(null)
   const [cleaning, setCleaning] = useState<string | null>(null)
-  const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(new Set())
   const [summed, setSummed] = useState<string | null>(null)
   const [every, setEvery] = useState<number | null>(null)
   const [changed, setChanged] = useState<ReadonlySet<string>>(new Set())
@@ -161,6 +170,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
 
   useEffect(() => setStatus(tab.id, { edits: pending }), [pending, tab.id])
 
+  const shownRows = (p: BrowsePage): Cell[][] => { const { current } = places; return current ? p.result.rows.map((r) => arrange(r, current)) : p.result.rows }
   const load = useCallback(async (next: BrowseRequest, repeated?: BrowsePage) => {
     const turn = ++latest.current
     setLoading(true)
@@ -169,11 +179,11 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
       const result = await api.browse(tab.connectionId, tab.id, database, next)
       if (turn !== latest.current) return
       setPage(result)
-      setChanged(repeated ? changedCells(repeated.result.rows, result.result.rows) : new Set())
+      setChanged(repeated ? changedCells(shownRows(repeated), shownRows(result)) : new Set())
       if (repeated) {
         const { columns: names, keys, hidden } = watching.current
         const now = Date.now()
-        const more = rowChanges(names, keys, repeated.result.rows, result.result.rows, hidden).map((c) => ({ ...c, at: now }))
+        const more = rowChanges(names, keys, shownRows(repeated), shownRows(result), hidden).map((c) => ({ ...c, at: now }))
         if (more.length) setSeen((list) => [...more, ...list].slice(0, WATCH_LIMIT))
       } else setSeen([])
       setError(null)
@@ -211,10 +221,10 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     await load({ ...request, limit: pageSize, ...change })
   }
 
-  const columns = useMemo(() => detail.columns.map((c) => ({ name: c.name, type: c.type, kind: c.kind })), [detail])
-  const loaded = page?.result.rows ?? []
+  const { columns } = layout
+  const loaded = useMemo<Cell[][]>(() => (page ? (layout.from ? page.result.rows.map((r) => arrange(r, layout.from)) : page.result.rows) : []), [page, layout.from])
   // The table may have gained or lost columns since it was described.
-  const outOfDate = page !== null && page.result.columns.map((c) => c.name).join('\0') !== columns.map((c) => c.name).join('\0')
+  const outOfDate = page !== null && page.result.columns.map((c) => c.name).join('\0') !== givenColumns.map((c) => c.name).join('\0')
   useEffect(() => { if (outOfDate) void reloadDetail() }, [outOfDate, reloadDetail])
 
   const rows = useMemo<Cell[][]>(() => [
@@ -223,6 +233,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
     ...added.map((draft) => columns.map((c) => draft[c.name] as Cell)),
   ], [loaded, edits, added, columns])
 
+  const moveColumn = (a: number, b: number): void => { setSelection(null); setChanged(new Set()); layout.move(a, b) }
   const veil = useVeil(columns, rows, tab.table, loaded.length)
   watching.current = { columns: columns.map((c) => c.name), keys: detail.rowKey, hidden: veil.covers }
   const canEdit = (row: number, col: number): boolean => {
@@ -456,6 +467,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
             <Grid tall={tall} columns={veil.columns} rows={veil.rows} personal={veil.kinds} firstRowNumber={from} keyColumns={detail.rowKey} selection={selection} onSelect={setSelection}
               engine={profile?.engine ?? 'mysql'} table={{ schema: tab.schema, name: tab.table }} whole={whole} menu={menu} follow={follow}
               sort={request.sort} setSort={(sort) => void go({ offset: 0, sort })} hidden={hiddenColumns} onHide={setHiddenColumns} changed={changed}
+              kept={layout.kept} onKeep={layout.setKept} onMove={moveColumn} onColumns={() => setChoosing(true)}
               trace={profile && canTrace(profile.engine) ? { label: 'Where it is used…', run: (col) => setTracing(columns[col]!.name) } : undefined}
               {...(redis ? {} : { onSummary: (col: number) => { if (canSummarise(columns[col]!.kind, profile?.engine ?? 'mysql')) setSummed(columns[col]!.name); else toast('A column of this type cannot be summarized.') } })}
               onSort={(column) => void go({ offset: 0, sort: request.sort?.column !== column ? { column, descending: false } : request.sort.descending ? null : { column, descending: true } })}
@@ -478,12 +490,13 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
           )}
         </div>
       )}
+      {choosing && <ColumnsDialog of={{ ...layout, move: moveColumn, reset: () => { setSelection(null); layout.reset() } }} keys={detail.rowKey} onClose={() => setChoosing(false)} />}
       {replacing !== null && profile && <ReplaceDialog first={replacing} engine={profile.engine} detail={detail} rows={rows} canEdit={canEdit} filtered={filters > 0} total={total ?? (filters ? null : estimate ?? null)} onHere={replaceHere} onEverywhere={replaceEverywhere} onClean={cleanable(detail, profile.engine).length ? () => clean('') : undefined} onClose={() => setReplacing(null)} />}
       {near && profile && <NearDialog profile={profile} database={database} detail={detail} request={request} {...near} onClose={() => setNear(null)} />}
       {past && profile && <HistoryDialog profile={profile} database={tab.database} schema={tab.schema} table={tab.table} row={past} onClose={() => setPast(null)} />}
       {cleaning !== null && profile && <CleanDialog first={cleaning} connection={tab.connectionId} database={database} engine={profile.engine} detail={detail} request={request} onClose={() => setCleaning(null)}
         onRehearse={(sql) => { setCleaning(null); setState({ rehearsing: { connection: tab.connectionId, database, sql } }) }} />}
-      {sheeting && <SheetDialog name={tab.table} onSend={(place, replace) => void exporter.send(tab.connectionId, database, { source: { browse: request }, place, replace, ...sheeting })} onCopy={() => copyValues({ columns: page?.result.columns ?? [], rows: sheeting.personal ? madeUp(page?.result.columns ?? [], loaded, tab.table) : loaded, hidden: new Set(), selection: null, engine: profile?.engine ?? 'mysql' }, 'names')} onClose={() => setSheeting(null)} />}
+      {sheeting && <SheetDialog name={tab.table} onSend={(place, replace) => void exporter.send(tab.connectionId, database, { source: { browse: request }, place, replace, ...sheeting })} onCopy={() => copyValues({ columns, rows: sheeting.personal ? madeUp(columns, loaded, tab.table) : loaded, hidden: new Set(), selection: null, engine: profile?.engine ?? 'mysql' }, 'names')} onClose={() => setSheeting(null)} />}
       {combining && <CombineDialog from={{ connectionId: tab.connectionId, database, source: { browse: request }, name: tab.table }} onClose={() => setCombining(false)} />}
       {tracing !== null && profile && <LineageDialog profile={profile} database={tab.database} about={{ schema: tab.schema, table: tab.table, column: tracing }} onClose={() => setTracing(null)} />}
       {importing && profile && <ImportDialog schema={tab.schema} table={redis ? (/^[^*]*:(?=\*$)/.exec(tab.table)?.[0] ?? '') : tab.table} database={database} detail={redis ? null : detail} profile={profile} first={importing} onClose={() => setImporting(null)} onDone={() => { setTotal(null); void go({}) }} />}
@@ -528,7 +541,7 @@ function DataView({ tab, database, detail, bar, active, reloadDetail }: {
         {(every !== null || seen.length > 0) && <button className="quiet" aria-pressed={seenOpen} title="List each row that came, changed or left while the rows are read again" onClick={() => setSeenOpen(!seenOpen)}>{seen.length ? `${formatCount(seen.length)} ${seen.length === 1 ? 'change' : 'changes'}` : 'Changes'}</button>}
         <RepeatButton every={every} setEvery={setEvery} waits={pending > 0 ? 'Waits until your changes are saved' : null} title="Read these rows again every few seconds, and mark what changed" />
         <ExportStatus rows={exporter.running} stop={exporter.stop} />
-        <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} />
+        <LookButton look={look} onLook={setLook} tall={tall} onTall={setTall} onColumns={() => setChoosing(true)} />
         <CopyMenu {...{ selection, whole }} columns={veil.columns} rows={veil.rows} hidden={hiddenColumns} engine={profile?.engine ?? 'mysql'} keyColumns={detail.rowKey} table={{ schema: tab.schema, name: tab.table }} />
         <ExportMenu engine={profile?.engine} disabled={exporter.running !== null} onPick={(format, personal) => void exporter.start(tab.connectionId, database, { format, ...(personal ? { personal: true } : {}), source: { browse: request }, suggestedName: tab.table })} onSheet={(personal) => setSheeting(personal ? { personal } : {})} onCombine={() => setCombining(true)} />
         <button className="quiet" aria-pressed={inspect} onClick={() => setInspect(!inspect)}><Icon name="panel" />Value</button>
