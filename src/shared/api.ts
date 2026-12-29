@@ -217,7 +217,7 @@ export interface Requests {
   /** Adds made-up rows, all of them or none. Returns how many. */
   fillTable(id: string, database: string, schema: string, table: string, request: { jobId: string; plan: ColumnPlan[]; count: number }): number
   /** Saves rows that are here already as an Excel file. */
-  saveSheet(suggestedName: string, columns: ResultColumn[], rows: Cell[][]): ExportResult | null
+  saveSheet(suggestedName: string, columns: ResultColumn[], rows: Cell[][], format?: 'xlsx' | 'parquet'): ExportResult | null
   /** Writes a table, a query or rows that are here already to a tab of a Google spreadsheet. `cancelExport` stops it. */
   toSheet(id: string, database: string, request: SheetRequest): SheetResult
   /** Opens a spreadsheet that was written to in the browser, or an empty one. */

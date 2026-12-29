@@ -21,7 +21,7 @@ export function ExportMenu({ onPick, onCombine, onSheet, disabled, engine }: { e
       <button className="quiet" disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => { setPersonal(veil); setOpen(!open) }}><Icon name="download" />Export</button>
       {open && (
         <div className="menu" role="menu">
-          {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['jsonl', 'JSON Lines'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table'], ['html', 'HTML page'], ['xml', 'XML']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'cosmos' || engine === 'influx').map(([format, label]) => (
+          {([['csv', 'CSV'], ['xlsx', 'Excel'], ['json', 'JSON'], ['jsonl', 'JSON Lines'], ['parquet', 'Parquet'], ['sql', 'SQL inserts'], ['markdown', 'Markdown table'], ['html', 'HTML page'], ['xml', 'XML']] as const).filter(([format]) => format !== 'sql' || isSql(engine) || engine === 'cassandra' || engine === 'dynamo' || engine === 'cosmos' || engine === 'influx').map(([format, label]) => (
             <button key={format} role="menuitem" onClick={() => { setOpen(false); onPick(format, personal) }}>{label}</button>
           ))}
           <button data-app-only role="menuitem" onClick={() => { setOpen(false); onSheet(personal) }}>Google Sheets…</button>

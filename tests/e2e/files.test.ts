@@ -55,6 +55,30 @@ it('opens several files as tables of one database', async () => {
   await shot('open')
 })
 
+it('saves a table and a result as Parquet', async () => {
+  const { DuckDBInstance } = await import('@duckdb/node-api')
+  const read = async (name: string): Promise<unknown[][]> => {
+    const c = await (await DuckDBInstance.create()).connect()
+    return (await c.runAndReadAll(`SELECT count(*)::VARCHAR, sum(total)::DOUBLE, any_value(typeof(day)) FROM read_parquet('${join(folder, name)}')`)).getRows()
+  }
+  const save = async (name: string): Promise<void> => {
+    await app.evaluate(({ dialog: d }, path) => { d.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath: path })) as never }, join(folder, name))
+    await panel().getByRole('button', { name: 'Export' }).click()
+    await page.getByRole('menuitem', { name: 'Parquet' }).click()
+  }
+  await save('orders.parquet')
+  await page.getByText('Saved 5,000 rows to orders.parquet').waitFor()
+  expect(await read('orders.parquet')).toEqual([['5000', Array.from({ length: 5000 }, (_, i) => (i % 90) + 0.5).reduce((a, b) => a + b), 'DATE']])
+  await page.getByRole('button', { name: 'New query' }).click()
+  await panel().locator('.cm-content').fill('SELECT total, day FROM orders_2026 LIMIT 3')
+  await panel().getByRole('button', { name: 'Run', exact: true }).click()
+  await panel().getByText('3 rows').first().waitFor()
+  await save('three.parquet')
+  await page.getByText('Saved 3 rows').waitFor()
+  expect(await read('three.parquet')).toEqual([['3', 4.5, 'DATE']])
+  await page.getByRole('tab', { selected: true }).getByRole('button', { name: /^Close/ }).click()
+})
+
 it('joins the files with SQL', async () => {
   await page.getByRole('button', { name: 'New query' }).click()
   await panel().locator('.cm-content').fill('SELECT p.city, COUNT(*) AS orders, SUM(o.total) AS total FROM orders_2026 o JOIN people p ON p.name = o.customer GROUP BY p.city ORDER BY p.city')

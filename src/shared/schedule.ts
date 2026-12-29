@@ -6,7 +6,7 @@ import { isClipped, type Cell, type Engine, type TextFormat } from './types'
 
 export type Repeat = { minutes: number } | { /** HH:MM, by the clock of this computer. */ time: string; /** 0 is Sunday. */ days: number[] }
 export type Tell = 'always' | 'rows' | 'empty' | 'above' | 'below' | 'never'
-export type SaveFormat = Extract<TextFormat, 'csv' | 'json'> | 'xlsx'
+export type SaveFormat = Extract<TextFormat, 'csv' | 'json'> | 'xlsx' | 'parquet'
 export interface ScheduleRun { at: number; ms: number; rows: number; value: number | null; file?: string; /** The address of the tab that was written to. */ sheet?: string; error?: string; /** For data checks: what was wrong, in words. */ wrong?: string }
 export interface Schedule {
   id: string

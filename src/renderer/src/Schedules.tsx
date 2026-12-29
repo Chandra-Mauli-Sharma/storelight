@@ -13,7 +13,7 @@ import { attempt, newQuery, profileOf, setState, toast, useApp } from './state'
 
 type Listed = Schedule & { running: boolean }
 const DAY_LETTERS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']] as const
-const FORMATS: [SaveFormat, string][] = [['xlsx', 'Excel'], ['csv', 'CSV'], ['json', 'JSON']]
+const FORMATS: [SaveFormat, string][] = [['xlsx', 'Excel'], ['csv', 'CSV'], ['json', 'JSON'], ['parquet', 'Parquet']]
 const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 
 export const newSchedule = (query: Pick<Schedule, 'name' | 'connectionId' | 'database' | 'sql'>): Schedule => ({

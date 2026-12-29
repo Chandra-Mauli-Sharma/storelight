@@ -3,6 +3,7 @@ import { createWriteStream } from 'node:fs'
 import { rename, rm } from 'node:fs/promises'
 import type { StreamSink } from '../core/driver'
 import { DbError } from '../core/errors'
+import { ParquetWriter } from '../core/parquetWrite'
 import { SheetWriter } from '../core/xlsxWrite'
 import { formatter } from '../shared/export'
 import type { Engine, ExportFormat, TextFormat } from '../shared/types'
@@ -26,14 +27,16 @@ export async function writeExport({ path, format, engine, table, jobId }: Target
     if (chunk.length && !file.write(chunk)) await once(file, 'drain', { signal: job.signal })
   }
   const sheet = format === 'xlsx' ? new SheetWriter() : null
-  const output = sheet ?? formatter(format as TextFormat, engine, table)
+  const parquet = format === 'parquet' ? new ParquetWriter(`${partial}.rows`) : null
+  const output = sheet ?? (parquet ? null : formatter(format as TextFormat, engine, table))
   let rows = 0
   let reported = 0
   try {
     await read({
-      columns: (columns) => write(output.open(columns)),
+      columns: async (columns) => { if (output) await write(output.open(columns)); else parquet!.open(columns) },
       rows: async (batch) => {
-        await write(output.rows(batch))
+        if (output) await write(output.rows(batch))
+        else await parquet!.rows(batch)
         rows += batch.length
         if (Date.now() - reported > 200) {
           reported = Date.now()
@@ -41,7 +44,8 @@ export async function writeExport({ path, format, engine, table, jobId }: Target
         }
       },
     })
-    await write(output.close())
+    if (output) await write(output.close())
+    else for await (const part of parquet!.write()) { job.signal.throwIfAborted(); await write(part) }
     await new Promise<void>((resolve, reject) => file.end((error?: Error | null) => (error ? reject(error) : resolve())))
     await rename(partial, path)
     return { rows, ...shortNote(sheet) }
@@ -51,5 +55,7 @@ export async function writeExport({ path, format, engine, table, jobId }: Target
     if (fileError) throw new DbError(`The file could not be written. ${(fileError as Error).message}`)
     if (job.signal.aborted) throw new DbError('Export cancelled.', { code: 'CANCELLED' })
     throw error
+  } finally {
+    await parquet?.close()
   }
 }

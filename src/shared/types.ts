@@ -305,9 +305,9 @@ export interface SavedRows {
   undo: RowChange[] | null
 }
 
-/** Excel files are made by src/core/xlsxWrite.ts, and the others by src/shared/export.ts. */
+/** Excel files are made by src/core/xlsxWrite.ts, Parquet files by src/core/parquetWrite.ts, and the others by src/shared/export.ts. */
 export type TextFormat = 'csv' | 'json' | 'jsonl' | 'sql' | 'markdown' | 'html' | 'xml'
-export type ExportFormat = TextFormat | 'xlsx'
+export type ExportFormat = TextFormat | 'xlsx' | 'parquet'
 export interface ExportRequest {
   jobId: string
   format: ExportFormat

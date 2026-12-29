@@ -1,7 +1,7 @@
 /** What can be written after `storelight` in a terminal. */
 import type { ExportFormat } from './types'
 
-export const FORMATS = ['table', 'csv', 'tsv', 'json', 'jsonl', 'yaml', 'sql', 'markdown', 'html', 'xml', 'xlsx'] as const
+export const FORMATS = ['table', 'csv', 'tsv', 'json', 'jsonl', 'yaml', 'sql', 'markdown', 'html', 'xml', 'xlsx', 'parquet'] as const
 export type CliFormat = (typeof FORMATS)[number]
 /** These are written row by row, however many there are. */
 export const isStreamed = (format: CliFormat): format is ExportFormat => format !== 'table' && format !== 'tsv' && format !== 'yaml'
@@ -49,7 +49,7 @@ The password comes from your keychain, where the app saved it, or from STORELIGH
 
 const LONG: Record<string, string> = { '-f': '--file', '-s': '--saved', '-d': '--database', '-o': '--output', '-h': '--help' }
 const TAKES = ['--file', '--saved', '--set', '--database', '--output', '--format', '--max']
-const ENDINGS: Record<string, CliFormat> = { csv: 'csv', tsv: 'tsv', json: 'json', jsonl: 'jsonl', ndjson: 'jsonl', yaml: 'yaml', yml: 'yaml', sql: 'sql', md: 'markdown', html: 'html', xml: 'xml', xlsx: 'xlsx', txt: 'table' }
+const ENDINGS: Record<string, CliFormat> = { csv: 'csv', tsv: 'tsv', json: 'json', jsonl: 'jsonl', ndjson: 'jsonl', yaml: 'yaml', yml: 'yaml', sql: 'sql', md: 'markdown', html: 'html', xml: 'xml', xlsx: 'xlsx', parquet: 'parquet', txt: 'table' }
 
 export function parseCli(args: string[]): CliCommand {
   const plain: string[] = []
@@ -90,6 +90,7 @@ export function parseCli(args: string[]): CliCommand {
   if (output !== undefined && !format) throw new Error(`Say with --format how to write ${output}.`)
   if (format !== undefined && !(FORMATS as readonly string[]).includes(format)) throw new Error(`There is no format ${format}. Choose from ${FORMATS.join(', ')}.`)
   if (format === 'xlsx' && output === undefined) throw new Error('An Excel file needs a name. Add --output file.xlsx.')
+  if (format === 'parquet' && output === undefined) throw new Error('A Parquet file needs a name. Add --output file.parquet.')
   const max = given.get('--max') ?? '1000'
   if (!/^\d{1,6}$/.test(max) || max === '0') throw new Error('--max takes a whole number, up to 999999.')
   return {

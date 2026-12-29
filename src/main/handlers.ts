@@ -96,7 +96,7 @@ const HISTORY_LIMIT = 2000
 const MOST_LIVE = 500
 const DATA_FILES: FileFilter[] = [{ name: 'CSV, Excel or JSON', extensions: ['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson'] }, { name: 'All files', extensions: ['*'] }]
 
-const FORMAT_NAMES: Record<ExportFormat, string> = { csv: 'CSV', json: 'JSON', jsonl: 'JSON Lines', sql: 'SQL', markdown: 'Markdown', html: 'HTML', xml: 'XML', xlsx: 'Excel' }
+const FORMAT_NAMES: Record<ExportFormat, string> = { csv: 'CSV', json: 'JSON', jsonl: 'JSON Lines', sql: 'SQL', markdown: 'Markdown', html: 'HTML', xml: 'XML', xlsx: 'Excel', parquet: 'Parquet' }
 
 const byName = <T extends { name: string }>(items: T[]): T[] => items.sort((a, b) => a.name.localeCompare(b.name))
 
@@ -1341,9 +1341,10 @@ export class App {
         this.exports.delete(jobId)
       }
     },
-    saveSheet: async (name, columns, rows) => {
-      const path = await this.askWhereToSave(`${name}.xlsx`, [{ name: FORMAT_NAMES.xlsx, extensions: ['xlsx'] }])
+    saveSheet: async (name, columns, rows, format = 'xlsx') => {
+      const path = await this.askWhereToSave(`${name}.${format}`, [{ name: FORMAT_NAMES[format], extensions: [format] }])
       if (!path) return null
+      if (format === 'parquet') return { path, ...(await writeExport({ path, format, engine: 'postgres', table: null, jobId: crypto.randomUUID() }, new AbortController(), async (sink) => { await sink.columns(columns); await sink.rows(rows) })) }
       const sheet = new SheetWriter()
       await writeFile(path, Buffer.concat([sheet.open(columns), sheet.rows(rows), sheet.close()]), { mode: 0o600 })
       return { path, rows: rows.length, ...shortNote(sheet) }

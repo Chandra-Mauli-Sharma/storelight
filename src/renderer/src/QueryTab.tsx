@@ -872,8 +872,8 @@ function ResultView({ set: came, sql, written, undo, tab, engine, profile, locke
     const own = personal ? madeUp(set.columns, rows, from?.detail.name) : rows
     const complete = !set.truncated && !hasClipped(set)
     if (complete || judge(sql, engine).effect !== 'read') {
-      if (format === 'xlsx') {
-        const saved = await attempt(() => api.saveSheet('result', set.columns, own))
+      if (format === 'xlsx' || format === 'parquet') {
+        const saved = await attempt(() => api.saveSheet('result', set.columns, own, format))
         if (saved) toast(`Saved ${formatCount(saved.rows)} ${saved.rows === 1 ? 'row' : 'rows'}${complete ? '' : ', only the ones shown, because this statement cannot be run again safely'}${saved.note ? `. ${saved.note}.` : ''}`, 'good')
         return
       }

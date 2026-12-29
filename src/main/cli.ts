@@ -114,7 +114,7 @@ async function query(request: Query, workspace: Workspace, folder: string): Prom
     return print(out.close())
   }
 
-  if (format === 'xlsx') throw new DbError('An Excel file takes the result of one query that reads.')
+  if (format === 'xlsx' || format === 'parquet') throw new DbError(`${format === 'xlsx' ? 'An Excel' : 'A Parquet'} file takes the result of one query that reads.`)
   const { outcomes } = await workspace.run('cli', sql, { database, maxRows: request.max, manualCommit: false })
   const parts: string[] = []
   const put = (set: ResultSet): void => {
