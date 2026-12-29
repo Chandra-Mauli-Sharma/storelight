@@ -1629,3 +1629,7 @@ button.json-key { justify-content: flex-start; height: auto; padding: 0; gap: 3p
 .columns-dialog li small { max-width: 130px; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .columns-dialog li .icon-button:not([aria-pressed='true']) { opacity: 0.55; }
 .columns-dialog li .icon-button:not(:disabled):is(:hover, :focus-visible) { opacity: 1; }
+
+/* Moving to another computer */
+.move-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 18px; margin: 0 0 14px; padding-left: 18px; }
+.move-list li:last-child { grid-column: 1 / -1; }

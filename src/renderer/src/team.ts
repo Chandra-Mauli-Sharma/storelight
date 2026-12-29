@@ -48,4 +48,4 @@ export const offered = (items: MenuItem[]): MenuItem[] => (inTeam
   ? items.filter((i) => !isAction(i) || OFFERED.has(i.label) || /^New (?:view|function|procedure|trigger|event)…$/.test(i.label))
   : items)
 /** Actions of the app that a page cannot do, by their command. */
-export const APP_ONLY = new Set<string>(['own-window', 'find-servers', 'bring-connections', 'open-file', 'query-files', 'schedules', 'phone', 'ai-access', 'ask-ai', 'write-query', 'sample'])
+export const APP_ONLY = new Set<string>(['own-window', 'find-servers', 'bring-connections', 'move-out', 'move-in', 'open-file', 'query-files', 'schedules', 'phone', 'ai-access', 'ask-ai', 'write-query', 'sample'])

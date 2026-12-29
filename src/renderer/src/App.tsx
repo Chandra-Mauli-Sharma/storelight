@@ -6,6 +6,7 @@ import { LiveTab } from './LiveTab'
 import { DescribeTab } from './DescribeTab'
 import { askApproval, McpTab } from './AiAccess'
 import { BringDialog } from './BringDialog'
+import { MoveInDialog, MoveOutDialog } from './MoveDialog'
 import { FoundDialog } from './FoundDialog'
 import { RehearseDialog } from './Rehearse'
 import { closeTabs, connect, forgetConnection, openFile, openSample, ownWindow, queryFiles, reopenTab, toOwnWindow } from './actions'
@@ -44,7 +45,7 @@ import { APP_ONLY, inTeam, loadTeam, mustAsk, onPhone, openTeam } from './team'
 import { AskTeamDialog, SharingDialogs, TeamTab } from './TeamTab'
 import { UsersTab } from './UsersTab'
 
-type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'bring' | 'found' | 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins' | 'phone' } | null
+type Dialog = { type: 'connection'; profile: ProfileSummary | null; copied?: ProfileSummary } | { type: 'bring' | 'move-out' | 'move-in' | 'found' | 'settings' | 'history' | 'saved-queries' | 'go-to' | 'shortcuts' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins' | 'phone' } | null
 
 export function App(): ReactElement {
   const [ready, setReady] = useState(false)
@@ -237,7 +238,7 @@ export function App(): ReactElement {
     },
     'own-window': () => { if (activeTab && !dialog) void toOwnWindow(activeTab) },
     'next-tab': () => step(1), 'previous-tab': () => step(-1), 'reopen-tab': () => { if (!dialog) void reopenTab() }, shortcuts: () => setDialog({ type: 'shortcuts' }),
-    'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': newConnection, 'find-servers': () => setDialog({ type: 'found' }), 'bring-connections': () => setDialog({ type: 'bring' }),
+    'new-query': () => newQuery(), 'open-file': () => void openFile(), 'query-files': () => void queryFiles(), 'new-connection': newConnection, 'find-servers': () => setDialog({ type: 'found' }), 'bring-connections': () => setDialog({ type: 'bring' }), 'move-out': () => setDialog({ type: 'move-out' }), 'move-in': () => setDialog({ type: 'move-in' }),
     settings: () => setDialog({ type: 'settings' }), history: () => setDialog({ type: 'history' }), 'saved-queries': () => setDialog({ type: 'saved-queries' }), dashboards: () => setDialog({ type: 'dashboards' }), notebooks: () => setDialog({ type: 'notebooks' }), schedules: () => setDialog({ type: 'schedules' }), plugins: () => setDialog({ type: 'plugins' }), phone: () => setDialog({ type: 'phone' }), 'go-to': () => setDialog({ type: 'go-to' }), 'ai-access': openMcp,
     'ask-ai': () => {
       // A query tab opens the panel on its own.
@@ -353,6 +354,8 @@ export function App(): ReactElement {
       {inTeam && <SharingDialogs />}
       {rehearsing && (mustAsk(rehearsing.connection) ? <AskTeamDialog key={rehearsing.sql} {...rehearsing} onClose={() => setState({ rehearsing: null })} /> : <RehearseDialog key={rehearsing.sql} {...rehearsing} onClose={() => setState({ rehearsing: null })} />)}
       {dialog?.type === 'found' && <FoundDialog onClose={() => setDialog(null)} />}
+      {dialog?.type === 'move-out' && <MoveOutDialog onClose={() => setDialog(null)} />}
+      {dialog?.type === 'move-in' && <MoveInDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'bring' && <BringDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog?.type === 'history' && <HistoryDialog onClose={() => setDialog(null)} />}

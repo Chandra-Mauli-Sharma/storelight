@@ -1,6 +1,7 @@
 import type { Health } from './health'
 import type { SlowReport } from './whySlow'
 import type { Brought } from './bring'
+import type { MoveChoice, MoveCounts, MovePreview, MoveResult } from './moving'
 import type { Discovered } from './found'
 import type { Meaning } from './meanings'
 import type { Embedder } from './nearest'
@@ -67,6 +68,16 @@ export interface Requests {
   /** Adds one of them as a connection, with the password if its container shows one. */
   addFound(key: string): { profile: ProfileSummary; /** There is no place to keep the password. */ unsaved?: true }
   findConnections(): Brought[]
+  /** How much there is to take to another computer. */
+  moveCounts(): MoveCounts
+  /** Writes it to one file that only the password opens. Null when nobody chose a place for it. */
+  moveOut(password: string, secrets: boolean, layouts: string): string | null
+  /** Asks for such a file. Returns its name. */
+  pickMove(): string | null
+  /** Opens the picked file and says what is in it. Nothing is changed yet. */
+  openMove(password: string): MovePreview
+  /** Adds what was chosen of the opened file. */
+  moveIn(choice: MoveChoice): MoveResult
   /** Asks for a file of such a program and reads it. */
   openConnections(): Brought | null
   /** Moves connections into a folder, or out of any with an empty name. They stay connected. */
@@ -347,7 +358,7 @@ export interface WindowStart { tabs: unknown[]; connected: Record<string, Server
 export interface Elsewhere { settings?: Settings; profiles?: true; connected?: [id: string, info: ServerInfo]; gone?: string }
 
 export type MenuCommand =
-  | 'bring-connections' | 'find-servers' | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
+  | 'bring-connections' | 'move-out' | 'move-in' | 'find-servers' | 'new-query' | 'close-tab' | 'open-file' | 'query-files' | 'save-file' | 'new-connection' | 'settings' | 'history' | 'go-to' | 'refresh'
   | 'sidebar' | 'beside' | 'own-window' | 'next-tab' | 'previous-tab' | 'reopen-tab' | 'shortcuts'
   | 'ai-access' | 'saved-queries' | 'save-query' | 'dashboards' | 'notebooks' | 'schedules' | 'plugins' | 'phone'
   | 'ask-ai' | 'write-query' | 'run' | 'run-all' | 'explain' | 'cancel' | 'format' | 'rename' | 'translate' | 'race'

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { Brought, BroughtConnection } from '../../shared/bring'
 import { isFile } from '../../shared/types'
 import { formatCount } from './actions'
+import { sendCommand } from './commands'
 import { Modal } from './dialogs'
 import { EngineLogo } from './icons'
 import { api, errorInfo } from './request'
@@ -79,6 +80,7 @@ export function BringDialog({ onClose }: { onClose: () => void }): ReactElement 
     <Modal title="Bring over connections" width={640} onClose={() => { if (!busy) onClose() }} footer={
       <>
         <button className={none ? 'primary' : undefined} disabled={busy} onClick={() => void pick()}>Choose a file</button>
+        <button disabled={busy} onClick={() => { onClose(); sendCommand('move-in') }}>From Storelight on another computer</button>
         <span className="grow" />
         <button disabled={busy} onClick={onClose}>Cancel</button>
         {!none && <button className="primary" disabled={busy || (!chosen.size && !wanted)} onClick={() => void save()}>{busy ? 'Adding' : `Add ${[chosen.size || !wanted ? (chosen.size === 1 ? '1 connection' : `${formatCount(chosen.size)} connections`) : '', wanted ? (wanted === 1 ? '1 query' : `${formatCount(wanted)} queries`) : ''].filter(Boolean).join(' and ')}`}</button>}

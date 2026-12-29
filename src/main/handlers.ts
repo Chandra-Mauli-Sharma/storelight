@@ -48,6 +48,8 @@ import { MAX_TEST_ROWS } from '../shared/testData'
 import { checkUp } from '../core/checkup'
 import { changeClient, clientStates, configFiles } from './aiClients'
 import { bringFrom, findConnections } from './bring'
+import { isMove, lock, MOST_BYTES, unlock } from './moving'
+import { countsOf, joining, MOVE_EXTENSION, MOVE_KINDS, previewOf, readMove, type Here, type MoveContent } from '../shared/moving'
 import { discover } from './discover'
 import { profileOf } from '../shared/found'
 import { canEncrypt } from './vault'
@@ -67,8 +69,9 @@ import { influxFields } from '../shared/influx'
 import type { BackupSink } from '../core/backup'
 import { remoteOf } from '../shared/remoteSqlite'
 import { canBeOpen, hasSchemas, isFile, mainSchema } from '../shared/types'
+import type { Schedule } from '../shared/schedule'
 import type { Timing } from '../shared/speedup'
-import type { Branch, ExportFormat, ExportProgress, ExportRequest, HistoryEntry, LiveBatch, LiveMessage, OpenedFiles, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
+import type { Branch, ConnectionProfile, ExportFormat, ExportProgress, ExportRequest, HistoryEntry, LiveBatch, LiveMessage, OpenedFiles, ResultSet, RowChange, SavedQuery, SavedTab, Secrets, Settings, TableDetail } from '../shared/types'
 import { compactResult } from '../mcp/server'
 import { AiAccessServer, type AiHost } from './ai'
 import type { Profiles } from './profiles'
@@ -130,6 +133,8 @@ export class App {
   private readonly pickedImports = new Set<string>()
   private readonly pickedBackups = new Set<string>()
   private unsavedEdits = 0
+  /** A file from another computer: picked, and then opened with its password. */
+  private moving: { path: string; content?: MoveContent } | null = null
   /** What was found on this computer at the last look. */
   private found: Awaited<ReturnType<typeof discover>> | null = null
   /** Passwords typed for connections that are open now, for the ones not in the keychain. */
@@ -427,7 +432,90 @@ export class App {
     return Array.isArray(kept) ? kept : []
   }
 
+  /** Databases that are a file of this app stay behind, because only their address would arrive. */
+  private movable(): ConnectionProfile[] {
+    return this.profiles.list().map((p) => this.profiles.get(p.id)).filter((p) => !ownDatabase(this.folder, p))
+  }
+  private have(): Here {
+    return {
+      profiles: this.profiles.list(), queries: this.queriesFile.get(), dashboards: this.dashboardsFile.get(), notebooks: this.notebooksFile.get(), schedules: this.schedules.list(),
+      checks: this.checksFile.get(), words: this.meaningsFile.get(), plugins: this.pluginsFile.get(), places: this.places.list(),
+    }
+  }
+
   readonly handlers: Handlers = {
+    moveCounts: () => {
+      const { profiles: _, ...here } = this.have()
+      const movable = new Set(this.movable().map((p) => p.id))
+      const passwords = this.profiles.list().filter((p) => movable.has(p.id) && p.savedSecrets.length > 0).length
+      return { ...countsOf({ ...here, connections: [] }), connections: movable.size, passwords }
+    },
+    moveOut: async (password, withSecrets, layouts) => {
+      const { profiles: _, ...here } = this.have()
+      const connections: MoveContent['connections'] = []
+      for (const profile of this.movable()) connections.push({ profile, secrets: withSecrets === true ? await this.profiles.secrets(profile.id) : {} })
+      const { personalKey: _key, ...settings } = this.settingsFile.get()
+      const content = { version: 1, at: Date.now(), ...here, schedules: here.schedules.map(({ running: _running, ...s }: Schedule & { running?: boolean }) => s), places: await this.places.toMove(withSecrets === true), connections, settings, layouts: String(layouts).slice(0, 5_000_000) }
+      const bytes = await lock(content, password)
+      const day = new Date()
+      const name = `Storelight ${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}.${MOVE_EXTENSION}`
+      const path = await this.askWhereToSave(name, [{ name: 'Storelight', extensions: [MOVE_EXTENSION] }])
+      if (path) await writeFile(path, bytes, { mode: 0o600 })
+      return path
+    },
+    pickMove: async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), { properties: ['openFile'], filters: [{ name: 'Storelight', extensions: [MOVE_EXTENSION] }, { name: 'All files', extensions: ['*'] }] })
+      const path = filePaths[0]
+      if (canceled || !path) return null
+      const { size } = await stat(path)
+      if (size > MOST_BYTES || !isMove(await readFile(path))) throw new DbError('This is not a file that Storelight made to move to another computer.')
+      this.moving = { path }
+      return basename(path)
+    },
+    openMove: async (password) => {
+      if (!this.moving) throw new DbError('Choose the file again.')
+      const { path } = this.moving
+      const raw = await unlock(await readFile(path), password)
+      let content: MoveContent
+      try { content = readMove(raw, { profile: parseProfile, secrets: parseSecrets, plugins: readPlugins, settings: parseSettings }) } catch (error) { throw new DbError((error as Error).message) }
+      this.moving = { path, content }
+      return previewOf(content, this.have())
+    },
+    moveIn: async (choice) => {
+      const content = this.moving?.content
+      if (!content) throw new DbError('Choose the file again.')
+      const joined = joining(content, this.have(), { connections: Array.isArray(choice.connections) ? choice.connections : [], kinds: MOVE_KINDS.filter((k) => choice.kinds.includes(k)), settings: choice.settings === true })
+      const keeps = await canEncrypt()
+      const failed: string[] = []
+      let unsaved = 0
+      let withPassword = 0
+      const added: typeof joined.connections = []
+      for (const c of joined.connections) {
+        const some = Object.keys(c.secrets).length > 0
+        try {
+          await this.profiles.save(c.profile, keeps ? c.secrets : {}, [])
+          if (some && keeps) withPassword++
+          else if (some) unsaved++
+          added.push(c)
+        } catch (error) { failed.push(`${c.profile.name}: ${toErrorInfo(error).message}`) }
+      }
+      await this.queriesFile.set(byName([...this.queriesFile.get(), ...joined.queries]))
+      await this.dashboardsFile.set(byName([...this.dashboardsFile.get(), ...joined.dashboards]))
+      await this.notebooksFile.set(byName([...this.notebooksFile.get(), ...joined.notebooks]))
+      await this.checksFile.set([...this.checksFile.get(), ...joined.checks])
+      await this.meaningsFile.set([...this.meaningsFile.get(), ...joined.words])
+      const counts = { ...countsOf(joined), connections: added.length, passwords: withPassword }
+      const each = async <T extends { name: string }>(kind: 'plugins' | 'places' | 'schedules', items: T[], save: (item: T) => Promise<unknown>): Promise<void> => {
+        for (const item of items) try { await save(item) } catch (error) { counts[kind]--; failed.push(`${item.name}: ${error instanceof Error ? error.message : String(error)}`) }
+      }
+      await each('plugins', joined.plugins, async (p) => this.pluginsFile.set(withPlugin(this.pluginsFile.get(), p)))
+      await each('places', joined.places, (p) => this.places.take(p))
+      await each('schedules', joined.schedules, (s) => this.schedules.save(s))
+      if (joined.settings) await this.handlers.saveSettings({ ...joined.settings, personalKey: this.settingsFile.get().personalKey })
+      this.moving = null
+      this.windows.tellOthers({ profiles: true } satisfies Elsewhere)
+      return { counts, unsaved, layouts: joined.layouts, failed }
+    },
     embedders: (from) => this.assistant.embedders(from === 'ollama' ? 'ollama' : 'assistant'),
     embed: (by, text, size) => this.assistant.embed({ from: by.from === 'ollama' ? 'ollama' : 'assistant', model: String(by.model) }, String(text).slice(0, 20_000), typeof size === 'number' ? size : null),
     meanings: (id) => this.meaningsOf(id),

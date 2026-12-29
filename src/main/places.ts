@@ -1,6 +1,7 @@
 import { app, net } from 'electron'
 import { DbError, toErrorInfo } from '../core/errors'
 import { hookProblem, MAX_PLACES, placeProblem, PLACE_NAMES, type Place, type PlaceInput, type PlaceMessage } from '../shared/places'
+import type { MovedPlace } from '../shared/moving'
 import { deliver } from './deliver'
 import { log } from './log'
 import { inFolder, JsonFile } from './store'
@@ -51,6 +52,23 @@ export class Places {
     } else this.held.delete(id)
     await this.file.set([...this.file.get().filter((p) => p.id !== id), next].sort((a, b) => a.name.localeCompare(b.name)))
     return this.shown(next)
+  }
+
+  /** For a file that only a password opens. */
+  async toMove(withSecrets: boolean): Promise<MovedPlace[]> {
+    return Promise.all(this.file.get().map(async ({ secret, ...place }) => {
+      const open = withSecrets ? (this.held.get(place.id) ?? (secret ? await decrypt(secret, `The secret of ${place.name} cannot be read any more. Enter it again, or remove the place.`) : '')) : ''
+      return { ...place, ...(open ? { secret: open } : {}) }
+    }))
+  }
+  /** Adds a place from such a file. One without its secret waits until someone enters it. */
+  async take({ secret, ...place }: MovedPlace): Promise<void> {
+    if (secret || (place.kind === 'email' && !place.mail?.user)) { await this.save({ ...place, secret: secret ?? '' }); return }
+    const problem = placeProblem({ ...place, secret: '' })
+    if (problem) throw new DbError(problem)
+    if (this.file.get().length >= MAX_PLACES) throw new DbError(`There can be up to ${MAX_PLACES} places.`)
+    const { id, name, kind, mail } = place
+    await this.file.set([...this.file.get(), { id, name: name.trim().slice(0, 100), kind, ...(kind === 'email' && mail ? { mail: { to: mail.to, from: mail.from, host: mail.host, port: mail.port, user: mail.user } } : {}) }].sort((a, b) => a.name.localeCompare(b.name)))
   }
 
   async remove(id: string): Promise<void> {

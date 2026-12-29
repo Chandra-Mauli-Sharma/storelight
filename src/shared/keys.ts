@@ -8,7 +8,7 @@ export type CustomKeys = Partial<Record<MenuCommand, Shortcut>>
 const DEFAULTS = {
   'go-to': 'Mod K', sidebar: 'Mod B', beside: 'Mod \\', 'own-window': '', 'next-tab': 'Ctrl Tab', 'previous-tab': 'Ctrl Shift Tab', 'close-tab': 'Mod W', 'reopen-tab': 'Mod Shift T', refresh: 'Mod R', shortcuts: 'Mod /',
   'new-query': 'Mod T', run: 'Mod Enter', 'run-all': 'Mod Shift Enter', cancel: 'Mod .', explain: 'Mod E', 'ask-ai': 'Mod I', 'write-query': 'Mod Shift I', format: 'Mod Shift F', rename: '', translate: '', race: '', 'save-query': 'Mod Shift S', 'saved-queries': 'Mod Shift D',
-  'save-file': 'Mod S', 'new-connection': 'Mod N', 'open-file': 'Mod O', 'query-files': 'Mod Shift O', history: '', settings: '', dashboards: '', notebooks: '', schedules: '', plugins: '', phone: '', 'ai-access': '', 'bring-connections': '', 'find-servers': '',
+  'save-file': 'Mod S', 'new-connection': 'Mod N', 'open-file': 'Mod O', 'query-files': 'Mod Shift O', 'move-out': '', 'move-in': '', history: '', settings: '', dashboards: '', notebooks: '', schedules: '', plugins: '', phone: '', 'ai-access': '', 'bring-connections': '', 'find-servers': '',
 } satisfies Record<MenuCommand, Shortcut>
 export const COMMANDS = Object.keys(DEFAULTS) as MenuCommand[]
 export const defaultKeys = (command: MenuCommand, mac: boolean): Shortcut =>
