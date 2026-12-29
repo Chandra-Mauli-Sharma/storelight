@@ -198,6 +198,7 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .table-actions { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; }
 .table-actions .muted { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toolbar select { max-width: 190px; }
+.pick { display: inline-flex; gap: 8px; min-width: 0; }
 .toolbar > :not(select, .path, .grow, h2) { flex-shrink: 0; white-space: nowrap; }
 .tab-panel .toolbar > select { flex: 0 1 auto; min-width: 72px; text-overflow: ellipsis; }
 .bar-line { width: 1px; height: 18px; margin: 0 2px; background: var(--line); }
@@ -1122,21 +1123,24 @@ button.json-key { justify-content: flex-start; height: auto; padding: 0; gap: 3p
 
 /* Bars in a narrow place, such as one of two tabs side by side, show pictures in place of words. */
 .tab-panel .toolbar, .tab-panel .subbar, .tab-panel .statusbar { container-type: inline-size; }
-.panes[data-two] .toolbar, .tab-panel .toolbar:has(> select) { flex-wrap: wrap; row-gap: 6px; }
-.panes[data-two] .toolbar .grow, .tab-panel .toolbar:has(> select) .grow { flex-basis: 0; }
+.panes[data-two] .toolbar, .tab-panel .toolbar:has(select) { flex-wrap: wrap; row-gap: 6px; }
+.panes[data-two] .toolbar .grow, .tab-panel .toolbar:has(select) .grow { flex-basis: 0; }
 @container (max-width: 1080px) {
   .toolbar select { max-width: 120px; }
 }
 @container (max-width: 1000px) {
   .toolbar > .bar-line { display: none; }
+  .subbar { gap: 8px 6px; }
+  .subbar select { max-width: 104px; }
   .subbar > .quiet:has(> svg) { gap: 0; padding: 0 7px; font-size: 0; }
-  .toolbar:has(> select) > .quiet { padding: 0 6px; }
+  .toolbar:has(select) > .quiet { padding: 0 6px; }
   .statusbar .hint:has(> svg) { min-width: 0; overflow: visible; font-size: 0; }
 }
 @container (max-width: 860px) {
-  .statusbar .quiet:has(> svg) { gap: 0; padding: 0 7px; font-size: 0; }
+  .statusbar .quiet:is(:has(~ .quiet ~ .quiet ~ .quiet ~ .quiet ~ .quiet), .quiet ~ .quiet ~ .quiet ~ .quiet ~ .quiet ~ .quiet):has(> svg) { gap: 0; padding: 0 7px; font-size: 0; }
 }
 @container (max-width: 680px) {
+  .statusbar .quiet:has(> svg) { gap: 0; padding: 0 7px; font-size: 0; }
   :is(.toolbar, .table-actions) > .quiet:has(> svg) { gap: 0; padding: 0 7px; font-size: 0; }
   .toolbar select { max-width: 130px; }
   .statusbar .hint:not(.warn) { display: none; }

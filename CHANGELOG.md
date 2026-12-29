@@ -2,7 +2,7 @@
 
 Newest first. Small fixes are left out.
 
-## 1.82 (on its way)
+## 1.82 (29 December 2026)
 
 - The main pages stand at the left with their names: Saved queries, Notebooks, Dashboards, Schedules, History, MCP and Settings. They stay in sight when the sidebar is hidden
 - Long menus have headings, and a field at the top: type a few letters to find an action

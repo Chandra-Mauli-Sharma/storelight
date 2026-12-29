@@ -543,16 +543,18 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
         {hasTransactions(engine) && <label data-app-only className="check" title="Hold changes in a transaction until you commit them">
           <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />Commit manually
         </label>}
-        <select aria-label="Connection" value={tab.connectionId ?? ''} disabled={running || status?.transaction} onChange={(e) => void switchConnection(e.target.value)}>
-          <option value="" disabled>Choose a connection</option>
-          {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        {info && (
-          <select aria-label="Database" value={database} disabled={running || status?.transaction} onChange={(e) => updateQuery(tab.id, { database: e.target.value })}>
-            {!database && <option value="">No database</option>}
-            {info.databases.map((d) => <option key={d}>{d}</option>)}
+        <span className="pick">
+          <select aria-label="Connection" value={tab.connectionId ?? ''} disabled={running || status?.transaction} onChange={(e) => void switchConnection(e.target.value)}>
+            <option value="" disabled>Choose a connection</option>
+            {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-        )}
+          {info && (
+            <select aria-label="Database" value={database} disabled={running || status?.transaction} onChange={(e) => updateQuery(tab.id, { database: e.target.value })}>
+              {!database && <option value="">No database</option>}
+              {info.databases.map((d) => <option key={d}>{d}</option>)}
+            </select>
+          )}
+        </span>
       </div>
       {logged && (
         <div className="from-log" role="status">
