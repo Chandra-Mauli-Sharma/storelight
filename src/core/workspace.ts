@@ -52,6 +52,7 @@ import { SpannerSession } from './spanner'
 import { TrinoSession } from './trino'
 import { ClickhouseSession } from './clickhouse'
 import { MongoSession, mongoColumn } from './mongo'
+import { backupMongo, mongoShape, restoreMongo } from './mongoWhole'
 import { RedisSession } from './redis'
 import { cellOf, gatherFields, mainType, namesOf, rowOf } from './mongoValues'
 import { MssqlSession } from './mssql'
@@ -1188,7 +1189,7 @@ export class Workspace {
 
   shape(database: string, schema: string): Promise<SchemaShape> {
     const key = `shape:${crypto.randomUUID()}`
-    return this.use(key, database, (session) => readShape(session, this.profile.engine, schema, true)).finally(() => this.closeSlot(key))
+    return this.use(key, database, (session) => (session instanceof MongoSession ? mongoShape(session, schema) : readShape(session, this.profile.engine, schema, true))).finally(() => this.closeSlot(key))
   }
 
   processes(key: string): Promise<ServerProcess[]> {
@@ -1265,7 +1266,7 @@ export class Workspace {
 
   /** Writes a script that builds a MySQL or SQL Server database, or an Oracle schema, again. Returns how many rows it holds. */
   backupScript(database: string, sink: BackupSink, signal: AbortSignal, schema = ''): Promise<number> {
-    return this.apart(database, signal, (session) => (this.profile.engine === 'oracle' ? backupOracle(session, schema, sink, signal) : (this.profile.engine === 'mssql' ? backupMssql : backupMysql)(session, database, sink, signal)))
+    return this.apart(database, signal, (session) => (session instanceof MongoSession ? backupMongo(session, database, sink, signal) : this.profile.engine === 'oracle' ? backupOracle(session, schema, sink, signal) : (this.profile.engine === 'mssql' ? backupMssql : backupMysql)(session, database, sink, signal)))
   }
 
   /** Copies a SQLite file as it is at this moment, also while something is writing to it. */
@@ -1459,6 +1460,7 @@ export class Workspace {
     const sqlite = engine === 'sqlite'
     // These two save each change to a table at once.
     return this.apart(database, signal, async (session) => {
+      if (session instanceof MongoSession) return restoreMongo(session, database, text, signal, progress)
       const together = engine !== 'mysql' && engine !== 'oracle' && !(sqlite && !session.atomic)
       if (engine === 'oracle') await session.execute(`ALTER SESSION SET CURRENT_SCHEMA = ${quoteIdent(schema, engine)}`, { maxRows: 0 })
       const reader = new ScriptReader(engine)

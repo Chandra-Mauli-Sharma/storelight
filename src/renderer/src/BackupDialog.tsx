@@ -27,6 +27,7 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
   const restore = kind === 'restore' || test
   const { engine } = profile
   const remote = engine === 'sqlite' ? remoteOf(profile.file) : null
+  const mongo = engine === 'mongodb'
   const production = profile.environment === 'production'
   const label = isFile(engine) ? profile.name : schema ?? database
   useEffect(() => window.bridge.onExportProgress((p) => {
@@ -110,12 +111,12 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
         </>
       ) : restore ? (
         <>
-          <p>This runs a SQL file into <strong>{label}</strong> on <strong>{profile.name}</strong>. Use an empty {schema ? 'schema' : 'database'}, because tables that already exist are not replaced.</p>
+          {mongo ? <p>This runs a file that <em>Back up</em> made for MongoDB into <strong>{label}</strong> on <strong>{profile.name}</strong>. Use an empty database, because collections that already exist are not replaced. An archive of mongodump cannot be read here.</p> : <p>This runs a SQL file into <strong>{label}</strong> on <strong>{profile.name}</strong>. Use an empty {schema ? 'schema' : 'database'}, because tables that already exist are not replaced.</p>}
           <div className="with-button file-choice">
             <button disabled={busy} onClick={() => void choose()}>Choose file</button>
-            <span className={file ? '' : 'muted'}>{file ? file.split(/[\\/]/).at(-1) : 'A .sql or .sql.gz file'}</span>
+            <span className={file ? '' : 'muted'}>{file ? file.split(/[\\/]/).at(-1) : mongo ? 'A .js or .js.gz file' : 'A .sql or .sql.gz file'}</span>
           </div>
-          <p className="muted small">{engine === 'mysql' || engine === 'oracle' || remote?.kind === 'd1' ? `${engine === 'mysql' ? 'MySQL' : engine === 'oracle' ? 'Oracle' : 'Cloudflare D1'} cannot undo this. If a statement fails, what ran before it stays.` : 'If anything fails, nothing is changed.'} Only run files that you trust.</p>
+          <p className="muted small">{mongo || engine === 'mysql' || engine === 'oracle' || remote?.kind === 'd1' ? `${mongo ? 'MongoDB' : engine === 'mysql' ? 'MySQL' : engine === 'oracle' ? 'Oracle' : 'Cloudflare D1'} cannot undo this. If a statement fails, what ran before it stays.` : 'If anything fails, nothing is changed.'} Only run files that you trust.</p>
           {production && (
             <label className="field"><span>This is production. Type <strong>{profile.name}</strong> to continue</span><input value={typed} disabled={busy} onChange={(e) => setTyped(e.target.value)} /></label>
           )}
@@ -126,7 +127,7 @@ export function BackupDialog({ target: { kind, profile, database, schema }, onCl
             mysql: 'This saves the tables, rows, views, triggers, routines and events as one SQL file, all as they are at this moment.',
             postgres: 'This saves the whole database as one SQL file, with PostgreSQL’s own pg_dump program.',
             mssql: 'This saves the tables, rows, views, triggers and routines as one SQL file. Tables are read one after the other, so if others write meanwhile they may not match each other, unless the database allows snapshot isolation.',
-            mongodb: '', spanner: '', redshift: '', databricks: '', hana: '', db2: '', clickhouse: '', bigquery: '', snowflake: '', trino: '', influx: '', couch: '', qdrant: '', firestore: '', neo4j: '', elastic: '', cassandra: '', dynamo: '', cosmos: '', oracle: 'This saves the tables, rows, sequences, synonyms, views, triggers, routines and packages of this schema as one SQL file, all as they are at this moment. It can be restored into a schema with another name.',
+            mongodb: 'This saves the collections with their options, documents and indexes, and the views, as one file of commands that Storelight and the shell of MongoDB can run. Collections are read one after the other, so if others write meanwhile they may not match each other.', spanner: '', redshift: '', databricks: '', hana: '', db2: '', clickhouse: '', bigquery: '', snowflake: '', trino: '', influx: '', couch: '', qdrant: '', firestore: '', neo4j: '', elastic: '', cassandra: '', dynamo: '', cosmos: '', oracle: 'This saves the tables, rows, sequences, synonyms, views, triggers, routines and packages of this schema as one SQL file, all as they are at this moment. It can be restored into a schema with another name.',
             redis: '',
             sqlite: remote ? 'This saves the tables, rows, indexes, views and triggers as one SQL file, which can be restored here or into a SQLite file. Rows are read in parts, so if others write meanwhile the tables may not match each other.' : 'This saves a copy of the file as it is at this moment, even if a program is using it.',
             duckdb: 'This writes the tables, rows, views and macros into a new DuckDB file, as they are at this moment.',

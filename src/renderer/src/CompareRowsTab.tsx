@@ -130,7 +130,7 @@ export function CompareRowsTab({ tab, table, active }: { tab: Tab; table: string
             <footer className="toolbar statusbar">
               <span>{formatCount(total)} {total === 1 ? 'row differs' : 'rows differ'}, {formatCount(counts.same)} the same{rows && rows.length > SHOWN ? `. The first ${SHOWN} are shown, and the SQL has all of them` : ''}</span>
               <span className="grow" />
-              <button className="primary" disabled={!rows || !picked || busy} onClick={open}>Write SQL for {targetName}, {formatCount(picked)} {picked === 1 ? 'row' : 'rows'}</button>
+              <button className="primary" disabled={!rows || !picked || busy} onClick={open}>{engine === 'mongodb' ? `Write commands for ${targetName}, ${formatCount(picked)} ${picked === 1 ? 'document' : 'documents'}` : `Write SQL for ${targetName}, ${formatCount(picked)} ${picked === 1 ? 'row' : 'rows'}`}</button>
             </footer>
           </>
         )}

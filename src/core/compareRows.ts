@@ -4,6 +4,9 @@ import { qualified, quoteIdent } from '../shared/sql'
 import type { Engine, TableDetail } from '../shared/types'
 import type { DbSession } from './driver'
 import { DbError } from './errors'
+import { mongoColumn, MongoSession } from './mongo'
+import { mainType, namesOf } from './mongoValues'
+import { mongoFields, mongoRows } from './mongoWhole'
 import type { Workspace } from './workspace'
 
 export interface TablePlace {
@@ -40,12 +43,19 @@ export async function compareRows(source: TablePlace, target: TablePlace, ignore
   const engine = source.workspace.profile.engine
   if (engine !== target.workspace.profile.engine) throw new DbError('Rows can only be compared between two databases of the same kind.')
   return source.workspace.apart(source.database, signal, (from) => target.workspace.apart(target.database, signal, async (to) => {
-    const [a, b] = await Promise.all([from.describeTable(source.schema, source.table), to.describeTable(target.schema, target.table)])
+    const [a, b] = from instanceof MongoSession && to instanceof MongoSession ? await mongoDetails(from, source, to, target, signal)
+      : await Promise.all([from.describeTable(source.schema, source.table), to.describeTable(target.schema, target.table)])
     const { pairs, notes } = matchColumns(a, b, ignore)
     const columns = pairs.map((p) => p.to)
     const keys = b.rowKey.length
     const read = (session: DbSession, detail: TableDetail, names: string[], note: string, each: (row: Row, key: string) => void): Promise<void> => {
       let count = 0
+      if (session instanceof MongoSession) {
+        return mongoRows(session, detail.schema, detail.name, names.map((n) => b.columns.find((c) => c.name === n)!), (rows) => {
+          for (const row of rows) each(row, digest(row.slice(0, keys)))
+          progress(note, count += rows.length)
+        }, signal)
+      }
       return session.stream(`SELECT ${names.map((n) => quoteIdent(n, engine)).join(', ')} FROM ${qualified(detail.schema, detail.name, engine)}`, {
         columns: () => {},
         rows: async (rows) => {
@@ -54,7 +64,7 @@ export async function compareRows(source: TablePlace, target: TablePlace, ignore
         },
       }, signal)
     }
-    await Promise.all([begin(from, engine), begin(to, engine)])
+    if (engine !== 'mongodb') await Promise.all([begin(from, engine), begin(to, engine)])
 
     const wanted = new Map<string, string>()
     await read(from, a, pairs.map((p) => p.from), `Reading ${source.table}`, (row, key) => {
@@ -104,12 +114,27 @@ export async function compareRows(source: TablePlace, target: TablePlace, ignore
   }))
 }
 
+/** The fields of both collections, so that each value is written alike on both sides. */
+async function mongoDetails(from: MongoSession, source: TablePlace, to: MongoSession, target: TablePlace, signal: AbortSignal): Promise<[TableDetail, TableDetail]> {
+  const [a, b] = await Promise.all([mongoFields(from, source.schema, source.table, signal), mongoFields(to, target.schema, target.table, signal)])
+  for (const [name, stats] of a) {
+    const own = b.get(name)
+    if (!own) { b.set(name, stats); continue }
+    for (const [type, n] of stats.counts) own.counts.set(type, (own.counts.get(type) ?? 0) + n)
+  }
+  // With no documents on either side there is still the key.
+  if (!b.has('_id')) b.set('_id', { counts: new Map(), seen: 0 })
+  const columns = namesOf(b).map((name) => ({ ...mongoColumn(name, mainType(b.get(name)!), ''), autoIncrement: false }))
+  const detail = (p: TablePlace): TableDetail => ({ schema: p.schema, name: p.table, kind: 'table', columns, indexes: [], foreignKeys: [], referencedBy: [], rowKey: ['_id'] })
+  return [detail(source), detail(target)]
+}
+
 function matchColumns(a: TableDetail, b: TableDetail, ignore: string[]): { pairs: { from: string; to: string }[]; notes: string[] } {
   for (const t of [a, b]) if (!t.rowKey.length) throw new DbError(`${t.name} has no primary key, so its rows cannot be matched.`)
   const same = (x: string, y: string): boolean => x.toLowerCase() === y.toLowerCase()
   const partner = (name: string, list: TableDetail): string | undefined => (list.columns.find((c) => c.name === name) ?? list.columns.find((c) => same(c.name, name)))?.name
   if (a.rowKey.length !== b.rowKey.length || !b.rowKey.every((k) => a.rowKey.some((x) => same(x, k)))) throw new DbError(`The key is ${a.rowKey.join(', ')} in one table and ${b.rowKey.join(', ')} in the other, so the rows cannot be matched.`)
-  const notes: string[] = []
+  const notes: string[] = b.columns.filter((c) => c.generated && c.name.includes('.')).map((c) => `${c.name} has a point in its name, so it was not compared`)
   const pairs = b.rowKey.map((k) => ({ from: a.rowKey.includes(k) ? k : a.rowKey.find((x) => same(x, k))!, to: k }))
   for (const c of b.columns) {
     if (b.rowKey.includes(c.name)) continue

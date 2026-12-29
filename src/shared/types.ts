@@ -14,6 +14,10 @@ export const isStateless = (engine: Engine | undefined): boolean => engine === '
 export const inCapitals = (engine: Engine | undefined): boolean => engine === 'oracle' || engine === 'snowflake' || engine === 'hana' || engine === 'db2'
 /** Whether tables can point at each other, even when the server does not check that they do. */
 export const hasLinks = (engine: Engine | undefined): boolean => isRelational(engine) || engine === 'snowflake' || engine === 'neo4j' || engine === 'spanner' || engine === 'redshift' || engine === 'databricks' || engine === 'hana' || engine === 'db2'
+/** MongoDB has no keys, but its documents show what belongs together. */
+export const canDraw = (engine: Engine | undefined): boolean => hasLinks(engine) || engine === 'mongodb'
+/** Whose rows and structure can be compared, and filled with test data. */
+export const canCompare = (engine: Engine | undefined): boolean => isRelational(engine) || engine === 'mongodb'
 /** One file on this computer, without a server. */
 export const isFile = (engine: Engine | undefined): boolean => engine === 'sqlite' || engine === 'duckdb'
 /** What one row is called. */

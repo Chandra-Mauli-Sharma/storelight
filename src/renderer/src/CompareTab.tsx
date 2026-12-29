@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { asNews, compareSchemas, migrationScript, type KeptShape, type SchemaShape, type TableDiff } from '../../shared/compare'
-import { hasSchemas, isFile, isRelational, type DbErrorInfo, type ServerInfo } from '../../shared/types'
+import { canCompare, hasSchemas, isFile, type DbErrorInfo, type ServerInfo } from '../../shared/types'
 import { connect, formatCount } from './actions'
 import { useCommands } from './commands'
 import { ask } from './dialogs'
@@ -79,7 +79,7 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const open = async (): Promise<void> => {
     if (!found) return
     if (news) {
-      const path = await attempt(() => api.saveText(`${called(found.target).replace(/[\\/:*?"<>|]+/g, '-')}-changes.sql`, migrationScript(picked, found.target.schema, found.flavor)))
+      const path = await attempt(() => api.saveText(`${called(found.target).replace(/[\\/:*?"<>|]+/g, '-')}-changes.${engine === 'mongodb' ? 'js' : 'sql'}`, migrationScript(picked, found.target.schema, found.flavor)))
       if (path) toast(`Saved ${path}`, 'good')
       return
     }
@@ -122,8 +122,8 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
       </div>
       {error && <ErrorPanel error={error} />}
       {none && !found ? !error && <div className="empty"><p>Nothing is kept of {called(source)} yet. Keep its structure now, and later you can see here what changed since.</p><button className="primary" onClick={() => void keep()}>Keep this structure…</button></div>
-        : !found ? !error && <p className="empty">{busy ? `Reading both ${things}` : target.kept ? `Press Compare to see what changed.` : `Choose two ${things}. Tables, views, routines and triggers are compared, not rows. Nothing changes until you run the SQL.`}</p>
-        : !found.diffs.length ? <p className="empty">{news ? 'Nothing changed.' : 'They are the same.'} {counted(found.same, 'table')} and {found.code === 1 ? '1 view, routine or trigger' : `${formatCount(found.code)} views, routines and triggers`} compared.</p> : (
+        : !found ? !error && <p className="empty">{busy ? `Reading both ${things}` : target.kept ? `Press Compare to see what changed.` : `Choose two ${things}. ${engine === 'mongodb' ? 'Collections with their options and indexes, and views are compared, not documents. Nothing changes until you run the commands.' : 'Tables, views, routines and triggers are compared, not rows. Nothing changes until you run the SQL.'}`}</p>
+        : !found.diffs.length ? <p className="empty">{news ? 'Nothing changed.' : 'They are the same.'} {engine === 'mongodb' ? `${counted(found.same, 'collection')} and ${counted(found.code, 'view')}` : <>{counted(found.same, 'table')} and {found.code === 1 ? '1 view, routine or trigger' : `${formatCount(found.code)} views, routines and triggers`}</>} compared.</p> : (
           <>
             <div className="differences">
               {found.diffs.map((d) => (
@@ -131,17 +131,17 @@ export function CompareTab({ tab, active }: { tab: Tab; active: boolean }): Reac
                   <input type="checkbox" checked={chosen.has(id(d))} onChange={() => toggle(d)} />
                   <div>
                     <strong>{d.name}</strong>{d.kind !== 'table' && <span className="muted"> {d.kind}</span>} <span className={d.status === 'extra' ? 'bad' : d.status === 'missing' ? 'good' : 'warn'}>{(news ? NEWS : STATUS)[d.status]}</span>
-                    {d.loses && <span className="bad small"> {d.kind !== 'table' ? 'Including it drops it' : d.status === 'extra' ? 'Including it drops the table and its rows' : 'Including it drops a column and its values'}</span>}
+                    {d.loses && <span className="bad small"> {d.kind !== 'table' ? 'Including it drops it' : d.status === 'extra' ? engine === 'mongodb' ? 'Including it drops the collection and its documents' : 'Including it drops the table and its rows' : 'Including it drops a column and its values'}</span>}
                     {d.notes.length > 0 && <ul>{d.notes.map((n, i) => <li key={i}>{news ? asNews(n) : n}</li>)}</ul>}
                   </div>
                 </label>
               ))}
             </div>
             <footer className="toolbar statusbar">
-              <span>{counted(found.diffs.length, news ? 'change' : 'difference')}, {counted(found.same, 'table')} the same</span>
+              <span>{counted(found.diffs.length, news ? 'change' : 'difference')}, {counted(found.same, engine === 'mongodb' ? 'collection' : 'table')} the same</span>
               <span className="grow" />
               {folder && <button disabled={!picked.length} onClick={() => setAdding(true)}>Add to the migrations…</button>}
-              <button className="primary" disabled={!picked.length} title={news ? 'SQL that makes the same changes to another database' : undefined} onClick={() => void open()}>{news ? 'Save as a migration' : `Write SQL for ${targetName}`}, {formatCount(picked.length)} chosen</button>
+              <button className="primary" disabled={!picked.length} title={news ? 'SQL that makes the same changes to another database' : undefined} onClick={() => void open()}>{news ? 'Save as a migration' : engine === 'mongodb' ? `Write commands for ${targetName}` : `Write SQL for ${targetName}`}, {formatCount(picked.length)} chosen</button>
             </footer>
           </>
         )}
@@ -185,7 +185,7 @@ export function SidePicker({ label, side, engine: only, busy, kept, onForget, on
   return (
     <div className="side">
       <span className="muted">{label}</span>
-      {select('connection', side.connectionId, profiles.filter((p) => (only ? p.engine === only : isRelational(p.engine))).map((p) => [p.id, p.name]), (id) => void connect(id).then((ok) => { if (ok) onChange({ connectionId: id, database: '', schema: '' }) }))}
+      {select('connection', side.connectionId, profiles.filter((p) => (only ? p.engine === only : canCompare(p.engine))).map((p) => [p.id, p.name]), (id) => void connect(id).then((ok) => { if (ok) onChange({ connectionId: id, database: '', schema: '' }) }))}
       {!(isFile(engine) && info?.databases.length === 1) && select('database', side.database, (info?.databases ?? []).map((d) => [d, d]), (d) => onChange({ connectionId: side.connectionId, database: d, schema: schemed ? '' : d }))}
       {schemed && select('schema', side.schema, schemas.map((x) => [x, x]), (x) => onChange({ connectionId: side.connectionId, database: side.database, schema: x }))}
       {own.length > 0 && select('moment', side.kept ?? '', [['', 'As it is now'], ...own.map((k): [string, string] => [k.id, keptName(k)])], (id) => onChange({ connectionId: side.connectionId, database: side.database, schema: side.schema, ...(id ? { kept: id } : {}) }))}

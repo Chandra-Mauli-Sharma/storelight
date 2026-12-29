@@ -31,6 +31,7 @@ export function DiagramTab({ tab, active }: { tab: Tab; active: boolean }): Reac
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab.connectionId))
   const engine = profile?.engine
   const graph = engine === 'neo4j'
+  const mongo = engine === 'mongodb'
   const place = `diagram/${JSON.stringify([tab.connectionId, tab.database, tab.schema])}`
   // What is drawn and not made yet is kept, like the places of the tables.
   const [plan, setPlan] = useState(() => revive(localStorage.getItem(`${place}/plan`)))
@@ -212,7 +213,7 @@ export function DiagramTab({ tab, active }: { tab: Tab; active: boolean }): Reac
     <div className="tab-body">
       <div className="toolbar">
         <div className="search"><Icon name="search" size={14} /><input aria-label="Find a table" placeholder="Find a table" value={find} onChange={(e) => setFind(e.target.value)} /></div>
-        <span className="muted">{plural(diagram.tables.length, graph ? 'label' : 'table')}, {plural(diagram.keys.length, graph ? 'connection' : 'foreign key')}</span>
+        <span className="muted">{plural(diagram.tables.length, graph ? 'label' : mongo ? 'collection' : 'table')}, {plural(diagram.keys.length, graph ? 'connection' : mongo ? 'link' : 'foreign key')}</span>
         {drawing && <button className="quiet" onClick={() => setDesigning({ draft: null })}><Icon name="plus" size={13} />Draw a table</button>}
         <span className="grow" />
         {moved && <button className="quiet" title="Put every table back in its first place" onClick={tidy}>Tidy up</button>}

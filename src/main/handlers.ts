@@ -18,7 +18,8 @@ import { Debugging, readRoutine } from '../core/debugger'
 import { Rehearsals } from '../core/rehearse'
 import { writeSheet } from '../core/sheets'
 import { pickSubset } from '../core/subset'
-import { mongoColumn } from '../core/mongo'
+import { mongoColumn, MongoSession } from '../core/mongo'
+import { mongoTestContext, mongoTestRows } from '../core/mongoWhole'
 import { readRights, readUsers } from '../core/users'
 import { testDataContext, testRows } from '../core/testData'
 import { Workspace } from '../core/workspace'
@@ -805,9 +806,9 @@ export class App {
       const workspace = this.workspace(id)
       const { engine, name } = workspace.profile
       const remote = engine === 'sqlite' && remoteOf(workspace.profile.file) !== null
-      const extension = isFile(engine) && !remote ? engine : 'sql'
+      const extension = isFile(engine) && !remote ? engine : engine === 'mongodb' ? 'js' : 'sql'
       const stamp = new Date().toISOString().slice(0, 10)
-      const path = await this.askWhereToSave(`${isFile(engine) ? name.replace(/\.\w+$/, '') : schema || database}-${stamp}.${extension}`, [{ name: { sql: 'SQL', sqlite: 'SQLite', duckdb: 'DuckDB' }[extension as 'sql' | 'sqlite' | 'duckdb'], extensions: [extension] }])
+      const path = await this.askWhereToSave(`${isFile(engine) ? name.replace(/\.\w+$/, '') : schema || database}-${stamp}.${extension}`, [{ name: { sql: 'SQL', js: 'MongoDB', sqlite: 'SQLite', duckdb: 'DuckDB' }[extension as 'sql' | 'js' | 'sqlite' | 'duckdb'], extensions: [extension] }])
       if (!path) return null
       const job = new AbortController()
       this.exports.set(jobId, job)
@@ -876,7 +877,7 @@ export class App {
       } catch (error) {
         const stopped = job.signal.aborted
         await remember(stopped ? 'Stopped' : toErrorInfo(error).message)
-        if (stopped) throw new DbError(engine === 'mysql' || engine === 'oracle' ? 'Stopped. What ran before that stays in the database.' : 'Stopped. Nothing was changed.', { code: 'STOPPED' })
+        if (stopped) throw new DbError(engine === 'mysql' || engine === 'oracle' || engine === 'mongodb' ? 'Stopped. What ran before that stays in the database.' : 'Stopped. Nothing was changed.', { code: 'STOPPED' })
         throw error
       } finally {
         this.exports.delete(jobId)
@@ -1318,7 +1319,7 @@ export class App {
     },
     testData: async (id, database, schema, table) => {
       const workspace = this.workspace(id)
-      return workspace.catalog(database, async (s) => testDataContext(s, workspace.profile.engine, await s.describeTable(schema, table), false))
+      return workspace.catalog(database, async (s) => (s instanceof MongoSession ? mongoTestContext(s, schema, table, false) : testDataContext(s, workspace.profile.engine, await s.describeTable(schema, table), false)))
     },
     fillTable: async (id, database, schema, table, { jobId, plan, count }) => {
       const workspace = this.workspace(id)
@@ -1330,9 +1331,9 @@ export class App {
       const at = Date.now()
       let reported = 0
       try {
-        const context = await workspace.catalog(database, async (s) => testDataContext(s, engine, await s.describeTable(schema, table), true))
-        const { columns, batches } = testRows(context, plan, engine, count, Math.random)
-        const rows = await workspace.importRows(database, context.detail, columns, batches, job.signal, (n) => {
+        const context = await workspace.catalog(database, async (s) => (s instanceof MongoSession ? mongoTestContext(s, schema, table, true) : testDataContext(s, engine, await s.describeTable(schema, table), true)))
+        const { columns, batches, detail } = engine === 'mongodb' ? mongoTestRows(context, plan, count, Math.random) : { ...testRows(context, plan, engine, count, Math.random), detail: context.detail }
+        const rows = await workspace.importRows(database, detail, columns, batches, job.signal, (n) => {
           if (Date.now() - reported < 200) return
           reported = Date.now()
           this.progress({ jobId, rows: n })
@@ -1414,7 +1415,7 @@ export class App {
       }
       const { canceled, filePaths } = await dialog.showOpenDialog(this.windows.current(), {
         properties: ['openFile', 'showHiddenFiles'], message: { key: 'Choose a private key', certificate: 'Choose a certificate', database: 'Choose a SQLite database', duckdb: 'Choose a DuckDB database', backup: 'Choose a backup to restore' }[kind],
-        ...(kind === 'backup' ? { filters: [{ name: 'SQL', extensions: ['sql', 'gz', 'txt'] }] } : {}),
+        ...(kind === 'backup' ? { filters: [{ name: 'SQL', extensions: ['sql', 'js', 'gz', 'txt'] }] } : {}),
       })
       if (kind === 'backup' && !canceled && filePaths[0]) this.pickedBackups.add(filePaths[0])
       return canceled ? null : (filePaths[0] ?? null)

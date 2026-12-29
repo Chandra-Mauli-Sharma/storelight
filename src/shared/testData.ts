@@ -30,6 +30,8 @@ export interface TestDataContext {
   highest: Record<string, string>
   /** MariaDB keeps JSON as text that it checks. */
   json: string[]
+  /** MongoDB: how many items the lists hold, by their path. */
+  lengths?: Record<string, [number, number]>
 }
 export const MAX_TEST_ROWS = 1_000_000
 
@@ -88,7 +90,8 @@ export function guessPlan(context: TestDataContext, engine: Engine): ColumnPlan[
   const today = new Date()
   const day = (yearsAgo: number): string => `${today.getUTCFullYear() - yearsAgo}${today.toISOString().slice(4, 10)}`.replace('-02-29', '-02-28')
   return detail.columns.filter((c) => !c.generated).map((c): ColumnPlan => {
-    const name = c.name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()
+    // A field inside another one is named by its last part.
+    const name = (engine === 'mongodb' ? c.name.split('.').at(-1)!.replaceAll('[]', '') : c.name).replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()
     const single = context.taken.some((t) => t.columns.length === 1 && t.columns[0] === c.name)
     // SQL Server takes only one empty value where values must be unique.
     const mayMiss = c.nullable && !(single && engine === 'mssql')
@@ -109,7 +112,7 @@ export function guessPlan(context: TestDataContext, engine: Engine): ColumnPlan[
     if (c.kind === 'number' || /^money|^smallmoney/.test(c.type)) {
       const size = /\((\d+)(?:,\s*(\d+))?\)/.exec(c.type)
       const top = size ? 10 ** Math.min(3, Number(size[1]) - Number(size[2] ?? 0)) : 1000
-      const place = /^lat/.test(name) ? 90 : /^(?:lon|lng)/.test(name) ? 180 : 0
+      const place = /^lat|^coordinates$/.test(name) ? 90 : /^(?:lon|lng)/.test(name) ? 180 : 0
       return place && top >= place ? plan('decimal', { min: String(-place), max: String(place) }) : plan('decimal', { min: '0', max: String(top <= 1 ? 0 : top - 1) })
     }
     if (c.kind === 'temporal') {

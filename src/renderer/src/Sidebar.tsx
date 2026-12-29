@@ -11,7 +11,7 @@ import { callScript, editScript, isRelation, newScript } from '../../shared/rout
 import { ALL_KEYS, groupOf } from '../../shared/redis'
 import { qualified } from '../../shared/sql'
 import type { CombinedTable } from '../../shared/combine'
-import { canBranch, chargesByQuery, hasLinks, hasSchemas, canListen, isFile, isRelational, isSql, isStateless, mainSchema, rowNoun, type Branch, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
+import { canBranch, canCompare, canDraw, chargesByQuery, hasSchemas, canListen, isFile, isRelational, isSql, isStateless, mainSchema, rowNoun, type Branch, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { BranchDialog, type BranchTarget } from './BranchDialog'
@@ -360,6 +360,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(relation && codeKinds(owner.engine).length ? [{ label: 'Copy as code…', run: () => setCoding({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(relation ? [{ label: 'Combine with other data…', run: () => setCombining({ connectionId: id, database: catalogDatabase(id, database), name: object.name === ALL_KEYS ? 'keys' : object.name, source: { browse: { schema, table: object.name, filters: [], rawWhere: '', sort: null, limit: 1, offset: 0 } } }) }] : []),
         ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Copy to another database…', run: () => setCopying({ profile: owner, database, schema, table: object.name }) }, { label: 'Copy some rows with what belongs to them…', run: () => setCopying({ profile: owner, database, schema, table: object.name, piece: true }) }, ...(branchOf(id, database) ? [{ label: `Compare rows with ${branchOf(id, database)!.origin}`, run: () => { const { origin } = branchOf(id, database)!; openCompare(id, database, schema, object.name, { database: origin, schema: hasSchemas(owner.engine) ? schema : origin }) } }] : []), { label: 'Compare rows with…', run: () => openCompare(id, database, schema, object.name) }] : []),
+        ...(object.kind === 'table' && owner.engine === 'mongodb' ? [{ label: 'Compare documents with…', run: () => openCompare(id, database, schema, object.name) }] : []),
         { heading: 'Look into it' },
         ...(relation && canTrace(owner.engine) ? [{ label: 'Where it is used…', run: () => setTracing({ profile: owner, database, schema, table: object.name }) }] : []),
         ...(object.kind === 'table' && canKeepHistory(owner.engine) && object.name !== HISTORY_TABLE ? [{ label: 'History of changes…', run: () => setLooking({ profile: owner, database, schema, table: object.name }) }] : []),
@@ -367,7 +368,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(owner.readOnly || owner.engine === 'redis' || owner.engine === 'firestore' ? [] : [
           { heading: 'Make changes' },
           ...(relation && owner.engine !== 'elastic' && owner.engine !== 'cassandra' && owner.engine !== 'dynamo' && owner.engine !== 'cosmos' && owner.engine !== 'influx' && owner.engine !== 'couch' && owner.engine !== 'neo4j' && owner.engine !== 'qdrant' && !athenaOf(owner) ? [{ label: 'Rename…', run: change('rename') }] : []),
-          ...(object.kind === 'table' && isRelational(owner.engine) ? [{ label: 'Fill with test data…', run: () => setFilling({ profile: owner, database, schema, table: object.name }) }] : []),
+          ...(object.kind === 'table' && canCompare(owner.engine) ? [{ label: 'Fill with test data…', run: () => setFilling({ profile: owner, database, schema, table: object.name }) }] : []),
           ...(object.kind === 'table' && owner.engine !== 'dynamo' && owner.engine !== 'cosmos' && owner.engine !== 'couch' && owner.engine !== 'neo4j' && !athenaOf(owner) ? [{ label: 'Empty…', danger: true, run: change('empty') }] : []),
           { label: owner.engine === 'neo4j' ? (schema === 'relationships' ? 'Delete these relationships…' : 'Delete these nodes…') : 'Drop…', danger: true, run: change('drop') },
         ]),
@@ -407,7 +408,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
       return [
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
         ...(owner.engine === 'redis' || owner.engine === 'cassandra' || owner.engine === 'dynamo' || owner.engine === 'cosmos' || owner.engine === 'influx' ? [] : [{ label: 'Find…', run: () => openFind(id, database, schema) }]),
-        ...(hasLinks(owner.engine) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }] : []),
+        ...(canDraw(owner.engine) && !(owner.engine === 'mongodb' && system) ? [{ label: 'Show diagram', run: () => openDiagram(id, database, schema) }] : []),
         { label: 'Copy name', run: () => void api.copy(schema) },
         { label: 'Refresh', run: () => void openSchema(id, database, schema, true) },
         { heading: 'Create' },
@@ -423,6 +424,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         ...(system || !codeKinds(owner.engine).length ? [] : [{ label: 'Tables as code…', run: () => setCoding({ profile: owner, database, schema }) }]),
         ...(system || !isRelational(owner.engine) ? [] : [{ label: 'Move to another database…', run: () => setCopying({ profile: owner, database, schema, whole: true }) }, { label: 'Copy tables to…', run: () => setCopying({ profile: owner, database, schema }) }, { label: 'Copy a small piece to…', run: () => setCopying({ profile: owner, database, schema, piece: true }) }]),
         ...(!isRelational(owner.engine) || system ? [] : [...(hasSchemas(owner.engine) && branchOf(id, database) ? [{ label: `Compare with ${branchOf(id, database)!.origin}`, run: () => openCompare(id, database, schema, undefined, { database: branchOf(id, database)!.origin, schema }) }] : []), { label: 'Compare with…', run: () => openCompare(id, database, schema) }, { label: 'Migrations…', run: () => openMigrations(id, database, schema) }, { label: 'Keep this structure…', run: () => void keepStructure({ connectionId: id, database, schema }) }, { label: 'See what changed…', run: () => openSince(id, database, schema) }]),
+        ...(owner.engine === 'mongodb' && !system ? [{ label: 'Compare with…', run: () => openCompare(id, database, schema) }, { label: 'Keep this structure…', run: () => void keepStructure({ connectionId: id, database, schema }) }, { label: 'See what changed…', run: () => openSince(id, database, schema) }, ...backups(id, database)] : []),
         ...(owner.engine === 'oracle' ? (system ? [] : backups(id, database, schema)) : hasSchemas(owner.engine) || !isRelational(owner.engine) || system ? [] : backups(id, database)),
       ]
     }

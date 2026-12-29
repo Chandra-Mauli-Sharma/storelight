@@ -10,6 +10,7 @@ import { cellSize, emptyResult, MAX_RESULT_CHARS, type DbSession, type ExecuteOp
 import { openDoor, speaksTls } from './door'
 import { DbError } from './errors'
 import { columnsOf, gatherFields, jsonText, mainType, namesOf, READ_AS, rowOf, toBson, type FieldStats } from './mongoValues'
+import { mongoDiagram } from './mongoWhole'
 import { tlsOptions } from './tls'
 
 /** How many documents are looked at to find out which fields a collection has. */
@@ -123,11 +124,10 @@ export class MongoSession implements DbSession {
   readonly transactionFailed = false
 
   /** Runs one piece of work at a time, and gives up on it when it is stopped. */
-  private async work<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  private async work<T>(job: (signal: AbortSignal) => Promise<T>, limit = this.profile.statementTimeoutMs): Promise<T> {
     if (this.closed) throw new DbError('The connection was closed.', { code: 'CONNECTION_LOST' })
     if (this.running) throw new DbError('This tab is already running a command.', { code: 'BUSY' })
     const running = (this.running = new AbortController())
-    const limit = this.profile.statementTimeoutMs
     const late = limit > 0 ? setTimeout(() => running.abort(new DbError(`Stopped after ${limit / 1000} seconds, the limit set for this connection.`, { code: 'TIMEOUT' })), limit) : null
     try {
       const stopped = new Promise<never>((_, reject) => running.signal.addEventListener('abort', () => reject(running.signal.reason as Error), { once: true }))
@@ -142,6 +142,9 @@ export class MongoSession implements DbSession {
       this.running = null
     }
   }
+
+  /** For work on a whole database, which no limit for one command fits. */
+  whole<T>(job: (client: MongoClient, signal: AbortSignal) => Promise<T>): Promise<T> { return this.work((signal) => job(this.client, signal), 0) }
 
   private readonly inside = () => (this.transaction ? { session: this.transaction } : {})
 
@@ -566,7 +569,7 @@ export class MongoSession implements DbSession {
     })
   }
 
-  diagram(): Promise<Diagram> { return Promise.resolve({ tables: [], keys: [] }) }
+  diagram(schema: string): Promise<Diagram> { return mongoDiagram(this, schema) }
 
   columnNames(schema: string): Promise<Record<string, string[]>> {
     return this.work(async () => {

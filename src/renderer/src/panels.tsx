@@ -3,7 +3,7 @@ import { loadSnippets } from './snippets'
 import type { Dashboard } from '../../shared/dashboard'
 import type { Notebook } from '../../shared/notebook'
 import { isRelation } from '../../shared/routines'
-import { canListen, chargesByQuery, COLORS, hasLinks, isFile, isStateless, isRelational, LANGUAGES, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
+import { canDraw, canListen, chargesByQuery, COLORS, isFile, isStateless, isRelational, LANGUAGES, type HistoryEntry, type SavedQuery, type Settings } from '../../shared/types'
 import { connect, formatCount, formatDuration } from './actions'
 import { setVeil } from './veil'
 import type { MenuCommand } from '../../shared/api'
@@ -217,7 +217,7 @@ export function Palette({ onClose }: { onClose: () => void }): ReactElement {
         key: `${key}/${o.name}`, name: profileOf(id)?.engine === 'redis' && o.name === '*' ? 'All keys' : o.name, note: `${schema}, ${profileOf(id)?.name ?? ''}`, icon: o.kind === 'table' ? 'table' : 'view', run: () => openTable(id, database, schema, o.name),
       }))
     }),
-    ...Object.keys(objects).filter((key) => hasLinks(profileOf((JSON.parse(key) as [string])[0])?.engine)).map((key): PaletteItem => {
+    ...Object.keys(objects).filter((key) => canDraw(profileOf((JSON.parse(key) as [string])[0])?.engine)).map((key): PaletteItem => {
       const [id, database, schema] = JSON.parse(key) as [string, string, string]
       return { key: `${key}/diagram`, name: `${schema} diagram`, note: profileOf(id)?.name ?? '', icon: 'diagram', run: () => openDiagram(id, database, schema) }
     }),

@@ -108,7 +108,7 @@ export class Reader {
   }
 
   value(depth = 0): MongoValue {
-    if (depth > 100) this.fail('This is nested too deeply.')
+    if (depth > 250) this.fail('This is nested too deeply.')
     const c = this.peek()
     const at = this.at
     if (c === '{') {
@@ -154,6 +154,12 @@ export class Reader {
     const own = this.known(name, at, depth)
     if (own) return own
     if (!VALUES.has(name)) this.fail(`${name} is not known here. Put text in quotes. Variables and functions are not supported.`, at)
+    if (name === 'EJSON' && this.take('.')) {
+      if (this.word() !== 'parse') this.fail('Only EJSON.parse("…") is supported here.', at)
+      const [text] = this.args('EJSON.parse', depth)
+      if (text?.t !== 'string') this.fail('EJSON.parse needs a text in quotes.', at)
+      return { t: 'call', name, args: [parseMongoValue(text.value)], at }
+    }
     // MinKey and MaxKey can be written without brackets.
     if (this.peek() !== '(' && (name === 'MinKey' || name === 'MaxKey')) return { t: 'call', name, args: [], at }
     return { t: 'call', name, args: this.args(name, depth), at }
@@ -470,14 +476,15 @@ const document = (values: Record<string, string | null>, detail: TableDetail): s
   return names.length ? `{ ${names.map((n) => `${mongoKey(n)}: ${literalFor(detail, n, values[n]!)}`).join(', ')} }` : '{}'
 }
 
-export function changeMongo(change: RowChange, detail: TableDetail): string {
+/** `gone` are fields that are taken out of the document, rather than set to null. */
+export function changeMongo(change: RowChange, detail: TableDetail, gone: string[] = []): string {
   const to = mongoCollection(detail.name)
   if (change.type === 'insert') return `${to}.insertOne(${document(change.values, detail)})`
   const id = change.key['_id']
   if (id === undefined) throw new Error('The _id of a document is missing.')
   const where = [`_id: ${literalFor(detail, '_id', id)}`]
   if (change.type === 'delete') return `${to}.deleteOne({ ${where.join(', ')} })`
-  const names = Object.keys(change.set)
+  const names = [...Object.keys(change.set), ...gone]
   if (!names.length) throw new Error('There is nothing to update.')
   if (names.includes('_id')) throw new Error('MongoDB does not let the _id of a document change. Duplicate the document and delete this one.')
   for (const name of names) {
@@ -485,7 +492,7 @@ export function changeMongo(change: RowChange, detail: TableDetail): string {
     if (before === undefined || isClipped(before)) continue
     where.push(`${mongoKey(name)}: ${before === null ? 'null' : `{ $eq: ${literalFor(detail, name, before)} }`}`)
   }
-  return `${to}.updateOne({ ${where.join(', ')} }, { $set: ${document(change.set, detail)} })`
+  return `${to}.updateOne({ ${where.join(', ')} }, { ${[...(Object.keys(change.set).length ? [`$set: ${document(change.set, detail)}`] : []), ...(gone.length ? [`$unset: { ${gone.map((n) => `${mongoKey(n)}: ""`).join(', ')} }`] : [])].join(', ')} })`
 }
 
 /** One document of an insert. A gap in the file leaves the field out. */

@@ -1,5 +1,6 @@
 /** Writes the SQL that makes the rows of one table like those of another. */
 import { changeSql, chunkRows, insertSql, rowValues } from './rows'
+import { changeMongo } from './mongo'
 import { literal, qualified, quoteIdent } from './sql'
 import type { Engine, RowChange, TableDetail } from './types'
 
@@ -48,7 +49,9 @@ export function rowsScript(report: RowsReport, statuses: Set<RowStatus>, engine:
     ...of('extra').map((r) => change({ type: 'delete', key: key(r.have!) })),
     ...of('different').map((r) => {
       const changed = columns.flatMap((name, i) => (r.want![i] === r.have![i] ? [] : [[name, i] as const]))
-      return change({ type: 'update', key: key(r.have!), before: Object.fromEntries(changed.filter(([name]) => kept.has(name)).map(([name, i]) => [name, r.have![i]!])), set: Object.fromEntries(changed.map(([name, i]) => [name, r.want![i]!])) })
+      const update = (all: typeof changed): RowChange & { type: 'update' } => ({ type: 'update', key: key(r.have!), before: Object.fromEntries(changed.filter(([name]) => kept.has(name)).map(([name, i]) => [name, r.have![i]!])), set: Object.fromEntries(all.map(([name, i]) => [name, r.want![i]!])) })
+      // A field that is not there is not the same as an empty one.
+      return engine === 'mongodb' ? changeMongo(update(changed.filter(([, i]) => r.want![i] !== null)), detail, changed.filter(([, i]) => r.want![i] === null).map(([name]) => name)) : change(update(changed))
     }),
     ...[...chunkRows(of('missing').map((r) => r.want!), engine === 'oracle' ? 100 : undefined)].map((part) => insertSql(columns, part.map((r) => rowValues(r, columns, detail, engine)), detail, engine, true)),
   ]
@@ -58,6 +61,8 @@ export function rowsScript(report: RowsReport, statuses: Set<RowStatus>, engine:
     // New rows must go on after the highest number.
     statements.push(`SELECT pg_catalog.setval(s, greatest((SELECT max(${quoteIdent(counter.name, engine)}) FROM ${table}), 1)) FROM pg_catalog.pg_get_serial_sequence(${literal(table, 'text', engine)}, ${literal(counter.name, 'text', engine)}) AS s WHERE s IS NOT NULL`)
   }
+  // A server on its own has no transactions, and commands of the shell cannot begin one.
+  if (engine === 'mongodb') return `${statements.join(';\n')};\n`
   const begin = engine === 'mysql' ? 'START TRANSACTION' : engine === 'mssql' ? 'BEGIN TRANSACTION' : engine === 'oracle' ? 'SET TRANSACTION READ WRITE' : 'BEGIN'
   return `${[...(time ? ["SET time_zone = '+00:00'"] : []), begin, ...statements, 'COMMIT', ...(time ? ['SET time_zone = DEFAULT'] : [])].join(';\n')};\n`
 }

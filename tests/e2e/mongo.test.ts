@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MongoClient } from 'mongodb'
+import { MongoClient, ObjectId } from 'mongodb'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { mainWindow } from './window'
@@ -21,13 +21,16 @@ const dialog = (name: string | RegExp) => page.getByRole('dialog', { name })
 beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), 'db-client-mongo-'))
   await db.dropDatabase()
+  const asha = new ObjectId()
   const cities = ['Pune', 'Mumbai', 'Lagos', 'Taipei', 'Oslo']
   await db.collection('orders').insertMany(Array.from({ length: 640 }, (_, i) => ({
     number: 1001 + i, customer: { name: ['Asha Rao', 'Ben Okafor', 'Mei Lin', 'Liv Berg'][i % 4], city: cities[i % 5] }, status: ['paid', 'new', 'shipped'][i % 3], total: 12.5 + (i * 37) % 400,
-    items: Array.from({ length: 1 + (i % 3) }, (__, n) => ({ sku: `SKU-${(i + n) % 20}`, qty: 1 + n })), placedAt: new Date(Date.UTC(2026, 0, 1, i)), ...(i % 7 === 0 ? { note: 'Gift wrap' } : {}),
+    items: Array.from({ length: 1 + (i % 3) }, (__, n) => ({ sku: `SKU-${(i + n) % 20}`, qty: 1 + n })), placedAt: new Date(Date.UTC(2026, 0, 1, i)), ...(i % 7 === 0 ? { note: 'Gift wrap' } : {}), customerId: asha,
   })))
   await db.collection('orders').createIndex({ status: 1, placedAt: -1 })
-  await db.collection('customers').insertOne({ name: 'Asha Rao' })
+  await db.collection('customers').insertOne({ _id: asha, name: 'Asha Rao' })
+  await client.db('mongo_shop_copy').dropDatabase()
+  await client.db('mongo_shop_copy').createCollection('orders')
   app = await _electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])], env: { ...(process.env as Record<string, string>), DB_CLIENT_USER_DATA: folder } })
   page = await mainWindow(app)
   page.setDefaultTimeout(8000)
@@ -110,10 +113,10 @@ it('runs commands, with a hint while typing and a chart', async () => {
 })
 
 it('makes and drops a collection, and offers only what works', async () => {
-  await page.getByRole('treeitem', { name: 'mongo_shop' }).click({ button: 'right' })
+  await page.getByRole('treeitem', { name: 'mongo_shop', exact: true }).click({ button: 'right' })
   const items = await page.getByRole('menuitem').allInnerTexts()
-  expect(items).not.toContain('Show diagram')
-  expect(items.join()).not.toMatch(/Back up|Compare|table/)
+  expect(items).toEqual(expect.arrayContaining(['Show diagram', 'Compare with…', 'Back up…', 'Restore from a file…']))
+  expect(items.join()).not.toMatch(/table|Migrations|Check up/)
   await page.getByRole('menuitem', { name: 'New collection…' }).click()
   await dialog('New collection').getByLabel('Name').fill('notes')
   await dialog('New collection').getByRole('button', { name: 'Create' }).click()
@@ -123,6 +126,61 @@ it('makes and drops a collection, and offers only what works', async () => {
   await d.getByRole('textbox').fill('notes')
   await d.getByRole('button', { name: 'Drop collection' }).click()
   await expect.poll(async () => (await db.listCollections().toArray()).map((c) => c.name).sort()).toEqual(['customers', 'orders'])
+})
+
+it('draws what belongs together', async () => {
+  await page.getByRole('treeitem', { name: 'mongo_shop', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Show diagram' }).click()
+  await panel().getByText('customerId').first().waitFor()
+  await page.waitForTimeout(300)
+  await shot('diagram')
+})
+
+it('backs up the database, restores it into another one and compares the two', async () => {
+  const other = client.db('mongo_shop_copy')
+  const file = join(folder, 'shop.js')
+  try {
+    await app.evaluate(({ dialog: d }, filePath) => {
+      d.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath })) as never
+      d.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [filePath] })) as never
+    }, file)
+    await page.getByRole('treeitem', { name: 'mongo_shop', exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Back up…' }).click()
+    await shot('backup')
+    await dialog('Back up mongo_shop').getByRole('button', { name: 'Choose where to save' }).click()
+    await page.getByText('Backed up to shop.js').waitFor()
+    expect(await readFile(file, 'utf8')).toContain('db.orders.insertMany([')
+
+    await other.collection('orders').drop()
+    await page.getByRole('treeitem', { name: 'mongo_shop_copy', exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Restore from a file…' }).click()
+    const d = dialog('Restore into mongo_shop_copy')
+    await d.getByRole('button', { name: 'Choose file' }).click()
+    await shot('restore')
+    await d.getByRole('button', { name: 'Restore', exact: true }).click()
+    await page.getByText(/Restored into mongo_shop_copy/).waitFor()
+    expect(await other.collection('orders').countDocuments()).toBe(640)
+
+    await other.collection('orders').dropIndex('status_1_placedAt_-1')
+    await page.getByRole('treeitem', { name: 'mongo_shop', exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Compare with…' }).click()
+    await panel().getByLabel('Make this: database').selectOption('mongo_shop_copy')
+    await panel().getByRole('button', { name: 'Compare', exact: true }).click()
+    await panel().getByText('Index status_1_placedAt_-1 is missing').waitFor()
+    await shot('compare')
+    await panel().getByRole('button', { name: /Write commands for Shop/ }).click()
+    await panel().getByText('db.orders.createIndex').waitFor()
+  } finally { await other.dropDatabase() }
+})
+
+it('fills a collection with test data', async () => {
+  await page.getByRole('treeitem', { name: /^orders/ }).first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Fill with test data…' }).click()
+  const d = dialog('Fill orders with test data')
+  await d.getByText('items[].sku').waitFor()
+  await shot('test-data')
+  await d.getByRole('button', { name: /^Add 100/ }).click()
+  await expect.poll(() => db.collection('orders').countDocuments()).toBe(740)
 })
 
 it('logs no errors in the interface', () => expect(problems).toEqual([]))
