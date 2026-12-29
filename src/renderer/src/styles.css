@@ -592,6 +592,7 @@ input[role='switch']:checked::after { translate: 16px 0; }
 .chart { display: flex; flex: 1; flex-direction: column; min-height: 0; background: var(--panel); border-top: 1px solid var(--line-soft); }
 .chart .subbar, .pivot .subbar { flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px 6px; }
 .pivot { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.pivot > .grid-wrap { min-height: 0; }
 .pivot .subbar { background: var(--panel); border-top: 1px solid var(--line-soft); }
 .pivot-note { margin: 0; padding: 0 12px 8px; background: var(--panel); }
 .grid-row[data-state='total'] .grid-td { font-weight: 650; }

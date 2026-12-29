@@ -12,7 +12,7 @@ const leaveOut: Plugin = {
   load(id) {
     if (!LEFT_OUT.test(id)) return null
     const names = [...readFileSync(id, 'utf8').matchAll(/^export (?:abstract )?(?:async )?(?:const|let|function\*?|class) (\w+)/gm)].map((m) => m[1])
-    return `const none = () => { throw new Error('This needs the app.') }\n${names.map((n) => `export { none as ${n} }`).join('\n')}`
+    return `function none() { throw new Error('This needs the app.') }\n${names.map((n) => `export { none as ${n} }`).join('\n')}`
   },
 }
 const shims = resolve(import.meta.dirname, 'shims.ts')
