@@ -1,5 +1,5 @@
 /** Work on whole MongoDB databases: backups, how collections belong together, their structure, and made-up documents. */
-import { type Binary, type BSONRegExp, type Code, type Db, type DBRef, type Document, type ObjectId as Id, type Timestamp } from 'mongodb'
+import type { Binary, BSONRegExp, Code, Db, DBRef, Document, ObjectId as Id, Timestamp } from 'mongodb'
 import type { SchemaShape } from '../shared/compare'
 import type { Diagram, DiagramKey } from '../shared/diagram'
 import { singularOf } from '../shared/codeFrom'
