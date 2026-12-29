@@ -35,8 +35,8 @@ services:
     healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"], interval: 2s, retries: 30 }
   postgres:
     image: postgres:17
-    # Counts the queries, for the list of the slowest ones.
-    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    # Counts the queries, for the list of the slowest ones, and may send changes to other servers.
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "wal_level=logical"]
     environment: { POSTGRES_PASSWORD: testpw, POSTGRES_DB: shop }
     ports: ["127.0.0.1:54321:5432"]
     tmpfs: [/var/lib/postgresql/data]

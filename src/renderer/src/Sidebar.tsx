@@ -12,6 +12,7 @@ import { ALL_KEYS, groupOf } from '../../shared/redis'
 import { qualified } from '../../shared/sql'
 import type { CombinedTable } from '../../shared/combine'
 import { canBranch, canCompare, canDraw, hasAccounts, chargesByQuery, hasSchemas, canListen, isFile, isRelational, isSql, isStateless, mainSchema, rowNoun, type Branch, type DbObject, type Engine, type FilePreview, type ProfileSummary } from '../../shared/types'
+import { ReplicationDialog } from './ReplicationDialog'
 import { changeObject, connect, disconnect, formatBytes, formatCount, removeProfile } from './actions'
 import { BackupDialog, type BackupTarget } from './BackupDialog'
 import { BranchDialog, type BranchTarget } from './BranchDialog'
@@ -101,6 +102,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
   const loadBranches = (): void => void api.branches().then(setBranches, () => {})
   useEffect(loadBranches, [profiles])
   const branchOf = (id: string, database: string): Branch | undefined => branches.find((b) => b.connectionId === id && b.database === database)
+  const [replicating, setReplicating] = useState<{ profile: ProfileSummary; database: string } | null>(null)
   const [coding, setCoding] = useState<{ profile: ProfileSummary; database: string; schema: string; table?: string } | null>(null)
   const [tracing, setTracing] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
   const [looking, setLooking] = useState<{ profile: ProfileSummary; database: string; schema: string; table: string } | null>(null)
@@ -399,6 +401,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
         { label: 'New query', run: () => newQuery({ connectionId: id, database }) },
         { label: 'Copy name', run: () => void api.copy(database) },
         { label: 'Refresh', run: () => void openCatalog(id, database, true) },
+        ...(profiles.find((x) => x.id === id)!.engine === 'postgres' ? [{ label: 'Publications and subscriptions…', run: () => setReplicating({ profile: profiles.find((x) => x.id === id)!, database }) }] : []),
         ...(profiles.find((x) => x.id === id)!.engine === 'oracle' || (profiles.find((x) => x.id === id)!.engine === 'mssql' && MS_SYSTEM.has(database)) ? [] : backups(id, database)),
       ]
     }
@@ -475,6 +478,7 @@ export function Sidebar({ hidden, onEdit, onCopy, onNew }: { hidden: boolean; on
       {branching && <BranchDialog target={branching} onDone={loadBranches} onClose={() => setBranching(null)} />}
       {combining && <CombineDialog from={combining} onClose={() => setCombining(null)} />}
       {copying && <CopyDialog source={copying} onClose={() => setCopying(null)} />}
+      {replicating && <ReplicationDialog {...replicating} onClose={() => setReplicating(null)} />}
       {coding && <CodeDialog {...coding} onClose={() => setCoding(null)} />}
       {tracing && <LineageDialog profile={tracing.profile} database={tracing.database} about={{ schema: tracing.schema, table: tracing.table }} onClose={() => setTracing(null)} />}
       {looking && <HistoryDialog {...looking} onClose={() => setLooking(null)} />}

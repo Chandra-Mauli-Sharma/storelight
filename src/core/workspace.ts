@@ -1044,7 +1044,9 @@ export class Workspace {
   /** Runs statements that change the structure. All are undone when one fails, except by MySQL, which cannot. */
   applySchema(database: string, statements: string[]): Promise<void> {
     if (this.profile.readOnly) return Promise.reject(new DbError('This connection is read-only.', { code: 'READ_ONLY' }))
-    const together = !['mysql', 'oracle', 'hana', 'db2', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'databricks', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
+    // PostgreSQL connects to the other server for these, which it refuses inside a transaction.
+    const alone = this.profile.engine === 'postgres' && statements.length === 1 && /^\s*(?:(?:CREATE|DROP)\s+SUBSCRIPTION\b|ALTER\s+SUBSCRIPTION\b.*\bREFRESH\s+PUBLICATION\b)/is.test(statements[0]!)
+    const together = !alone && !['mysql', 'oracle', 'hana', 'db2', 'mongodb', 'clickhouse', 'bigquery', 'snowflake', 'trino', 'databricks', 'elastic', 'cassandra', 'dynamo', 'cosmos', 'influx', 'couch', 'neo4j', 'firestore', 'qdrant', 'spanner'].includes(this.profile.engine)
     const key = `schema:${crypto.randomUUID()}`
     return this.use(key, database, async (session) => {
       if (session instanceof SqliteSession && !session.atomic) {

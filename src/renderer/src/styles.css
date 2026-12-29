@@ -1639,3 +1639,21 @@ button.json-key { justify-content: flex-start; height: auto; padding: 0; gap: 3p
 .code-choices .check { margin: 0; white-space: nowrap; }
 .code-text { height: min(52vh, 480px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
 .code-text > code { margin: 0; background: none; border: 0; min-width: max-content; white-space: pre; overflow: visible; max-height: none; }
+
+/* Publications and subscriptions */
+.replication { display: grid; gap: 8px; }
+.replication header { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.replication header:first-child { margin-top: 0; }
+.replication h3 { margin: 0; font-size: 14px; }
+.replication > p { margin: 0; }
+.replication article { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.replication article > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.replication article p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.sent-choices { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.sent-choices .check { margin: 0; }
+.three-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.replication button.link.bad { color: var(--production); }
+.published { max-height: min(40vh, 340px); overflow: auto; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+.published > div { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+.published .check { margin: 0; }
+.published input:not([type='checkbox']) { width: 280px; }

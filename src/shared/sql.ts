@@ -798,6 +798,8 @@ export function redact(sql: string, engine?: Engine): string {
   if (engine === 'redis') return redactRedis(sql)
   if (engine === 'elastic' || engine === 'couch' || engine === 'qdrant') return redactElastic(sql)
   return sql
+    // What a server connects to another one with.
+    .replace(/(\bconnection\s*=?\s*)E?'(?:[^'\\]|\\.|'')*'/gi, "$1'***'")
     // MongoDB's createUser and updateUser.
     .replace(/(["']?\bpwd["']?\s*:\s*)(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/g, "$1'***'")
     .replace(/(\bidentified\s+(?:with\s+\S+\s+)?(?:by|as)\s+(?:password\s+)?)(?:'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")/gi, "$1'***'")
