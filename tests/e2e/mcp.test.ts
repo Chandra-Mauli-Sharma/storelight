@@ -69,7 +69,8 @@ it('connects a real MCP client through the command shown in the app', async () =
   await shot('12-mcp-off')
   await page.getByRole('button', { name: 'Turn on MCP' }).click()
   await page.getByText(/claude mcp add/).waitFor()
-  expect((await stat(join(folder, 'mcp.sock'))).mode & 0o777).toBe(0o600)
+  // The page can show the command a moment before the app listens.
+  await expect.poll(async () => ((await stat(join(folder, 'mcp.sock')).catch(() => null))?.mode ?? 0) & 0o777).toBe(0o600)
 
   client = new Client({ name: 'test-client', version: '1.0.0' })
   await client.connect(new StdioClientTransport({ command: electron, args: ['.', ...flags, '--mcp'], env, stderr: 'ignore' }))
