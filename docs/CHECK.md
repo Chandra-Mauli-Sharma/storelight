@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Chandra-Mauli-Sharma/storelight@v1.84.1
+      - uses: Chandra-Mauli-Sharma/storelight@v1.85.0
 ```
 
 It looks at the `.sql` files that a pull request adds or changes. Each finding is marked on its line, the pull request gets one comment that is kept up to date, and the check fails when a change can lose data or stop the app.

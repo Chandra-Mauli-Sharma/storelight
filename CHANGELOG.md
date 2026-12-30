@@ -2,6 +2,14 @@
 
 Newest first. Small fixes are left out.
 
+## 1.85 (30 December 2026)
+
+- The team server has an Admin section. Choose a person to see everything they can reach, and change or end it there, or take everything away at once
+- Administrators see the AI keys and sign-ins of the whole team, and can end any of them at once
+- A record of changes to the team: who invited whom, who changed what someone may do, and what it was before
+- One person can be kept out of a connection that everyone else may use. Do not go back to an older version of the server after that, because it would let this person read
+- Users and rights: the form for a new user stays open when the list of users arrives late
+
 ## 1.84.1 (30 December 2026)
 
 - Cmd+C and Ctrl+C on the rows of a query copy the cells again when text is selected in the query above

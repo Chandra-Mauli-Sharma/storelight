@@ -139,7 +139,7 @@ The [guide](docs/GUIDE.md) describes each one, with its limits.
 
 <img src="docs/images/team-request.png" alt="A change that waits for a second person, with its reason and the row before and after">
 
-Run Storelight on a server, and your team opens it in a browser. Nobody needs a database password. You say who may read, who may change, and whose changes need a yes from someone else, who sees every row before and after. Everything is written down, and changes can be taken back. People who don't write SQL fill in forms that you make from a query.
+Run Storelight on a server, and your team opens it in a browser. Nobody needs a database password. You say who may read, who may change, and whose changes need a yes from someone else, who sees every row before and after. Everything is written down, and changes can be taken back. Administrators see what each person can reach, with every AI key and sign-in, and can end any of it at once. People who don't write SQL fill in forms that you make from a query.
 
 ```sh
 docker run -d --name storelight -p 127.0.0.1:8420:8420 -v storelight:/data ghcr.io/chandra-mauli-sharma/storelight
@@ -154,7 +154,7 @@ The [guide for teams](docs/TEAMS.md) covers people, https and backups.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: Chandra-Mauli-Sharma/storelight@v1.84.1
+- uses: Chandra-Mauli-Sharma/storelight@v1.85.0
 ```
 
 The [guide to the check](docs/CHECK.md) lists what it finds and how to allow a change that is meant.

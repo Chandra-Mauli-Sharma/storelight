@@ -90,7 +90,7 @@ Open the address of the server in the browser of a phone and sign in. Everything
 
 ## Who can reach what
 
-Administrators have four more pages under *Team*, *Admin*. Nobody else sees them, and the server refuses what they do to everyone else.
+Administrators have four more pages under *Team*, *Admin*. Nobody else sees them, and the server turns everyone else away.
 
 ![Everything that one person can reach](images/team-person.png)
 
