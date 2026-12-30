@@ -23,7 +23,8 @@ const start = promisify(execFile)
 const kafka = async (script: string): Promise<string> => (await start('docker', ['exec', 'tests-kafka-1', 'bash', '-c', `cd /opt/kafka/bin && ${script.replaceAll('$B', '--bootstrap-server localhost:9092')}`], { maxBuffer: 1e8 })).stdout
 const drop = async (): Promise<void> => { for (const [t] of await rows('SHOW TOPICS')) if (String(t).includes(String(process.pid))) await run(`DROP TOPIC "${String(t)}"`) }
 
-beforeAll(async () => { await drop(); await run(`CREATE TOPIC ${T} PARTITIONS 3 WITH (retention.ms = 3600000000)`) }, 30_000)
+// The messages carry old times, so the topic keeps them forever. Otherwise Kafka clears them away whenever it happens to look.
+beforeAll(async () => { await drop(); await run(`CREATE TOPIC ${T} PARTITIONS 3 WITH (retention.ms = -1)`) }, 30_000)
 afterAll(async () => { await drop(); await ws.close() })
 
 it('sends messages, and finds them by what is in them', async () => {
