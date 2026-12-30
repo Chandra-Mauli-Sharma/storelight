@@ -131,7 +131,8 @@ EXEC sp_addextendedproperty N'MS_Description', N'Where mail goes', N'SCHEMA', N'
     expect((await work).outcomes[0]!.error).toMatchObject({ code: 'CANCELLED' })
     expect((await report('SELECT 1', { tab: 'slow' })).outcomes[0]!.error).toBeUndefined()
     const limited = new Workspace(profile({ statementTimeoutMs: 1000 }), secrets)
-    const { outcomes } = await limited.run('t', "WAITFOR DELAY '00:00:20'", { database: '', maxRows: 1, manualCommit: false })
+    // It counts, because a wait ends early when the clock of the server is set forward, as it can be on a machine that has just started.
+    const { outcomes } = await limited.run('t', 'DECLARE @n BIGINT = 0; WHILE @n < 9000000000 SET @n += 1', { database: '', maxRows: 1, manualCommit: false })
     expect(outcomes[0]!.error).toMatchObject({ code: 'TIMEOUT' })
     await limited.close()
   })

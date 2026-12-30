@@ -179,19 +179,27 @@ export class MssqlSession implements DbSession {
     return (this.connection as unknown as { inTransaction: boolean }).inTransaction
   }
 
-  /** Sends one batch. Rejects with the driver's own error. */
-  private send(sql: string, listen: (request: Request) => void): Promise<void> {
+  /**
+   * Sends one batch. Rejects with the driver's own error.
+   * The driver's own limit ends with the first piece of an answer, which a loop or a slow query sends early, so that
+   * is only right for an export. Anything else is stopped here.
+   */
+  private send(sql: string, listen: (request: Request) => void, exporting = false): Promise<void> {
     if (this.dead) return Promise.reject(new DbError('The connection to the server was lost.', { code: 'CONNECTION_LOST' }))
     if (this.running) return Promise.reject(new DbError('This tab is already running a statement.', { code: 'BUSY' }))
     return new Promise((resolve, reject) => {
+      let late = false
+      const limit = this.timeoutMs > 0 && !exporting ? setTimeout(() => { late = true; this.connection.cancel() }, this.timeoutMs) : undefined
       const request = new Request(sql, (error) => {
+        clearTimeout(limit)
         this.running = null
-        if (error) reject(error)
+        if (late && !this.dead) reject(Object.assign(new Error('Stopped.'), { code: 'ETIMEOUT' }))
+        else if (error) reject(error)
         // The answer can end in the moment that it is stopped, and then nothing says that the rest of it is missing.
         else if (request.canceled) reject(Object.assign(new Error('Stopped.'), { code: 'ETIMEOUT' }))
         else resolve()
       })
-      if (this.timeoutMs > 0) request.setTimeout(this.timeoutMs)
+      if (this.timeoutMs > 0 && exporting) request.setTimeout(this.timeoutMs)
       listen(request)
       this.running = request
       this.connection.execSqlBatch(request)
@@ -305,7 +313,7 @@ export class MssqlSession implements DbSession {
           batch.push(row.map((c) => text(c.value)))
           if (batch.length >= 500) flush(request)
         })
-      })
+      }, true)
       flush(null)
       await work
       if (failure) throw failure

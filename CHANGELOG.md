@@ -10,6 +10,7 @@ Newest first. Small fixes are left out.
 - Without a system keychain, you can go on without saving the password
 - Clearer messages when a password is missing, and when MySQL is looked for at the port of another server
 - The start page says what you are connected to and leads to a query, and the installer says where to find the app afterwards
+- SQL Server: the time limit of a connection also stops a script or a query that has begun to answer
 
 ## 1.85 (30 December 2026)
 
