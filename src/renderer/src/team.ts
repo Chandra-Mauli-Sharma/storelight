@@ -12,11 +12,12 @@ export const teamApi = api as unknown as { [K in TeamCall]: (...args: Parameters
 /** This person has to ask someone else before anything changes here. */
 export const mustAsk = (connection: string | null): boolean => connection !== null && getState().team?.access[connection]?.access === 'ask'
 
-/** Opens the tab of the team, or one form in it. */
-export function openTeam(look: TeamTab['look'] = getState().team?.waiting || !getState().team?.forms ? 'requests' : 'forms', form?: string): void {
+/** Opens the tab of the team, or one form or person in it. */
+export function openTeam(look: TeamTab['look'] = getState().team?.waiting || !getState().team?.forms ? 'requests' : 'forms', one?: string): void {
+  const [form, person] = look === 'people' ? [undefined, one] : [one, undefined]
   const existing = getState().tabs.find((t) => t.type === 'team')
-  if (existing) return setState((s) => ({ activeTab: existing.id, tabs: s.tabs.map((t) => (t.id === existing.id ? { ...existing, look, form } as TeamTab : t)) }))
-  const tab: TeamTab = { type: 'team', id: crypto.randomUUID(), title: 'Team', connectionId: null, database: '', look, ...(form ? { form } : {}) }
+  if (existing) return setState((s) => ({ activeTab: existing.id, tabs: s.tabs.map((t) => (t.id === existing.id ? { ...existing, look, form, person } as TeamTab : t)) }))
+  const tab: TeamTab = { type: 'team', id: crypto.randomUUID(), title: 'Team', connectionId: null, database: '', look, ...(form ? { form } : {}), ...(person ? { person } : {}) }
   setState((s) => ({ tabs: [...s.tabs, tab], activeTab: tab.id }))
 }
 

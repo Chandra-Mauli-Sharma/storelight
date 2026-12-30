@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import { Company, type CompanyOptions } from '../../src/server/company'
 import { startServer } from '../../src/server/index'
 import { Vault } from '../../src/server/vault'
-import type { TeamPerson } from '../../src/shared/team'
+import type { TeamPerson, TeamVisit } from '../../src/shared/team'
 import { CLIENT, pretendCompany, SECRET, type Pretend } from '../company'
 
 let company: Pretend
@@ -85,6 +85,14 @@ it('lets in who was invited, and nobody else', async () => {
   expect(await new Visitor().signIn()).toBe('/#sign-in=taken')
 
   const { id } = (await asha.me())!
+  // A sign-in with the company ends at once too, and the person may come back.
+  const mine = (await admin.call<TeamVisit[]>('allVisits')).filter((v) => v.person === id)
+  expect(mine).toHaveLength(2)
+  expect(mine[0]).toMatchObject({ company: true })
+  await admin.call('endVisits', id)
+  expect(await asha.me()).toBeNull()
+  company.who = ASHA
+  expect(await asha.signIn()).toBe('/')
   await admin.call('changePerson', id, { off: true })
   expect(await asha.me()).toBeNull()
   company.who = ASHA

@@ -17,7 +17,8 @@ export interface TeamPerson {
 }
 export interface TeamGrant {
   person: string
-  access: TeamAccess
+  /** `none` keeps out one person where everyone else may come in. */
+  access: TeamAccess | 'none'
   /** May say yes to a change that someone else asks for. */
   approves: boolean
   hidden: Hidden
@@ -126,6 +127,71 @@ export interface TeamTool {
   connections: string[]
 }
 
+/** Such a key, and whose it is, for an administrator. */
+export interface TeamKey extends TeamTool { person: string; personName: string; /** The person may sign in, so the key works. */ works: boolean }
+
+/** A browser in which someone is signed in. */
+export interface TeamVisit {
+  id: string
+  person: string
+  personName: string
+  from: number
+  seen: number
+  /** Came with an account of the company. */
+  company: boolean
+  /** Such as "Chrome on macOS". Empty when it did not say, or came before this was kept. */
+  browser: string
+  /** The address of the network that it came from. */
+  address: string
+  /** The one that asks. */
+  here: boolean
+}
+
+/** Everything that one person can reach. */
+export interface TeamReach {
+  person: TeamPerson
+  connections: {
+    id: string
+    name: string
+    environment: ConnectionProfile['environment']
+    /** What the person may do in the end, also with a connection that only reads. Null for nothing. */
+    access: TeamAccess | null
+    approves: boolean
+    hides: boolean
+    /** AI tools of the person may use it. */
+    ai: boolean
+    /** What was given to the person by name, and what everyone gets. */
+    own: TeamGrant['access'] | null
+    everyone: TeamAccess | null
+  }[]
+  /** Forms that others made for this person, by name or for everyone. */
+  forms: { id: string; name: string; connectionName: string; changes: boolean; everyone: boolean }[]
+  keys: TeamKey[]
+  visits: TeamVisit[]
+}
+
+/** What someone did to the team itself. The record of what was done to a database is TeamEntry. */
+export type TeamActionKind = 'invited' | 'joined' | 'link' | 'renamed' | 'admin' | 'not-admin' | 'off' | 'on' | 'removed'
+  | 'access' | 'connection-added' | 'connection-changed' | 'connection-removed' | 'ai-on' | 'ai-off'
+  | 'form-given' | 'form-taken' | 'form-added' | 'form-changed' | 'form-removed' | 'key-made' | 'key-removed' | 'signed-out' | 'signed-out-all' | 'password'
+export interface TeamAction {
+  id: string
+  at: number
+  /** Empty for the server itself, such as with STORELIGHT_RESET. */
+  person: string
+  personName: string
+  kind: TeamActionKind
+  /** The person, connection, form or key that it was done to, by the name it had then. EVERYONE stands for all. */
+  about: string
+  /** Whose key it was, which connection the access is for, or the name before. */
+  more?: string
+  /** What someone could do before, and can do after. Null for nothing by name. */
+  before?: Omit<TeamGrant, 'person'> | null
+  after?: Omit<TeamGrant, 'person'> | null
+  /** What changed in a connection, never with a password in it. */
+  fields?: string[]
+}
+
 export interface TeamStatus {
   me: TeamPerson
   /** The accounts of the company, when people may sign in with them. `only` when nobody uses a password. */
@@ -168,6 +234,19 @@ export interface TeamCalls {
   testTeamConnection(profile: ConnectionProfile, secrets: Secrets): ServerInfo
   saveTeamConnection(profile: ConnectionProfile, secrets: Secrets, grants: TeamGrant[], ai: boolean): TeamConnection
   removeTeamConnection(id: string): void
+  /** For administrators: what one person can reach, and ways to end it. */
+  personReach(id: string): TeamReach
+  /** Null takes away what was given by name, so that the person gets what everyone gets. */
+  setReach(id: string, connection: string, access: TeamGrant['access'] | null): TeamReach
+  leaveForm(id: string, form: string): TeamReach
+  /** Takes away every connection, every form that was given by name, every key and every sign-in. */
+  clearReach(id: string): TeamReach
+  allTools(): TeamKey[]
+  endTool(id: string): void
+  allVisits(): TeamVisit[]
+  endVisit(id: string): void
+  endVisits(person: string): void
+  teamActions(search: string): TeamAction[]
 }
 export type TeamCall = keyof TeamCalls
 

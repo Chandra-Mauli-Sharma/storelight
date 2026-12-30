@@ -8,7 +8,7 @@ import { JsonFile } from '../main/store'
 import { parseProfile, parseSecrets } from '../main/validate'
 import { hidesAnything, isHiddenColumn, isHiddenTable, privacyObjection, readNames } from '../shared/privacy'
 import { aiReadObjection, judge, outsideObjection, redact, rehearsable, splitStatements, tokenize } from '../shared/sql'
-import { EVERYONE, type TeamAccess, type TeamConnection, type TeamEntry, type TeamGrant, type TeamPerson, type TeamRequest } from '../shared/team'
+import { EVERYONE, type TeamAccess, type TeamConnection, type TeamEntry, type TeamGrant, type TeamPerson, type TeamReach, type TeamRequest } from '../shared/team'
 import { hasSchemas, isFile, mainSchema, type ConnectionProfile, type Engine, type Hidden, type RehearsedTable, type RowChange, type SecretName, type Secrets, type TableDetail } from '../shared/types'
 import type { People } from './people'
 import type { Vault } from './vault'
@@ -78,6 +78,7 @@ export class Team {
     return found
   }
   profile(id: string): ConnectionProfile { return this.kept(id).profile }
+  nameOf(id: string): string { return this.connections.get().find((c) => c.profile.id === id)?.profile.name ?? '' }
   /** Whether people may let AI tools use this connection. */
   forTools(id: string): boolean { return this.kept(id).ai === true }
   right(person: TeamPerson, id: string): Right {
@@ -88,6 +89,7 @@ export class Team {
     // What is granted to a person by name counts instead of what everyone gets.
     const own = grants.filter((g) => g.person === person.id)
     const { access, approves, hidden } = own[0] ?? grants[0]!
+    if (access === 'none') throw new DbError('You may not use this connection.', { code: 'NO_ACCESS' })
     return { profile: found.profile, access: found.profile.readOnly ? 'read' : access, approves, hidden, limited: hidesAnything(hidden) || hidden.cover === true, ai: found.ai === true }
   }
   rights(person: TeamPerson): Right[] {
@@ -129,8 +131,8 @@ export class Team {
     const secrets = this.secretsFor(profile, given)
     const known = new Set(this.people.all().map((p) => p.id))
     const checked = [...new Map(list<TeamGrant>(grants).filter((g) => g.person === EVERYONE || known.has(g.person)).map((g): [string, TeamGrant] => {
-      if (!Object.hasOwn(RANK, g.access)) throw new DbError('Say what each person may do.')
-      return [g.person, { person: g.person, access: g.access, approves: g.approves === true, hidden: { tables: readNames((g.hidden?.tables ?? []).join()), columns: readNames((g.hidden?.columns ?? []).join()), ...(g.hidden?.cover === true ? { cover: true } : {}) } }]
+      if (!Object.hasOwn(RANK, g.access) && !(g.access === 'none' && g.person !== EVERYONE)) throw new DbError('Say what each person may do.')
+      return [g.person, { person: g.person, access: g.access, approves: g.approves === true && g.access !== 'none', hidden: { tables: readNames((g.hidden?.tables ?? []).join()), columns: readNames((g.hidden?.columns ?? []).join()), ...(g.hidden?.cover === true ? { cover: true } : {}) } }]
     })).values()]
     const next: KeptConnection = { profile, secrets: this.vault.close(JSON.stringify(secrets)), grants: checked, ai: ai === true }
     const all = this.connections.get()
@@ -144,6 +146,28 @@ export class Team {
     await this.connections.set(this.connections.get().filter((c) => c.profile.id !== id))
     this.forget(id)
     this.changed()
+  }
+
+  /** What a person can reach here, by name or like everyone. */
+  reach(person: TeamPerson): TeamReach['connections'] {
+    return this.connections.get().flatMap((c) => {
+      const right = this.rightOr(person, c.profile.id)
+      const given = (to: string): TeamGrant['access'] | null => c.grants.find((g) => g.person === to)?.access ?? null
+      return [{ id: c.profile.id, name: c.profile.name, environment: c.profile.environment, access: right?.access ?? null, approves: right?.approves === true, hides: right?.limited === true, ai: right?.ai === true, own: given(person.id), everyone: given(EVERYONE) as TeamAccess | null }]
+    }).sort((a, b) => a.name.localeCompare(b.name))
+  }
+  /** Gives one person another access, and leaves everything else about the connection as it is. */
+  async regrant(person: string, id: string, access: TeamGrant['access'] | null): Promise<{ name: string; before: TeamGrant[]; after: TeamGrant[] }> {
+    const c = this.kept(id)
+    if (access !== null && access !== 'none' && !Object.hasOwn(RANK, access)) throw new DbError('Say what each person may do.')
+    // What is hidden from everyone does not come into sight because someone gets another access.
+    const from = c.grants.find((g) => g.person === person) ?? c.grants.find((g) => g.person === EVERYONE)
+    const rest = c.grants.filter((g) => g.person !== person)
+    const after = access === null ? rest : [...rest, { person, access, approves: access !== 'none' && from?.approves === true, hidden: from?.hidden ?? { tables: [], columns: [] } }]
+    await this.connections.set(this.connections.get().map((x) => (x.profile.id === id ? { ...x, grants: after } : x)))
+    for (const [key, w] of this.workspaces) if (w.connection === id && (JSON.parse(key) as string[])[0] === person) this.drop(key)
+    this.changed()
+    return { name: c.profile.name, before: c.grants, after }
   }
 
   /** The own connections of a person. Those for reading are told so at the server too, where it can be. */

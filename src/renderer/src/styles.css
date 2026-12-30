@@ -1382,6 +1382,16 @@ button.json-key { justify-content: flex-start; height: auto; padding: 0; gap: 3p
 .team-access > div > strong { overflow: hidden; text-overflow: ellipsis; }
 .team-hide { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 12px; padding-bottom: 12px; }
 
+.team .toolbar { flex-wrap: wrap; height: auto; }
+.segments-name { align-self: center; padding: 0 6px 0 8px; color: var(--ink-soft); font-size: 12px; }
+.team-reach > header { display: flex; align-items: center; margin-top: 8px; }
+.team-reach > header h2 { font-size: 19px; }
+.team-reach > .quiet { margin-left: -9px; }
+.team-reach > .quiet svg { transform: rotate(180deg); }
+.checkup-page .team-actions li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px; padding: 8px 0; }
+.team-actions strong { font-weight: 550; }
+.team-actions li > .muted:not(time) { grid-column: 1; font-size: 12px; }
+
 /* Forms of a team */
 .checkup-page .team-forms li { grid-template-columns: minmax(140px, 260px) minmax(0, 1fr) auto; }
 .team-forms li > .link { overflow: hidden; font-weight: 600; text-align: left; text-overflow: ellipsis; }

@@ -19,8 +19,9 @@ import { MAX_CELLS, type Notebook } from '../shared/notebook'
 import { detailWithoutHidden, isHiddenColumn, isHiddenTable, withoutHidden } from '../shared/privacy'
 import { browseSql } from '../shared/rows'
 import { judge, qualified, splitStatements } from '../shared/sql'
-import type { TeamCalls, TeamPerson } from '../shared/team'
+import { EVERYONE, type TeamCalls, type TeamForm, type TeamPerson, type TeamReach } from '../shared/team'
 import { hasSchemas, isRelational, type BrowseRequest, type HistoryEntry, type ProfileSummary, type ResultSet, type SavedQuery, type SavedTab, type Settings, type TableDetail } from '../shared/types'
+import type { Actions } from './actions'
 import type { Forms } from './forms'
 import type { Right, Team } from './team'
 import type { Tools } from './tools'
@@ -74,7 +75,7 @@ export class Server {
   /** Files that wait to be fetched, each once. */
   private readonly files = new Map<string, { person: string; path: string; name: string; until: number }>()
 
-  constructor(private readonly folder: string, readonly team: Team, private readonly forms: Forms, private readonly tools: Tools, private readonly version: string, private readonly company: { name: string; only: boolean } | null = null) {
+  constructor(private readonly folder: string, readonly team: Team, private readonly forms: Forms, private readonly tools: Tools, private readonly actions: Actions, private readonly version: string, private readonly company: { name: string; only: boolean } | null = null) {
     const may = (person: TeamPerson, id: string | null): boolean => { if (!id) return true; try { team.right(person, id); return true } catch { return false } }
     this.queries = new Shelf(join(folder, 'queries.json'), (p, q) => may(p, q.connectionId))
     this.boards = new Shelf(join(folder, 'dashboards.json'), (p, d) => (d.cards ?? []).every((c) => may(p, c.connectionId)))
@@ -118,8 +119,144 @@ export class Server {
     return found
   }
 
+  /** What only an administrator may ask, and what is written down of it. */
+  private adminCalls(person: TeamPerson, token: string): Calls {
+    const { team, forms, tools, actions } = this
+    const { people } = team
+    const nameOf = (id: string): string | undefined => people.get(id)?.name
+    const someone = (id: string): TeamPerson => { const found = people.get(String(id)); if (!found) throw new DbError('This person is gone.'); return found }
+    const reach = (id: string): TeamReach => {
+      const who = someone(id)
+      return {
+        person: who, connections: team.reach(who),
+        forms: forms.given(who.id).map((f) => ({ id: f.id, name: f.name, connectionName: team.nameOf(f.connectionId), changes: f.changes, everyone: f.people.includes(EVERYONE) })),
+        keys: tools.everyones().filter((t) => t.person === who.id), visits: people.signIns(token).filter((v) => v.person === who.id),
+      }
+    }
+    const regrant = async (id: string, connection: string, access: Parameters<TeamCalls['setReach']>[2]): Promise<void> => {
+      const { name, before, after } = await team.regrant(id, connection, access)
+      await actions.noteGrants(person, name, before, after, nameOf)
+    }
+    const leave = async (who: TeamPerson, form: string): Promise<void> => {
+      const left = await forms.leave(who.id, form)
+      if (left) await actions.note(person, { kind: 'form-taken', about: who.name, more: left.name })
+    }
+    const endKey = async (id: string): Promise<void> => {
+      const key = tools.everyones().find((t) => t.id === id)
+      if (!key) throw new DbError('This key has ended already.')
+      await tools.end((t) => t.id === id)
+      await actions.note(person, { kind: 'key-removed', about: key.name, more: key.personName })
+    }
+    const signOut = async (who: TeamPerson): Promise<void> => {
+      await people.signOutAll(who.id)
+      await actions.note(person, { kind: 'signed-out-all', about: who.name })
+    }
+    const calls: Calls = {
+      teamPeople: () => people.all(),
+      invitePerson: async (name, email, asAdmin) => {
+        const made = await people.invite(name, email, asAdmin)
+        await actions.note(person, { kind: 'invited', about: made.person.name, more: made.person.email })
+        if (made.person.admin) await actions.note(person, { kind: 'admin', about: made.person.name })
+        return made
+      },
+      renewInvite: async (id) => {
+        const link = await people.renew(id)
+        await actions.note(person, { kind: 'link', about: someone(id).name })
+        return link
+      },
+      changePerson: async (id, change) => {
+        const was = someone(id)
+        const next = await people.change(id, change)
+        if (next.state === 'off') team.forgetPerson(id)
+        if (next.name !== was.name) await actions.note(person, { kind: 'renamed', about: next.name, more: was.name })
+        if (next.admin !== was.admin) await actions.note(person, { kind: next.admin ? 'admin' : 'not-admin', about: next.name })
+        if ((next.state === 'off') !== (was.state === 'off')) await actions.note(person, { kind: next.state === 'off' ? 'off' : 'on', about: next.name })
+        team.changed()
+        return next
+      },
+      removePerson: async (id) => {
+        const was = someone(id)
+        await people.remove(id)
+        await tools.end((t) => t.person === id)
+        team.forgetPerson(id)
+        await actions.note(person, { kind: 'removed', about: was.name, more: was.email })
+        team.changed()
+      },
+      saveForm: async (form) => {
+        const was = forms.one(String(form?.id))
+        const next = await forms.save(form)
+        const parts: [string, (f: TeamForm) => unknown][] = [['name', (f) => f.name], ['about', (f) => f.about], ['connection', (f) => [f.connectionId, f.database]], ['query', (f) => f.sql], ['values', (f) => f.fields], ['approval', (f) => f.approval]]
+        const fields = was ? parts.flatMap(([part, of]) => (JSON.stringify(of(was)) === JSON.stringify(of(next)) ? [] : [part])) : []
+        if (!was || fields.length) await actions.note(person, { kind: was ? 'form-changed' : 'form-added', about: next.name, ...(was ? { fields } : {}) })
+        for (const id of new Set([...(was?.people ?? []), ...next.people])) {
+          const [had, has] = [was?.people.includes(id) === true, next.people.includes(id)]
+          const about = id === EVERYONE ? EVERYONE : nameOf(id)
+          if (had !== has && about !== undefined) await actions.note(person, { kind: has ? 'form-given' : 'form-taken', about, more: next.name })
+        }
+        return next
+      },
+      removeForm: async (id) => {
+        const was = forms.one(String(id))
+        await forms.remove(id)
+        if (was) await actions.note(person, { kind: 'form-removed', about: was.name })
+      },
+      teamConnections: () => team.all(),
+      saveTeamConnection: async (profile, secrets, grants, ai) => {
+        const was = team.all().find((c) => c.profile.id === profile?.id)
+        const next = await team.save(profile, secrets, grants, ai)
+        const { name } = next.profile
+        if (was) {
+          const [before, after] = [was, next].map(({ profile: { savedSecrets: _saved, ...p } }) => p as Record<string, unknown>)
+          const fields = [...new Set([...Object.keys(before!), ...Object.keys(after!)])].filter((k) => JSON.stringify(before![k]) !== JSON.stringify(after![k]))
+          if (Object.keys(secrets ?? {}).length) fields.push('password')
+          if (fields.length) await actions.note(person, { kind: 'connection-changed', about: name, fields })
+        } else await actions.note(person, { kind: 'connection-added', about: name })
+        if ((was?.ai ?? false) !== next.ai) await actions.note(person, { kind: next.ai ? 'ai-on' : 'ai-off', about: name })
+        await actions.noteGrants(person, name, was?.grants ?? [], next.grants, nameOf)
+        return next
+      },
+      removeTeamConnection: async (id) => {
+        const name = team.nameOf(id)
+        await team.remove(id)
+        await actions.note(person, { kind: 'connection-removed', about: name })
+      },
+      testTeamConnection: (profile, secrets) => team.test(profile, secrets),
+
+      personReach: reach,
+      setReach: async (id, connection, access) => { await regrant(someone(id).id, connection, access); return reach(id) },
+      leaveForm: async (id, form) => { await leave(someone(id), form); return reach(id) },
+      clearReach: async (id) => {
+        const who = someone(id)
+        if (who.id === person.id) throw new DbError('You cannot take everything away from yourself.')
+        const has = reach(id)
+        // The ways in are closed first.
+        await signOut(who)
+        for (const key of has.keys) await endKey(key.id)
+        // Someone who gets what everyone gets has to be kept out by name.
+        for (const c of has.connections) if (c.access || c.own) { const next = c.everyone ? 'none' : null; if (next !== c.own) await regrant(who.id, c.id, next) }
+        for (const f of has.forms) await leave(who, f.id)
+        return reach(id)
+      },
+      allTools: () => tools.everyones(),
+      endTool: async (id) => { await endKey(id); team.changed() },
+      allVisits: () => people.signIns(token),
+      endVisit: async (id) => {
+        const visit = people.signIns(token).find((v) => v.id === id)
+        if (!visit) throw new DbError('This sign-in has ended already.')
+        await people.signOutOne(id)
+        await actions.note(person, { kind: 'signed-out', about: visit.personName, ...(visit.browser ? { more: visit.browser } : {}) })
+        team.changed()
+      },
+      endVisits: async (id) => { await signOut(someone(id)); team.changed() },
+      teamActions: (search) => actions.find(search),
+    }
+    if (person.admin) return calls
+    const refuse = (): never => { throw new DbError('Only an administrator can do this.', { code: 'NO_ACCESS' }) }
+    return Object.fromEntries(Object.keys(calls).map((name) => [name, refuse]))
+  }
+
   /** The calls of one person. Every one that touches a database asks for the rights first. */
-  calls(person: TeamPerson, page: string): Calls {
+  calls(person: TeamPerson, page: string, token = ''): Calls {
     const { team } = this
     const right = (id: string): Right => team.right(person, id)
     /** For what cannot leave out the columns that are kept from this person. */
@@ -142,7 +279,6 @@ export class Server {
       const detail = await reading(id).describe(database, schema, table)
       return r.limited ? detailWithoutHidden(detail, r.hidden) : detail
     }
-    const admin = (): void => { if (!person.admin) throw new DbError('Only an administrator can do this.', { code: 'NO_ACCESS' }) }
     /** Looks at the conditions that a person typed, and leaves out nothing that would tell a hidden value. */
     const guardBrowse = (r: Right, request: BrowseRequest): void => {
       for (const name of [...request.filters.map((f) => f.column), ...(request.sort ? [request.sort.column] : [])]) if (isHiddenColumn(r.hidden, name)) throw new DbError(`${name} is kept from you.`, { code: 'PRIVATE' })
@@ -188,24 +324,22 @@ export class Server {
       withdrawTeam: (id) => team.withdraw(person, id),
       teamRecord: (search, changesOnly) => team.entries(person, search, changesOnly === true),
       undoTeam: (id) => team.undo(person, id),
-      teamPeople: () => { admin(); return team.people.all() },
-      invitePerson: (name, email, asAdmin) => { admin(); return team.people.invite(name, email, asAdmin) },
-      renewInvite: (id) => { admin(); return team.people.renew(id) },
-      changePerson: async (id, change) => { admin(); const next = await team.people.change(id, change); if (next.state === 'off') team.forgetPerson(id); team.changed(); return next },
-      removePerson: async (id) => { admin(); await team.people.remove(id); team.forgetPerson(id); team.changed() },
-      changePassword: (old, next) => team.people.changePassword(person.id, old, next),
+      ...this.adminCalls(person, token),
+      changePassword: async (old, next) => { await team.people.changePassword(person.id, old, next); await this.actions.note(person, { kind: 'password', about: person.name }) },
       teamForms: () => this.forms.all(person),
-      saveForm: (form) => { admin(); return this.forms.save(form) },
-      removeForm: (id) => { admin(); return this.forms.remove(id) },
       runForm: (id, values, reason) => this.forms.run(person, id, values, reason, slot('form')),
       applyForm: (id, token) => this.forms.apply(person, id, token),
       teamTools: () => this.tools.all(person),
-      makeTool: (name, changes, connections) => this.tools.make(person, name, changes, connections),
-      removeTool: (id) => this.tools.remove(person, id),
-      teamConnections: () => { admin(); return team.all() },
-      saveTeamConnection: (profile, secrets, grants, ai) => { admin(); return team.save(profile, secrets, grants, ai) },
-      removeTeamConnection: (id) => { admin(); return team.remove(id) },
-      testTeamConnection: (profile, secrets) => { admin(); return team.test(profile, secrets) },
+      makeTool: async (name, changes, connections) => {
+        const made = await this.tools.make(person, name, changes, connections)
+        await this.actions.note(person, { kind: 'key-made', about: made.tool.name, more: person.name })
+        return made
+      },
+      removeTool: async (id) => {
+        const was = this.tools.all(person).find((t) => t.id === id)
+        await this.tools.remove(person, id)
+        if (was) await this.actions.note(person, { kind: 'key-removed', about: was.name, more: person.name })
+      },
 
       // Connections. Where a server is and who signs in there is nothing that everyone has to know.
       listProfiles: (): ProfileSummary[] => team.rights(person).map(({ profile, access }) => ({
@@ -393,7 +527,7 @@ export class Server {
 
   async close(): Promise<void> {
     await this.team.close()
-    await Promise.all([this.forms.settled(), this.tools.settled()])
+    await Promise.all([this.forms.settled(), this.tools.settled(), this.actions.settled()])
     await Promise.all([this.queries.settled(), this.boards.settled(), this.books.settled(), ...[...this.own.values()].map((f) => f.settled())])
     await rm(join(this.folder, 'files'), { recursive: true, force: true })
   }

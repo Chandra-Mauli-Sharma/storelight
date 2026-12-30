@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
 import type { TeamTool } from '../../shared/team'
-import { ACCESS_NAMES, EVERYONE, type TeamAccess, type TeamConnection, type TeamEntry, type TeamGrant, type TeamPerson, type TeamRequest } from '../../shared/team'
+import { ACCESS_NAMES, EVERYONE, type TeamConnection, type TeamEntry, type TeamGrant, type TeamPerson, type TeamRequest } from '../../shared/team'
 import type { Hidden } from '../../shared/types'
 import { hidesAnything, readNames } from '../../shared/privacy'
 import { formatCount } from './actions'
@@ -11,11 +11,12 @@ import { FormDialog, Forms } from './Forms'
 import { Icon } from './icons'
 import { Rehearsed } from './Rehearse'
 import { api, errorInfo } from './request'
+import { Actions, KeysAndVisits, Reach } from './TeamAdmin'
 import { Sql } from './Sql'
 import { attempt, getState, newQuery, profileOf, setState, toast, useApp, type TeamTab as Tab } from './state'
 import { openTeam, teamApi } from './team'
 
-const when = (at: number): string => {
+export const when = (at: number): string => {
   const day = new Date(at).toDateString() === new Date().toDateString() ? '' : `${new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short' })}, `
   return day + new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
@@ -29,20 +30,25 @@ export function TeamTab({ tab, active }: { tab: Tab; active: boolean }): ReactEl
   useEffect(() => window.bridge.onTeam?.(() => setTurn((n) => n + 1)), [])
   if (!team) return <p className="empty">Reading</p>
   const look = tab.look
-  const looks = [['forms', 'Forms'], ['requests', 'Requests'], ['record', 'Record'], ...(team.me.admin ? [['connections', 'Connections'], ['people', 'People']] : []), ['you', 'You']] as [Tab['look'], string][]
+  const looks = [['forms', 'Forms'], ['requests', 'Requests'], ['record', 'Record'], ['you', 'You']] as [Tab['look'], string][]
+  const manages = [['connections', 'Connections'], ['people', 'People'], ['keys', 'Keys and sign-ins'], ['actions', 'Changes to the team']] as [Tab['look'], string][]
   return (
     <div className="tab-body checkup team">
       <div className="toolbar">
         <div className="segments" role="group" aria-label="Show">
           {looks.map(([l, name]) => <button key={l} aria-pressed={look === l} onClick={() => openTeam(l)}>{name}{l === 'requests' && team.waiting > 0 && <span className="count">{team.waiting}</span>}</button>)}
         </div>
+        {team.me.admin && <div className="segments" role="group" aria-label="Admin">
+          <span className="segments-name" aria-hidden="true">Admin</span>
+          {manages.map(([l, name]) => <button key={l} aria-pressed={look === l} onClick={() => openTeam(l)}>{name}</button>)}
+        </div>}
         <span className="grow" />
         {look === 'forms' && team.me.admin && <button className="primary" onClick={() => setState({ sharing: { type: 'form', form: null } })}><Icon name="plus" />New form</button>}
         {look === 'connections' && <button className="primary" onClick={() => setState({ sharing: { type: 'edit', connection: null } })}><Icon name="plus" />Add a connection</button>}
-        {look === 'people' && <button className="primary" onClick={() => setState({ sharing: { type: 'invite' } })}><Icon name="plus" />Invite someone</button>}
+        {look === 'people' && !tab.person && <button className="primary" onClick={() => setState({ sharing: { type: 'invite' } })}><Icon name="plus" />Invite someone</button>}
       </div>
       <div className="checkup-page">
-        {look === 'forms' ? <Forms turn={turn} open={tab.form} admin={team.me.admin} /> : look === 'requests' ? <Requests turn={turn} /> : look === 'record' ? <Record turn={turn} /> : look === 'people' && team.me.admin ? <People turn={turn} me={team.me} /> : look === 'connections' && team.me.admin ? <Connections turn={turn} /> : <You me={team.me} turn={turn} />}
+        {look === 'forms' ? <Forms turn={turn} open={tab.form} admin={team.me.admin} /> : look === 'requests' ? <Requests turn={turn} /> : look === 'record' ? <Record turn={turn} /> : look === 'people' && tab.person && team.me.admin ? <Reach key={tab.person} id={tab.person} turn={turn} me={team.me.id} /> : look === 'keys' && team.me.admin ? <KeysAndVisits turn={turn} /> : look === 'actions' && team.me.admin ? <Actions turn={turn} /> : look === 'people' && team.me.admin ? <People turn={turn} me={team.me} /> : look === 'connections' && team.me.admin ? <Connections turn={turn} /> : <You me={team.me} turn={turn} />}
       </div>
     </div>
   )
@@ -160,7 +166,7 @@ function Connections({ turn }: { turn: number }): ReactElement {
     <ul className="team-list">{all.map((c) => (
       <li key={c.profile.id} aria-label={c.profile.name}>
         <strong>{c.profile.name}</strong>
-        <span className="muted">{c.grants.length ? c.grants.map((g) => `${nameOf(g)}: ${ACCESS_NAMES[g.access].toLowerCase()}${g.approves ? ', says yes to others' : ''}${hidesAnything(g.hidden) || g.hidden.cover ? ', some of it hidden' : ''}`).join('. ') : 'Nobody may use it yet'}</span>
+        <span className="muted">{c.grants.length ? c.grants.map((g) => `${nameOf(g)}: ${g.access === 'none' ? 'nothing' : ACCESS_NAMES[g.access].toLowerCase()}${g.approves ? ', says yes to others' : ''}${hidesAnything(g.hidden) || g.hidden.cover ? ', some of it hidden' : ''}`).join('. ') : 'Nobody may use it yet'}</span>
         <span className="actions">
           <button className="quiet" onClick={() => setState({ sharing: { type: 'access', connection: c } })}>Who may use it</button>
           <button className="icon-button" aria-label={`Edit ${c.profile.name}`} title="Edit" onClick={() => setState({ sharing: { type: 'edit', connection: c } })}><Icon name="edit" /></button>
@@ -195,7 +201,7 @@ function People({ turn, me }: { turn: number; me: TeamPerson }): ReactElement {
   return (
     <ul className="team-list">{all.map((p) => (
       <li key={p.id} aria-label={p.name}>
-        <strong>{p.name}{p.id === me.id && <span className="muted"> (you)</span>}</strong>
+        <strong><button className="link" title="Everything this person can reach" onClick={() => openTeam('people', p.id)}>{p.name}</button>{p.id === me.id && <span className="muted"> (you)</span>}</strong>
         <span className="muted">{p.email}{p.state === 'invited' ? '. Has not signed in yet' : p.state === 'off' ? '. May not sign in' : ''}</span>
         <span className="actions">
           <label className="check" title="Manages people and connections, and sees the whole record"><input type="checkbox" checked={p.admin} onChange={(e) => void change(p, { admin: e.target.checked })} />Administrator</label>
@@ -354,12 +360,13 @@ function AccessDialog({ connection, onClose }: { connection: TeamConnection; onC
           return (
             <div key={p.id} role="group" aria-label={p.name}>
               <strong>{p.name}</strong>
-              <select aria-label={`What ${p.name} may do`} value={g?.access ?? ''} onChange={(e) => (e.target.value ? set(p.id, { access: e.target.value as TeamAccess }) : setGrants(grants.filter((x) => x.person !== p.id)))}>
+              <select aria-label={`What ${p.name} may do`} value={g?.access ?? ''} onChange={(e) => (e.target.value ? set(p.id, { access: e.target.value as TeamGrant['access'], ...(e.target.value === 'none' ? { approves: false } : {}) }) : setGrants(grants.filter((x) => x.person !== p.id)))}>
                 <option value="">{p.id === EVERYONE ? 'Nothing' : of(EVERYONE) ? 'The same as everyone' : 'Nothing'}</option>
+                {p.id !== EVERYONE && (of(EVERYONE) || g?.access === 'none') && <option value="none">Nothing at all</option>}
                 {Object.entries(ACCESS_NAMES).map(([a, label]) => <option key={a} value={a}>{label}</option>)}
               </select>
-              <label className="check"><input type="checkbox" disabled={!g} checked={g?.approves ?? false} onChange={(e) => set(p.id, { approves: e.target.checked })} />Says yes to others</label>
-              <button className="quiet" disabled={!g} aria-expanded={hiding === p.id} onClick={() => setHiding(hiding === p.id ? null : p.id)}>{g && (hidesAnything(g.hidden) || g.hidden.cover) ? 'Some hidden' : 'Hide some'}</button>
+              <label className="check"><input type="checkbox" disabled={!g || g.access === 'none'} checked={g?.approves ?? false} onChange={(e) => set(p.id, { approves: e.target.checked })} />Says yes to others</label>
+              <button className="quiet" disabled={!g || g.access === 'none'} aria-expanded={hiding === p.id} onClick={() => setHiding(hiding === p.id ? null : p.id)}>{g && (hidesAnything(g.hidden) || g.hidden.cover) ? 'Some hidden' : 'Hide some'}</button>
               {hiding === p.id && g && (
                 <div className="team-hide">
                   <label className="field"><span>Tables that {p.name === 'Everyone' ? 'nobody' : p.name} {p.name === 'Everyone' ? 'sees' : 'does not see'}</span><input defaultValue={g.hidden.tables.join(', ')} placeholder="salaries, payments" onChange={(e) => set(p.id, { hidden: { ...g.hidden, tables: readNames(e.target.value) } })} /></label>

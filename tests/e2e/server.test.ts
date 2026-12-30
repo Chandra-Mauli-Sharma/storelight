@@ -313,13 +313,60 @@ it('lets an AI tool work in the name of a person, who says yes to its change', a
   expect((await fetch(`${origin}/v1/forms`, { headers: { authorization: 'Bearer sl_wrongwrongwrongwrongwrong' } })).status).toBe(401)
 })
 
+it('shows an administrator what a person can reach, and ends keys and sign-ins', async () => {
+  const other = await visit('/')
+  await other.getByLabel('Email address').fill('asha@shop.in')
+  await other.getByLabel('Password').fill(PASSWORD)
+  await other.getByRole('button', { name: 'Sign in' }).click()
+  await other.getByRole('button', { name: 'Team', exact: true }).click()
+  await panel(other).getByRole('button', { name: 'You', exact: true }).click()
+  // Someone who is not an administrator sees nothing of it.
+  expect(await panel(other).getByRole('group', { name: 'Admin' }).count()).toBe(0)
+  await panel(other).getByRole('button', { name: 'Connect an AI tool' }).click()
+  await other.getByRole('dialog').getByLabel('Name', { exact: true }).fill('Cursor')
+  await other.getByRole('dialog').getByRole('button', { name: 'Make a key' }).click()
+  await other.getByRole('button', { name: 'Done' }).click()
+
+  await admin.getByRole('tab', { name: 'Team' }).click()
+  const manage = panel(admin).getByRole('group', { name: 'Admin' })
+  await manage.getByRole('button', { name: 'Keys and sign-ins' }).click()
+  await panel(admin).getByRole('listitem', { name: 'Cursor, Asha' }).waitFor()
+  await shot(admin, '15-keys')
+  await panel(admin).getByRole('listitem', { name: 'Cursor, Asha' }).getByRole('button', { name: 'Asha' }).click()
+  await panel(admin).getByRole('heading', { name: 'Asha' }).waitFor()
+  await shot(admin, '16-person')
+  await panel(admin).getByRole('region', { name: 'Keys' }).getByRole('button', { name: 'End it' }).click()
+  await admin.getByRole('dialog').getByRole('button', { name: 'End it' }).click()
+  await panel(admin).getByText('There are no keys.').waitFor()
+  // The last one to sign in stands first, and has to sign in again without doing anything.
+  await panel(admin).getByRole('region', { name: 'Sign-ins' }).getByRole('button', { name: 'Sign out', exact: true }).first().click()
+  await other.getByRole('heading', { name: 'Sign in to Storelight' }).waitFor()
+  await other.context().close()
+
+  const level = panel(admin).getByLabel('What Asha may do in Shop')
+  const had = await level.inputValue()
+  await level.selectOption(had === 'read' ? 'write' : 'read')
+  await panel(admin).getByRole('listitem', { name: 'Shop' }).getByText(had === 'read' ? 'May read and change' : 'May read').first().waitFor()
+  await level.selectOption(had)
+  await manage.getByRole('button', { name: 'Changes to the team' }).click()
+  await panel(admin).getByText('Administrator changed what Asha may do in Shop').first().waitFor()
+  await panel(admin).getByText('Administrator ended the key Cursor of Asha').waitFor()
+  await shot(admin, '17-actions')
+})
+
 it('fits on a phone, where someone answers a request and looks at a table', async () => {
   const { viewport, ...phone } = devices['iPhone 15']!
   const page = await visit('/', { ...phone, viewport, storageState: await admin.context().storageState() })
   // Nothing reaches past the edge, so nobody has to push the page sideways.
   const fits = async (): Promise<void> => expect(await page.evaluate(() => [...document.querySelectorAll('main, .tabs, .toolbar, .statusbar, .checkup-page, dialog[open]')].filter((e) => e.getClientRects().length && (e.scrollWidth > innerWidth || e.getBoundingClientRect().right > innerWidth + 1)).map((e) => e.className || e.tagName))).toEqual([])
-  const open = async (name: string | RegExp): Promise<void> => { await panel(page).getByRole('group', { name: 'Show' }).getByRole('button', { name }).click(); await fits() }
-  for (const name of ['Forms', 'Record', 'Connections', 'People', 'You']) { await open(name); await shot(page, `phone-${name.toLowerCase()}`) }
+  const open = async (name: string | RegExp, group = 'Show'): Promise<void> => { await panel(page).getByRole('group', { name: group }).getByRole('button', { name }).click(); await fits() }
+  for (const name of ['Connections', 'People', 'Keys and sign-ins', 'Changes to the team']) { await open(name, 'Admin'); await shot(page, `phone-${name.toLowerCase().replaceAll(' ', '-')}`) }
+  await open('People', 'Admin')
+  await panel(page).getByRole('button', { name: 'Asha', exact: true }).click()
+  await panel(page).getByRole('heading', { name: 'Asha' }).waitFor()
+  await fits()
+  await shot(page, 'phone-person')
+  for (const name of ['Forms', 'Record', 'You']) { await open(name); await shot(page, `phone-${name.toLowerCase()}`) }
 
   const change = tool.callTool({ name: 'execute_statement', arguments: { connection: 'Shop', sql: "UPDATE customers SET city = 'Surat' WHERE id = 2", reason: 'Ravi moved once more' } })
   await open(/^Requests/)

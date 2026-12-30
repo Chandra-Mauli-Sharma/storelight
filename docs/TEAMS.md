@@ -88,6 +88,17 @@ Open the address of the server in the browser of a phone and sign in. Everything
 
 *Team*, *Record* lists who ran what, when, why and who said yes. A change of up to 1,000 rows can be undone from there. Administrators see everything, and others see what they did and what they may answer.
 
+## Who can reach what
+
+Administrators have four more pages under *Team*, *Admin*. Nobody else sees them, and the server refuses what they do to everyone else.
+
+![Everything that one person can reach](images/team-person.png)
+
+- **People:** choose a name to see everything that this person can reach: connections, forms, keys of AI tools, and the browsers where they are signed in. Change or end each of it there. *Nothing at all* keeps one person out of a connection that everyone else may use.
+- **Take everything away** signs a person out and ends their access to every connection, the forms given to them by name, and their keys. They stay in the team and can sign in again, and forms for everyone stay as they are. To keep someone out, choose *Turn off* or *Remove* under *People*.
+- **Keys and sign-ins** lists every key and every browser of the team, with when it was last used. A key or sign-in that you end stops working at once, also one with a company account. For a sign-in, the server keeps the kind of browser and the network address. A key itself is never shown again.
+- **Changes to the team** says who invited whom, who changed what someone may do, with what it was before, and who ended a key or a sign-in. It is kept in `actions.jsonl` in the data folder and starts with the version that brought this page.
+
 ## Put it on the internet or a network
 
 Passwords must not travel unprotected, so put something with https before it, such as Caddy, nginx or a tunnel, and say which address people type:
@@ -128,7 +139,7 @@ docker run -d -e STORELIGHT_URL=https://db.example.com \
 
 - `STORELIGHT_SIGN_IN_DOMAINS=example.com` lets everyone with an address there in without an invitation. They see nothing until you share something with them. At Google, only accounts that the company manages count.
 - `STORELIGHT_SIGN_IN_ONLY=1` turns passwords off. `admin@localhost` keeps one, for the day when the service cannot be reached.
-- Someone signs in again every day, so an account that the company closed is out by the next day. Their AI tools keep their keys until you turn the person off under *People*.
+- Someone signs in again every day, so an account that the company closed is out by the next day. Their AI tools keep their keys until you end the keys or turn the person off under *People*.
 - When it does not work, the reason is in `main.log` in the data folder.
 
 ## Settings

@@ -134,7 +134,7 @@ export interface DescribeTab extends Omit<CheckupTab, 'type'> { type: 'describe'
 export interface MigrationsTab extends Omit<CheckupTab, 'type'> { type: 'migrations' }
 export interface PeopleTab extends Omit<CheckupTab, 'type'> { type: 'people' }
 /** Only on the page of a team server, and at most one. */
-export interface TeamTab extends Omit<McpTab, 'type'> { type: 'team'; form?: string; look: 'forms' | 'requests' | 'record' | 'connections' | 'people' | 'you' }
+export interface TeamTab extends Omit<McpTab, 'type'> { type: 'team'; form?: string; look: 'forms' | 'requests' | 'record' | 'connections' | 'people' | 'keys' | 'actions' | 'you'; /** The one whose access is shown. */ person?: string }
 export type Tab = TeamTab | MigrationsTab | PeopleTab | NotebookTab | DescribeTab | McpTab | CheckupTab | DashboardTab | FindTab | UsersTab | QueryTab | TableTab | DiagramTab | ActivityTab | LiveTab | DebugTab | CompareTab
 
 export interface Toast {

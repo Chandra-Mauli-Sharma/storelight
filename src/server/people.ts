@@ -1,12 +1,14 @@
 import { join } from 'node:path'
 import { DbError } from '../core/errors'
 import { JsonFile } from '../main/store'
-import type { TeamPerson } from '../shared/team'
+import type { TeamPerson, TeamVisit } from '../shared/team'
 import { CompanyError, type Identity } from './company'
 import { digest, hashPassword, isPassword, newToken } from './vault'
 
 interface Account extends Omit<TeamPerson, 'password'> { password?: string; /** Who this is at the company. */ company?: string; invite?: { digest: string; until: number } }
-interface Visit { digest: string; person: string; from: number; seen: number; /** Came with an account of the company. */ company?: true }
+interface Visit { digest: string; person: string; from: number; seen: number; /** Came with an account of the company. */ company?: true; browser?: string; address?: string }
+/** Where someone signs in from. */
+export interface From { address: string; browser: string }
 
 const HOUR = 3_600_000
 const INVITED = 7 * 24 * HOUR
@@ -33,11 +35,18 @@ const named = (raw: string): string => {
 }
 const publicOf = ({ id, name, email: address, admin, state, password }: Account): TeamPerson => ({ id, name, email: address, admin, state, password: password !== undefined })
 
+/** Names a visit without giving away the digest of its cookie. */
+const visitId = (v: Visit): string => digest(`visit ${v.digest}`).slice(0, 22)
+
 /** Who belongs to the team, and who is signed in. */
 export class People {
   private readonly file: JsonFile<Account[]>
   private readonly visits: JsonFile<Visit[]>
   private readonly failures = new Map<string, number[]>()
+  /** Called when sign-ins have ended, so that open pages close. */
+  ended = (): void => {}
+  /** Called when someone joins with an account of the company, without an invitation. */
+  joined = (_person: TeamPerson): void => {}
 
   constructor(folder: string, private readonly onlyCompany = false) {
     this.file = new JsonFile(join(folder, 'people.json'), [], list<Account>)
@@ -92,11 +101,11 @@ export class People {
     await this.put({ ...rest, state: 'active', password: hash })
     await this.signOutAll(account.id)
   }
-  async accept(token: string, password: string): Promise<string> {
+  async accept(token: string, password: string, from: From): Promise<string> {
     const found = this.invited(token)
     if (!found) throw new DbError('This link has been used, or is too old. Ask for a new one.')
     await this.setPassword(this.account(found.id), password)
-    return this.begin(found.id)
+    return this.begin(found.id, from)
   }
   async changePassword(id: string, old: string, next: string): Promise<void> {
     const account = this.account(id)
@@ -137,7 +146,7 @@ export class People {
     if (this.onlyCompany && address !== FIRST) throw new DbError('This server takes no passwords. Sign in with the account of your company.', { code: 'NOT_SIGNED_IN' })
   }
   /** Lets in someone whom the company knows. */
-  async known(who: Identity): Promise<string> {
+  async known(who: Identity, from: From): Promise<string> {
     const all = this.file.get()
     let account = all.find((p) => p.company === who.subject)
     if (!account) {
@@ -151,17 +160,18 @@ export class People {
       if (all.length >= MOST) throw new DbError(`A team can have up to ${MOST} people.`)
       account = { id: crypto.randomUUID(), name: who.name, email: who.email, admin: false, state: 'active', company: who.subject }
       await this.put(account)
+      this.joined(publicOf(account))
     } else if (account.company !== who.subject || account.state !== 'active') {
       const { invite: _used, ...rest } = account
       account = { ...rest, state: 'active', company: who.subject }
       await this.put(account)
     }
-    return this.begin(account.id, true)
+    return this.begin(account.id, from, true)
   }
-  async signIn(address: string, password: string, from: string): Promise<string> {
+  async signIn(address: string, password: string, from: From): Promise<string> {
     const at = String(address).trim().toLowerCase().slice(0, 200)
     this.mayUsePassword(at)
-    const who = [`email ${at}`, `from ${from}`]
+    const who = [`email ${at}`, `from ${from.address}`]
     this.guard(...who)
     // Counted before the answer is known, so that many guesses at once do not get around it.
     this.failed(...who)
@@ -170,15 +180,21 @@ export class People {
     const right = await isPassword(String(password).slice(0, 500), account?.password ?? 'AAAAAAAAAAAAAAAAAAAAAA==.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
     if (!account || !right || this.get(account.id)?.state !== 'active') throw new DbError('The email address or the password is not right.', { code: 'NOT_SIGNED_IN' })
     for (const w of who) this.failures.delete(w)
-    return this.begin(account.id)
+    return this.begin(account.id, from)
   }
-  private async begin(person: string, company = false): Promise<string> {
+  private async begin(person: string, { browser, address }: From, company = false): Promise<string> {
     const token = newToken()
     const now = Date.now()
-    await this.visits.set([...this.visits.get().filter((v) => this.lives(v)), { digest: digest(token), person, from: now, seen: now, ...(company ? { company: true as const } : {}) }])
+    await this.visits.set([...this.visits.get().filter((v) => this.lives(v)), { digest: digest(token), person, from: now, seen: now, browser, address, ...(company ? { company: true as const } : {}) }])
     return token
   }
   private lives(v: Visit): boolean { return v.seen > Date.now() - IDLE && v.from > Date.now() - (v.company ? LONGEST_COMPANY : LONGEST) }
+  /** Whether this cookie still counts, without counting as a visit. */
+  signedIn(token: string): boolean {
+    const mark = digest(token)
+    const visit = this.visits.get().find((v) => v.digest === mark)
+    return visit !== undefined && this.lives(visit) && this.get(visit.person)?.state === 'active'
+  }
   /** Who comes with this cookie. */
   visitor(token: string): TeamPerson | null {
     const mark = digest(token)
@@ -188,7 +204,22 @@ export class People {
     const person = this.get(visit.person)
     return person?.state === 'active' ? person : null
   }
-  signOut(token: string): Promise<void> { const mark = digest(token); return this.visits.set(this.visits.get().filter((v) => v.digest !== mark)) }
-  private signOutAll(person: string): Promise<void> { return this.visits.set(this.visits.get().filter((v) => v.person !== person)) }
+  /** Where people are signed in now, the last one seen first. */
+  signIns(token: string): TeamVisit[] {
+    const mine = digest(token)
+    return this.visits.get().filter((v) => this.lives(v)).flatMap((v) => {
+      const person = this.get(v.person)
+      return person?.state === 'active' ? [{ id: visitId(v), person: person.id, personName: person.name, from: v.from, seen: v.seen, company: v.company === true, browser: v.browser ?? '', address: v.address ?? '', here: v.digest === mine }] : []
+    }).sort((a, b) => b.seen - a.seen)
+  }
+  private async keepVisits(stays: (v: Visit) => boolean): Promise<void> {
+    const kept = this.visits.set(this.visits.get().filter(stays))
+    // They have ended by now, also when this cannot be written.
+    this.ended()
+    await kept
+  }
+  signOut(token: string): Promise<void> { const mark = digest(token); return this.keepVisits((v) => v.digest !== mark) }
+  signOutOne(id: string): Promise<void> { return this.keepVisits((v) => visitId(v) !== id) }
+  signOutAll(person: string): Promise<void> { return this.keepVisits((v) => v.person !== person) }
   settled(): Promise<unknown> { return Promise.all([this.file.settled(), this.visits.settled()]) }
 }

@@ -104,6 +104,17 @@ export class Forms {
     this.team.changed()
     return form
   }
+  one(id: string): TeamForm | undefined { return this.file.get().find((f) => f.id === id) }
+  /** Those that a person may fill in because someone chose so, and not only as an administrator. */
+  given(person: string): TeamForm[] { return this.file.get().filter((f) => f.people.includes(person) || f.people.includes(EVERYONE)).sort((a, b) => a.name.localeCompare(b.name)) }
+  /** Takes a form from one person. */
+  async leave(person: string, id: string): Promise<TeamForm | null> {
+    const form = this.one(id)
+    if (!form?.people.includes(person)) return null
+    await this.file.set(this.file.get().map((f) => (f.id === id ? { ...f, people: f.people.filter((p) => p !== person) } : f)))
+    this.team.changed()
+    return form
+  }
   async remove(id: string): Promise<void> {
     await this.file.set(this.file.get().filter((f) => f.id !== id))
     this.team.changed()

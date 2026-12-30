@@ -14,7 +14,7 @@ import { fromMarkdown, type Notebook } from '../shared/notebook'
 import { explainSql, planStyle, readPlan } from '../shared/plan'
 import { detailWithoutHidden, diagramWithoutHidden, isHiddenColumn, isHiddenTable, reportWithoutHidden, withoutHidden } from '../shared/privacy'
 import { judge, splitStatements } from '../shared/sql'
-import type { TeamPerson, TeamRequest, TeamTool } from '../shared/team'
+import type { TeamKey, TeamPerson, TeamRequest, TeamTool } from '../shared/team'
 import { hasSchemas, isClipped, isRelational, isSql, type Cell, type ResultSet, type SavedQuery } from '../shared/types'
 import type { Forms } from './forms'
 import type { Right, Team } from './team'
@@ -248,6 +248,15 @@ export class Tools {
     return { tool: publicOf(kept), token }
   }
   remove(person: TeamPerson, id: string): Promise<void> { return this.file.set(this.file.get().filter((t) => t.id !== id || t.person !== person.id)) }
+  /** The keys of the whole team, those used last first. */
+  everyones(): TeamKey[] {
+    return this.file.get().flatMap((t) => {
+      const person = this.team.people.get(t.person)
+      return person ? [{ ...publicOf(t), person: person.id, personName: person.name, works: person.state === 'active' }] : []
+    }).sort((a, b) => (b.used ?? b.made) - (a.used ?? a.made))
+  }
+  /** Ends keys, whoever they belong to. */
+  async end(which: (key: { id: string; person: string }) => boolean): Promise<void> { await this.file.set(this.file.get().filter((t) => !which(t))) }
   settled(): Promise<void> { return this.file.settled() }
 
   /** Whose key this is. A person who may no longer sign in takes their tools with them. */

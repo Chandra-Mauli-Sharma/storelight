@@ -5,11 +5,12 @@ import { extname, join, normalize, resolve, sep } from 'node:path'
 import { DbError, toErrorInfo } from '../core/errors'
 import { startLog } from '../main/log'
 import type { TeamPerson } from '../shared/team'
+import { Actions } from './actions'
 import { Server, type CallName } from './calls'
 import { Company, CompanyError, type CompanyOptions } from './company'
 import { Forms } from './forms'
 import { log } from '../main/log'
-import { FIRST, People } from './people'
+import { FIRST, People, type From } from './people'
 import { Team } from './team'
 import { Tools } from './tools'
 import { Vault } from './vault'
@@ -42,6 +43,14 @@ const HEADERS = {
 /** The page where plugins run. It says itself what it may do, and here only that nobody else can show it, and that it never shares the origin of the server. */
 const PLUGIN_PAGE = { ...HEADERS, 'content-security-policy': "sandbox allow-scripts; frame-ancestors 'self'", 'x-frame-options': 'SAMEORIGIN' }
 
+const BROWSERS: [RegExp, string][] = [[/\bEdgA?\//, 'Edge'], [/\bOPR\//, 'Opera'], [/\b(?:Firefox|FxiOS)\//, 'Firefox'], [/(?:Chrome|CriOS)\//, 'Chrome'], [/\bSafari\//, 'Safari']]
+const SYSTEMS: [RegExp, string][] = [[/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac OS X/, 'macOS'], [/CrOS/, 'ChromeOS'], [/Linux/, 'Linux']]
+/** Enough to know one's own browser in a list, and no more. */
+export function browserOf(agent: string): string {
+  const [browser, system] = [BROWSERS, SYSTEMS].map((all) => all.find(([mark]) => mark.test(agent))?.[1])
+  return browser && system ? `${browser} on ${system}` : browser ?? system ?? ''
+}
+
 /** Starts the server of a team. Ends with a way to stop it, and the port that it listens on. */
 export async function startServer(options: ServerOptions): Promise<{ port: number; stop: () => Promise<void>; http: HttpServer }> {
   const { folder } = options
@@ -52,11 +61,15 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
   const team = new Team(folder, vault, people)
   const forms = new Forms(folder, team)
   const tools = new Tools(folder, team, forms, options.version)
-  const server = new Server(folder, team, forms, tools, options.version, company)
+  const actions = new Actions(folder)
+  const server = new Server(folder, team, forms, tools, actions, options.version, company)
   tools.shelves = server
   await rm(join(folder, 'files'), { recursive: true, force: true })
-  const listening = new Set<{ person: string; response: ServerResponse }>()
+  const listening = new Set<{ token: string; response: ServerResponse }>()
   team.changed = () => { for (const { response } of listening) response.write('data: changed\n\n') }
+  // An open page hears that something has changed, asks for it, and learns that it has to sign in again.
+  people.ended = () => { for (const { token, response } of listening) if (!people.signedIn(token)) response.end('data: changed\n\n') }
+  people.joined = (person) => void actions.note(person, { kind: 'joined', about: person.name, more: person.email })
   const beat = setInterval(() => { for (const { response } of listening) response.write(': here\n\n') }, 25_000)
   beat.unref()
   const secure = /^https:/i.test(options.url)
@@ -96,6 +109,8 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
   /** Behind another server, everyone would seem to come from there. What it adds is the last in the list. */
   const sender = (request: IncomingMessage): string => (options.url && String(request.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim().slice(0, 60)) || (request.socket.remoteAddress ?? '')
 
+  const from = (request: IncomingMessage): From => ({ address: sender(request), browser: browserOf(request.headers['user-agent'] ?? '') })
+
   const page = async (response: ServerResponse, path: string): Promise<void> => {
     const root = resolve(options.pages)
     const wanted = resolve(root, `.${normalize(`/${path === '/' ? 'index.html' : path}`)}`)
@@ -116,7 +131,7 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
       const back = `${url}/auth/callback`
       try {
         if (pathname === '/auth/start') { const { to, kept } = await company.start(back); return go(response, to, [setAway(kept)]) }
-        const token = await people.known(await company.finish(back, searchParams, cookieOf(request, away)))
+        const token = await people.known(await company.finish(back, searchParams, cookieOf(request, away)), from(request))
         return go(response, '/', [setAway(''), setCookie(token)])
       } catch (error) {
         if (!(error instanceof CompanyError)) log('error', `sign-in: ${error instanceof Error ? error.message : String(error)}`)
@@ -125,7 +140,7 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
     }
     if (!pathname.startsWith('/api/')) return request.method === 'GET' || request.method === 'HEAD' ? page(response, decodeURIComponent(pathname)) : say(response, 405, {})
     const token = tokenOf(request)
-    const person: TeamPerson | null = token ? people.visitor(token) : null
+    let person: TeamPerson | null = token ? people.visitor(token) : null
 
     if (request.method === 'GET') {
       if (pathname === '/api/me') return say(response, 200, { me: person, company: company && { name: company.name, only: company.only } })
@@ -133,7 +148,7 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
       if (pathname === '/api/events') {
         response.writeHead(200, { ...HEADERS, 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
         response.write(': here\n\n')
-        const one = { person: person.id, response }
+        const one = { token, response }
         listening.add(one)
         response.on('close', () => listening.delete(one))
         return
@@ -152,14 +167,21 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
     if (!fromHere(request)) return say(response, 403, { ok: false, error: { message: 'This did not come from the page of this server. If something stands before it, start it with STORELIGHT_URL set to the address that people type.' } })
     try {
       const body = await read(request)
+      // Someone who sends slowly may have been signed out in the meantime.
+      person = token ? people.visitor(token) : null
       const text = (name: string): string => { const v = body[name]; if (typeof v !== 'string') throw new DbError('This was not understood.'); return v }
-      if (pathname === '/api/sign-in') return say(response, 200, { ok: true }, { 'set-cookie': setCookie(await people.signIn(text('email'), text('password'), sender(request))) })
+      if (pathname === '/api/sign-in') return say(response, 200, { ok: true }, { 'set-cookie': setCookie(await people.signIn(text('email'), text('password'), from(request))) })
       if (pathname === '/api/invited') { const who = people.invited(text('token')); return say(response, 200, { ok: true, value: who && { name: who.name, email: who.email } }) }
-      if (pathname === '/api/accept') return say(response, 200, { ok: true }, { 'set-cookie': setCookie(await people.accept(text('token'), text('password'))) })
+      if (pathname === '/api/accept') {
+        const who = people.invited(text('token'))
+        const made = await people.accept(text('token'), text('password'), from(request))
+        await actions.note(who, { kind: 'password', about: who!.name })
+        return say(response, 200, { ok: true }, { 'set-cookie': setCookie(made) })
+      }
       if (pathname === '/api/sign-out') { if (token) await people.signOut(token); return say(response, 200, { ok: true }, { 'set-cookie': setCookie('') }) }
       if (!person) return say(response, 401, { ok: false, error: { message: 'Sign in again.', code: 'NOT_SIGNED_IN' } })
       if (pathname !== '/api/request') return say(response, 404, {})
-      const calls = server.calls(person, text('page').replace(/[^\w-]/g, '').slice(0, 60))
+      const calls = server.calls(person, text('page').replace(/[^\w-]/g, '').slice(0, 60), token)
       const name = text('name') as CallName
       const call = Object.hasOwn(calls, name) ? (calls[name] as (...args: unknown[]) => unknown) : undefined
       if (!call) throw new DbError('This needs the app. The server of a team does not offer it.', { code: 'NOT_OFFERED' })
@@ -186,6 +208,7 @@ export async function startServer(options: ServerOptions): Promise<{ port: numbe
     options.tell(`Open this link to choose the first password. It works once, within 7 days:\n${url}/#invite=${first}\nAfter that, sign in as ${waiting?.email ?? FIRST}.`)
   } else if (options.reset) {
     const who = people.all().find((p) => p.email === options.reset!.trim().toLowerCase())
+    if (who) await actions.note(null, { kind: 'link', about: who.name })
     options.tell(who ? `Open this link to choose a new password for ${who.email}. It works once, within 7 days:\n${url}/#invite=${await people.renew(who.id)}` : `Nobody here has the email address ${options.reset}.`)
   }
   if (company) {
