@@ -116,6 +116,12 @@ jobs:
         run: |
           # npm itself reads the token from the environment, so it is never written down.
           if [ -n "$NPM_TOKEN" ]; then echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > ~/.npmrc; fi
+          # Such a token ends after some days. The packages that are there already do not need it.
+          if [ -n "$NPM_TOKEN" ] && ! npm whoami > /dev/null 2>&1; then
+            echo '::warning::npm no longer accepts the token in NPM_TOKEN, so this goes on without it. Delete the secret.'
+            rm ~/.npmrc
+            unset NPM_TOKEN
+          fi
           node npm/publish.mjs "$NPM_TARGET"
 
   # The server for teams, as a Docker image. Only its last part is made for each kind of processor, and that runs nothing.
