@@ -115,6 +115,14 @@ it('invites someone who may only ask for changes', async () => {
   await asha.getByRole('main').getByText('You may read, and ask for changes').waitFor()
 })
 
+it('says why a connection does not open, without a form that only the app has', async () => {
+  await asha.route('**/api/request', (route) => (route.request().postDataJSON().name === 'connect' ? route.fulfill({ json: { ok: false, error: { message: 'The server refused the connection.' } } }) : route.fallback()))
+  await asha.getByRole('main').getByRole('button', { name: /^Shop/ }).click()
+  await asha.locator('.toasts').getByText('The server refused the connection.').waitFor()
+  expect(await asha.getByRole('button', { name: 'Edit connection' }).count()).toBe(0)
+  await asha.unroute('**/api/request')
+})
+
 it('shows rows without what is hidden, and offers nothing that a page cannot do', async () => {
   await asha.getByRole('main').getByRole('button', { name: /^Shop/ }).click()
   await panel(asha).locator('.cm-content').waitFor()
