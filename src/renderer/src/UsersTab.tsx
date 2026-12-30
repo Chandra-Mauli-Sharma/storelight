@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { hasSchemas, type DbErrorInfo, type ProfileSummary } from '../../shared/types'
 import {
   accountLabel, accountName, allOf, blankUser, databaseLabel, draftOf, dropUserSql, futureRights, GRANT_OPTION, presetOf, presetRights, rightsFor, sameAccount, scopeId, SEQUENCES, storedDatabase, userProblem, userSql, withAccess,
@@ -41,11 +41,15 @@ export function UsersTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   const touched = statements.length > 0 || (draft !== null && before === null && draft.name !== '')
   useEffect(() => setStatus(tab.id, { edits: touched ? 1 : 0 }), [touched])
 
+  /** The last thing that was asked for. A slower answer to something before it is not shown over it. */
+  const latest = useRef(0)
   /** Shows an account, or the form for a new one when there is none. */
   const show = async (from: UsersInfo, account: Account | null, where = catalog): Promise<UserDraft | null> => {
+    const own = ++latest.current
     const found = account && from.users.find((u) => sameAccount(u, account))
     const { scopes, other: rest } = found || hasSchemas(from.dialect.engine)
       ? await api.userRights(tab.connectionId, where, found ?? { name: '', host: '' }, from.dialect) : { scopes: [], other: [] }
+    if (own !== latest.current) return null
     const next = found ? draftOf(found, scopes, from.dialect) : blankUser(from.dialect, scopes)
     setPicked(found ? { name: found.name, host: found.host } : null)
     setBefore(found ? next : null)
@@ -55,9 +59,11 @@ export function UsersTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
   }
   const load = async (account: Account | null = picked, where = catalog): Promise<UserDraft | null> => {
     setError(null)
+    const own = ++latest.current
     try {
       const next = await api.users(tab.connectionId, where)
       setInfo(next)
+      if (own !== latest.current) return null
       return await show(next, account ?? next.self, where)
     } catch (e) {
       setError(errorInfo(e))
