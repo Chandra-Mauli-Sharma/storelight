@@ -22,7 +22,7 @@ async function mssql(session: DbSession): Promise<ServerProcess[]> {
   const found = await rows(
     session,
     `SELECT s.session_id, s.login_name, COALESCE(s.host_name, ''), DB_NAME(s.database_id), COALESCE(s.program_name, ''), CASE WHEN r.session_id IS NOT NULL THEN 'running' WHEN s.open_transaction_count > 0 THEN 'transaction' ELSE 'idle' END,
-       CASE WHEN r.blocking_session_id > 0 THEN 'Waiting for a lock' ELSE '' END, DATEDIFF(second, CASE WHEN r.session_id IS NULL THEN COALESCE(s.last_request_end_time, s.login_time) ELSE r.start_time END, GETDATE()), COALESCE(t.text, ''), r.blocking_session_id
+       CASE WHEN r.blocking_session_id > 0 THEN 'Waiting for a lock' ELSE '' END, DATEDIFF(second, CASE WHEN r.start_time > '20000101' THEN r.start_time WHEN r.session_id IS NULL AND s.last_request_end_time > s.login_time THEN s.last_request_end_time ELSE s.login_time END, GETDATE()), COALESCE(t.text, ''), r.blocking_session_id
      FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id LEFT JOIN sys.dm_exec_connections c ON c.session_id = s.session_id AND c.parent_connection_id IS NULL
        OUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, c.most_recent_sql_handle)) t
      WHERE s.is_user_process = 1 AND s.session_id <> @@SPID`,

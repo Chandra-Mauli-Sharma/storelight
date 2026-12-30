@@ -9,6 +9,7 @@ Newest first. Small fixes are left out.
 - A record of changes to the team: who invited whom, who changed what someone may do, and what it was before
 - One person can be kept out of a connection that everyone else may use. Do not go back to an older version of the server after that, because it would let this person read
 - Users and rights: the form for a new user stays open when the list of users arrives late
+- SQL Server: the list of what the server runs no longer fails when a program has only just connected
 
 ## 1.84.1 (30 December 2026)
 

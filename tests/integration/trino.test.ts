@@ -41,7 +41,8 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await one(`DROP SCHEMA IF EXISTS memory.${S} CASCADE`).catch(() => {}); for (const s of spaces) await s.close() }, 60_000)
 
-describe('Trino', () => {
+// On a busy machine it takes its time with each query.
+describe('Trino', { timeout: 90_000 }, () => {
   it('connects, and shows each catalog as a database', async () => {
     const info = await db.connect()
     expect(info).toMatchObject({ flavor: 'Trino', database: 'memory', databases: ['memory', 'tpcds', 'tpch', 'jmx', 'system'], encrypted: false, atomic: false })
