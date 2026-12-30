@@ -96,6 +96,22 @@ it('shows what a person can reach, by name or like everyone, and changes it in o
   expect(last).toMatchObject({ kind: 'access', personName: 'Administrator', about: 'Asha', more: 'Books', before: { access: 'write', approves: true }, after: null })
 })
 
+it('does not show what is hidden from everyone to someone who was kept out and comes back', async () => {
+  const hidden = { tables: [], columns: ['email'] }
+  // As the dialog of a connection saves it: kept out, with nothing hidden by name.
+  await admin.call('saveTeamConnection', profile('shop', 'Shop'), {}, [grant('*', 'read', { hidden }), grant(id, 'none')])
+  expect((await admin.call<TeamReach>('setReach', id, 'shop', 'read')).connections[1]).toMatchObject({ access: 'read', own: 'read', hides: true, approves: false })
+  const own = async (): Promise<TeamGrant | undefined> => (await admin.call<TeamConnection[]>('teamConnections')).find((c) => c.profile.id === 'shop')!.grants.find((g) => g.person === id)
+  expect(await own()).toEqual(grant(id, 'read', { hidden }))
+  await expect(asha.call('run', 'shop', { tab: 't', script: 'SELECT email FROM customers', database: 'shop', maxRows: 1, manualCommit: false })).rejects.toMatchObject({ code: 'PRIVATE' })
+  // What was hidden from this person by name stays so through the same steps.
+  await admin.call('saveTeamConnection', profile('shop', 'Shop'), {}, [grant('*', 'read', { hidden }), grant(id, 'read', { hidden: { tables: [], columns: ['phone'] } })])
+  await admin.call('setReach', id, 'shop', 'none')
+  await admin.call('setReach', id, 'shop', 'write')
+  expect(await own()).toEqual(grant(id, 'write', { hidden: { tables: [], columns: ['phone'] } }))
+  await admin.call('setReach', id, 'shop', null)
+})
+
 it('ends one key of anyone, at once', async () => {
   const one = await asha.call<{ tool: TeamTool; token: string }>('makeTool', 'Claude Code', false, [])
   const two = await asha.call<{ tool: TeamTool; token: string }>('makeTool', 'A script', false, [])

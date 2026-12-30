@@ -161,9 +161,11 @@ export class Team {
     const c = this.kept(id)
     if (access !== null && access !== 'none' && !Object.hasOwn(RANK, access)) throw new DbError('Say what each person may do.')
     // What is hidden from everyone does not come into sight because someone gets another access.
-    const from = c.grants.find((g) => g.person === person) ?? c.grants.find((g) => g.person === EVERYONE)
+    const [own, everyone] = [person, EVERYONE].map((who) => c.grants.find((g) => g.person === who))
+    // Someone who was kept out has nothing hidden by name, which does not mean that they may see it all.
+    const from = own && !(own.access === 'none' && !hidesAnything(own.hidden) && !own.hidden.cover) ? own : everyone
     const rest = c.grants.filter((g) => g.person !== person)
-    const after = access === null ? rest : [...rest, { person, access, approves: access !== 'none' && from?.approves === true, hidden: from?.hidden ?? { tables: [], columns: [] } }]
+    const after = access === null ? rest : [...rest, { person, access, approves: access !== 'none' && (own ?? everyone)?.approves === true, hidden: from?.hidden ?? { tables: [], columns: [] } }]
     await this.connections.set(this.connections.get().map((x) => (x.profile.id === id ? { ...x, grants: after } : x)))
     for (const [key, w] of this.workspaces) if (w.connection === id && (JSON.parse(key) as string[])[0] === person) this.drop(key)
     this.changed()

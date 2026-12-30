@@ -159,6 +159,7 @@ docker run -d -e STORELIGHT_URL=https://db.example.com \
 
 ## Good to know
 
+- Do not go back to a version before 1.85 once someone has *Nothing at all* on a connection. Older versions do not know it, and let that person read.
 - Back up the data folder. If you lose the key, the passwords have to be typed again.
 - Statements in the record are plain text in the data folder, with passwords in them hidden. The rows that a change touched are encrypted.
 - Saved queries, dashboards and notebooks belong to the team. A person only sees those of connections that they may use.
