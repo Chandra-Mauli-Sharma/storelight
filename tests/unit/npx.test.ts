@@ -43,9 +43,12 @@ it('installs into the home folder, and only opens the next time', () => {
   const first = launch()
   expect(first).toMatchObject({ code: 0, opened: join(own(), 'Storelight.app') })
   expect(first.text).toMatch(/Installing Storelight 2\.10\.0/)
+  expect(first.text).toMatch(/From now on, open it from the Applications folder in your home folder, or with Spotlight/)
   expect(readlinkSync(join(own(), 'Storelight.app/Contents/link'))).toBe('Info.plist')
   expect(readdirSync(own())).toEqual(['Storelight.app'])
-  expect(launch().text).toMatch(/already installed/)
+  const second = launch().text
+  expect(second).toMatch(/already installed/)
+  expect(second).not.toMatch(/From now on/)
 })
 
 it('updates an app where it is, and never goes back to an older one', () => {

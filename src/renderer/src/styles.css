@@ -444,6 +444,10 @@ kbd { font: 11px/1 var(--sans); color: var(--ink-soft); }
 .toasts button:hover:not(:disabled) { background: var(--ink); }
 .toasts [data-tone='bad'] { color: light-dark(#fff, #240b06); background: var(--production); }
 .toasts [data-tone='bad']:hover:not(:disabled) { background: var(--production); }
+/* What went wrong can be long, so the button goes below it. */
+.toasts .with-action[data-tone='bad'] { flex-wrap: wrap; align-items: flex-start; padding: 9px 6px 5px 14px; }
+.toasts .with-action[data-tone='bad'] span { flex: 1 1 calc(100% - 40px); }
+.toasts .with-action[data-tone='bad'] button { margin-left: auto; color: inherit; }
 .welcome { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; flex: 1; width: min(760px, 100% - 64px); margin: 0 auto; padding: 9vh 10px 24px; overflow: auto; }
 .welcome h1 { font-size: 28px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.25; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }

@@ -64,6 +64,30 @@ it('shows the main fields of a new connection without scrolling, and scroll bars
   expect(await body.evaluate((e) => [getComputedStyle(e).scrollbarWidth, getComputedStyle(e).scrollbarColor])).toEqual(['auto', 'auto'])
 })
 
+it('takes apart a host that has its port, and an address that is only that', async () => {
+  const dialog = page.getByRole('dialog', { name: 'New connection' })
+  await dialog.getByLabel('Host', { exact: true }).fill('http://localhost:33061')
+  await dialog.getByLabel('User', { exact: true }).focus()
+  expect(await dialog.getByLabel('Host', { exact: true }).inputValue()).toBe('localhost')
+  expect(await dialog.getByLabel('Port', { exact: true }).inputValue()).toBe('33061')
+  await dialog.getByLabel('Paste a connection URL').fill('127.0.0.1:5432')
+  await dialog.getByLabel('Paste a connection URL').press('Enter')
+  await dialog.getByText('Filled in PostgreSQL at 127.0.0.1. Enter the user and the password below.').waitFor()
+  expect(await dialog.getByLabel('User', { exact: true }).inputValue()).toBe('postgres')
+})
+
+it('keeps the form open while the database does not let anyone in', async () => {
+  const dialog = page.getByRole('dialog', { name: 'New connection' })
+  await dialog.getByLabel('Port', { exact: true }).fill('54321')
+  await dialog.getByLabel('Password', { exact: true }).fill('wrong')
+  await dialog.getByRole('checkbox', { name: /Save password/ }).uncheck()
+  await dialog.getByRole('button', { name: 'Save and connect' }).click()
+  await dialog.getByText(/^The server did not accept this user and password/).waitFor()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().waitFor()
+  await dialog.getByRole('checkbox', { name: /Save password/ }).check()
+  await dialog.locator('input[type=password]').first().fill('')
+})
+
 it('does not ask again for a password that was typed but is not to be saved', async () => {
   const dialog = page.getByRole('dialog', { name: 'New connection' })
   await dialog.getByRole('radio', { name: 'PostgreSQL' }).click()

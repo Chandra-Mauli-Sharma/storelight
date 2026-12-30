@@ -26,7 +26,7 @@ CREATE VIEW order_totals AS SELECT o.id, c.name AS customer, c.city, o.status, o
   FROM orders o JOIN customers c ON c.id = o.customer_id JOIN order_items i ON i.order_id = o.id GROUP BY o.id;
 ANALYZE;`
 
-export const FIRST_QUERY = `-- What each category sold in each month. Run it, then choose Chart.
+export const FIRST_QUERY = `-- What each category sold in each month. To draw it, choose Chart below the rows.
 SELECT strftime('%Y-%m', o.placed_at) AS month, p.category, round(sum(i.quantity * i.price), 2) AS sales
 FROM order_items i
 JOIN orders o ON o.id = i.order_id

@@ -9,7 +9,7 @@ import { regionOf, writeDynamoOptions, type DynamoOptions } from '../../shared/d
 import { athenaHost, athenaOf, isAthena, writeAthena, type AthenaOptions } from '../../shared/athena'
 import { motherDuckOf } from '../../shared/motherduck'
 import { remoteName, remoteOf, serviceName } from '../../shared/remoteSqlite'
-import { useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { FileKind } from '../../shared/api'
 import { type BeforeCommand, isFile, isSql, isStateless, type ConnectionProfile, type Engine, type ProfileSummary, type ProxyConfig, type SecretName, type Secrets, type ServerInfo } from '../../shared/types'
 import { parseConnectionUrl, PORTS } from '../../shared/url'
@@ -17,7 +17,7 @@ import { closeTabs, connect, forgetConnection } from './actions'
 import { ask, Modal, withKeychain } from './dialogs'
 import { api, errorInfo, SAVED_IN } from './request'
 import { EngineLogo, Icon } from './icons'
-import { attempt, getState, setState } from './state'
+import { attempt, getState, setState, toast } from './state'
 import { teamApi } from './team'
 import type { TeamConnection, TeamGrant } from '../../shared/team'
 
@@ -41,6 +41,14 @@ const ALSO: Partial<Record<Engine, string>> = {
   trino: 'presto starburst athena aws', bigquery: 'google', spanner: 'google', firestore: 'google firebase', redshift: 'amazon aws', dynamo: 'amazon aws', cosmos: 'microsoft azure', hana: 'sap', db2: 'ibm', redis: 'valkey', mongodb: 'atlas', cassandra: 'scylladb',
 }
 
+/** These are reached by a host and a port, never by the address of a page. */
+const BY_PORT = new Set<Engine>(['mysql', 'postgres', 'mssql', 'oracle', 'redis', 'mongodb', 'cassandra', 'redshift', 'hana', 'db2'])
+/** Takes apart what people paste as a host, such as localhost:5432 or http://localhost. */
+const tidyHost = (p: ConnectionProfile): ConnectionProfile => {
+  const [, host, port] = (BY_PORT.has(p.engine) && /^\s*(?:https?:\/\/)?([\w.-]+)(?:[:,](\d{1,5}))?\/?\s*$/i.exec(p.host)) || []
+  return host ? { ...p, host, ...(port ? { port: Number(port) } : {}) } : p
+}
+
 /** For a connection of a whole team, which lives on its server. */
 interface Shared { grants: TeamGrant[] | null; ai: boolean; done: (connection: TeamConnection) => void }
 
@@ -59,6 +67,10 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const [remember, setRemember] = useState(existing ? existing.savedSecrets.includes('password') : true)
   const [busy, setBusy] = useState<'test' | 'save' | null>(null)
   const [outcome, setOutcome] = useState<{ good: boolean; text: string } | null>(null)
+  /** It is in the list already, although it did not open yet. */
+  const [kept, setKept] = useState(false)
+  const gone = useRef(false)
+  useEffect(() => { gone.current = false; return () => { gone.current = true } }, [])
   const [visible, setVisible] = useState(false)
   const [url, setUrl] = useState('')
   const [choosing, setChoosing] = useState(false)
@@ -171,7 +183,15 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   }
   const readUrl = (text: string): void => {
     if (!text.trim()) return setUrlNote(null)
-    if (!fillFrom(text)) setUrlNote({ good: false, text: 'This is not a BigQuery, Spanner, Redshift, Databricks, SAP HANA, Db2, Cosmos DB, Firestore, Snowflake, Trino, InfluxDB, CouchDB, Qdrant, Kafka, Neo4j, Oracle, DynamoDB, Cassandra, Elasticsearch, ClickHouse, Redis, MongoDB, MySQL, MariaDB, PostgreSQL, SQL Server, SQLite or DuckDB URL. Check it, or clear it and fill in the form.' })
+    if (fillFrom(text)) return
+    const [, host, port] = /^\s*([\w.-]+):(\d{1,5})\s*$/.exec(text) ?? []
+    if (host) {
+      const engine = ENGINES.find((e) => BY_PORT.has(e) && PORTS[e] === Number(port)) ?? (BY_PORT.has(p.engine) ? p.engine : 'mysql')
+      set({ engine, host, port: Number(port), user: p.user === DEFAULT_USER[p.engine] ? DEFAULT_USER[engine] : p.user })
+      setUrl('')
+      return setUrlNote({ good: true, text: `Filled in ${NAMES[engine]} at ${host}. Enter the user and the password below.` })
+    }
+    setUrlNote({ good: false, text: 'Storelight cannot read this. A connection URL looks like postgres://user:password@host:5432/shop. Check it, or clear it and fill in the form.' })
   }
   const trinoKinds = <div className="row"><label className="field"><span>Where it is</span>
     <select value={athena ? 'athena' : 'server'} onChange={(e) => set(e.target.value === 'athena'
@@ -184,7 +204,8 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
   const test = async (): Promise<void> => {
     setBusy('test')
     setOutcome(null)
-    let profile = p
+    let profile = tidyHost(p)
+    setP(profile)
     for (;;) {
       try {
         const answered = await withKeychain(() => (team ? teamApi.testTeamConnection : api.testProfile)(profile, secrets))
@@ -225,13 +246,20 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
         onClose()
         return team.done(saved)
       }
+      const profile = tidyHost(p)
+      setP(profile)
       const forget: SecretName[] = remember ? [] : ['password', 'sshPassword', 'sshPassphrase', 'proxyPassword']
       // With nothing typed, a new connection asks for its password when it opens.
-      if (!(await withKeychain(() => api.saveProfile(p, remember ? secrets : {}, forget)))) return setBusy(null)
+      let keep = remember
+      const unsaved = { label: 'Go on without saving it', run: async () => { keep = false; setRemember(false); return true } }
+      if (!(await withKeychain(() => api.saveProfile(profile, keep ? secrets : {}, keep ? forget : ['password', 'sshPassword', 'sshPassphrase', 'proxyPassword']), unsaved))) return setBusy(null)
       forgetConnection(p.id)
       setState({ profiles: await api.listProfiles() })
-      onClose()
-      void connect(p.id, remember ? {} : secrets)
+      setKept(true)
+      // The form stays until the database is open, so that a wrong password or port can be corrected here.
+      const failed = (text: string): void => (gone.current ? toast(`${profile.name || profile.host}: ${text}`, 'bad') : setOutcome({ good: false, text }))
+      if (await connect(p.id, keep ? {} : secrets, failed)) return onClose()
+      setBusy(null)
     } catch (error) {
       setOutcome({ good: false, text: errorInfo(error).message })
       setBusy(null)
@@ -260,8 +288,8 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
       <>
         <button onClick={() => void test()} disabled={busy !== null || urlNote?.good === false}>{busy === 'test' ? 'Testing' : 'Test'}</button>
         <span className="grow" />
-        <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file || (place === 'd1' && (!d1Account || !d1Database)) : !p.host || ((big || fire || span) && !cloud.get('project') && !cloud.get('key')) || (span && !cloud.get('instance'))) || urlNote?.good === false}>{team ? 'Save' : 'Save and connect'}</button>
+        <button onClick={onClose}>{kept ? 'Close' : 'Cancel'}</button>
+        <button className="primary" onClick={() => void save()} disabled={busy !== null || (onFile ? !p.file || (place === 'd1' && (!d1Account || !d1Database)) : !p.host || ((big || fire || span) && !cloud.get('project') && !cloud.get('key')) || (span && !cloud.get('instance'))) || urlNote?.good === false}>{team ? 'Save' : busy === 'save' ? 'Connecting' : 'Save and connect'}</button>
       </>
     }>
       <form className="connection-form" onSubmit={(e) => { e.preventDefault(); if (urlNote?.good !== false) void save() }}>
@@ -477,7 +505,7 @@ export function ConnectionDialog({ existing, copied, team, onClose }: { existing
         {trino && trinoKinds}
         <div className="row">
           <label className="field wide"><span>{dynamo ? 'Region or host' : 'Host'}</span>
-            <input value={msOptions.instance && !p.host.includes('\\') ? `${p.host}\\${msOptions.instance}` : p.host} placeholder={dynamo ? 'ap-south-1, or 127.0.0.1 for DynamoDB Local' : ''} title={ms ? 'For a named instance, write the name behind it, as in db\\SALES' : undefined} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onChange={(e) => { if (fillFrom(e.target.value)) return; setHost(e.target.value); if (msOptions.instance) setMs({ instance: '' }) }} />
+            <input value={msOptions.instance && !p.host.includes('\\') ? `${p.host}\\${msOptions.instance}` : p.host} placeholder={dynamo ? 'ap-south-1, or 127.0.0.1 for DynamoDB Local' : ''} title={ms ? 'For a named instance, write the name behind it, as in db\\SALES' : undefined} onPaste={(e) => { if (fillFrom(e.clipboardData.getData('text'))) e.preventDefault() }} onBlur={() => { const tidy = tidyHost(p); if (tidy.host !== p.host) set(tidy) }} onChange={(e) => { if (fillFrom(e.target.value)) return; setHost(e.target.value); if (msOptions.instance) setMs({ instance: '' }) }} />
           </label>
           {!region && <label className="field narrow"><span>Port</span><input type="number" min={1} max={65535} value={p.port} disabled={(mongo && p.srv === true) || (ms && (p.host.includes('\\') || msOptions.instance !== undefined))} title={ms ? 'Not needed for a named instance' : undefined} onChange={(e) => set({ port: e.target.valueAsNumber || 0 })} /></label>}
         </div>

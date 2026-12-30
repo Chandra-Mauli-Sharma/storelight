@@ -77,10 +77,13 @@ function connect(options: ConnectionOptions): Promise<Connection> {
   return new Promise((resolve, reject) => {
     const connection = mysql.createConnection(options)
     connection.on('error', () => {})
+    // MySQL speaks first. A server of another kind waits instead, which is not the silence of a firewall.
+    let reached = false
+    ;(connection as unknown as { stream?: { once?: (event: string, then: () => void) => void } }).stream?.once?.('connect', () => { reached = true })
     connection.connect((error) => {
       if (error) {
         connection.destroy()
-        reject(error)
+        reject(reached && (error as { code?: string }).code === 'ETIMEDOUT' ? new Error('The server sent no greeting in time') : error)
       } else resolve(connection)
     })
   })

@@ -28,7 +28,7 @@ import { ContextMenu, type MenuItem } from './menu'
 import { api } from './request'
 import { inTeam, offered } from './team'
 import { keepStructure } from './CompareTab'
-import { attempt, catalogDatabase, loadObjects, newQuery, objectsKey, openActivity, openLive, openCheckup, openPeople, openDescribe, openCompare, openMigrations, openSince, openDebug, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
+import { attempt, catalogDatabase, loadObjects, MYSQL_SYSTEM, newQuery, objectsKey, openActivity, openLive, openCheckup, openPeople, openDescribe, openCompare, openMigrations, openSince, openDebug, openDiagram, openFind, openTable, openUsers, setState, tableChanged, useApp } from './state'
 import { codeKinds } from '../../shared/codeFrom'
 import { CodeDialog } from './CodeDialog'
 import { canTrace, LineageDialog } from './LineageDialog'
@@ -68,7 +68,7 @@ const MONGO_SYSTEM = new Set(['admin', 'config', 'local'])
 const MS_SYSTEM = new Set(['master', 'model', 'msdb', 'tempdb'])
 /** What the server keeps for itself: databases, or schemas where an engine has those. */
 const SYSTEM: Partial<Record<Engine, Set<string>>> = {
-  mysql: new Set(['information_schema', 'mysql', 'performance_schema', 'sys']),
+  mysql: MYSQL_SYSTEM,
   postgres: new Set(['information_schema', 'pg_catalog']),
   mssql: new Set(['INFORMATION_SCHEMA', 'sys', ...MS_SYSTEM]),
   clickhouse: new Set(['information_schema', 'INFORMATION_SCHEMA', 'system']),

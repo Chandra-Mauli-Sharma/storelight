@@ -16,6 +16,11 @@ it('says that another kind of server answers', () => {
   expect(said(failure('timeout expired'), 'postgres', 5432)).toMatchObject({ code: 'ETIMEDOUT', message: 'The server did not answer in time. It may be behind a VPN or a firewall.' })
 })
 
+it('says that a server of another kind waits in silence, and that a password is missing', () => {
+  expect(said(failure('The server sent no greeting in time'), 'mysql', 5432).message).toBe('What answers on port 5432 does not speak like MySQL, or does not take an encrypted connection. Port 5432 is usually PostgreSQL. The usual port of MySQL is 3306.')
+  expect(said(failure('SASL: SCRAM-SERVER-FIRST-MESSAGE: client password must be a non-empty string'), 'postgres', 5432)).toMatchObject({ code: '28P01', message: 'The server wants a password, and none was given.' })
+})
+
 it('says that the sign-in is wrong, with what the server said', () => {
   expect(said(failure('password authentication failed for user "ana"', '28P01'), 'postgres', 5432)).toMatchObject({ code: '28P01', message: 'The server did not accept this user and password. It says: password authentication failed for user "ana"' })
 })

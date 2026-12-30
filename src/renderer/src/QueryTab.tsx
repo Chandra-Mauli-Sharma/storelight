@@ -380,8 +380,9 @@ export function QueryTab({ tab, active }: { tab: Tab; active: boolean }): ReactE
     for (const m of out) m.places.sort((a, b) => a - b)
     return out
   }
-  /** The columns there are, when the server does not know one and none has a name like it. */
+  /** What to do about it: the columns there are, when the server does not know one and none has a name like it, or how to choose a database. */
   const columnsFor = (error: DbErrorInfo, sql: string): string => {
+    if (error.code === 'ER_NO_DB_ERROR') return 'Choose the database at the top right, or write its name before the table, as in shop.orders.'
     if (!engine || !isSql(engine) || !/column|unknown identifier|invalid identifier/i.test(error.message) || meant(sql).length) return ''
     return columnsOfTables(sql, engine, names.catalog).slice(0, 3).map(({ table, columns }) => `${table} has ${columns.slice(0, 30).join(', ')}${columns.length > 30 ? ` and ${columns.length - 30} more` : ''}.`).join(' ')
   }

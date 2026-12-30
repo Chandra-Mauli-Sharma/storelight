@@ -25,7 +25,7 @@ const FRIENDLY: Record<string, string> = {
 
 const NAMES: Partial<Record<Engine, string>> = { mysql: 'MySQL', postgres: 'PostgreSQL', mssql: 'SQL Server', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', elastic: 'Elasticsearch', cassandra: 'Cassandra', dynamo: 'DynamoDB', cosmos: 'Azure Cosmos DB', oracle: 'Oracle', hana: 'SAP HANA', db2: 'Db2', trino: 'Trino', influx: 'InfluxDB', couch: 'CouchDB', qdrant: 'Qdrant', kafka: 'Kafka', neo4j: 'Neo4j' }
 /** What the drivers say about an answer that is not in the language of their server. */
-const OTHER_LANGUAGE = /^HPE_|^ERR_SSL_WRONG_VERSION_NUMBER$|error establishing an SSL connection|unable to process incoming packet|received invalid response|^Parse Error: |^Input must be at least \d+ bytes/i
+const OTHER_LANGUAGE = /^HPE_|^ERR_SSL_WRONG_VERSION_NUMBER$|error establishing an SSL connection|unable to process incoming packet|received invalid response|^Parse Error: |^Input must be at least \d+ bytes|^The server sent no greeting/i
 const WRONG_SIGN_IN = new Set(['28P01', 'ER_ACCESS_DENIED_ERROR', 'ELOGIN'])
 const NO_ANSWER = new Set(['ETIMEDOUT', 'ECONNRESET'])
 
@@ -36,6 +36,7 @@ export function whyNotConnected(error: unknown, engine: Engine, port: number): u
   const code = info.code ?? (message === 'timeout expired' ? 'ETIMEDOUT' : undefined)
   if (!name) return error
   if (code !== undefined && WRONG_SIGN_IN.has(code)) return new DbError(`The server did not accept this user and password. It says: ${message}`, { ...info, code })
+  if (/^SASL: .*client password must be/.test(message)) return new DbError('The server wants a password, and none was given.', { ...info, code: '28P01' })
   const usual = PORTS[engine]
   const other = (Object.keys(NAMES) as Engine[]).find((e) => e !== engine && PORTS[e] === port && port !== usual)
   const hint = `${other ? `Port ${port} is usually ${NAMES[other]}. ` : ''}${port === usual ? '' : `The usual port of ${name} is ${usual}.`}`.trim()

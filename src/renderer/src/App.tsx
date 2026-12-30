@@ -61,6 +61,13 @@ export function App(): ReactElement {
   const status = useApp((s) => s.status)
   const toasts = useApp((s) => s.toasts)
   const [dialog, setDialog] = useState<Dialog>(null)
+  const editing = useApp((s) => s.editing)
+  useEffect(() => {
+    if (!editing) return
+    setState({ editing: null })
+    const profile = getState().profiles.find((p) => p.id === editing)
+    if (profile) setDialog({ type: 'connection', profile })
+  }, [editing])
   const [sidebar, setSidebar] = useState(() => Number(localStorage.getItem('sidebar')) || 268)
   const [hidden, setHidden] = useState(() => onPhone() || ownWindow || localStorage.getItem('sidebar-hidden') === 'yes')
   useEffect(() => { localStorage.setItem('sidebar', String(sidebar)); if (!onPhone() && !ownWindow) localStorage.setItem('sidebar-hidden', hidden ? 'yes' : 'no') }, [sidebar, hidden])
@@ -371,7 +378,7 @@ export function App(): ReactElement {
       <Questions />
       <div className="toasts" aria-live="polite" style={{ left: rail + 12, width: hidden ? 300 : Math.max(240, sidebar - 24) }}>
         {toasts.map((t) => t.action ? (
-          <div key={t.id} className="with-action" data-tone={t.tone}><Icon name="check" /><span>{t.text}</span><button onClick={() => { dismissToast(t.id); t.action!.run() }}>{t.action.label}</button></div>
+          <div key={t.id} className="with-action" data-tone={t.tone}><Icon name={t.tone === 'bad' ? 'warning' : 'check'} /><span>{t.text}</span><button onClick={() => { dismissToast(t.id); t.action!.run() }}>{t.action.label}</button></div>
         ) : <button key={t.id} data-tone={t.tone} title="Dismiss" onClick={() => dismissToast(t.id)}>{t.tone !== 'info' && <Icon name={t.tone === 'good' ? 'check' : 'warning'} />}<span>{t.text}</span></button>)}
       </div>
     </div>
@@ -419,12 +426,13 @@ function Welcome({ profiles, onNew }: { profiles: ProfileSummary[]; onNew: () =>
   }, [profiles])
   const [making, setMaking] = useState(false)
   const first = !profiles.length
+  const open = profiles.filter((p) => connected[p.id])
   const team = useApp((s) => s.team)
   return (
     <div className="welcome">
       <header>
-        <h1>{first ? (inTeam ? 'No connections yet' : 'Connect to a database') : 'Connections'}</h1>
-        <p className="muted">{first ? (inTeam ? (team?.me.admin ? 'Add one, and choose who may do what with it.' : 'An administrator chooses which databases you may use. They show up here by themselves.') : 'Or open a file, or look around with sample data first.') : 'Open one to browse its tables or write a query.'}</p>
+        <h1>{first ? (inTeam ? 'No connections yet' : 'Connect to a database') : open.length === 1 ? `Connected to ${open[0]!.name}` : 'Connections'}</h1>
+        <p className="muted">{first ? (inTeam ? (team?.me.admin ? 'Add one, and choose who may do what with it.' : 'An administrator chooses which databases you may use. They show up here by themselves.') : 'Or open a file, or look around with sample data first.') : open.length ? <>Choose a table at the left, or <button className="link" onClick={() => newQuery({ connectionId: open[0]!.id })}>write a query</button>.</> : 'Open one to browse its tables or write a query.'}</p>
       </header>
       {!first && (
         <div className="cards">

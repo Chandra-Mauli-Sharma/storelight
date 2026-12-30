@@ -18,8 +18,8 @@ import { api, errorInfo, SAVED_IN } from './request'
 import { inTeam, mustAsk } from './team'
 import { attempt, dropTabs, getState, hasTableEdits, loadObjects, newQuery, openTable, profileOf, setState, tableChanged, toast, type QueryTab, type Tab } from './state'
 
-/** Connects, asking for a password or for trust in an SSH host when needed. What was typed already, and is not to be saved, is not asked for again. */
-export async function connect(id: string, typed: Secrets = {}): Promise<boolean> {
+/** Connects, asking for a password or for trust in an SSH host when needed. What was typed already, and is not to be saved, is not asked for again. A failure is told to `failed`, or else shown as a message. */
+export async function connect(id: string, typed: Secrets = {}, failed?: (text: string) => void): Promise<boolean> {
   if (getState().connected[id]) return true
   if (getState().connecting[id]) return false
   let profile = profileOf(id)
@@ -85,7 +85,9 @@ export async function connect(id: string, typed: Secrets = {}): Promise<boolean>
           continue
         }
         if (info.code !== 'SSH_HOST_KEY_UNKNOWN') {
-          toast(`${profile.name}: ${info.message}`, 'bad')
+          const { name } = profile
+          if (failed) failed(info.message)
+          else toast(`${name}: ${info.message}`, 'bad', { label: 'Edit connection', run: () => setState({ editing: id }) })
           return false
         }
         const trusted = await ask({

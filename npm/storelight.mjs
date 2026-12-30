@@ -234,6 +234,7 @@ function main() {
       console.log(`It takes the place of Rowlight, which was the name of this app. Your connections are kept. If an AI tool uses it, copy the new command from AI access.`)
     } catch { console.log(`Rowlight was the name of this app. You can delete the old one in ${before}`) }
   }
+  if (!now) console.log(`From now on, open it from ${{ darwin: `the Applications folder${path.startsWith(join(process.env.STORELIGHT_TEST_ROOT ?? '', homedir())) ? ' in your home folder' : ''}, or with Spotlight`, win32: 'the Start menu' }[platform] ?? 'the menu of your applications'}`)
   if (!args.includes('--no-open')) system.open(path)
 }
 

@@ -28,9 +28,14 @@ With [Node.js](https://nodejs.org) 20.6 or later:
 npx storelight@latest
 ```
 
-This installs Storelight without an administrator and opens it. Run it again to update. Your connections stay.
+npm may ask *Ok to proceed?* first: press Enter. It then downloads 90 to 160 MB, installs Storelight without an administrator and opens it. From then on, open it like any other app. Run the command again to update. Your connections stay.
 
-Without Node.js, [download it](https://chandra-mauli-sharma.github.io/storelight/download/) for macOS, Windows or Linux.
+Without Node.js, [download it](https://chandra-mauli-sharma.github.io/storelight/download/) for macOS, Windows or Linux. Those files are not signed by Apple or Microsoft yet, so your computer stops them the first time:
+
+- **macOS:** open Storelight, and choose *Done* in the warning. Then go to *System Settings → Privacy & Security*, scroll down, and choose *Open Anyway*.
+- **Windows:** choose *More info*, then *Run anyway*.
+
+With the command above, there is no such warning.
 
 To look around first, [try it in your browser](https://chandra-mauli-sharma.github.io/storelight/try/) with a sample shop, or choose *Try sample data* when it opens.
 

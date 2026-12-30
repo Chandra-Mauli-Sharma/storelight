@@ -166,6 +166,8 @@ export interface AppState {
   settings: Settings
   plugins: Plugin[]
   toasts: Toast[]
+  /** The connection whose form is asked for by a message. */
+  editing: string | null
   sharedFolder: string | null
   /** Changes that put rows back, newest last, by the table they belong to. */
   saves: Record<string, RowChange[][]>
@@ -181,7 +183,7 @@ export interface AppState {
 
 let state: AppState = {
   profiles: [], connected: {}, connecting: {}, objects: {}, tabs: [], activeTab: null, beside: null, status: {}, plugins: [],
-  settings: { language: 'en', theme: 'system', color: 'teal', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }, sharedFolder: null, toasts: [], saves: {}, rehearsing: null, reread: {}, team: null, sharing: null,
+  settings: { language: 'en', theme: 'system', color: 'teal', maxRows: 1000, pageSize: 200, fontSize: 13, wrapLines: true, compactRows: false, checkUpdates: true, keepRunning: false, keepUndo: true, checkNames: true, vim: false, veil: false, personal: { hide: [], show: [] }, personalKey: '', keys: {} }, sharedFolder: null, toasts: [], editing: null, saves: {}, rehearsing: null, reread: {}, team: null, sharing: null,
 }
 const listeners = new Set<() => void>()
 
@@ -243,6 +245,16 @@ export function setStatus(tab: string, change: Partial<TabStatus>): void {
   void api.setUnsavedEdits(Object.values(state.status).reduce((sum, t) => sum + t.edits, 0))
 }
 
+/** What MySQL keeps for itself. */
+export const MYSQL_SYSTEM = new Set(['information_schema', 'mysql', 'performance_schema', 'sys'])
+/** The database that a new query works in. MySQL may open none, and when it has only one, that is the one a person means. */
+function usualDatabase(id: string): string {
+  const info = state.connected[id]
+  if (!info || info.database || profileOf(id)?.engine !== 'mysql') return info?.database ?? ''
+  const own = info.databases.filter((d) => !MYSQL_SYSTEM.has(d))
+  return own.length === 1 ? own[0]! : ''
+}
+
 export function newQuery(options: Partial<Omit<QueryTab, 'type' | 'id'>> = {}): void {
   const current = state.tabs.find((t) => t.id === state.activeTab)
   const connectionId = options.connectionId ?? current?.connectionId ?? Object.keys(state.connected)[0] ?? state.profiles[0]?.id ?? null
@@ -252,7 +264,7 @@ export function newQuery(options: Partial<Omit<QueryTab, 'type' | 'id'>> = {}): 
   while (used.has(`Query ${n}`)) n++
   const tab: QueryTab = {
     type: 'query', id: crypto.randomUUID(), title: options.title ?? `Query ${n}`, connectionId,
-    database: options.database ?? (inherited || (connectionId ? (state.connected[connectionId]?.database ?? '') : '')),
+    database: options.database ?? (inherited || (connectionId ? usualDatabase(connectionId) : '')),
     sql: options.sql ?? '', filePath: options.filePath ?? null,
     ...(options.savedId ? { savedId: options.savedId } : {}),
     ...(options.savedText !== undefined ? { savedText: options.savedText } : {}),
