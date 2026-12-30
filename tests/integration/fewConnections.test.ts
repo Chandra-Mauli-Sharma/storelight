@@ -78,7 +78,8 @@ describe.each([['MySQL', 33061], ['MariaDB', 33062]])('%s with 5 connections for
     await app.cancel('slow')
     await slow
     expect(Date.now() - at).toBeLessThan(2000)
-    expect(await asRoot("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER = 'few_ro' AND INFO LIKE '%SLEEP(20)%'")).toBe('0')
+    // The answer can be here a moment before the server has cleared its list.
+    await vi.waitFor(async () => expect(await asRoot("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER = 'few_ro' AND INFO LIKE '%SLEEP(20)%'")).toBe('0'), { timeout: 3000 })
   })
 
   it('gives idle connections back after a while, and opens them again when needed', async () => {
