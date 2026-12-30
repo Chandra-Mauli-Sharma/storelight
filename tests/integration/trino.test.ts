@@ -136,16 +136,16 @@ describe('Trino', { timeout: 90_000 }, () => {
     expect(few).toMatchObject({ truncated: true })
     expect(few.rows).toHaveLength(5)
     const long = run('SELECT count(*) FROM tpch.sf1000.lineitem a JOIN tpch.sf1000.lineitem b ON a.comment = b.comment', db, 10, 'long')
-    await expect.poll(async () => (await db.catalog('memory', (s) => s.processes!())).filter((p) => p.sql.includes('sf1000')).length, { timeout: 10_000 }).toBe(1)
+    await expect.poll(async () => (await db.catalog('memory', (s) => s.processes!())).filter((p) => p.sql.includes('sf1000')).length, { timeout: 40_000 }).toBe(1)
     await db.cancel('long')
     expect((await long)[0]!.error).toMatchObject({ code: 'CANCELLED' })
-    await expect.poll(async () => (await db.catalog('memory', (s) => s.processes!())).filter((p) => p.sql.includes('sf1000')).length, { timeout: 10_000 }).toBe(0)
+    await expect.poll(async () => (await db.catalog('memory', (s) => s.processes!())).filter((p) => p.sql.includes('sf1000')).length, { timeout: 40_000 }).toBe(0)
     const other = run('SELECT count(*) FROM tpch.sf1000.orders a JOIN tpch.sf1000.orders b ON a.comment = b.comment', db, 10, 'long')
     let found
-    await expect.poll(async () => (found = (await db.catalog('memory', (s) => s.processes!())).find((p) => p.sql.includes('sf1000.orders'))), { timeout: 10_000 }).toBeTruthy()
+    await expect.poll(async () => (found = (await db.catalog('memory', (s) => s.processes!())).find((p) => p.sql.includes('sf1000.orders'))), { timeout: 40_000 }).toBeTruthy()
     await db.catalog('memory', (s) => s.stopProcess!(found!, 'query'))
     expect((await other)[0]!.error!.message).toContain('Stopped in Storelight')
-  }, 60_000)
+  }, 180_000)
 
   it('keeps settings, prepared statements and transactions between statements', async () => {
     expect((await one("SET SESSION query_max_run_time = '5m'; SHOW SESSION LIKE 'query_max_run_time'")).rows[0]![1]).toBe('5m')

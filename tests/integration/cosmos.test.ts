@@ -43,7 +43,9 @@ describe('Azure Cosmos DB', () => {
     expect((await db.catalog(DB, (s) => s.listObjects(DB))).map((o) => o.name)).toEqual(['my-visits', 'orders'])
     const detail = await about()
     expect(detail.rowKey).toEqual(['id', 'customer', '_etag'])
-    expect(detail.columns.map((c) => `${c.name} ${c.type}`)).toEqual(['id string', 'customer string', 'total mixed', 'paid boolean', 'tags array', 'note string', '_ts number', '_etag string'])
+    // The emulator gives documents of the same second in any order, and fields that only some have follow it.
+    const columns = detail.columns.map((c) => `${c.name} ${c.type}`)
+    expect([...columns.slice(0, 2), ...columns.slice(2, -2).sort(), ...columns.slice(-2)]).toEqual(['id string', 'customer string', 'note string', 'paid boolean', 'tags array', 'total mixed', '_ts number', '_etag string'])
     expect(detail.indexes[0]).toMatchObject({ columns: ['customer'], primary: true })
     expect((await about('my-visits')).columns.map((c) => c.name)).toEqual(['id', 'place.city', 'place', 'n', '_ts', '_etag'])
     expect(await db.catalog(DB, (s) => s.definition(DB, { name: 'my-visits', kind: 'table' }))).toContain('CREATE CONTAINER "my-visits" PARTITION KEY ("/place/city")')
