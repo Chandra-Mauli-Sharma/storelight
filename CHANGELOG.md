@@ -2,6 +2,15 @@
 
 Newest first. Small fixes are left out.
 
+## 1.86 (30 December 2026)
+
+- The connection form stays open until the database lets you in, and says there what is wrong. When a saved connection fails, *Edit connection* in the message opens it
+- Paste `localhost:5432` or `http://localhost` as a host, and Storelight sorts out the port
+- A new MySQL query starts in your database when the server has only one
+- Without a system keychain, you can go on without saving the password
+- Clearer messages when a password is missing, and when MySQL is looked for at the port of another server
+- The start page says what you are connected to and leads to a query, and the installer says where to find the app afterwards
+
 ## 1.85 (30 December 2026)
 
 - The team server has an Admin section. Choose a person to see everything they can reach, and change or end it there, or take everything away at once
