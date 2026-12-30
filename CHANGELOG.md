@@ -2,6 +2,10 @@
 
 Newest first. Small fixes are left out.
 
+## 1.84.1 (30 December 2026)
+
+- Cmd+C and Ctrl+C on the rows of a query copy the cells again when text is selected in the query above
+
 ## 1.84 (30 December 2026)
 
 - Connect to Kafka: look at the messages of a topic, newest first, search inside their JSON, listen to new ones, send one, import and export, and see which consumer groups read a topic and how far behind they are

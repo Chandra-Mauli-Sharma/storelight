@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
 import { pictureIn, pictureUrl } from '../../shared/picture'
 import { isClipped, type Cell, type Engine, type ResultColumn, type TableDetail } from '../../shared/types'
 import { BLOCK_TYPE, htmlTable, packBlock, plainText, unpackBlock } from '../../shared/copy'
@@ -78,6 +78,7 @@ interface Props {
   onSelect: (selection: { anchor: CellRef; focus: CellRef } | null) => void
 }
 
+type CopyEvent = globalThis.ClipboardEvent & { clipboardData: DataTransfer }
 type Selection = { anchor: CellRef; focus: CellRef } | null
 export const isBlock = (s: Selection): boolean => s !== null && (s.anchor.row !== s.focus.row || s.anchor.col !== s.focus.col)
 
@@ -286,7 +287,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     withNames.current = names
     void attempt(() => api.copySelection())
   }
-  const onCopy = (e: ClipboardEvent): void => {
+  const onCopy = (e: CopyEvent): void => {
     if (editor || !range) return
     e.preventDefault()
     const names = withNames.current
@@ -304,7 +305,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     say(block, names, block.rows.some((r) => r.some(isClipped)))
   }
 
-  const onPaste = (e: ClipboardEvent): void => {
+  const onPaste = (e: CopyEvent): void => {
     if (editor || !editing || !range) return
     e.preventDefault()
     const own = unpackBlock(e.clipboardData.getData(BLOCK_TYPE))
@@ -322,6 +323,21 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
     }
     editing.onPaste({ row: range.top, col: range.left }, block, own !== null)
   }
+  // The browser sends these to where text was selected last, such as in the query above, and not to the grid that has the focus.
+  const clip = useRef({ onCopy, onPaste })
+  useLayoutEffect(() => { clip.current = { onCopy, onPaste } })
+  useEffect(() => {
+    const send = (e: globalThis.ClipboardEvent): void => {
+      const at = document.activeElement
+      if (!e.clipboardData || !at || !scroller.current?.contains(at) || at.matches('input, textarea, select')) return
+      if (e.type === 'copy') clip.current.onCopy(e as CopyEvent)
+      else clip.current.onPaste(e as CopyEvent)
+      if (e.defaultPrevented) e.stopPropagation()
+    }
+    document.addEventListener('copy', send, true)
+    document.addEventListener('paste', send, true)
+    return () => { document.removeEventListener('copy', send, true); document.removeEventListener('paste', send, true) }
+  }, [])
   const resize = (e: PointerEvent, index: number): void => {
     e.preventDefault()
     e.stopPropagation()
@@ -455,7 +471,7 @@ export function Grid({ columns, rows, firstRowNumber = 1, keyColumns = [], sort,
         <button className="icon-button" aria-label="Close search" onClick={() => { setFind(null); scroller.current?.focus({ preventScroll: true }) }}><Icon name="close" size={13} /></button>
       </div>
     )}
-    <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste} data-copied={lit ? '' : undefined} data-tall={tall ? '' : undefined} style={{ fontSize }}>
+    <div className="grid" ref={scroller} tabIndex={0} role="grid" aria-rowcount={rows.length} aria-colcount={columns.length} onKeyDown={onKeyDown} data-copied={lit ? '' : undefined} data-tall={tall ? '' : undefined} style={{ fontSize }}>
       <div className="grid-head" style={{ width: colsV.getTotalSize(), height: headHeight }}>
         <div className="grid-corner" style={{ width: GUTTER }} />
         {keptCols.length > 0 && <div className="grid-kept" style={{ left: GUTTER, width: gutter - GUTTER }}>{keptCols.map(headOf)}</div>}

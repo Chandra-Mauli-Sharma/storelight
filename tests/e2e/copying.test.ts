@@ -163,6 +163,25 @@ it('shows rows side by side, as cards and as text', async () => {
   await view('Rows of one line')
 })
 
+it('copies the cells that are picked, and not the text that is selected in the query above', async () => {
+  await run('SELECT id, name FROM people ORDER BY id')
+  await cell(0, 0).waitFor()
+  await panel().locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await cell(1, 1).click()
+  await page.keyboard.press('ControlOrMeta+c')
+  await expect.poll(text).toBe('Ben')
+  await select([0, 0], [1, 1])
+  await page.keyboard.press('ControlOrMeta+c')
+  await expect.poll(text).toBe('1\tAsha\n2\tBen')
+  // Back in the query, its own text is copied again.
+  await panel().locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('ControlOrMeta+c')
+  await expect.poll(text).toBe('SELECT id, name FROM people ORDER BY id')
+})
+
 it('keeps a column in sight, and reads a time and a token', async () => {
   await run(`SELECT 1767225600 AS made, 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJBc2hhIiwiZXhwIjoxNzY3MjI1NjAwfQ.x' AS token, ${Array.from({ length: 30 }, (_, i) => `'value ${i}' AS column_${i}`).join(', ')}`)
   await panel().getByRole('columnheader', { name: 'made' }).click({ button: 'right' })
