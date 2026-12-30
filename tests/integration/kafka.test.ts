@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { API, Reader, Wire, Writer } from '../../src/core/kafkaWire'
 import { Workspace } from '../../src/core/workspace'
 import type { BrowseRequest, ConnectionProfile, ResultSet } from '../../src/shared/types'
 
@@ -74,6 +75,30 @@ it('shows who reads, how far they are, and moves them', async () => {
   await run(`DROP GROUP ${group}`)
   await expect(run(`SHOW GROUP ${group}`)).rejects.toThrow('no group')
 }, 60_000)
+
+it('asks again when a partition has just moved to another server, and sends no message twice', async () => {
+  const name = `${T}.moved`
+  await run(`CREATE TOPIC ${name} PARTITIONS 2`)
+  const ask = Wire.prototype.ask
+  const refused = { produce: 0, offsets: 0 }
+  const spy = vi.spyOn(Wire.prototype, 'ask').mockImplementation(async function (this: Wire, api, body, signal) {
+    if (api === API.listOffsets && refused.offsets++ < 2) {
+      const w = new Writer()
+      return new Reader(w.list([name], (t) => w.text(t).list([0], (p) => w.i32(p).i16(6).i64(-1n).i64(-1n))).done())
+    }
+    const answer = await ask.call(this, api, body, signal)
+    if (api !== API.produce || refused.produce++ > 0) return answer
+    // The server took both partitions. It says that it does not lead the second one, so only that one may come again.
+    const w = new Writer()
+    return new Reader(w.list([name], (t) => w.text(t).list([0, 1], (p) => w.i32(p).i16(p ? 6 : 0).i64(0n).i64(-1n))).i32(0).done())
+  })
+  try {
+    expect((await run(`INSERT INTO ${name} (value, partition) VALUES ('a', 0), ('b', 1)`)).affected).toBe(2)
+    expect(refused.produce).toBe(2)
+    expect((await rows(`SELECT partition, value FROM ${name}`)).map(String).sort()).toEqual(['0,a', '1,b', '1,b'])
+    expect(refused.offsets).toBeGreaterThan(2)
+  } finally { spy.mockRestore() }
+})
 
 it('changes topics', async () => {
   const name = `${T}.changed`

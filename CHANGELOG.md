@@ -10,6 +10,7 @@ Newest first. Small fixes are left out.
 - One person can be kept out of a connection that everyone else may use. Do not go back to an older version of the server after that, because it would let this person read
 - Users and rights: the form for a new user stays open when the list of users arrives late
 - SQL Server: the list of what the server runs no longer fails when a program has only just connected
+- Kafka: a topic that was only just made, or a partition that moves to another server, no longer gives an error. Storelight asks again for a few seconds, and sends no message twice
 
 ## 1.84.1 (30 December 2026)
 

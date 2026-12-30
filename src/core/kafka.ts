@@ -27,6 +27,10 @@ const AFTER = -1n
 const FRESH = 10_000
 /** A message that comes in late can be older than one before it, so more than the asked time is looked at. */
 const LATE = 3_600_000
+/** How often something is asked again while a partition changes to another server, or a new topic has none yet. All together about three seconds. */
+const TRIES = 6
+const MOVED = new Set(['NOT_LEADER', 'LEADER_NOT_AVAILABLE'])
+const moved = (error: unknown): boolean => error instanceof DbError && MOVED.has(error.info.code ?? '')
 const LOST = /^(?:ECONN|EPIPE|ETIMEDOUT|CLOSED)/
 const text = (b: Buffer | null): string | null => {
   if (b === null) return null
@@ -380,9 +384,22 @@ export class KafkaSession implements DbSession {
     }
     const command = this.parse(sql)
     const started = performance.now()
-    const set = await this.within(() => this.run(sql, command, maxRows))
+    const work = (): Promise<ResultSet> => this.run(sql, command, maxRows)
+    // Reading twice does no harm. What writes sees to it itself.
+    const set = await this.within(() => (command.type === 'select' || command.type === 'show' ? this.steady(work) : work()))
     set.durationMs = performance.now() - started
     return [set]
+  }
+  /** Asks again, with a new look at who leads what, when a partition has just moved. */
+  private async steady<T>(work: () => Promise<T>): Promise<T> {
+    for (let i = 1; ; i++) {
+      try { return await work() } catch (error) {
+        if (i === TRIES || !moved(error)) throw error
+        this.meta = null
+        await new Promise((done) => setTimeout(done, 200 * i))
+        this.signal?.throwIfAborted()
+      }
+    }
   }
   private async within<T>(work: () => Promise<T>): Promise<T> {
     if (this.closed) throw new DbError('This connection is closed.', { code: 'CLOSED' })
@@ -503,11 +520,24 @@ export class KafkaSession implements DbSession {
       own.push({ time: ms, key: bytes, value: value === null ? null : Buffer.from(value), headers: list })
       parts.set(index, own)
     }
-    await this.byLeader(meta, topic.partitions.filter((p) => parts.has(p.index)), async (wire, own) => {
-      const w = new Writer().text(null).i16(-1).i32(30_000)
-      w.list([topic.name], (t) => w.text(t).list(own, (p) => w.i32(p.index).bytes(writeBatch(parts.get(p.index)!))))
-      const r = await wire.ask(API.produce, w, this.signal)
-      r.list(() => { r.text(); r.list(() => { r.i32(); check(r.i16()); r.i64(); r.i64() }) })
+    let seen: { meta: Meta; topic: Topic } | null = { meta, topic }
+    // A partition that has just moved took nothing, so only its messages are sent again, and none of them twice.
+    await this.steady(async () => {
+      seen ??= await this.topic(command.topic)
+      const { meta: now, topic: { partitions } } = seen
+      seen = null
+      const open = partitions.filter((p) => parts.has(p.index))
+      // Nothing is sent before every partition has a server, so that no message is under way when this is tried again.
+      if (open.some((p) => !now.brokers.has(p.leader))) throw kafkaError(5)
+      const failed: DbError[] = []
+      await this.byLeader(now, open, async (wire, own) => {
+        const w = new Writer().text(null).i16(-1).i32(30_000)
+        w.list([topic.name], (t) => w.text(t).list(own, (p) => w.i32(p.index).bytes(writeBatch(parts.get(p.index)!))))
+        const r = await wire.ask(API.produce, w, this.signal)
+        r.list(() => { r.text(); r.list(() => { const index = r.i32(); const code = r.i16(); r.i64(); r.i64(); if (code) failed.push(kafkaError(code)); else parts.delete(index) }) })
+      })
+      const worst = failed.find((e) => !moved(e)) ?? failed[0]
+      if (worst) throw worst
     })
     return command.rows.length
   }
