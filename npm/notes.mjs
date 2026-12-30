@@ -2,9 +2,9 @@
 //   node npm/notes.mjs 1.58.0
 import { readFileSync } from 'node:fs'
 
-const [major, minor] = process.argv[2].split('.')
-const part = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8').split(/^## /m).find((p) => p.startsWith(`${major}.${minor} `))
-if (!part) throw new Error(`CHANGELOG.md says nothing about ${major}.${minor}`)
+const version = process.argv[2].replace(/\.0$/, '')
+const part = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8').split(/^## /m).find((p) => p.startsWith(`${version} `))
+if (!part) throw new Error(`CHANGELOG.md says nothing about ${version}`)
 
 console.log(`${part.slice(part.indexOf('\n')).trim()}
 
